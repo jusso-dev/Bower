@@ -45,10 +45,27 @@ application**:
 | `Bower.Administrator` | Bower Administrators | Suspension, revocation and administration; assign and clear privacy profile versions on collectors |
 
 Collector commands (heartbeat v2): `Bower.Operator` and above may issue `fetch-bundle`
-and `run-canary`. Only `Bower.Administrator` may issue `reload` and `rotate-credential`.
+and `run-canary`. Only `Bower.Administrator` may issue `reload`, `rotate-credential`,
+`pause-intake`, `resume-intake`, `drain-queue` and `replay-dead-letters`.
 Viewers may list commands. No command changes approval state or privacy content, so the
 two-person rule below is unaffected. `fetch-bundle` only fetches the version already
 approved and assigned. See [fleet controls](../operations/fleet-and-queue-integrity.md#commands).
+
+Endpoint controls ([endpoint controls](../operations/console-controls.md)):
+
+- **Managed producer scopes & endpoint configs:** `Bower.Operator` and above submit
+  requests; a different person with `Bower.Approver` approves or rejects them (the API
+  enforces four-eyes separation regardless of roles); `Bower.Administrator` revokes
+  approved producer scopes. Active collectors fetch ECDSA P-256 signed deployments
+  authenticated as `Bower.Collector` and bound to their own collector ID.
+- **Agent endpoints:** host and cloud agents heartbeat as `Bower.Collector` (bound to
+  their first-seen principal object ID and paused until approved). `Bower.Approver`
+  approves; `Bower.Operator`+ pauses or resumes; `Bower.Administrator` revokes or
+  reassigns the agent's target collector URL (HTTPS or loopback HTTP only).
+- **Fleet bulk actions:** `Bower.Operator`+ may bulk-issue `fetch-bundle` or
+  `run-canary`; `Bower.Administrator` may bulk-issue any supported command and
+  bulk-assign desired policy hashes or approved privacy profile versions across an
+  environment.
 
 Live tap (`bower tap`, see [tap and top](../operations/tap-and-top.md)): today tap is
 reachable only on the collector's own listener, with the shared ingest token or a

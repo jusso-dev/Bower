@@ -76,11 +76,19 @@ Read more: [Check your collectors](/operations/console-fleet/).
 
 <div className="tour-meta"><span><strong>Route</strong> <code>{"/collectors/<id>"}</code></span><span><strong>Who</strong> Viewer and above; commands need Operator</span></div>
 
-The detail for one machine: queue depth, delivery state, policy and privacy drift, dead letters, sources and recent commands. Operators can fetch a bundle or run a canary; only administrators can reload or rotate a credential.
+The detail for one machine: queue depth, delivery state, policy and privacy drift, dead letters, sources and recent commands. Operators can fetch a bundle or run a canary; only administrators can reload, rotate a credential, pause or resume intake, drain a queue, or replay dead letters.
 
 <Screenshot name="collector" alt="Bower management console, One collector page, with synthetic preview data" />
 
 Read more: [Queue and fleet integrity](/operations/fleet-and-queue-integrity/).
+
+## Endpoint controls
+
+<div className="tour-meta"><span><strong>Route</strong> <code>/controls</code></span><span><strong>Who</strong> Viewer to read; Operator to request; Approver to approve; Administrator for revocations, agent target changes and bulk actions</span></div>
+
+Central admin controls for collector and agent endpoints across four tabs: managed producer scopes with copy-paste dev-team onboarding kits, AMA/output endpoint configuration with `bower.env` preview, registered agent endpoints (approve, pause, resume, revoke, reassign target URL), and environment-wide bulk commands, policy assignments and privacy profile assignments.
+
+Read more: [Endpoint controls and fleet operations](/operations/console-controls/).
 
 ## Sources
 

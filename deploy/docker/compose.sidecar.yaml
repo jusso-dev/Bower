@@ -20,9 +20,12 @@
 # redacts and applies policy before anything is stored or delivered.
 services:
   bower-sidecar:
-    image: ${BOWER_SIDECAR_IMAGE:-ghcr.io/jusso-dev/bower-sidecar:edge}
+    image: ${BOWER_SIDECAR_IMAGE:-ghcr.io/jusso-dev/bower-sidecar:1.0.1}
     restart: unless-stopped
     read_only: true
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: "1.0"
     environment:
       BOWER_COLLECTOR_URL: ${BOWER_COLLECTOR_URL:-http://bower-collector:4319}
       BOWER_INGEST_TOKEN: ${BOWER_INGEST_TOKEN:?set BOWER_INGEST_TOKEN to the collector ingest token}

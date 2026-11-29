@@ -50,21 +50,34 @@ public sealed partial class ManagementStore
         }
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
 
         long? lastSequence = null;
         string? lastHash = null;
         await using (SqliteCommand check = connection.CreateCommand())
         {
             check.Transaction = transaction;
-            check.CommandText = "SELECT last_bundle_sequence, last_bundle_hash FROM collectors WHERE id = $id;";
+            check.CommandText = "SELECT is_offline_site, status, last_bundle_sequence, last_bundle_hash FROM collectors WHERE id = $id;";
             check.Parameters.AddWithValue("$id", report.CollectorId);
             await using SqliteDataReader reader = await check.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken))
             {
-                if (!reader.IsDBNull(0)) lastSequence = reader.GetInt64(0);
-                if (!reader.IsDBNull(1)) lastHash = reader.GetString(1);
+                bool isOfflineSite = reader.GetInt64(0) != 0;
+                string existingStatus = reader.GetString(1);
+                if (!isOfflineSite)
+                {
+                    throw new OfflineBundleChainException(
+                        $"Collector '{report.CollectorId}' is registered as an online collector and cannot be updated by offline import.");
+                }
+
+                if (existingStatus is "Suspended" or "Revoked")
+                {
+                    throw new OfflineBundleChainException(
+                        $"Offline collector '{report.CollectorId}' is {existingStatus} and cannot be reactivated by bundle import.");
+                }
+
+                if (!reader.IsDBNull(2)) lastSequence = reader.GetInt64(2);
+                if (!reader.IsDBNull(3)) lastHash = reader.GetString(3);
             }
         }
 

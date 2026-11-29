@@ -66,6 +66,14 @@ const decisionOptions = [
   { value: "reject", label: "Reject — drop matching events" }
 ];
 
+function formatJsonSafely(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
 export function PoliciesPage() {
   const api = useApi();
   const templates = useResource<PolicyTemplateItem[]>("/api/policies/templates");
@@ -367,7 +375,7 @@ export function PoliciesPage() {
                       </p>
                       {result.preview.redactedEventJson && (
                         <pre className="code-block" tabIndex={0} aria-label="Redacted sample event">
-                          {JSON.stringify(JSON.parse(result.preview.redactedEventJson), null, 2)}
+                          {formatJsonSafely(result.preview.redactedEventJson)}
                         </pre>
                       )}
                     </div>

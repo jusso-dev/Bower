@@ -145,6 +145,12 @@ collector. The set is closed:
 | `run-canary` | Queues one synthetic `collector_canary` event through redaction and policy. `queued` means local admission, not Sentinel arrival. Use an evidence bundle for delivery proof. | `Bower.Operator` |
 | `reload` | Graceful supervised restart (exit code 75), at most once every 10 minutes. Refused (`reload-validation-failed`, without using the 10-minute slot) when the restarted collector could not load a file its running configuration names: packs, trusted keys, privacy key, source configurations and routes, syslog TLS files, expectations, scopes, tokens or relay files. Changed environment variables need a supervisor restart. | `Bower.Administrator` |
 | `rotate-credential` | Registers a new key-bound credential and switches to it; the old one stays valid until the new one is used. Token-enrolled collectors only: Entra collectors never advertise it, so it cannot be issued to them. Result `credential-rotated`, or `failed` with `rotation-refused`, `rotation-failed` or `not-enrolled`. | `Bower.Administrator` |
+| `pause-intake` | Rejects new HTTP intake on `/v1/events` and `/v1/packs/*` with HTTP 503 (`Retry-After: 60`) while continuing to deliver already queued events. `/v1/status` reports `intakePaused: true`. | `Bower.Administrator` |
+| `resume-intake` | Resumes HTTP intake after a pause or drain. | `Bower.Administrator` |
+| `drain-queue` | Pauses new intake so existing queued events can flush cleanly before maintenance. | `Bower.Administrator` |
+| `replay-dead-letters` | Re-queues up to 500 oldest dead-lettered events back into the delivery queue (`dead-letters-replayed` or `no-dead-letters`). | `Bower.Administrator` |
+
+For fleet-wide bulk commands, managed producer scopes, AMA endpoint configs and agent controls, see [endpoint controls](console-controls.md).
 
 ```http
 POST /api/collectors/{id}/commands

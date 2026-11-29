@@ -537,7 +537,15 @@ public sealed class EnrolmentTests
         Assert.Equal(entra.ConfigurationHash(), (entra with { ManagementEnrolmentTokenFile = null }).ConfigurationHash());
         Assert.DoesNotContain(ManagementCommandTypes.RotateCredential, ManagementCommandTypes.Supported(entra));
         Assert.Equal(
-            [ManagementCommandTypes.RunCanary, ManagementCommandTypes.Reload, ManagementCommandTypes.RotateCredential],
+            [
+                ManagementCommandTypes.RunCanary,
+                ManagementCommandTypes.Reload,
+                ManagementCommandTypes.PauseIntake,
+                ManagementCommandTypes.ResumeIntake,
+                ManagementCommandTypes.DrainQueue,
+                ManagementCommandTypes.ReplayDeadLetters,
+                ManagementCommandTypes.RotateCredential
+            ],
             ManagementCommandTypes.Supported(enrolled));
         Assert.Empty(ManagementCommandTypes.Supported(enrolled with { ManagementCommandTrustedKeyFiles = [] }));
         CollectorSettings fromEnvironment = CollectorSettings.FromEnvironment(name => name switch

@@ -120,8 +120,7 @@ public sealed record KubernetesLogSourceOptions
     internal static bool IsValidDnsLabel(string? value) =>
         !string.IsNullOrWhiteSpace(value)
         && value.Length <= 63
-        && char.IsAsciiLetterLower(value[0]) || (value is { Length: > 0 and <= 63 } && char.IsAsciiDigit(value[0]))
-        && value is { Length: > 0 and <= 63 }
+        && (char.IsAsciiLetterLower(value[0]) || char.IsAsciiDigit(value[0]))
         && (char.IsAsciiLetterLower(value[^1]) || char.IsAsciiDigit(value[^1]))
         && value.All(ch => char.IsAsciiLetterLower(ch) || char.IsAsciiDigit(ch) || ch == '-');
 

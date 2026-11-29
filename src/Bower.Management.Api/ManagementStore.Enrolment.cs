@@ -98,8 +98,7 @@ public sealed partial class ManagementStore
             null,
             null);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         await CommandAsync(
             connection,
             transaction,
@@ -163,8 +162,7 @@ public sealed partial class ManagementStore
         }
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         if (await ScalarAsync(connection, transaction, "SELECT id FROM enrolment_tokens WHERE id = $id;",
                 ("$id", id), cancellationToken) is null)
         {
@@ -207,8 +205,7 @@ public sealed partial class ManagementStore
     {
         ArgumentNullException.ThrowIfNull(request);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
 
         async Task<EnrolmentResult> RefuseAsync(string code, string target)
         {
@@ -301,6 +298,24 @@ public sealed partial class ManagementStore
             return await RefuseAsync(EnrolmentRefusals.CollectorNotEnrollable, tokenId);
         }
 
+        if (boundPrincipal is not null && token.CollectorId is null)
+        {
+            long activeCredentials = Convert.ToInt64(
+                await ScalarAsync(
+                    connection,
+                    transaction,
+                    "SELECT COUNT(*) FROM collector_credentials WHERE collector_id = $collector AND status = 'active' AND expires_at > $now;",
+                    [("$collector", request.CollectorId), ("$now", Format(now))],
+                    cancellationToken),
+                CultureInfo.InvariantCulture);
+            if (activeCredentials > 0)
+            {
+                // An unbound environment token cannot displace a live collector's active
+                // credential; re-enrolling requires a collector-bound token or revoking first.
+                return await RefuseAsync(EnrolmentRefusals.CollectorNotEnrollable, tokenId);
+            }
+        }
+
         if (await ScalarAsync(connection, transaction, "SELECT id FROM collector_credentials WHERE id = $id;",
                 ("$id", credentialId), cancellationToken) is not null)
         {
@@ -390,16 +405,14 @@ public sealed partial class ManagementStore
     {
         ArgumentNullException.ThrowIfNull(assertion);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+
+        // Read credential and run CPU-bound ECDSA verification outside any SQLite write lock.
         string collectorId, publicKey, status;
         DateTimeOffset expiresAt;
-        bool firstUse;
         await using (SqliteCommand select = connection.CreateCommand())
         {
-            select.Transaction = transaction;
             select.CommandText = """
-                SELECT collector_id, public_key, status, expires_at, last_used_at
+                SELECT collector_id, public_key, status, expires_at
                 FROM collector_credentials WHERE id = $id;
                 """;
             select.Parameters.AddWithValue("$id", assertion.CredentialId);
@@ -413,7 +426,6 @@ public sealed partial class ManagementStore
             publicKey = reader.GetString(1);
             status = reader.GetString(2);
             expiresAt = Parse(reader.GetString(3));
-            firstUse = reader.IsDBNull(4);
         }
 
         if (!string.Equals(collectorId, assertion.CollectorId, StringComparison.Ordinal))
@@ -424,6 +436,44 @@ public sealed partial class ManagementStore
         if (!assertion.VerifiedBy(publicKey))
         {
             return CredentialRefusals.InvalidSignature;
+        }
+
+        if (status == CollectorCredentialStatus.Revoked)
+        {
+            return CredentialRefusals.CredentialRevoked;
+        }
+
+        if (status == CollectorCredentialStatus.Retired)
+        {
+            return CredentialRefusals.CredentialRetired;
+        }
+
+        if (expiresAt <= now)
+        {
+            return CredentialRefusals.CredentialExpired;
+        }
+
+        // BEGIN IMMEDIATE: take the write lock before re-checking status and recording use so
+        // concurrent collector requests serialize via busy_timeout instead of SQLITE_BUSY_SNAPSHOT.
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        bool firstUse;
+        await using (SqliteCommand recheck = connection.CreateCommand())
+        {
+            recheck.Transaction = transaction;
+            recheck.CommandText = """
+                SELECT status, expires_at, last_used_at
+                FROM collector_credentials WHERE id = $id;
+                """;
+            recheck.Parameters.AddWithValue("$id", assertion.CredentialId);
+            await using SqliteDataReader reader = await recheck.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return CredentialRefusals.UnknownCredential;
+            }
+
+            status = reader.GetString(0);
+            expiresAt = Parse(reader.GetString(1));
+            firstUse = reader.IsDBNull(2);
         }
 
         if (status == CollectorCredentialStatus.Revoked)
@@ -501,8 +551,7 @@ public sealed partial class ManagementStore
         CancellationToken cancellationToken)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         string? status = await ScalarAsync(connection, transaction, "SELECT status FROM collectors WHERE id = $id;",
             ("$id", collectorId), cancellationToken);
         if (status is null or "Suspended" or "Revoked")
@@ -594,8 +643,7 @@ public sealed partial class ManagementStore
         }
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         if (await ScalarAsync(
                 connection, transaction,
                 "SELECT id FROM collector_credentials WHERE id = $id AND collector_id = $collector;",

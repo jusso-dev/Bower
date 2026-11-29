@@ -311,9 +311,11 @@ public static partial class CollectorApplication
             builder.Services.AddHostedService<MicrosoftCloudIntakeService>();
         }
         builder.Services.AddSingleton<EventIdentityConflicts>();
+        builder.Services.AddSingleton<CollectorIntakeGate>();
         builder.Services.AddSingleton(
             new CollectorIdentity(settings.CollectorId, settings.Version, "local-http", settings.ConfigurationHash()));
         builder.Services.AddSingleton(sources.Producers);
+        builder.Services.AddSingleton(new ProducerAuthorizationHolder(sources.Producers));
         builder.Services.AddSingleton(sources.Ingest);
         builder.Services.AddRateLimiter(options =>
         {
@@ -424,6 +426,11 @@ public static partial class CollectorApplication
             builder.Services.AddSingleton<ManagementCommandProcessor>();
             builder.Services.AddHostedService<ManagementCommandWorker>();
             builder.Services.AddTransient<ManagementHeartbeatJob>();
+            if (settings.ManagementCommandTrustedKeyFiles.Count > 0)
+            {
+                builder.Services.AddTransient<ManagedEndpointControlSyncJob>();
+            }
+
             if (settings.UsesManagedPrivacyProfile)
             {
                 builder.Services.AddTransient<ManagedPrivacyProfileJob>();
@@ -518,6 +525,14 @@ public static partial class CollectorApplication
                 jobs.Trigger(ManagementHeartbeatJob.Id);
             }
 
+            if (settings.ManagementCommandTrustedKeyFiles.Count > 0)
+            {
+                jobs.AddOrUpdate<ManagedEndpointControlSyncJob>(
+                    ManagedEndpointControlSyncJob.Id,
+                    (job, token) => job.RunAsync(token),
+                    Cron.Minutely());
+            }
+
             if (settings.UsesManagedPrivacyProfile)
             {
                 // Idempotent: an unchanged assignment is a no-op; a failed run is retried
@@ -575,7 +590,7 @@ public static partial class CollectorApplication
                     JsonElement candidate,
                     HttpContext context,
                     SecurityEventProcessor processor,
-                    ProducerAuthorization authorization,
+                    ProducerAuthorizationHolder authorization,
                     EventIdentityConflicts conflicts,
                     IngestAuthentication authentication,
                     CollectorIdentity identity,
@@ -647,6 +662,7 @@ public static partial class CollectorApplication
                     return Results.Json(response, CollectorJsonContext.Default.IngestResponse, statusCode: statusCode);
                 })
             .AddEndpointFilter<IngestAuthenticationFilter>()
+            .AddEndpointFilter<IntakeGateFilter>()
             .AddEndpointFilter<ManagedPrivacyProfileGateFilter>()
             .RequireRateLimiting("ingest");
 
@@ -749,7 +765,8 @@ public static partial class CollectorApplication
                             eventQueue, snapshot, pressure, telemetry, clock.GetUtcNow(), pages, cancellationToken),
                         Recovery = context.RequestServices.GetRequiredService<CrashRecoveryState>().Last,
                         Volumes = volumes.HasVolumes ? volumes.Evaluate() : null,
-                        Reload = bundleHolder.LastReload
+                        Reload = bundleHolder.LastReload,
+                        IntakePaused = context.RequestServices.GetRequiredService<CollectorIntakeGate>().IsPaused
                     };
                     return Results.Json(status, CollectorJsonContext.Default.StatusResponse);
                 })

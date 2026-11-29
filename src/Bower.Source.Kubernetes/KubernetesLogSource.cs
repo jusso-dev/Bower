@@ -78,6 +78,7 @@ public sealed class KubernetesLogSource
         int malformedLines = 0;
         int oversizedLines = 0;
         bool backpressure = false;
+        HashSet<string> activeCursorKeys = new(StringComparer.Ordinal);
 
         foreach (KubernetesPodInfo pod in pods)
         {
@@ -95,6 +96,9 @@ public sealed class KubernetesLogSource
                     continue;
                 }
 
+                string cursorKey = $"k8s:{pod.Namespace}/{pod.Uid}/{container}";
+                activeCursorKeys.Add(cursorKey);
+
                 string? logPath = ResolveCurrentContainerLogPath(pod, container);
                 if (logPath is null)
                 {
@@ -102,18 +106,38 @@ public sealed class KubernetesLogSource
                 }
 
                 filesTailed++;
-                string cursorKey = $"k8s:{pod.Namespace}/{pod.Uid}/{container}";
                 SourceCursorSnapshot? snapshot = await cursorStore.ReadAsync(cursorKey, cancellationToken);
                 FileTailCursor? existingCursor = FileTailCursor.Deserialize(snapshot?.Value);
                 long expectedVersion = snapshot?.Version ?? 0;
 
                 string rotatedPath = $"{logPath}.1";
-                FileTailBatch batch = FileTailReader.Read(
-                    logPath,
-                    System.IO.File.Exists(rotatedPath) ? rotatedPath : null,
-                    existingCursor,
-                    tailOptions,
-                    cancellationToken);
+                string? safeRotatedPath = null;
+                if (System.IO.File.Exists(rotatedPath))
+                {
+                    (FileTailPathState rotatedState, string resolvedRotated) =
+                        FileTailPaths.Resolve(rotatedPath, [options.PodLogRoot], allowSymlink: false);
+                    if (rotatedState == FileTailPathState.Ready)
+                    {
+                        safeRotatedPath = resolvedRotated;
+                    }
+                }
+
+                FileTailBatch batch;
+                try
+                {
+                    batch = FileTailReader.Read(
+                        logPath,
+                        safeRotatedPath,
+                        existingCursor,
+                        tailOptions,
+                        cancellationToken);
+                }
+                catch (FileTailRefusedException)
+                {
+                    // Skip refused/symlinked container logs without aborting remaining pods.
+                    continue;
+                }
+
                 linesRead += batch.Lines.Count;
 
                 FileTailCursor? committedCursor = null;
@@ -137,7 +161,7 @@ public sealed class KubernetesLogSource
                         continue;
                     }
 
-                    string? assembledMessage;
+                    string assembledMessage;
                     if (cri.IsPartial)
                     {
                         if (!TryAppendPartial(cursorKey, cri.Message))
@@ -149,16 +173,19 @@ public sealed class KubernetesLogSource
                         continue;
                     }
 
-                    if (partials.Remove(cursorKey, out PartialBuffer? partial))
+                    bool hasPartial = partials.TryGetValue(cursorKey, out PartialBuffer? partial);
+                    if (hasPartial && partial is not null)
                     {
                         if (partial.Length + Encoding.UTF8.GetByteCount(cri.Message) > options.MaxPartialBytes)
                         {
                             oversizedLines++;
+                            partials.Remove(cursorKey);
                             continue;
                         }
 
-                        partial.Builder.Append(cri.Message);
-                        assembledMessage = partial.Builder.ToString();
+                        // Assemble without removing or mutating the partial buffer yet so
+                        // backpressure on this F line retries with the full message intact.
+                        assembledMessage = string.Concat(partial.Builder.ToString(), cri.Message);
                     }
                     else
                     {
@@ -170,10 +197,15 @@ public sealed class KubernetesLogSource
                         pod,
                         container,
                         cri.Stream,
-                        batch.Cursor.Fingerprint,
+                        line.Fingerprint,
                         line.StartOffset);
                     if (envelope is null)
                     {
+                        if (hasPartial)
+                        {
+                            partials.Remove(cursorKey);
+                        }
+
                         droppedNonSecurity++;
                         continue;
                     }
@@ -187,6 +219,11 @@ public sealed class KubernetesLogSource
                         break;
                     }
 
+                    if (hasPartial)
+                    {
+                        partials.Remove(cursorKey);
+                    }
+
                     eventsDelivered++;
                 }
 
@@ -194,7 +231,7 @@ public sealed class KubernetesLogSource
                 string serialized = targetCursor.Serialize();
                 if (!string.Equals(serialized, snapshot?.Value, StringComparison.Ordinal))
                 {
-                    await cursorStore.TryAdvanceAsync(
+                    _ = await cursorStore.TryAdvanceAsync(
                         cursorKey,
                         expectedVersion,
                         serialized,
@@ -206,6 +243,14 @@ public sealed class KubernetesLogSource
                 {
                     break;
                 }
+            }
+        }
+
+        if (!backpressure && partials.Count > 0)
+        {
+            foreach (string staleKey in partials.Keys.Where(key => !activeCursorKeys.Contains(key)).ToArray())
+            {
+                partials.Remove(staleKey);
             }
         }
 
@@ -278,8 +323,15 @@ public sealed class KubernetesLogSource
     internal string? ResolveCurrentContainerLogPath(KubernetesPodInfo pod, string container)
     {
         string podDirName = $"{pod.Namespace}_{pod.Name}_{pod.Uid}";
-        string containerDir = Path.Combine(options.PodLogRoot, podDirName, container);
-        if (!Directory.Exists(containerDir))
+        string podDir = Path.Combine(options.PodLogRoot, podDirName);
+        if (new DirectoryInfo(podDir).LinkTarget is not null)
+        {
+            return null;
+        }
+
+        string containerDir = Path.Combine(podDir, container);
+        DirectoryInfo containerInfo = new(containerDir);
+        if (!containerInfo.Exists || containerInfo.LinkTarget is not null)
         {
             return null;
         }
@@ -292,8 +344,13 @@ public sealed class KubernetesLogSource
             string name = Path.GetFileNameWithoutExtension(file);
             if (int.TryParse(name, out int restartIndex) && restartIndex > bestRestart)
             {
-                bestRestart = restartIndex;
-                bestPath = file;
+                (FileTailPathState state, string resolved) =
+                    FileTailPaths.Resolve(file, [options.PodLogRoot], allowSymlink: false);
+                if (state == FileTailPathState.Ready)
+                {
+                    bestRestart = restartIndex;
+                    bestPath = resolved;
+                }
             }
         }
 

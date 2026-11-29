@@ -16,10 +16,25 @@ public static class CollectorCommandTypes
     public const string RunCanary = "run-canary";
     public const string Reload = "reload";
     public const string RotateCredential = "rotate-credential";
+    public const string PauseIntake = "pause-intake";
+    public const string ResumeIntake = "resume-intake";
+    public const string DrainQueue = "drain-queue";
+    public const string ReplayDeadLetters = "replay-dead-letters";
 
-    public static readonly IReadOnlyList<string> All = [FetchBundle, RunCanary, Reload, RotateCredential];
+    public static readonly IReadOnlyList<string> All =
+    [
+        FetchBundle,
+        RunCanary,
+        Reload,
+        RotateCredential,
+        PauseIntake,
+        ResumeIntake,
+        DrainQueue,
+        ReplayDeadLetters
+    ];
 
-    public static bool RequiresAdministrator(string command) => command is Reload or RotateCredential;
+    public static bool RequiresAdministrator(string command) =>
+        command is Reload or RotateCredential or PauseIntake or ResumeIntake or DrainQueue or ReplayDeadLetters;
 }
 
 /// <summary>Command lifecycle states stored and returned by the API.</summary>
@@ -103,6 +118,17 @@ public sealed class ManagementCommandSigner
             expires,
             Bower.Integrity.DetachedSigner.Sign(
                 SignedBytes(commandId, collectorId, command, nonce, issued, expires), privateKeyPem));
+    }
+
+    /// <summary>Signs canonical JSON bytes for management-plane control documents.</summary>
+    public Bower.Integrity.DetachedSignature SignCanonical(JsonNode payload)
+    {
+        if (privateKeyPem is null)
+        {
+            throw new InvalidOperationException("Management signing key is not configured.");
+        }
+
+        return Bower.Integrity.DetachedSigner.Sign(Bower.Integrity.CanonicalJson.Bytes(payload), privateKeyPem);
     }
 
     /// <summary>Canonical JSON of kind, commandId, collectorId, command, nonce, issuedAt and expiresAt.</summary>

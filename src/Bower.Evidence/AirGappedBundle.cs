@@ -225,13 +225,28 @@ public static class AirGappedBundle
             encrypted);
     }
 
+    private const int MaximumBundleEntries = 16;
+    private const long MaximumBundleFileBytes = 100L * 1_048_576;
+    private const int MaximumMetadataEntryBytes = 1_048_576;
+    private const int MaximumPayloadEntryBytes = 100 * 1_048_576;
+
     public static AirGappedBundleVerification Verify(
         string bundlePath,
         IEnumerable<string> trustedPublicKeyPems,
         long? expectedSequence = null,
         string? expectedPreviousBundleHash = null,
-        byte[]? decryptionKey = null)
+        byte[]? decryptionKey = null) =>
+        VerifyCore(bundlePath, trustedPublicKeyPems, expectedSequence, expectedPreviousBundleHash, decryptionKey, out _);
+
+    private static AirGappedBundleVerification VerifyCore(
+        string bundlePath,
+        IEnumerable<string> trustedPublicKeyPems,
+        long? expectedSequence,
+        string? expectedPreviousBundleHash,
+        byte[]? decryptionKey,
+        out byte[]? verifiedPlainBytes)
     {
+        verifiedPlainBytes = null;
         ArgumentException.ThrowIfNullOrWhiteSpace(bundlePath);
         ArgumentNullException.ThrowIfNull(trustedPublicKeyPems);
         string[] keys = trustedPublicKeyPems.ToArray();
@@ -240,17 +255,28 @@ public static class AirGappedBundle
             return Invalid("At least one trusted public key is required.");
         }
 
-        if (!File.Exists(bundlePath))
+        FileInfo info = new(bundlePath);
+        if (!info.Exists)
         {
             return Invalid("Bundle file does not exist.");
+        }
+
+        if (info.Length > MaximumBundleFileBytes)
+        {
+            return Invalid("Bundle file exceeds allowed size.");
         }
 
         try
         {
             using ZipArchive zip = ZipFile.OpenRead(bundlePath);
-            byte[]? manifestBytes = ReadEntry(zip, ManifestEntry);
-            byte[]? sigBytes = ReadEntry(zip, ManifestSigEntry);
-            byte[]? reportBytes = ReadEntry(zip, StatusReportEntry);
+            if (zip.Entries.Count > MaximumBundleEntries)
+            {
+                return Invalid("Bundle contains too many archive entries.");
+            }
+
+            byte[]? manifestBytes = ReadEntry(zip, ManifestEntry, MaximumMetadataEntryBytes);
+            byte[]? sigBytes = ReadEntry(zip, ManifestSigEntry, MaximumMetadataEntryBytes);
+            byte[]? reportBytes = ReadEntry(zip, StatusReportEntry, MaximumMetadataEntryBytes);
             if (manifestBytes is null || sigBytes is null || reportBytes is null)
             {
                 return Invalid("Bundle is missing manifest.json, manifest.sig or status-report.json.");
@@ -299,7 +325,10 @@ public static class AirGappedBundle
                 return Invalid("Bundle previousBundleHash does not match the expected chain hash.");
             }
 
-            byte[]? rawPayload = ReadEntry(zip, manifest.Encrypted ? EncryptedEventsEntry : PlainEventsEntry);
+            byte[]? rawPayload = ReadEntry(
+                zip,
+                manifest.Encrypted ? EncryptedEventsEntry : PlainEventsEntry,
+                MaximumPayloadEntryBytes);
             if (rawPayload is null)
             {
                 return Invalid("Bundle event payload entry is missing.");
@@ -332,6 +361,7 @@ public static class AirGappedBundle
                 return Invalid($"Event count mismatch: manifest declares {manifest.EventCount}, payload has {actualLines}.");
             }
 
+            verifiedPlainBytes = plainBytes;
             return new AirGappedBundleVerification(true, null, manifest, bundleHash, signedReport);
         }
         catch (Exception exception) when (exception is InvalidDataException or JsonException or CryptographicException or IOException)
@@ -345,21 +375,19 @@ public static class AirGappedBundle
         IEnumerable<string> trustedPublicKeyPems,
         byte[]? decryptionKey = null)
     {
-        AirGappedBundleVerification verification = Verify(bundlePath, trustedPublicKeyPems, decryptionKey: decryptionKey);
-        if (!verification.Valid || verification.Manifest is null)
+        // Verify and extract from the same open archive handle so the file cannot be swapped
+        // between signature verification and event reading (TOCTOU).
+        AirGappedBundleVerification verification = VerifyCore(
+            bundlePath,
+            trustedPublicKeyPems,
+            expectedSequence: null,
+            expectedPreviousBundleHash: null,
+            decryptionKey: decryptionKey,
+            out byte[]? plain);
+        if (!verification.Valid || verification.Manifest is null || plain is null)
         {
             throw new InvalidDataException(verification.Error ?? "Bundle verification failed.");
         }
-
-        using ZipArchive zip = ZipFile.OpenRead(bundlePath);
-        byte[] raw = ReadEntry(zip, verification.Manifest.Encrypted ? EncryptedEventsEntry : PlainEventsEntry)
-            ?? throw new InvalidDataException("Bundle event payload entry is missing.");
-        byte[] plain = verification.Manifest.Encrypted
-            ? DecryptPayload(
-                raw,
-                decryptionKey!,
-                CanonicalJson.Bytes(JsonSerializer.SerializeToNode(verification.Manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)!))
-            : raw;
 
         List<string> lines = [];
         using MemoryStream stream = new(plain);
@@ -460,7 +488,7 @@ public static class AirGappedBundle
         stream.Write(bytes);
     }
 
-    private static byte[]? ReadEntry(ZipArchive zip, string name)
+    private static byte[]? ReadEntry(ZipArchive zip, string name, int maxBytes)
     {
         ZipArchiveEntry? entry = zip.GetEntry(name);
         if (entry is null)
@@ -470,7 +498,20 @@ public static class AirGappedBundle
 
         using Stream stream = entry.Open();
         using MemoryStream memory = new();
-        stream.CopyTo(memory);
+        byte[] chunk = new byte[16 * 1024];
+        long total = 0;
+        int read;
+        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+            {
+                throw new InvalidDataException($"Bundle entry '{name}' exceeds allowed uncompressed size.");
+            }
+
+            memory.Write(chunk, 0, read);
+        }
+
         return memory.ToArray();
     }
 

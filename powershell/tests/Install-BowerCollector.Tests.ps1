@@ -37,6 +37,11 @@ Describe 'Install-BowerCollector.ps1 (Windows offline installer)' {
         }
     }
 
+    It 'refuses quotes or newlines in MSI or log paths' {
+        { Get-BowerMsiArgument -Msi 'x.msi" TRANSFORMS=evil.mst' -Log 'x.log' -Property @{} } | Should -Throw '*MSI path*'
+        { Get-BowerMsiArgument -Msi 'x.msi' -Log 'x.log" BOWERALLOWDOWNGRADE=1' -Property @{} } | Should -Throw '*log path*'
+    }
+
     It 'accepts HTTPS endpoints and HTTP only to loopback, without credentials or a query' {
         Test-BowerManagementEndpoint -Endpoint 'https://bower-management.example.com/' | Should -BeTrue
         Test-BowerManagementEndpoint -Endpoint 'http://127.0.0.1:4320/' | Should -BeTrue

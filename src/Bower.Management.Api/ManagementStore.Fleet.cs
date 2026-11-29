@@ -14,6 +14,24 @@ public sealed partial class ManagementStore
         return FleetStatus.Evaluate(collectors, signedOut, now, offlineSites);
     }
 
+    /// <summary>Plain-English fleet view for one collector without loading the entire fleet.</summary>
+    public async Task<FleetCollector?> GetFleetCollectorAsync(
+        string collectorId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        CollectorRecord? collector = await GetAsync(collectorId, cancellationToken);
+        if (collector is null)
+        {
+            return null;
+        }
+
+        IReadOnlySet<string> signedOut = await SignedOutCollectorsAsync(now, cancellationToken);
+        IReadOnlySet<string> offlineSites = await OfflineSiteCollectorsAsync(cancellationToken);
+        IReadOnlyList<FleetCollector> evaluated = FleetStatus.Evaluate([collector], signedOut, now, offlineSites).Collectors;
+        return evaluated.Count > 0 ? evaluated[0] : null;
+    }
+
     /// <summary>
     /// Token-enrolled collectors without a usable credential: every credential they were
     /// issued is revoked, retired or expired, so their next request will be refused. Entra

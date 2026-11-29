@@ -45,9 +45,23 @@ wildcard that silently defeats isolation.
 The scopes file is loaded at startup, at most 1 MiB / 4096 entries. Unknown
 configuration fields, duplicate keys, wrong types and missing required identity
 fields fail startup without echoing values. Protect the file like other collector
-authorization configuration. Scope edits require restart; token removal retains
+authorization configuration. Local scope file edits require restart; token removal retains
 its existing two-second reload behavior. Do not reuse producer IDs or credentials
 across trust domains. See `schemas/producer-scopes.schema.json` for the format.
+
+## Managed producer scopes
+
+When a collector connects to the Management API with
+`BOWER_MANAGEMENT_COMMAND_TRUSTED_KEYS` configured, its minutely
+`managed-endpoint-controls` job fetches
+`GET /api/collectors/{id}/producer-scopes/deployment` and verifies the ECDSA P-256
+signed `bower.producer-scopes/v1` document (collector ID, environment, hash, and
+validity window). Approved scopes hot-merge into the collector's active
+`ProducerAuthorizationHolder` without restarting, while preserving local startup scopes
+and default-deny enforcement for every other tuple. Operators request scopes and
+generate dev-team onboarding kits (scope JSON, ASP.NET Core snippet, and smoke-test
+`curl`) from [Controls](../operations/console-controls.md), with four-eyes approval by
+`Bower.Approver` and revocation by `Bower.Administrator`.
 
 For an intentionally single trust domain, explicitly set
 `BOWER_SINGLE_TRUST_DOMAIN=true`. This accepts every identity asserted by every

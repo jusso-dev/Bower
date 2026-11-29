@@ -146,6 +146,7 @@ public sealed partial class ManagementStore(string databasePath)
         await InitializePipelinesAsync(connection, cancellationToken);
         await InitializePackInstallsAsync(connection, cancellationToken);
         await InitializeAlertsAsync(connection, cancellationToken);
+        await InitializeEndpointControlsAsync(connection, cancellationToken);
     }
 
     public async Task<CollectorRecord> RegisterAsync(
@@ -156,8 +157,7 @@ public sealed partial class ManagementStore(string databasePath)
     {
         ValidateRegistration(registration);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
 
         string? boundPrincipal = await ScalarAsync(
             connection,
@@ -252,8 +252,7 @@ public sealed partial class ManagementStore(string databasePath)
     {
         ValidateHeartbeat(heartbeat);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         string? status = await ScalarAsync(
             connection,
             transaction,
@@ -366,8 +365,7 @@ public sealed partial class ManagementStore(string databasePath)
         }
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         string? currentStatus = await ScalarAsync(
             connection,
             transaction,
@@ -469,11 +467,37 @@ public sealed partial class ManagementStore(string databasePath)
             command.Parameters.AddWithValue("$status", status.Value.ToString());
         }
 
-        List<CollectorRecord> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        List<CollectorRow> rows = [];
+        await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            records.Add(await ReadCollectorAsync(reader, connection, cancellationToken));
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                rows.Add(ReadCollectorRow(reader));
+            }
+        }
+
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        // Batch-load all detail rows on the single open connection instead of opening N+1 connections.
+        Dictionary<string, List<SourceReport>> sourcesByCollector = await ReadAllSourcesAsync(connection, cancellationToken);
+        Dictionary<string, List<OutputReport>> outputsByCollector = await ReadAllOutputsAsync(connection, cancellationToken);
+        Dictionary<string, List<BackgroundJobStatus>> jobsByCollector = await ReadAllJobsAsync(connection, cancellationToken);
+        Dictionary<string, DesiredPrivacyProfile> profilesById = await ReadAllDesiredPrivacyProfilesAsync(connection, cancellationToken);
+
+        List<CollectorRecord> records = new(rows.Count);
+        foreach (CollectorRow row in rows)
+        {
+            records.Add(ToCollectorRecord(
+                row,
+                sourcesByCollector.TryGetValue(row.Id, out List<SourceReport>? sources) ? sources : [],
+                outputsByCollector.TryGetValue(row.Id, out List<OutputReport>? outputs) ? outputs : [],
+                jobsByCollector.TryGetValue(row.Id, out List<BackgroundJobStatus>? jobs) ? jobs : [],
+                row.DesiredPrivacyProfileId is { } profileId && profilesById.TryGetValue(profileId, out DesiredPrivacyProfile? profile)
+                    ? profile
+                    : null));
         }
 
         return records;
@@ -487,10 +511,27 @@ public sealed partial class ManagementStore(string databasePath)
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT * FROM collectors WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id);
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? await ReadCollectorAsync(reader, connection, cancellationToken)
-            : null;
+        CollectorRow? row = null;
+        await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                row = ReadCollectorRow(reader);
+            }
+        }
+
+        if (row is null)
+        {
+            return null;
+        }
+
+        IReadOnlyList<SourceReport> sources = await ReadSourcesAsync(connection, row.Id, cancellationToken);
+        IReadOnlyList<OutputReport> outputs = await ReadOutputsAsync(connection, row.Id, cancellationToken);
+        IReadOnlyList<BackgroundJobStatus> jobs = await ReadJobsAsync(connection, row.Id, cancellationToken);
+        DesiredPrivacyProfile? desiredPrivacyProfile = row.DesiredPrivacyProfileId is null
+            ? null
+            : await ReadDesiredPrivacyProfileAsync(connection, row.DesiredPrivacyProfileId, cancellationToken);
+        return ToCollectorRecord(row, sources, outputs, jobs, desiredPrivacyProfile);
     }
 
     public async Task<IReadOnlyList<ApprovalRecord>> ListApprovalsAsync(
@@ -638,58 +679,172 @@ public sealed partial class ManagementStore(string databasePath)
         return total;
     }
 
-    private async Task<CollectorRecord> ReadCollectorAsync(
-        SqliteDataReader reader,
+    private sealed record CollectorRow(
+        string Id,
+        string Machine,
+        string Environment,
+        string Version,
+        CollectorStatus Status,
+        string Principal,
+        DateTimeOffset FirstSeen,
+        DateTimeOffset LastSeen,
+        string Configuration,
+        string Policy,
+        long Queue,
+        string Delivery,
+        string? DesiredPolicy,
+        long? LedgerSequence,
+        long DeadLettered,
+        string? DesiredPrivacyProfileId,
+        string? ReportedPrivacyProfile,
+        int SchemaVersion,
+        int? Interval,
+        long? OldestUndelivered,
+        DateTimeOffset? LastDelivery,
+        CanaryReport? Canary,
+        string? Capabilities,
+        DateTimeOffset? FailingSince);
+
+    private static CollectorRow ReadCollectorRow(SqliteDataReader reader) =>
+        new(
+            reader.GetString(reader.GetOrdinal("id")),
+            reader.GetString(reader.GetOrdinal("machine_name")),
+            reader.GetString(reader.GetOrdinal("environment")),
+            reader.GetString(reader.GetOrdinal("version")),
+            Enum.Parse<CollectorStatus>(reader.GetString(reader.GetOrdinal("status"))),
+            reader.GetString(reader.GetOrdinal("principal_object_id")),
+            Parse(reader.GetString(reader.GetOrdinal("first_seen_at"))),
+            Parse(reader.GetString(reader.GetOrdinal("last_seen_at"))),
+            reader.GetString(reader.GetOrdinal("configuration_hash")),
+            reader.GetString(reader.GetOrdinal("policy_hash")),
+            reader.GetInt64(reader.GetOrdinal("queue_depth")),
+            reader.GetString(reader.GetOrdinal("delivery_status")),
+            ReadOptionalString(reader, "desired_policy_hash"),
+            reader.IsDBNull(reader.GetOrdinal("ledger_sequence")) ? null : reader.GetInt64(reader.GetOrdinal("ledger_sequence")),
+            reader.GetInt64(reader.GetOrdinal("dead_lettered")),
+            ReadOptionalString(reader, "desired_privacy_profile_version_id"),
+            ReadOptionalString(reader, "reported_privacy_profile_hash"),
+            reader.GetInt32(reader.GetOrdinal("heartbeat_schema_version")),
+            reader.IsDBNull(reader.GetOrdinal("heartbeat_interval_seconds")) ? null : reader.GetInt32(reader.GetOrdinal("heartbeat_interval_seconds")),
+            reader.IsDBNull(reader.GetOrdinal("oldest_undelivered_age_seconds")) ? null : reader.GetInt64(reader.GetOrdinal("oldest_undelivered_age_seconds")),
+            ParseOptional(reader, "last_successful_delivery_at"),
+            ReadCanary(reader),
+            ReadOptionalString(reader, "command_capabilities"),
+            ParseOptional(reader, "delivery_failing_since"));
+
+    private static CollectorRecord ToCollectorRecord(
+        CollectorRow row,
+        IReadOnlyList<SourceReport> sources,
+        IReadOnlyList<OutputReport> outputs,
+        IReadOnlyList<BackgroundJobStatus> jobs,
+        DesiredPrivacyProfile? desiredPrivacyProfile) =>
+        new(
+            row.Id, row.Machine, row.Environment, row.Version, row.Status, row.Principal,
+            row.FirstSeen, row.LastSeen, row.Configuration, row.Policy, row.Queue, row.Delivery,
+            sources, outputs, jobs, row.DesiredPolicy, row.LedgerSequence, row.DeadLettered,
+            desiredPrivacyProfile, row.ReportedPrivacyProfile, row.SchemaVersion, row.Interval,
+            row.OldestUndelivered, row.LastDelivery, row.Canary, SplitCapabilities(row.Capabilities),
+            row.FailingSince);
+
+    private static async Task<Dictionary<string, List<SourceReport>>> ReadAllSourcesAsync(
         SqliteConnection connection,
         CancellationToken cancellationToken)
     {
-        string id = reader.GetString(reader.GetOrdinal("id"));
-        string machine = reader.GetString(reader.GetOrdinal("machine_name"));
-        string environment = reader.GetString(reader.GetOrdinal("environment"));
-        string version = reader.GetString(reader.GetOrdinal("version"));
-        CollectorStatus status = Enum.Parse<CollectorStatus>(
-            reader.GetString(reader.GetOrdinal("status")));
-        string principal = reader.GetString(reader.GetOrdinal("principal_object_id"));
-        DateTimeOffset firstSeen = Parse(reader.GetString(reader.GetOrdinal("first_seen_at")));
-        DateTimeOffset lastSeen = Parse(reader.GetString(reader.GetOrdinal("last_seen_at")));
-        string configuration = reader.GetString(reader.GetOrdinal("configuration_hash"));
-        string policy = reader.GetString(reader.GetOrdinal("policy_hash"));
-        long queue = reader.GetInt64(reader.GetOrdinal("queue_depth"));
-        string delivery = reader.GetString(reader.GetOrdinal("delivery_status"));
-        string? desiredPolicy = ReadOptionalString(reader, "desired_policy_hash");
-        long? ledgerSequence = reader.IsDBNull(reader.GetOrdinal("ledger_sequence"))
-            ? null
-            : reader.GetInt64(reader.GetOrdinal("ledger_sequence"));
-        long deadLettered = reader.GetInt64(reader.GetOrdinal("dead_lettered"));
-        string? desiredPrivacyProfileId = ReadOptionalString(reader, "desired_privacy_profile_version_id");
-        string? reportedPrivacyProfile = ReadOptionalString(reader, "reported_privacy_profile_hash");
-        int schemaVersion = reader.GetInt32(reader.GetOrdinal("heartbeat_schema_version"));
-        int? interval = reader.IsDBNull(reader.GetOrdinal("heartbeat_interval_seconds"))
-            ? null
-            : reader.GetInt32(reader.GetOrdinal("heartbeat_interval_seconds"));
-        long? oldestUndelivered = reader.IsDBNull(reader.GetOrdinal("oldest_undelivered_age_seconds"))
-            ? null
-            : reader.GetInt64(reader.GetOrdinal("oldest_undelivered_age_seconds"));
-        DateTimeOffset? lastDelivery = ParseOptional(reader, "last_successful_delivery_at");
-        CanaryReport? canary = ReadCanary(reader);
-        string? capabilities = ReadOptionalString(reader, "command_capabilities");
-        DateTimeOffset? failingSince = ParseOptional(reader, "delivery_failing_since");
-        await using SqliteConnection detailConnection = await OpenAsync(cancellationToken);
-        IReadOnlyList<SourceReport> sources =
-            await ReadSourcesAsync(detailConnection, id, cancellationToken);
-        IReadOnlyList<OutputReport> outputs =
-            await ReadOutputsAsync(detailConnection, id, cancellationToken);
-        IReadOnlyList<BackgroundJobStatus> jobs =
-            await ReadJobsAsync(detailConnection, id, cancellationToken);
-        DesiredPrivacyProfile? desiredPrivacyProfile = desiredPrivacyProfileId is null
-            ? null
-            : await ReadDesiredPrivacyProfileAsync(detailConnection, desiredPrivacyProfileId, cancellationToken);
-        return new(
-            id, machine, environment, version, status, principal, firstSeen, lastSeen,
-            configuration, policy, queue, delivery, sources, outputs, jobs,
-            desiredPolicy, ledgerSequence, deadLettered, desiredPrivacyProfile, reportedPrivacyProfile,
-            schemaVersion, interval, oldestUndelivered, lastDelivery, canary,
-            SplitCapabilities(capabilities), failingSince);
+        Dictionary<string, List<SourceReport>> map = new(StringComparer.Ordinal);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM collector_sources ORDER BY collector_id, source_id;";
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            string collectorId = reader.GetString(reader.GetOrdinal("collector_id"));
+            if (!map.TryGetValue(collectorId, out List<SourceReport>? list))
+            {
+                list = [];
+                map[collectorId] = list;
+            }
+
+            list.Add(new SourceReport(
+                reader.GetString(reader.GetOrdinal("source_id")),
+                reader.GetString(reader.GetOrdinal("type")),
+                reader.GetString(reader.GetOrdinal("status")),
+                reader.IsDBNull(reader.GetOrdinal("lag_seconds")) ? null : reader.GetInt64(reader.GetOrdinal("lag_seconds")),
+                reader.IsDBNull(reader.GetOrdinal("last_event_at")) ? null : Parse(reader.GetString(reader.GetOrdinal("last_event_at")))));
+        }
+
+        return map;
+    }
+
+    private static async Task<Dictionary<string, List<OutputReport>>> ReadAllOutputsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<string, List<OutputReport>> map = new(StringComparer.Ordinal);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM collector_outputs ORDER BY collector_id, output_id;";
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            string collectorId = reader.GetString(reader.GetOrdinal("collector_id"));
+            if (!map.TryGetValue(collectorId, out List<OutputReport>? list))
+            {
+                list = [];
+                map[collectorId] = list;
+            }
+
+            list.Add(new OutputReport(
+                reader.GetString(reader.GetOrdinal("output_id")),
+                reader.GetString(reader.GetOrdinal("type")),
+                reader.GetString(reader.GetOrdinal("status")),
+                reader.IsDBNull(reader.GetOrdinal("last_acknowledged_at")) ? null : Parse(reader.GetString(reader.GetOrdinal("last_acknowledged_at"))),
+                reader.IsDBNull(reader.GetOrdinal("last_error_code")) ? null : reader.GetString(reader.GetOrdinal("last_error_code"))));
+        }
+
+        return map;
+    }
+
+    private static async Task<Dictionary<string, List<BackgroundJobStatus>>> ReadAllJobsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<string, List<BackgroundJobStatus>> map = new(StringComparer.Ordinal);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM collector_jobs ORDER BY collector_id, job_id;";
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            string collectorId = reader.GetString(reader.GetOrdinal("collector_id"));
+            if (!map.TryGetValue(collectorId, out List<BackgroundJobStatus>? list))
+            {
+                list = [];
+                map[collectorId] = list;
+            }
+
+            list.Add(new BackgroundJobStatus(
+                reader.GetString(reader.GetOrdinal("job_id")),
+                reader.GetString(reader.GetOrdinal("schedule")),
+                ParseOptional(reader, "last_run_at"),
+                reader.IsDBNull(reader.GetOrdinal("last_state")) ? null : reader.GetString(reader.GetOrdinal("last_state")),
+                ParseOptional(reader, "next_run_at")));
+        }
+
+        return map;
+    }
+
+    private static async Task<Dictionary<string, DesiredPrivacyProfile>> ReadAllDesiredPrivacyProfilesAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<string, DesiredPrivacyProfile> map = new(StringComparer.Ordinal);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT id, profile_id, version, content_hash FROM privacy_profile_versions;";
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            string versionId = reader.GetString(0);
+            map[versionId] = new DesiredPrivacyProfile(versionId, reader.GetString(1), reader.GetString(2), reader.GetString(3));
+        }
+
+        return map;
     }
 
     private static async Task<IReadOnlyList<SourceReport>> ReadSourcesAsync(
@@ -801,6 +956,8 @@ public sealed partial class ManagementStore(string databasePath)
             || heartbeat.PrivacyProfileHash is { } privacyProfileHash && !IsPrivacyProfileHash(privacyProfileHash)
             || !ValidHeartbeatV2(heartbeat)
             || !ValidRedactions(heartbeat.Redactions)
+            || !ValidPipeline(heartbeat.Pipeline)
+            || !ValidActivity(heartbeat.Activity)
             || (heartbeat.Jobs?.Any(job =>
                 job is null
                 || !ValidText(job.Id, 128)
@@ -809,6 +966,75 @@ public sealed partial class ManagementStore(string databasePath)
         {
             throw new ArgumentException("Collector heartbeat is invalid.", nameof(heartbeat));
         }
+    }
+
+    private static bool ValidPipeline(PipelineReport? pipeline)
+    {
+        if (pipeline is null)
+        {
+            return true;
+        }
+
+        if (pipeline.EventsIn is < 0 or > MaximumReportedCount
+            || pipeline.EventsQueued is < 0 or > MaximumReportedCount
+            || pipeline.Duplicates is < 0 or > MaximumReportedCount
+            || pipeline.Suppressed is < 0 or > MaximumReportedCount
+            || pipeline.BytesIn < 0
+            || pipeline.BytesQueued < 0
+            || pipeline.Rows is { Count: > MaximumPipelineRows })
+        {
+            return false;
+        }
+
+        if (pipeline.Rows is null)
+        {
+            return true;
+        }
+
+        foreach (PipelineRowReport? row in pipeline.Rows)
+        {
+            if (row is null
+                || !ValidText(row.Stage, 64)
+                || !ValidText(row.PolicyId, 128)
+                || !ValidText(row.Action, 64)
+                || row.Events is < 0 or > MaximumReportedCount
+                || row.Queued is < 0 or > MaximumReportedCount
+                || row.Duplicates is < 0 or > MaximumReportedCount
+                || row.Suppressed is < 0 or > MaximumReportedCount
+                || row.BytesIn < 0
+                || row.BytesQueued < 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool ValidActivity(IReadOnlyList<SourceActivityReport>? activity)
+    {
+        if (activity is null)
+        {
+            return true;
+        }
+
+        if (activity.Count > MaximumActivitySources)
+        {
+            return false;
+        }
+
+        foreach (SourceActivityReport? item in activity)
+        {
+            if (item is null
+                || !ValidText(item.Application, 128)
+                || !ValidText(item.Environment, 64)
+                || item.EventCount is < 0 or > MaximumReportedCount)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -821,8 +1047,7 @@ public sealed partial class ManagementStore(string databasePath)
         CancellationToken cancellationToken)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         List<string> stale = [];
         await using (SqliteCommand select = connection.CreateCommand())
         {
@@ -890,8 +1115,7 @@ public sealed partial class ManagementStore(string databasePath)
         }
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         int changed = await CommandAsync(
             connection,
             transaction,
@@ -921,8 +1145,7 @@ public sealed partial class ManagementStore(string databasePath)
         CancellationToken cancellationToken)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         List<string> inactive = [];
         await using (SqliteCommand select = connection.CreateCommand())
         {
@@ -1016,8 +1239,7 @@ public sealed partial class ManagementStore(string databasePath)
         CancellationToken cancellationToken)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         await InsertAuditAsync(
             connection,
             transaction,

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
@@ -8,6 +9,7 @@ using Bower.ServiceDefaults;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.IdentityModel.Tokens;
 
@@ -47,7 +49,11 @@ public static class ManagementApplication
         builder.WebHost.UseUrls(
             Environment.GetEnvironmentVariable("BOWER_MANAGEMENT_LISTEN_URL")
             ?? "http://127.0.0.1:4320");
-        builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.AddServerHeader = false;
+            options.Limits.MaxRequestBodySize = 1_048_576;
+        });
         // OpenTelemetry export for the Aspire local harness; a no-op unless
         // OTEL_EXPORTER_OTLP_ENDPOINT is set (no shipped deployment sets it).
         builder.AddBowerServiceDefaults();
@@ -98,7 +104,9 @@ public static class ManagementApplication
                     ValidateAudience = true,
                     ValidateIssuer = true,
                     ValidateIssuerSigningKey = true,
-                    ValidateLifetime = true
+                    ValidateLifetime = true,
+                    ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+                    ClockSkew = TimeSpan.FromMinutes(2)
                 };
             });
         }
@@ -147,7 +155,28 @@ public static class ManagementApplication
         string[] allowedOrigins = builder.Configuration
             .GetSection("Bower:AllowedOrigins")
             .Get<string[]>()
-            ?? ["http://localhost:5173"];
+            ?? (builder.Environment.IsDevelopment() ? ["http://localhost:5173"] : []);
+        builder.Services.Configure<ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+            options.ForwardLimit = 2;
+            string? trustedProxies = builder.Configuration["BOWER_MANAGEMENT_TRUSTED_PROXIES"];
+            if (!string.IsNullOrWhiteSpace(trustedProxies))
+            {
+                foreach (string entry in trustedProxies.Split(
+                    [',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (entry.Contains('/', StringComparison.Ordinal) && System.Net.IPNetwork.TryParse(entry, out System.Net.IPNetwork network))
+                    {
+                        options.KnownIPNetworks.Add(network);
+                    }
+                    else if (IPAddress.TryParse(entry, out IPAddress? proxyIp))
+                    {
+                        options.KnownProxies.Add(proxyIp);
+                    }
+                }
+            }
+        });
         builder.Services.AddCors(options =>
             options.AddDefaultPolicy(policy =>
                 policy.WithOrigins(allowedOrigins)
@@ -211,6 +240,7 @@ public static class ManagementApplication
         configure?.Invoke(builder);
 
         WebApplication app = builder.Build();
+        app.UseForwardedHeaders();
         if (!app.Environment.IsDevelopment())
         {
             // Emitted only on HTTPS requests; TLS terminates at Kestrel or the proxy.
@@ -354,8 +384,7 @@ public static class ManagementApplication
         api.MapGet(
                 "/fleet/{id}",
                 async (string id, ManagementStore store, TimeProvider clock, CancellationToken cancellationToken) =>
-                    (await store.FleetAsync(clock.GetUtcNow(), cancellationToken)).Collectors
-                        .FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.Ordinal)) is { } collector
+                    await store.GetFleetCollectorAsync(id, clock.GetUtcNow(), cancellationToken) is { } collector
                         ? Results.Ok(collector)
                         : Results.NotFound())
             .RequireAuthorization("View");
@@ -363,6 +392,7 @@ public static class ManagementApplication
         OfflineSiteEndpoints.Map(api);
         PipelineLiveEndpoints.Map(api);
         PackGalleryEndpoints.Map(api);
+        EndpointControlEndpoints.Map(api);
 
         api.MapGet(
                 "/collectors",

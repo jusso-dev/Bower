@@ -67,10 +67,11 @@ internal static class OfflineSiteEndpoints
                     try
                     {
                         _ = await store.ImportOfflineSiteReportAsync(signedReport.Report, actorId, actorName, now, cancellationToken);
-                        FleetRecord fleet = await store.FleetAsync(now, cancellationToken);
-                        FleetCollector? collector = fleet.Collectors.FirstOrDefault(
-                            item => string.Equals(item.Id, signedReport.Report.CollectorId, StringComparison.Ordinal));
-                        return collector is null ? Results.Ok(fleet) : Results.Ok(collector);
+                        FleetCollector? collector = await store.GetFleetCollectorAsync(
+                            signedReport.Report.CollectorId, now, cancellationToken);
+                        return collector is null
+                            ? Results.Ok(await store.FleetAsync(now, cancellationToken))
+                            : Results.Ok(collector);
                     }
                     catch (OfflineBundleChainException exception)
                     {

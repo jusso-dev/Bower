@@ -1253,12 +1253,18 @@ public static partial class CustomLogParser
             char.IsAsciiLetterOrDigit(character)
             || character is '_' or '-' or '.' or '@');
 
-    internal static bool IsProhibited(string name) =>
-        ProhibitedFieldNames.Contains(Canonical(name))
-        || Canonical(name).Contains("password", StringComparison.Ordinal)
-        || Canonical(name).Contains("secret", StringComparison.Ordinal)
-        || Canonical(name).Contains("token", StringComparison.Ordinal)
-        || Canonical(name).Contains("cookie", StringComparison.Ordinal);
+    private static readonly Bower.Redaction.Detectors.FieldNameSecretDetector FieldNameSecrets = new();
+
+    internal static bool IsProhibited(string name)
+    {
+        string canonical = Canonical(name);
+        return ProhibitedFieldNames.Contains(canonical)
+            || FieldNameSecrets.MatchesFieldName(canonical)
+            || canonical.Contains("password", StringComparison.Ordinal)
+            || canonical.Contains("secret", StringComparison.Ordinal)
+            || canonical.Contains("token", StringComparison.Ordinal)
+            || canonical.Contains("cookie", StringComparison.Ordinal);
+    }
 
     private static bool IsFreeText(CustomLogField field) =>
         field.Type == CustomLogValueType.Text

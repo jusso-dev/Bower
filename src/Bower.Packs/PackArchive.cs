@@ -170,7 +170,8 @@ public static partial class PackArchive
             throw new PackVerificationException("Pack archive has too many entries.");
         }
 
-        Dictionary<string, byte[]> entries = new(StringComparer.Ordinal);
+        // Validate every entry name and reject duplicates before decompressing anything.
+        Dictionary<string, ZipArchiveEntry> archiveEntries = new(StringComparer.Ordinal);
         foreach (ZipArchiveEntry entry in zip.Entries)
         {
             if (entry.FullName.EndsWith('/'))
@@ -185,17 +186,23 @@ public static partial class PackArchive
                 throw new PackVerificationException($"Pack entry '{entry.FullName}' is not allowed.");
             }
 
-            using Stream stream = entry.Open();
-            using MemoryStream buffer = new();
-            stream.CopyTo(buffer);
-            entries[entry.FullName] = buffer.ToArray();
+            if (!archiveEntries.TryAdd(entry.FullName, entry))
+            {
+                throw new PackVerificationException($"Pack contains a duplicate entry: {entry.FullName}");
+            }
         }
 
-        if (!entries.TryGetValue(ManifestEntry, out byte[]? manifestBytes)
-            || !entries.TryGetValue(SignatureEntry, out byte[]? signatureBytes))
+        // Verify manifest and signature before decompressing any content entries, enforcing
+        // streaming decompression bounds rather than trusting ZIP header lengths.
+        long remainingBytes = MaximumArchiveBytes;
+        if (!archiveEntries.TryGetValue(ManifestEntry, out ZipArchiveEntry? manifestEntry)
+            || !archiveEntries.TryGetValue(SignatureEntry, out ZipArchiveEntry? signatureEntry))
         {
             throw new PackVerificationException("Pack is missing its manifest or signature.");
         }
+
+        byte[] manifestBytes = ReadBoundedEntry(manifestEntry, ref remainingBytes);
+        byte[] signatureBytes = ReadBoundedEntry(signatureEntry, ref remainingBytes);
 
         DetachedSignature signature = JsonSerializer.Deserialize(signatureBytes, PackJsonContext.Default.DetachedSignature)
             ?? throw new PackVerificationException("Pack signature is unreadable.");
@@ -214,7 +221,7 @@ public static partial class PackArchive
         }
 
         HashSet<string> listed = manifest.Files.Select(file => ContentPrefix + file.Path).ToHashSet(StringComparer.Ordinal);
-        foreach (string name in entries.Keys.Where(name => name is not ManifestEntry and not SignatureEntry))
+        foreach (string name in archiveEntries.Keys.Where(name => name is not ManifestEntry and not SignatureEntry))
         {
             if (!listed.Contains(name))
             {
@@ -225,8 +232,13 @@ public static partial class PackArchive
         List<(string Path, string Role, byte[] Content)> files = [];
         foreach (PackFile file in manifest.Files)
         {
-            if (!entries.TryGetValue(ContentPrefix + file.Path, out byte[]? content)
-                || !string.Equals(Sha256Hex.Of(content), file.Sha256, StringComparison.Ordinal))
+            if (!archiveEntries.TryGetValue(ContentPrefix + file.Path, out ZipArchiveEntry? entry))
+            {
+                throw new PackVerificationException($"Pack file '{file.Path}' is missing or modified.");
+            }
+
+            byte[] content = ReadBoundedEntry(entry, ref remainingBytes);
+            if (!string.Equals(Sha256Hex.Of(content), file.Sha256, StringComparison.Ordinal))
             {
                 throw new PackVerificationException($"Pack file '{file.Path}' is missing or modified.");
             }
@@ -253,6 +265,29 @@ public static partial class PackArchive
         "sha256:" + Sha256Hex.Of(string.Join('\n', files
             .OrderBy(file => file.Path, StringComparer.Ordinal)
             .Select(file => $"{file.Path}\u001f{file.Role}\u001f{file.Sha256}")));
+
+    private static byte[] ReadBoundedEntry(ZipArchiveEntry entry, ref long remainingTotalBytes)
+    {
+        long maxBytes = Math.Min(MaximumFileBytes, remainingTotalBytes);
+        using Stream stream = entry.Open();
+        using MemoryStream buffer = new();
+        byte[] chunk = new byte[16 * 1024];
+        long readTotal = 0;
+        int read;
+        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            readTotal += read;
+            if (readTotal > maxBytes)
+            {
+                throw new PackVerificationException($"Pack entry '{entry.FullName}' exceeds allowed uncompressed size.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        remainingTotalBytes -= readTotal;
+        return buffer.ToArray();
+    }
 
     private sealed record ParsedContent(
         IReadOnlyList<LoadedPolicy> Policies,

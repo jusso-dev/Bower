@@ -16,6 +16,9 @@ flowchart LR
 
 Settings, sizes, failure codes and limits are in the
 [syslog output reference](../deployment/ama-syslog-output.md). This page is the steps.
+If you run the Management Console, you can standardize `ama-syslog` settings across an
+environment, export a ready-to-apply `bower.env`, and generate copy-paste developer
+onboarding kits from [Controls](../operations/console-controls.md).
 
 **Moving a server from `azure-logs-ingestion` or `ama-spool`?** Do the steps in order. Bower
 counts an event delivered as soon as the local daemon takes it, so if you switch the output

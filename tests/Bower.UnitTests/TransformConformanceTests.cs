@@ -268,4 +268,36 @@ public sealed class TransformConformanceTests
         string?[] statements = [.. source["statements"]!.AsArray().Select(item => item?.GetValue<string>())];
         return new TransformDefinition(statements, tables, fields);
     }
+
+    [Fact]
+    public void IfElseBranchJoin_DoesNotLaunderUndeclaredSensitiveField()
+    {
+        TransformDefinition definition = new(
+            [
+                "if (true) { .noop = \"x\" } else { .raw_value = \"clean\" }",
+                ".safe_field = .raw_value"
+            ],
+            null,
+            [new CustomLogField("safe_field", CustomLogValueType.Text, null, null, Sensitive: false)]);
+
+        IReadOnlyList<TransformIssue> issues = TransformProgram.Validate(definition);
+
+        Assert.Contains(issues, issue => issue.Code == TransformErrorCodes.SensitiveFlow);
+    }
+
+    [Fact]
+    public void IfElseDeleteInElse_DoesNotLaunderUndeclaredSensitiveField()
+    {
+        TransformDefinition definition = new(
+            [
+                "if (true) { .noop = \"x\" } else { del(.raw_value) }",
+                ".safe_field = .raw_value"
+            ],
+            null,
+            [new CustomLogField("safe_field", CustomLogValueType.Text, null, null, Sensitive: false)]);
+
+        IReadOnlyList<TransformIssue> issues = TransformProgram.Validate(definition);
+
+        Assert.Contains(issues, issue => issue.Code == TransformErrorCodes.SensitiveFlow);
+    }
 }

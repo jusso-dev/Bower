@@ -18,6 +18,10 @@ namespace Bower.PolicyEngine.Yaml;
 /// </summary>
 internal static class PolicyYamlReader
 {
+    private const int MaximumAliases = 32;
+    private const int MaximumExpandedEvents = 16_384;
+    private const long MaximumExpandedBytes = 1_048_576;
+
     private static readonly IDeserializer Deserializer = new StaticDeserializerBuilder(new PolicyYamlContext())
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
         .WithTypeConverter(new StrictScalarYamlConverter())
@@ -26,6 +30,7 @@ internal static class PolicyYamlReader
 
     public static Model.TelemetryPolicy? Read(string yaml)
     {
+        RequireBoundedAliases(yaml);
         try
         {
             return Deserializer.Deserialize<TelemetryPolicy?>(yaml)?.ToModel();
@@ -42,6 +47,108 @@ internal static class PolicyYamlReader
             Mark start = parser.Current?.Start ?? Mark.Empty;
             throw new YamlException(start, start, "Exception during deserialization", exception);
         }
+    }
+
+    /// <summary>
+    /// Bounds YAML anchor/alias expansion before deserialisation so small inputs cannot
+    /// amplify into gigabytes of expanded strings or sequences (billion-laughs / alias bomb).
+    /// </summary>
+    internal static void RequireBoundedAliases(string yaml)
+    {
+        Parser parser = new(new StringReader(yaml));
+        Dictionary<string, (long Bytes, int Events)> anchors = new(StringComparer.Ordinal);
+        Stack<AnchorFrame> frames = new();
+        int aliases = 0;
+        long totalEvents = 0;
+        long totalBytes = 0;
+
+        while (parser.MoveNext())
+        {
+            ParsingEvent current = parser.Current!;
+            switch (current)
+            {
+                case MappingStart map:
+                    frames.Push(new AnchorFrame(map.Anchor.IsEmpty ? null : map.Anchor.Value, 0, 1));
+                    totalEvents++;
+                    break;
+                case SequenceStart seq:
+                    frames.Push(new AnchorFrame(seq.Anchor.IsEmpty ? null : seq.Anchor.Value, 0, 1));
+                    totalEvents++;
+                    break;
+                case MappingEnd or SequenceEnd:
+                    totalEvents++;
+                    if (frames.Count > 0)
+                    {
+                        AnchorFrame completed = frames.Pop();
+                        completed.Events++;
+                        if (completed.Anchor is { } completedAnchor)
+                        {
+                            anchors[completedAnchor] = (completed.Bytes, completed.Events);
+                        }
+
+                        if (frames.Count > 0)
+                        {
+                            AnchorFrame parent = frames.Peek();
+                            parent.Bytes += completed.Bytes;
+                            parent.Events += completed.Events;
+                        }
+                    }
+
+                    break;
+                case Scalar scalar:
+                    long bytes = System.Text.Encoding.UTF8.GetByteCount(scalar.Value) + 1;
+                    totalBytes += bytes;
+                    totalEvents++;
+                    if (!scalar.Anchor.IsEmpty)
+                    {
+                        anchors[scalar.Anchor.Value] = (bytes, 1);
+                    }
+
+                    if (frames.Count > 0)
+                    {
+                        AnchorFrame parent = frames.Peek();
+                        parent.Bytes += bytes;
+                        parent.Events++;
+                    }
+
+                    break;
+                case AnchorAlias alias:
+                    aliases++;
+                    (long aliasBytes, int aliasEvents) = anchors.TryGetValue(alias.Value.Value, out (long Bytes, int Events) cost)
+                        ? cost
+                        : (1L, 1);
+                    totalBytes += aliasBytes;
+                    totalEvents += aliasEvents;
+                    if (frames.Count > 0)
+                    {
+                        AnchorFrame parent = frames.Peek();
+                        parent.Bytes += aliasBytes;
+                        parent.Events += aliasEvents;
+                    }
+
+                    if (aliases > MaximumAliases || totalBytes > MaximumExpandedBytes || totalEvents > MaximumExpandedEvents)
+                    {
+                        throw new YamlException(alias.Start, alias.End, "YAML alias expansion exceeds allowed bounds.");
+                    }
+
+                    break;
+                default:
+                    totalEvents++;
+                    break;
+            }
+
+            if (totalBytes > MaximumExpandedBytes || totalEvents > MaximumExpandedEvents)
+            {
+                throw new YamlException(current.Start, current.End, "YAML document exceeds allowed complexity bounds.");
+            }
+        }
+    }
+
+    private sealed class AnchorFrame(string? anchor, long bytes, int events)
+    {
+        public string? Anchor { get; } = anchor;
+        public long Bytes { get; set; } = bytes;
+        public int Events { get; set; } = events;
     }
 }
 

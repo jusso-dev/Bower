@@ -314,6 +314,77 @@ public sealed class PrivacyBypassTests
         Assert.Equal("redaction-failed", engine.RedactText("x").FailureCode);
     }
 
+    [Fact]
+    public void AllowDetector_DoesNotShadowShorterRedactingBuiltInMatch()
+    {
+        // 62 123 456 782 is both a valid 11-digit ABN (Allow in default policy) and contains
+        // valid 9-digit TFN 123 456 782 (Mask in default policy). ABN must not hide the TFN.
+        PrivacyEngine engine = new();
+        PrivacyScanResult result = engine.RedactJson("""{"note":"62 123 456 782"}""");
+
+        Assert.True(result.Succeeded);
+        Assert.DoesNotContain("123 456 782", result.RedactedJson, StringComparison.Ordinal);
+        Assert.Contains(result.Findings, f => f.DetectorId == DetectorIds.Tfn && f.Action == PrivacyAction.Mask);
+    }
+
+    [Fact]
+    public void AlertOnlyFieldNameSecret_StillScansPropertyValueAndSubtree()
+    {
+        Dictionary<string, PrivacyAction> actions = new(PrivacyPolicy.CreateDefault().DetectorActions, StringComparer.Ordinal)
+        {
+            [DetectorIds.FieldNameSecret] = PrivacyAction.AlertOnly
+        };
+        PrivacyEngine engine = new(new PrivacyPolicy { DetectorActions = actions });
+
+        PrivacyScanResult result = engine.RedactJson(
+            """{"payload":{"note":"123 456 782","key":"sk-abcdefghijklmnopqrstuvwxyz12"}}""");
+
+        Assert.True(result.Succeeded);
+        Assert.DoesNotContain("123 456 782", result.RedactedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-abcdefghijklmnopqrstuvwxyz12", result.RedactedJson, StringComparison.Ordinal);
+        Assert.Contains(result.Findings, f => f.DetectorId == DetectorIds.FieldNameSecret && f.Action == PrivacyAction.AlertOnly);
+    }
+
+    [Fact]
+    public void FieldRuleRemove_RemovesNonScalarValuesAndTraversesArrays()
+    {
+        PrivacyPolicy policy = new()
+        {
+            FieldRules =
+            [
+                new PrivacyFieldRule("attributes.pii", PrivacyAction.Remove),
+                new PrivacyFieldRule("items.secret", PrivacyAction.Remove)
+            ]
+        };
+        PrivacyEngine engine = new(policy);
+
+        PrivacyScanResult result = engine.RedactJson(
+            """{"attributes":{"pii":["wrapped"],"keep":"ok"},"items":[{"secret":{"nested":true},"ok":"yes"}]}""");
+
+        Assert.True(result.Succeeded);
+        Assert.DoesNotContain("wrapped", result.RedactedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("nested", result.RedactedJson, StringComparison.Ordinal);
+        Assert.Contains("\"keep\":\"ok\"", result.RedactedJson, StringComparison.Ordinal);
+        Assert.Contains("\"ok\":\"yes\"", result.RedactedJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuiltInSecretAndCryptoDetectors_RemainLinearOnAdversarialPrefixes()
+    {
+        PrivacyEngine engine = new();
+        string dbInput = string.Concat(Enumerable.Repeat("Host=a;", 20_000));
+        string sasInput = string.Concat(Enumerable.Repeat("sv=2020-01-01", 10_000));
+        string pemInput = string.Concat(Enumerable.Repeat("-----BEGIN PRIVATE KEY-----", 5_000));
+
+        System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.True(engine.RedactText(dbInput).Succeeded);
+        Assert.True(engine.RedactText(sasInput).Succeeded);
+        Assert.True(engine.RedactText(pemInput).Succeeded);
+        sw.Stop();
+
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Linear detectors took too long: {sw.Elapsed}");
+    }
+
     [Theory]
     [InlineData("RSA PRIVATE KEY", "rsa-private")]
     [InlineData("EC PRIVATE KEY", "ecdsa-private")]

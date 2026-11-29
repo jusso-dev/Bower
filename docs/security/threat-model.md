@@ -468,3 +468,24 @@ redaction, durable-output and failure-recovery paths with their limits. Its
 central-state scan and local spool counts do not establish Sentinel arrival or
 coverage of every source/detector. Failed latency and recovery deadlines remain
 visible alongside successful eventual-delivery checks.
+
+## Managed endpoint controls and hardening
+
+- **Signed endpoint control sync (`bower.producer-scopes/v1`,
+  `bower.collector-endpoint-config/v1`):** collectors verify ECDSA P-256 signatures
+  against `BOWER_MANAGEMENT_COMMAND_TRUSTED_KEYS`, enforcing NIST P-256 curve OID,
+  collector ID binding, canonical SHA-256 digest equality, and validity windows with
+  5-minute skew bounds. Unverified or mismatched payloads are ignored without modifying
+  active authorization or intake state.
+- **Agent endpoint isolation:** agents registering via `POST /api/agents/heartbeat` are
+  bound to their first-seen principal object ID and remain paused in `Pending` until
+  approved. Target collector URLs are restricted to HTTPS (or loopback HTTP) with no
+  embedded credentials, query parameters, or fragments.
+- **Parser, archive, and input bounds:** YAML policy and privacy loaders enforce alias
+  expansion limits (32 aliases, 16,384 expanded events) to prevent billion-laughs
+  expansion; ZIP packs and air-gapped bundles enforce streaming uncompressed byte caps,
+  manifest-first verification, and duplicate-entry rejection; built-in secret and crypto
+  regexes use linear-time `RegexOptions.NonBacktracking`; the Management API enforces a
+  global 1 MiB Kestrel request body limit, `BEGIN IMMEDIATE` write transactions, and
+  strict Entra JWT algorithm/clock-skew validation; GCP/AWS workload-identity auth pins
+  OAuth and STS endpoints against untrusted host substitution.

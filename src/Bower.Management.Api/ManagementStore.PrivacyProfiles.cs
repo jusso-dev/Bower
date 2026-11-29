@@ -71,8 +71,7 @@ public sealed partial class ManagementStore
         string summary = RequireText(changeSummary, nameof(changeSummary));
         string id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         // Checked inside the write transaction so concurrent submissions stay monotonic.
         string? latest = Latest(await ReadVersionsOfAsync(connection, transaction, candidate.ProfileId, cancellationToken));
         if (PrivacyProfileInspector.RequireGreater(candidate.Version, latest) is { } versionError)
@@ -182,8 +181,7 @@ public sealed partial class ManagementStore
     {
         string trimmed = RequireText(reason, nameof(reason));
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         string? status = null;
         string? author = null;
         await using (SqliteCommand select = connection.CreateCommand())
@@ -261,8 +259,7 @@ public sealed partial class ManagementStore
     {
         string trimmed = RequireText(reason, nameof(reason));
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         string? collectorStatus = await ScalarAsync(
             connection, transaction, "SELECT status FROM collectors WHERE id = $id;", ("$id", collectorId),
             cancellationToken);

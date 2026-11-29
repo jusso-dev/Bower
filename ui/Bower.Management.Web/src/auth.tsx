@@ -72,22 +72,29 @@ function EntraAuth({ children }: PropsWithChildren) {
     instance.setActiveAccount(account);
   }
 
-  const signIn = useCallback(async () => {
+  const signInAccount = useCallback(async () => {
     const result = await instance.loginPopup({
       scopes: ["openid", "profile", apiScope]
     });
     instance.setActiveAccount(result.account);
+    return result.account;
   }, [instance]);
+
+  const signIn = useCallback(async () => {
+    await signInAccount();
+  }, [signInAccount]);
 
   const signOut = useCallback(async () => {
     await instance.logoutPopup({ account });
   }, [account, instance]);
 
   const getAccessToken = useCallback(async () => {
-    const active = instance.getActiveAccount() ?? accounts[0];
+    let active = instance.getActiveAccount() ?? accounts[0];
     if (!active) {
-      await signIn();
-      return null;
+      active = (await signInAccount()) ?? instance.getActiveAccount() ?? undefined;
+      if (!active) {
+        return null;
+      }
     }
 
     try {
@@ -106,7 +113,7 @@ function EntraAuth({ children }: PropsWithChildren) {
       }
       throw error;
     }
-  }, [accounts, instance, signIn]);
+  }, [accounts, instance, signInAccount]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

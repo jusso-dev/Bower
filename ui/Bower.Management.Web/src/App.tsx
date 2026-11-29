@@ -41,6 +41,7 @@ import { SetupPage } from "./pages/SetupPage";
 import { EnrolmentPage } from "./pages/EnrolmentPage";
 import { SourcesPage } from "./pages/SourcesPage";
 import { PacksPage } from "./pages/PacksPage";
+import { EndpointControlsPage } from "./pages/EndpointControlsPage";
 import { useConsoleView } from "./hooks/useConsoleView";
 
 const navItems = [
@@ -50,6 +51,7 @@ const navItems = [
   { to: "/overview", label: "Overview", icon: Activity },
   { to: "/setup", label: "Setup", icon: ListChecks },
   { to: "/collectors", label: "Collectors", icon: Boxes },
+  { to: "/controls", label: "Controls", icon: SlidersHorizontal },
   { to: "/sources", label: "Sources", icon: Plug },
   { to: "/packs", label: "Packs", icon: Package },
   { to: "/pipelines", label: "Pipelines", icon: GitBranch },
@@ -154,9 +156,9 @@ export function App() {
           <button
             className="text-button"
             type="button"
-            onClick={() => void (accountName ? signOut() : signIn())}
+            onClick={() => void (authenticated ? signOut() : signIn())}
           >
-            {accountName ? "Sign out" : "Sign in"}
+            {authenticated ? "Sign out" : "Sign in"}
           </button>
         </div>
       </aside>
@@ -186,6 +188,7 @@ export function App() {
           <Route path="/setup" element={<SetupPage />} />
           <Route path="/collectors" element={<CollectorsPage />} />
           <Route path="/collectors/:id" element={<CollectorDetailPage />} />
+          <Route path="/controls" element={<EndpointControlsPage />} />
           <Route path="/sources" element={<SourcesPage />} />
           <Route path="/packs" element={<PacksPage />} />
           <Route path="/pipelines" element={<PipelinesPage />} />

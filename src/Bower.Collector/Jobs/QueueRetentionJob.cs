@@ -98,10 +98,23 @@ public sealed partial class QueueRetentionJob(
             LogDeadLettersApproachingExpiry(logger, health.Count, (long)Math.Max(0, (expiresAt - now).TotalMinutes));
         }
 
+        long? throughSequence = null;
+        if (archive is not null)
+        {
+            ArchiveCoverage coverage = await archive.VerifyCoverageAsync(store, cancellationToken);
+            if (!coverage.Verified || coverage.ThroughSequence <= 0)
+            {
+                return;
+            }
+
+            throughSequence = coverage.ThroughSequence;
+        }
+
         DeadLetterPurgeEvidence? evidence = await store.PurgeExpiredDeadLettersAsync(
             now - retention,
             BatchSize,
             now,
+            throughSequence,
             cancellationToken);
         if (evidence is not null)
         {

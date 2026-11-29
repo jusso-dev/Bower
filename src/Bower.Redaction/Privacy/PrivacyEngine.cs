@@ -247,9 +247,8 @@ public sealed partial class PrivacyEngine : IEventRedactor
                 if (action is not (PrivacyAction.Allow or PrivacyAction.AlertOnly))
                 {
                     value.Remove(propertyName);
+                    continue;
                 }
-
-                continue;
             }
 
             // Property names are attacker-controlled too: scan them with value detectors and
@@ -393,12 +392,40 @@ public sealed partial class PrivacyEngine : IEventRedactor
                 {
                     ApplyFieldRule(nested, rule, depth + 1, childPath, findings);
                 }
+                else if (child is JsonArray nestedArray)
+                {
+                    ApplyFieldRuleToArray(nestedArray, rule, depth + 1, childPath, findings);
+                }
 
+                continue;
+            }
+
+            if (rule.Action == PrivacyAction.Remove)
+            {
+                node.Remove(name);
+                findings.Add(new AppliedFinding(
+                    DetectorIds.FieldRule,
+                    DetectorCategories.FieldName,
+                    childPath,
+                    rule.Action,
+                    Validated: true,
+                    SubKind: null));
                 continue;
             }
 
             if (child is not JsonValue value || !TryGetScannableText(value, out string? text))
             {
+                if (IsNonRedacting(rule.Action))
+                {
+                    findings.Add(new AppliedFinding(
+                        DetectorIds.FieldRule,
+                        DetectorCategories.FieldName,
+                        childPath,
+                        rule.Action,
+                        Validated: true,
+                        SubKind: null));
+                }
+
                 continue;
             }
 
@@ -419,6 +446,27 @@ public sealed partial class PrivacyEngine : IEventRedactor
                 rule.Action,
                 Validated: true,
                 SubKind: null));
+        }
+    }
+
+    private void ApplyFieldRuleToArray(
+        JsonArray array,
+        PrivacyFieldRule rule,
+        int depth,
+        string path,
+        List<AppliedFinding> findings)
+    {
+        for (int index = 0; index < array.Count; index++)
+        {
+            string itemPath = $"{path}[{index}]";
+            if (array[index] is JsonObject nested)
+            {
+                ApplyFieldRule(nested, rule, depth, itemPath, findings);
+            }
+            else if (array[index] is JsonArray nestedArray)
+            {
+                ApplyFieldRuleToArray(nestedArray, rule, depth, itemPath, findings);
+            }
         }
     }
 
@@ -502,14 +550,20 @@ public sealed partial class PrivacyEngine : IEventRedactor
                 continue;
             }
 
-            int before = matches.Count;
-            detector.Detect(span, path, matches);
-            if (matches.Count > before && CanonicalIdentifierTokens.StructuredNumberDetectorIds.Contains(detector.Id))
+            // AlertOnly detectors record findings in observed so they never claim a span and
+            // always alert; Allow detectors stay in matches at lower priority than redacting
+            // matches so they never shadow redactions and are suppressed inside redacted spans.
+            List<DetectionMatch> detectorTarget = policy.ResolveAction(detector.Id) == PrivacyAction.AlertOnly
+                ? observed ??= []
+                : matches;
+            int before = detectorTarget.Count;
+            detector.Detect(span, path, detectorTarget);
+            if (detectorTarget.Count > before && CanonicalIdentifierTokens.StructuredNumberDetectorIds.Contains(detector.Id))
             {
                 // A UUID or dashless GUID is an identifier, not a TFN, card or IBAN that
                 // happens to pass a checksum (see CanonicalIdentifierTokens).
                 identifiers ??= CanonicalIdentifierTokens.Find(span);
-                CanonicalIdentifierTokens.RemoveContained(identifiers, matches, before);
+                CanonicalIdentifierTokens.RemoveContained(identifiers, detectorTarget, before);
             }
         }
 
@@ -536,11 +590,13 @@ public sealed partial class PrivacyEngine : IEventRedactor
     private string ApplySelected(string text, string path, List<DetectionMatch> matches, List<AppliedFinding> findings)
     {
 
-        // Resolve overlaps: prefer longer validated matches, then earlier start.
+        // Resolve overlaps: redacting matches always beat Allow matches, then prefer longer
+        // validated matches, then earlier start.
         List<DetectionMatch> ordered = matches.Count == 1
             ? matches
             : matches
-                .OrderByDescending(m => m.Length)
+                .OrderBy(m => IsNonRedacting(policy.ResolveAction(m.DetectorId)) ? 1 : 0)
+                .ThenByDescending(m => m.Length)
                 .ThenBy(m => m.Start)
                 .ToList();
 

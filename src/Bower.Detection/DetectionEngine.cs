@@ -41,11 +41,18 @@ public sealed class DetectionEngine
     {
         lock (gate)
         {
-            return EvaluateLocked(envelope, now);
+            return EvaluateCore(envelope, now, deduplicate: true);
         }
     }
 
-    private DetectionEvaluationResult EvaluateLocked(SecurityEventEnvelope envelope, DateTimeOffset? now)
+    /// <summary>
+    /// Thread-safe, stateless evaluation reusing the compiled rules without mutating
+    /// cross-event fingerprint deduplication state (used on the hot ingest path).
+    /// </summary>
+    public DetectionEvaluationResult EvaluateStateless(SecurityEventEnvelope envelope, DateTimeOffset? now = null) =>
+        EvaluateCore(envelope, now, deduplicate: false);
+
+    private DetectionEvaluationResult EvaluateCore(SecurityEventEnvelope envelope, DateTimeOffset? now, bool deduplicate)
     {
         ArgumentNullException.ThrowIfNull(envelope);
         DateTimeOffset detectedAt = now ?? clock.GetUtcNow();
@@ -79,14 +86,17 @@ public sealed class DetectionEngine
                 continue;
             }
 
-            string fingerprint = Fingerprint(rule, envelope.EventId);
-            if (!seenFingerprints.Add(fingerprint))
+            if (deduplicate)
             {
-                continue;
-            }
+                string fingerprint = Fingerprint(rule, envelope.EventId);
+                if (!seenFingerprints.Add(fingerprint))
+                {
+                    continue;
+                }
 
-            fingerprintOrder.Enqueue(fingerprint);
-            if (fingerprintOrder.Count > MaximumFingerprints) { seenFingerprints.Remove(fingerprintOrder.Dequeue()); }
+                fingerprintOrder.Enqueue(fingerprint);
+                if (fingerprintOrder.Count > MaximumFingerprints) { seenFingerprints.Remove(fingerprintOrder.Dequeue()); }
+            }
 
             alerts.Add(
                 new DetectionAlert(

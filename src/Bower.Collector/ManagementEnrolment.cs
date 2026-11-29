@@ -266,7 +266,7 @@ public sealed partial class ManagementEnrolment(
             };
             using HttpResponseMessage response = await httpClientFactory
                 .CreateClient(ManagementHeartbeatJob.HttpClientName)
-                .SendAsync(request, cancellationToken);
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (IsDefinitiveRefusal(response.StatusCode))
             {
                 Save(prepared with { PendingPrivateKeyPem = null, RefusedTokenSha256 = tokenHash });
@@ -348,7 +348,7 @@ public sealed partial class ManagementEnrolment(
             {
                 response = await httpClientFactory
                     .CreateClient(ManagementHeartbeatJob.HttpClientName)
-                    .SendAsync(request, cancellationToken);
+                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             }
             catch (HttpRequestException)
             {
@@ -516,13 +516,28 @@ public sealed partial class ManagementEnrolment(
             throw new InvalidDataException("Management credential response is too large.");
         }
 
-        byte[] body = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        // HttpClient.Timeout stops at ResponseHeadersRead; bound the body read separately.
+        using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bodyTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+        await using Stream stream = await response.Content.ReadAsStreamAsync(bodyTimeout.Token);
+        using MemoryStream buffer = new();
+        byte[] chunk = new byte[4096];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, bodyTimeout.Token)) > 0)
+        {
+            if (buffer.Length + read > MaximumResponseBytes)
+            {
+                throw new InvalidDataException("Management credential response is too large.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        byte[] body = buffer.ToArray();
         IssuedCollectorCredential? issued;
         try
         {
-            issued = body.Length > MaximumResponseBytes
-                ? null
-                : JsonSerializer.Deserialize(body, CollectorJsonContext.Default.IssuedCollectorCredential);
+            issued = JsonSerializer.Deserialize(body, CollectorJsonContext.Default.IssuedCollectorCredential);
         }
         catch (JsonException)
         {

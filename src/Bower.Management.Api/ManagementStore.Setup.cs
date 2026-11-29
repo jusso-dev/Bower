@@ -94,8 +94,7 @@ public sealed partial class ManagementStore
         CancellationToken cancellationToken)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         await CommandAsync(
             connection,
             transaction,
@@ -133,8 +132,7 @@ public sealed partial class ManagementStore
         CancellationToken cancellationToken)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         await CommandAsync(
             connection,
             transaction,
@@ -168,8 +166,7 @@ public sealed partial class ManagementStore
     {
         string id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         try
         {
             await CommandAsync(
@@ -219,8 +216,7 @@ public sealed partial class ManagementStore
         ArgumentNullException.ThrowIfNull(result);
         bool interrupted = result.Outcome == SetupOutcomes.Interrupted;
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         string? requesterId = null;
         string? requesterName = null;
         await using (SqliteCommand requester = connection.CreateCommand())

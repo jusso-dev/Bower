@@ -102,11 +102,28 @@ internal static class GoogleOAuth
     {
         string universe = string.IsNullOrWhiteSpace(file.UniverseDomain) ? DefaultUniverseDomain : file.UniverseDomain.Trim();
         // A bare DNS name: letters, digits, dots and hyphens.
-        return universe.Contains('.', StringComparison.Ordinal)
-            && universe.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-')
-            && !universe.StartsWith('.')
-            ? universe.ToLowerInvariant()
-            : throw new InvalidOperationException("The Google credential file field universe_domain is not a domain name.");
+        if (!universe.Contains('.', StringComparison.Ordinal)
+            || !universe.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-')
+            || universe.StartsWith('.'))
+        {
+            throw new InvalidOperationException("The Google credential file field universe_domain is not a domain name.");
+        }
+
+        string normalized = universe.ToLowerInvariant();
+        if (!string.Equals(normalized, DefaultUniverseDomain, StringComparison.Ordinal))
+        {
+            // A tampered credential file must not redirect STS/IAM tokens to an arbitrary
+            // universe_domain unless the operator explicitly pinned that domain via env.
+            string? allowedUniverse = Environment.GetEnvironmentVariable("BOWER_GCP_UNIVERSE_DOMAIN")?.Trim();
+            if (string.IsNullOrEmpty(allowedUniverse)
+                || !string.Equals(normalized, allowedUniverse, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "The Google credential file field universe_domain is not allowed (set BOWER_GCP_UNIVERSE_DOMAIN to permit a non-default universe).");
+            }
+        }
+
+        return normalized;
     }
 
     public static DateTimeOffset ParseRfc3339(string? value, string operation) =>

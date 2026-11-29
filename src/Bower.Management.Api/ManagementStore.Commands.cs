@@ -106,8 +106,7 @@ public sealed partial class ManagementStore
         }
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         string? status;
         string? capabilities;
         await using (SqliteCommand select = connection.CreateCommand())
@@ -199,8 +198,7 @@ public sealed partial class ManagementStore
     public async Task<int> ExpireOverdueCommandsAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction =
-            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         List<(string Id, string CollectorId)> expired = [];
         await using (SqliteCommand select = connection.CreateCommand())
         {

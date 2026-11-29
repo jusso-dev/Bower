@@ -14,6 +14,9 @@ public sealed class PackDetectionRedactor(
 {
     public const string EvidenceAttribute = "bowerDetections";
 
+    // Compile Sigma rules once per redactor instead of re-parsing every rule on every event.
+    private readonly DetectionEngine? engine = rules.Count > 0 ? new DetectionEngine(rules) : null;
+
     public RedactionResult Redact(string json) => Redact(json, RedactionContext.None);
 
     public RedactionResult Redact(string json, RedactionContext context)
@@ -65,9 +68,9 @@ public sealed class PackDetectionRedactor(
                 attributes.Remove(key);
             }
             envelope = envelope with { Attributes = attributes.Count == 0 ? null : attributes };
-            if (rules.Count > 0 && policies.Evaluate(envelope).Action is DecisionAction.Accept or DecisionAction.RedactAndAccept)
+            if (engine is not null && policies.Evaluate(envelope).Action is DecisionAction.Accept or DecisionAction.RedactAndAccept)
             {
-                DetectionEvidence[] evidence = new DetectionEngine(rules).Evaluate(envelope).Alerts
+                DetectionEvidence[] evidence = engine.EvaluateStateless(envelope).Alerts
                     .Select(alert => new DetectionEvidence(alert.RuleId, alert.RuleVersion, alert.RuleHash, alert.MitreTechniques))
                     .OrderBy(item => item.RuleId, StringComparer.Ordinal).ToArray();
                 if (evidence.Length > 0)

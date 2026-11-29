@@ -144,6 +144,12 @@ function Get-BowerMsiArgument {
         [Parameter(Mandatory)][string] $Log,
         [Parameter(Mandatory)][System.Collections.IDictionary] $Property
     )
+    if ($Msi -match '["\r\n\0]') {
+        throw 'Unsupported characters in MSI path.'
+    }
+    if ($Log -match '["\r\n\0]') {
+        throw 'Unsupported characters in MSI log path.'
+    }
     $arguments = @('/i', ('"{0}"' -f $Msi), '/qn', '/norestart', '/l*v', ('"{0}"' -f $Log))
     foreach ($name in ($Property.Keys | Sort-Object)) {
         $value = [string] $Property[$name]

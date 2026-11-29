@@ -88,35 +88,36 @@ foreach ($file in 'collector\Bower.Collector.exe', 'collector\e_sqlite3.dll', 'c
 $signing = [bool]($env:BOWER_SIGN_PFX_FILE -and $env:BOWER_SIGN_PFX_PASSWORD)
 $certificate = $null
 $signtool = ''
-if ($signing) {
-    $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]'UserKeySet, PersistKeySet'
-    $certificate = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
-        $env:BOWER_SIGN_PFX_FILE, $env:BOWER_SIGN_PFX_PASSWORD, $flags)
-    $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', 'CurrentUser')
-    $store.Open('ReadWrite')
-    $store.Add($certificate)
-    $store.Close()
-    $signtool = (Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
-            Sort-Object FullName | Select-Object -Last 1).FullName
-    if (-not $signtool) { throw 'signtool.exe not found.' }
-    Invoke-Signing -Tool $signtool -Thumbprint $certificate.Thumbprint -Path @(
-        (Join-Path $dist 'collector\Bower.Collector.exe'), (Join-Path $dist 'cli\bower.exe'))
-}
-
-$msi = Join-Path $out "bower-collector-$Version-$Architecture.msi"
-& wix build -ext WixToolset.Util.wixext -arch $Architecture -d "Version=$msiVersion" -d "BowerVersion=$Version" -d "VersionKey=$versionKey" -d "Dist=$dist" `
-    -d "Policies=$(Join-Path $repo 'policies\default')" -o $msi (Join-Path $here 'Bower.wxs')
-if ($LASTEXITCODE -ne 0) { throw "wix build failed with $LASTEXITCODE." }
-if ($signing) {
-    Invoke-Signing -Tool $signtool -Thumbprint $certificate.Thumbprint -Path @($msi)
-}
-
-# Offline bundle: the MSI, the installer script and a seed folder for the operator.
-$name = "bower-collector-offline-$Version-win-$Architecture"
-$stage = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
-$bundle = Join-Path $stage $name
-New-Item -ItemType Directory -Force -Path (Join-Path $bundle 'seed') | Out-Null
+$stage = $null
 try {
+    if ($signing) {
+        $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]'UserKeySet, PersistKeySet'
+        $certificate = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
+            $env:BOWER_SIGN_PFX_FILE, $env:BOWER_SIGN_PFX_PASSWORD, $flags)
+        $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', 'CurrentUser')
+        $store.Open('ReadWrite')
+        $store.Add($certificate)
+        $store.Close()
+        $signtool = (Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+                Sort-Object FullName | Select-Object -Last 1).FullName
+        if (-not $signtool) { throw 'signtool.exe not found.' }
+        Invoke-Signing -Tool $signtool -Thumbprint $certificate.Thumbprint -Path @(
+            (Join-Path $dist 'collector\Bower.Collector.exe'), (Join-Path $dist 'cli\bower.exe'))
+    }
+
+    $msi = Join-Path $out "bower-collector-$Version-$Architecture.msi"
+    & wix build -ext WixToolset.Util.wixext -arch $Architecture -d "Version=$msiVersion" -d "BowerVersion=$Version" -d "VersionKey=$versionKey" -d "Dist=$dist" `
+        -d "Policies=$(Join-Path $repo 'policies\default')" -o $msi (Join-Path $here 'Bower.wxs')
+    if ($LASTEXITCODE -ne 0) { throw "wix build failed with $LASTEXITCODE." }
+    if ($signing) {
+        Invoke-Signing -Tool $signtool -Thumbprint $certificate.Thumbprint -Path @($msi)
+    }
+
+    # Offline bundle: the MSI, the installer script and a seed folder for the operator.
+    $name = "bower-collector-offline-$Version-win-$Architecture"
+    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+    $bundle = Join-Path $stage $name
+    New-Item -ItemType Directory -Force -Path (Join-Path $bundle 'seed') | Out-Null
     Copy-Item -LiteralPath $msi -Destination $bundle
     Copy-Item -LiteralPath (Join-Path $here 'Install-BowerCollector.ps1') -Destination $bundle
     Copy-Item -LiteralPath (Join-Path $here 'README.txt') -Destination $bundle
@@ -132,7 +133,7 @@ try {
     Compress-Archive -Path $bundle -DestinationPath (Join-Path $out "$name.zip") -Force
 }
 finally {
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    if ($certificate) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -Force }
+    if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($certificate) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -Force -ErrorAction SilentlyContinue }
 }
 Get-ChildItem -LiteralPath $out | Format-Table Name, Length -AutoSize | Out-String | Write-Information -InformationAction Continue

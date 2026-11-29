@@ -16,7 +16,7 @@ namespace Bower.Forwarding;
 /// (duplicate). Everything else stays in this collector's queue. The HttpClient carries the
 /// mutual TLS client certificate and BOWER_RELAY_URL as its base address.
 /// </summary>
-public sealed class RelayOutput(HttpClient client, string collectorId, TimeProvider? clock = null) : IOutputAdapter
+public sealed class RelayOutput(HttpClient client, string collectorId, TimeProvider? clock = null) : IOutputAdapter, IDisposable
 {
     public const string OutputId = "relay";
 
@@ -25,6 +25,8 @@ public sealed class RelayOutput(HttpClient client, string collectorId, TimeProvi
     private readonly TimeProvider time = clock ?? TimeProvider.System;
 
     public string Id => OutputId;
+
+    public void Dispose() => client.Dispose();
 
     public async Task<DeliveryResult> DeliverAsync(
         IReadOnlyList<QueuedEvent> events,

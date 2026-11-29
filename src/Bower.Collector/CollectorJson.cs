@@ -116,6 +116,10 @@ internal sealed record StatusResponse(
     /// <summary>Most recent in-process configuration hot reload outcome. Metadata only.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ConfigReloadStatus? Reload { get; init; }
+
+    /// <summary>True when HTTP intake is paused by a signed administrator command.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IntakePaused { get; init; }
 }
 
 /// <summary>First server-sent event of a tap session: its effective filters and caps.</summary>

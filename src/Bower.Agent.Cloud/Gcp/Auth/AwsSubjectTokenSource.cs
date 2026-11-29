@@ -67,9 +67,14 @@ internal sealed partial class AwsSubjectTokenSource
         }
 
         string url = verificationUrl.Replace("{region}", region, StringComparison.Ordinal);
-        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? target) || target.Scheme != Uri.UriSchemeHttps)
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? target)
+            || target.Scheme != Uri.UriSchemeHttps
+            || !string.IsNullOrEmpty(target.UserInfo)
+            || !target.IsDefaultPort
+            || !(target.Host.EndsWith(".amazonaws.com", StringComparison.OrdinalIgnoreCase)
+                || target.Host.EndsWith(".amazonaws.com.cn", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException("regional_cred_verification_url must be an HTTPS URL.");
+            throw new InvalidOperationException("regional_cred_verification_url must be an HTTPS AWS STS URL.");
         }
 
         AwsSignedRequest signed = AwsSignatureV4.Sign(

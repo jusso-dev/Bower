@@ -324,9 +324,17 @@ internal static class TransformCompiler
                         }
 
                         conditional.Else?.ToList().ForEach(item => Statement(item, inner));
-                        foreach ((string key, bool value) in afterThen)
+                        // Join over the union of keys touched by either branch; a key absent from
+                        // one branch retains its pre-branch (or default undeclared-tainted) state.
+                        HashSet<string> touched = new(afterThen.Keys, StringComparer.Ordinal);
+                        touched.UnionWith(state.Keys);
+                        foreach (string key in touched)
                         {
-                            state[key] = value || IsTainted(key);
+                            bool thenTainted = afterThen.TryGetValue(key, out bool thenValue)
+                                ? thenValue
+                                : IsTaintedIn(before, key);
+                            bool elseTainted = IsTainted(key);
+                            state[key] = thenTainted || elseTainted;
                         }
 
                         break;
@@ -334,8 +342,10 @@ internal static class TransformCompiler
             }
         }
 
-        private bool IsTainted(string name) =>
-            state.TryGetValue(name, out bool tainted) ? tainted : !declared.TryGetValue(name, out bool sensitive) || sensitive;
+        private bool IsTainted(string name) => IsTaintedIn(state, name);
+
+        private bool IsTaintedIn(Dictionary<string, bool> snapshot, string name) =>
+            snapshot.TryGetValue(name, out bool tainted) ? tainted : !declared.TryGetValue(name, out bool sensitive) || sensitive;
 
         private bool Tainted(TransformExpression expression) => expression switch
         {

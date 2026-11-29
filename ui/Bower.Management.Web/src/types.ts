@@ -821,3 +821,98 @@ export interface PackInstallRequestRecord {
   reviewedAt: string | null;
   reviewReason: string | null;
 }
+
+export interface ProducerScopeRecord {
+  id: string;
+  collectorId: string | null;
+  environment: string;
+  producer: string;
+  applicationName: string;
+  applicationEnvironment: string;
+  tenantId: string | null;
+  instance: string | null;
+  sourceHostname: string | null;
+  sourceIpAddress: string | null;
+  sourcePort: number | null;
+  packId: string | null;
+  reason: string;
+  status: string;
+  authorObjectId: string;
+  authorName: string;
+  createdAt: string;
+  reviewerName: string | null;
+  reviewedAt: string | null;
+  reviewReason: string | null;
+}
+
+export interface ProducerScopeOnboardingKit {
+  scopeId: string;
+  status: string;
+  producer: string;
+  applicationName: string;
+  applicationEnvironment: string;
+  packId: string;
+  collectorHint: string;
+  producerScopeJson: string;
+  dotNetSnippet: string;
+  curlSnippet: string;
+}
+
+export interface CollectorEndpointConfigRecord {
+  id: string;
+  collectorId: string | null;
+  environment: string;
+  outputMode: string;
+  amaSyslogFacility: string | null;
+  amaSyslogMaxBytes: number | null;
+  amaSpoolPath: string | null;
+  ingestRatePerMinute: number | null;
+  intakePaused: boolean;
+  heartbeatIntervalSeconds: number | null;
+  reason: string;
+  status: string;
+  configHash: string;
+  authorName: string;
+  createdAt: string;
+  reviewerName: string | null;
+  reviewedAt: string | null;
+  reviewReason: string | null;
+}
+
+export interface CollectorEndpointConfigEnvPreview {
+  configId: string;
+  configHash: string;
+  envContent: string;
+}
+
+export interface AgentEndpointRecord {
+  id: string;
+  agentType: string;
+  hostname: string;
+  environment: string;
+  version: string;
+  collectorUrl: string;
+  desiredCollectorUrl: string | null;
+  status: string;
+  desiredPaused: boolean;
+  principalObjectId: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  eventsForwarded: number;
+  eventsDropped: number;
+  lastErrorCode: string | null;
+}
+
+export interface FleetBulkItemResult {
+  collectorId: string;
+  outcome: string;
+  detail: string | null;
+}
+
+export interface FleetBulkActionResult {
+  action: string;
+  matched: number;
+  succeeded: number;
+  skipped: number;
+  results: FleetBulkItemResult[];
+}

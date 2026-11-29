@@ -202,21 +202,57 @@ public sealed partial class ManagementStore
             return home;
         }
 
+        CollectorRecord[] activeFleet = collectors.Where(item => item.Status != CollectorStatus.Revoked).ToArray();
         HomeAttention[] annotated = home.Attention
             .Select(item =>
             {
-                AlertMuteRecord? mute = activeMutes.FirstOrDefault(m =>
+                AlertMuteRecord? globalMute = activeMutes.FirstOrDefault(m =>
                     string.Equals(m.ConditionId, item.Id, StringComparison.Ordinal)
                     && m.CollectorId is null);
-                return mute is null
-                    ? item
-                    : item with
+                if (globalMute is not null)
+                {
+                    return item with
                     {
                         Muted = true,
-                        MuteId = mute.Id,
-                        MutedUntil = mute.ExpiresAt,
-                        MuteReason = mute.Reason
+                        MuteId = globalMute.Id,
+                        MutedUntil = globalMute.ExpiresAt,
+                        MuteReason = globalMute.Reason
                     };
+                }
+
+                // Collector-scoped mutes suppress a fleet attention item once every collector
+                // currently triggering that condition is covered by an active mute.
+                string[] affected = activeFleet
+                    .Where(collector => HomeStatus.ConditionIds(collector, now).Contains(item.Id, StringComparer.Ordinal))
+                    .Select(collector => collector.Id)
+                    .ToArray();
+                if (affected.Length == 0)
+                {
+                    return item;
+                }
+
+                List<AlertMuteRecord> matched = [];
+                foreach (string collectorId in affected)
+                {
+                    AlertMuteRecord? scoped = activeMutes.FirstOrDefault(m =>
+                        string.Equals(m.ConditionId, item.Id, StringComparison.Ordinal)
+                        && string.Equals(m.CollectorId, collectorId, StringComparison.Ordinal));
+                    if (scoped is null)
+                    {
+                        return item;
+                    }
+
+                    matched.Add(scoped);
+                }
+
+                AlertMuteRecord earliest = matched.OrderBy(m => m.ExpiresAt).First();
+                return item with
+                {
+                    Muted = true,
+                    MuteId = earliest.Id,
+                    MutedUntil = earliest.ExpiresAt,
+                    MuteReason = earliest.Reason
+                };
             })
             .ToArray();
         return home with { Attention = annotated };

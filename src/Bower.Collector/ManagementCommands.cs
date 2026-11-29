@@ -19,7 +19,22 @@ public static class ManagementCommandTypes
     /// <summary>Rotates the key-bound credential of a token-enrolled collector (#109).</summary>
     public const string RotateCredential = "rotate-credential";
 
-    public static readonly IReadOnlyList<string> All = [FetchBundle, RunCanary, Reload, RotateCredential];
+    public const string PauseIntake = "pause-intake";
+    public const string ResumeIntake = "resume-intake";
+    public const string DrainQueue = "drain-queue";
+    public const string ReplayDeadLetters = "replay-dead-letters";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        FetchBundle,
+        RunCanary,
+        Reload,
+        RotateCredential,
+        PauseIntake,
+        ResumeIntake,
+        DrainQueue,
+        ReplayDeadLetters
+    ];
 
     /// <summary>
     /// Commands this collector executes, in wire order. <c>fetch-bundle</c> needs managed
@@ -35,7 +50,9 @@ public static class ManagementCommandTypes
             return [];
         }
 
-        List<string> supported = settings.UsesManagedPrivacyProfile ? [FetchBundle, RunCanary, Reload] : [RunCanary, Reload];
+        List<string> supported = settings.UsesManagedPrivacyProfile
+            ? [FetchBundle, RunCanary, Reload, PauseIntake, ResumeIntake, DrainQueue, ReplayDeadLetters]
+            : [RunCanary, Reload, PauseIntake, ResumeIntake, DrainQueue, ReplayDeadLetters];
         if (settings.UsesEnrolment)
         {
             supported.Add(RotateCredential);
@@ -73,6 +90,11 @@ public static class ManagementCommandResults
     public const string RestartRequested = "restart-requested";
     public const string ReloadRateLimited = "reload-rate-limited";
     public const string ReloadValidationFailed = "reload-validation-failed";
+    public const string IntakePaused = "intake-paused";
+    public const string IntakeResumed = "intake-resumed";
+    public const string DrainStarted = "drain-started";
+    public const string DeadLettersReplayed = "dead-letters-replayed";
+    public const string NoDeadLetters = "no-dead-letters";
 }
 
 /// <summary>Wire shape of a signed command. Unknown members are rejected: every field is signed.</summary>

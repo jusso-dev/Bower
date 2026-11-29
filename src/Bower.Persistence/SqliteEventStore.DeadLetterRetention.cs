@@ -70,10 +70,18 @@ public sealed partial class SqliteEventStore
     /// marks the purged events' ledger entries as purged, and deletes those rows inside one
     /// transaction. Returns null when no dead-lettered rows qualify.
     /// </summary>
-    public async Task<DeadLetterPurgeEvidence?> PurgeExpiredDeadLettersAsync(
+    public Task<DeadLetterPurgeEvidence?> PurgeExpiredDeadLettersAsync(
         DateTimeOffset olderThan,
         int maximumCount,
         DateTimeOffset? at = null,
+        CancellationToken cancellationToken = default) =>
+        PurgeExpiredDeadLettersAsync(olderThan, maximumCount, at, throughSequence: null, cancellationToken);
+
+    public async Task<DeadLetterPurgeEvidence?> PurgeExpiredDeadLettersAsync(
+        DateTimeOffset olderThan,
+        int maximumCount,
+        DateTimeOffset? at,
+        long? throughSequence,
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumCount, 1);
@@ -84,19 +92,33 @@ public sealed partial class SqliteEventStore
         await using (SqliteCommand select = connection.CreateCommand())
         {
             select.Transaction = transaction;
-            select.CommandText =
-                """
-                SELECT event_id, COALESCE(last_failure_code, 'unknown'), received_at
-                FROM queue_events_v5
-                WHERE state = $dead_lettered
-                  AND received_at < $older_than
-                ORDER BY received_at ASC, event_id ASC
-                LIMIT $maximum_count;
-                """;
+            select.CommandText = throughSequence is null
+                ? """
+                  SELECT event_id, COALESCE(last_failure_code, 'unknown'), received_at
+                  FROM queue_events_v5
+                  WHERE state = $dead_lettered
+                    AND received_at < $older_than
+                  ORDER BY received_at ASC, event_id ASC
+                  LIMIT $maximum_count;
+                  """
+                : """
+                  SELECT event_id, COALESCE(last_failure_code, 'unknown'), received_at
+                  FROM queue_events_v5
+                  WHERE state = $dead_lettered
+                    AND received_at < $older_than
+                    AND enqueue_sequence <= $through_sequence
+                  ORDER BY received_at ASC, event_id ASC
+                  LIMIT $maximum_count;
+                  """;
             select.Parameters.AddWithValue("$dead_lettered", (int)QueueState.DeadLettered);
             select.Parameters.AddWithValue(
                 "$older_than",
                 olderThan.ToUniversalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture));
+            if (throughSequence is { } maxSeq)
+            {
+                select.Parameters.AddWithValue("$through_sequence", maxSeq);
+            }
+
             select.Parameters.AddWithValue("$maximum_count", maximumCount);
             await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))

@@ -122,6 +122,28 @@ public sealed class ProducerAuthorization
         }
     }
 
+    /// <summary>Combines this baseline authorization with additional verified managed scopes.</summary>
+    public ProducerAuthorization MergeWith(ProducerAuthorization additional)
+    {
+        ArgumentNullException.ThrowIfNull(additional);
+        if (singleTrustDomain)
+        {
+            return this;
+        }
+
+        ProducerAuthorization merged = new();
+        merged.scopes.AddRange(scopes);
+        foreach ((string Producer, Identity Identity) item in additional.scopes)
+        {
+            if (!merged.scopes.Contains(item))
+            {
+                merged.scopes.Add(item);
+            }
+        }
+
+        return merged;
+    }
+
     private static Identity ReadIdentity(JsonElement root, bool configuration)
     {
         CheckObject(root);
@@ -160,4 +182,30 @@ public sealed class ProducerAuthorization
     private static string? OptionalString(JsonElement value, string name) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement field)
             ? field.GetString() : null;
+}
+
+/// <summary>
+/// Thread-safe holder combining local startup producer scopes with verified ECDSA-signed
+/// managed scopes pulled from the Management API.
+/// </summary>
+public sealed class ProducerAuthorizationHolder(ProducerAuthorization baseline)
+{
+    private ProducerAuthorization current = baseline ?? throw new ArgumentNullException(nameof(baseline));
+    private string? managedHash;
+
+    public ProducerAuthorization Current => Volatile.Read(ref current);
+
+    public string? ManagedScopesHash => Volatile.Read(ref managedHash);
+
+    public bool IsAuthorized(string producer, JsonElement candidate) =>
+        Current.IsAuthorized(producer, candidate);
+
+    public void ApplyManagedScopes(ProducerAuthorization managed, string scopesHash)
+    {
+        ArgumentNullException.ThrowIfNull(managed);
+        ArgumentException.ThrowIfNullOrWhiteSpace(scopesHash);
+        ProducerAuthorization combined = baseline.MergeWith(managed);
+        Volatile.Write(ref current, combined);
+        Volatile.Write(ref managedHash, scopesHash);
+    }
 }

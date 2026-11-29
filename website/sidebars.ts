@@ -76,6 +76,11 @@ const sidebars: SidebarsConfig = {
         },
         {
           "type": "doc",
+          "id": "operations/console-controls",
+          "label": "Endpoint controls"
+        },
+        {
+          "type": "doc",
           "id": "operations/console-sources",
           "label": "Sources"
         },

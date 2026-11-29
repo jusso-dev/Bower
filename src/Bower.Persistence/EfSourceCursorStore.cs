@@ -42,7 +42,7 @@ public sealed class EfSourceCursorStore : ISourceCursorStore
         {
             DataSource = this.databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared,
+            Cache = SqliteCacheMode.Private,
             Pooling = true,
             DefaultTimeout = 5
         }.ToString();
@@ -153,10 +153,10 @@ public sealed class EfSourceCursorStore : ISourceCursorStore
         {
             affected = await write.ExecuteNonQueryAsync(cancellationToken);
         }
-        catch (SqliteException)
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
         {
-            // As EF Core's SaveChanges did (DbUpdateException): any failed write, such as a
-            // concurrent writer creating the cursor first, is a lost race, not an error.
+            // SQLITE_CONSTRAINT (19): a concurrent writer created the cursor first.
+            // Fatal storage errors (SQLITE_FULL, SQLITE_IOERR, SQLITE_CORRUPT, etc.) propagate.
             return false;
         }
 
@@ -176,6 +176,9 @@ public sealed class EfSourceCursorStore : ISourceCursorStore
         try
         {
             await connection.OpenAsync(cancellationToken);
+            await using SqliteCommand pragma = connection.CreateCommand();
+            pragma.CommandText = "PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL;";
+            await pragma.ExecuteNonQueryAsync(cancellationToken);
             return connection;
         }
         catch
@@ -187,12 +190,21 @@ public sealed class EfSourceCursorStore : ISourceCursorStore
 
     private void ApplyRestrictivePermissions()
     {
-        if (OperatingSystem.IsWindows() || !File.Exists(databasePath))
+        if (OperatingSystem.IsWindows())
         {
             return;
         }
 
-        File.SetUnixFileMode(databasePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        foreach (string path in new[] { databasePath, $"{databasePath}-wal", $"{databasePath}-shm" })
+        {
+            FileInfo info = new(path);
+            if (!info.Exists || info.LinkTarget is not null)
+            {
+                continue;
+            }
+
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
     }
 
     private static void ValidateSourceId(string sourceId)

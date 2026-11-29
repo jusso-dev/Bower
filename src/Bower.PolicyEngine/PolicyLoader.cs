@@ -102,6 +102,11 @@ public static class PolicyLoader
             throw new InvalidDataException("Policy match must list at least one eventType.");
         }
 
+        if (eventTypes.Count > 256 || eventTypes.Any(value => value.Length > 256))
+        {
+            throw new InvalidDataException("Policy match eventTypes must contain at most 256 values of at most 256 characters.");
+        }
+
         if (policy.Decision is null)
         {
             throw new InvalidDataException("Policy decision section is required.");
@@ -122,6 +127,12 @@ public static class PolicyLoader
         {
             throw new InvalidDataException(
                 "Policy match eventCategories must be a list of non-blank values.");
+        }
+
+        if (policy.Match.EventCategories.Count > 256 || policy.Match.EventCategories.Any(value => value.Length > 256))
+        {
+            throw new InvalidDataException(
+                "Policy match eventCategories must contain at most 256 values of at most 256 characters.");
         }
 
         if (policy.Requirements is null)
@@ -237,6 +248,12 @@ public static class PolicyLoader
         {
             throw new InvalidDataException(
                 $"Policy requirements {name} must be a list of non-blank field paths.");
+        }
+
+        if (paths.Count > 256 || paths.Any(value => value.Length > 256))
+        {
+            throw new InvalidDataException(
+                $"Policy requirements {name} must contain at most 256 paths of at most 256 characters.");
         }
     }
 

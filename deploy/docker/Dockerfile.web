@@ -1,6 +1,6 @@
 # Standalone Bower management console: static files on unprivileged nginx,
 # configured at container start. One image serves every environment.
-FROM --platform=$BUILDPLATFORM node:26-alpine AS build
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
 WORKDIR /src
 COPY ui/Bower.Management.Web/package.json ui/Bower.Management.Web/package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -8,7 +8,7 @@ COPY ui/Bower.Management.Web/ ./
 # Entra settings are injected at runtime through /config.js, not baked in here.
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.31-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e AS runtime
 COPY --from=build /src/dist /usr/share/nginx/html
 COPY deploy/docker/web/nginx.conf.template /etc/bower-web/nginx.conf.template
 COPY --chmod=0755 deploy/docker/web/bower-web-entrypoint.sh /usr/local/bin/bower-web-entrypoint.sh

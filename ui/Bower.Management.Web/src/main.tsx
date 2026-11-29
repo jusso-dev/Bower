@@ -5,6 +5,7 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import { AuthenticationProvider, initializeAuthentication } from "./auth";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles.css";
 
 // Apply the saved or system theme before the first render, so a dark-mode user never
@@ -19,10 +20,12 @@ await initializeAuthentication();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <AuthenticationProvider>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </AuthenticationProvider>
+    <ErrorBoundary>
+      <AuthenticationProvider>
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      </AuthenticationProvider>
+    </ErrorBoundary>
   </React.StrictMode>
 );

@@ -60,13 +60,16 @@ public static class DetachedSigner
                 continue;
             }
 
-            if (key.KeySize != 256
+            if (!IsP256(key)
                 || !string.Equals(KeyId(key), signature.KeyId, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            return key.VerifyData(content, value, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            if (key.VerifyData(content, value, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+            {
+                return true;
+            }
         }
 
         return false;
@@ -92,10 +95,25 @@ public static class DetachedSigner
 
     private static void RequireP256(ECDsa key)
     {
-        if (key.KeySize != 256)
+        if (!IsP256(key))
         {
             throw new CryptographicException("Signing keys must be ECDSA P-256.");
         }
+    }
+
+    private static bool IsP256(ECDsa key)
+    {
+        if (key.KeySize != 256)
+        {
+            return false;
+        }
+
+        ECParameters parameters = key.ExportParameters(includePrivateParameters: false);
+        return parameters.Curve.IsNamed
+            && string.Equals(
+                parameters.Curve.Oid?.Value,
+                ECCurve.NamedCurves.nistP256.Oid.Value,
+                StringComparison.Ordinal);
     }
 }
 

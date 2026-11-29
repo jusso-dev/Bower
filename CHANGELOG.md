@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Microsoft cloud pull source (`Bower.Source.MicrosoftCloud`, collector `BOWER_MICROSOFT_CONFIG`): Intune audit events and a daily device compliance snapshot from Microsoft Graph with least-privilege read-only permissions, a token host allow-list, capped retry honouring `Retry-After`, and durable per-page cursors in the queue database. Signed `microsoft-intune` pack 1.1.0 (two parsers, two policies, four detections) and the `deploy/privacy/microsoft-cloud.yaml` pseudonymisation profile (email addresses hashed whole, so pseudonyms stay distinct per person).
+- Management-plane endpoint controls (`Bower.Management.Api`, `Bower.Collector`, and `/controls` in `Bower.Management.Web`):
+  - Managed producer scopes with four-eyes approval, revocation, ECDSA P-256 signed collector sync (`bower.producer-scopes/v1`) hot-merged via `ProducerAuthorizationHolder`, and copy-paste dev-team onboarding kits (scope JSON, ASP.NET Core snippet, smoke-test `curl`).
+  - Signed collector runtime commands (`pause-intake`, `resume-intake`, `drain-queue`, `replay-dead-letters`) with an HTTP 503 `CollectorIntakeGate` on `/v1/events` and `/v1/packs/*` and bounded dead-letter replay.
+  - Managed collector output and AMA endpoint configurations (`ama-syslog`, `ama-spool`, `azure-logs-ingestion`, `stdout`) with four-eyes approval, `bower.env` preview export, and signed collector sync (`bower.collector-endpoint-config/v1`).
+  - Principal-bound agent endpoint registry (`POST /api/agents/heartbeat`, approve/pause/resume/revoke, and HTTPS-validated target collector URL reassignment).
+  - Fleet and environment bulk actions for signed commands, desired policy hash assignment, and privacy profile assignment.
+
+### Security
+
+- Hardened privacy redaction (`PrivacyEngine`), linear-time `RegexOptions.NonBacktracking` secret/crypto detectors, transform compiler `IfStatement` branch join, NIST P-256 curve pinning in `DetachedSigner`, streaming uncompressed size caps and manifest-first verification in `PackArchive` and `AirGappedBundle`, and bounded YAML alias expansion in policy and privacy loaders.
+- Hardened `Bower.Management.Api` (1 MiB Kestrel body cap, `BEGIN IMMEDIATE` write transactions, offline-import/enrolment takeover guards, strict Entra JWT `ValidAlgorithms`/`ClockSkew`, Production CORS guard, forwarded headers), GCP/AWS WIF host pinning, Kubernetes container log symlink/DNS/rotation/backpressure handling, SQLite archive vs. dead-letter retention coordination, CI/container digest pinning, and Management Web UI error boundary and auth error handling.
 
 ## [1.0.0] - 2026-11-21
 

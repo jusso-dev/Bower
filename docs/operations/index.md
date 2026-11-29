@@ -6,6 +6,7 @@ investigate a specific part of the path.
 | What you see | Start here |
 | --- | --- |
 | A machine has stopped reporting | [Fleet view](console-fleet.md) and [source silence](suppression-archive-and-source-silence.md) |
+| You need to govern collector/agent endpoints or onboard a dev team | [Endpoint controls](console-controls.md) |
 | Events are waiting in the queue | [Fleet and queue integrity](fleet-and-queue-integrity.md) |
 | The test event is not found in Sentinel | [Doctor and DCR checks](doctor-and-dcr.md), then [evidence bundles](evidence-bundles.md) |
 | A repeated event conflicts with an existing one | [Event identity conflicts](event-identity-conflicts.md) |

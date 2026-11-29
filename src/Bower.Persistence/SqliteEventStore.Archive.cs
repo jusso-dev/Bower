@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Bower.Abstractions;
 using Microsoft.Data.Sqlite;
 
@@ -6,9 +7,10 @@ namespace Bower.Persistence;
 public sealed partial class SqliteEventStore
 {
     /// <summary>
-    /// Stored events with their ledger entries, in ledger order, after
-    /// <paramref name="afterSequence"/>. Purged entries have no payload and are skipped, so a
-    /// gap in the returned sequences means the events were purged before they were read.
+    /// Stored events and dead-letter purge evidence records with their ledger entries, in
+    /// ledger order, after <paramref name="afterSequence"/>. Purged event entries have no
+    /// payload and are skipped, so a gap in the returned sequences means events were purged
+    /// before they were archived.
     /// </summary>
     public async Task<IReadOnlyList<LedgerEvent>> ReadLedgerEventsAsync(
         long afterSequence,
@@ -23,13 +25,29 @@ public sealed partial class SqliteEventStore
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
+        // Include dead-letter purge evidence rows so QueueArchive maintains a contiguous
+        // sequence across dead-letter retention purges without creating an un-archivable gap.
         command.CommandText =
             """
-            SELECT l.sequence, l.event_id, e.payload, l.received_at, l.chain_hash
-            FROM queue_ledger l
-            JOIN queue_events_v5 e ON e.enqueue_sequence = l.sequence AND e.event_id = l.event_id
-            WHERE l.sequence > $after AND l.purged_at IS NULL
-            ORDER BY l.sequence ASC
+            SELECT sequence, event_id, payload, received_at, chain_hash,
+                   purged_count, oldest_received_at, newest_received_at, reason_counts_json
+            FROM (
+                SELECT l.sequence, l.event_id, e.payload AS payload, l.received_at, l.chain_hash,
+                       NULL AS purged_count, NULL AS oldest_received_at, NULL AS newest_received_at, NULL AS reason_counts_json
+                FROM queue_ledger l
+                JOIN queue_events_v5 e ON e.enqueue_sequence = l.sequence AND e.event_id = l.event_id
+                WHERE l.sequence > $after AND l.purged_at IS NULL
+                UNION ALL
+                SELECT p.ledger_sequence AS sequence,
+                       'dead-letter-purge:' || p.ledger_sequence AS event_id,
+                       NULL AS payload,
+                       p.purged_at AS received_at,
+                       p.chain_hash AS chain_hash,
+                       p.purged_count, p.oldest_received_at, p.newest_received_at, p.reason_counts_json
+                FROM queue_dead_letter_purges p
+                WHERE p.ledger_sequence > $after
+            )
+            ORDER BY sequence ASC
             LIMIT $maximum;
             """;
         command.Parameters.AddWithValue("$after", afterSequence);
@@ -39,12 +57,32 @@ public sealed partial class SqliteEventStore
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            rows.Add(new LedgerEvent(
-                reader.GetInt64(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                reader.GetString(4)));
+            long sequence = reader.GetInt64(0);
+            string eventId = reader.GetString(1);
+            string receivedAt = reader.GetString(3);
+            string chainHash = reader.GetString(4);
+            string payload;
+            if (!reader.IsDBNull(2))
+            {
+                payload = reader.GetString(2);
+            }
+            else
+            {
+                SortedDictionary<string, int> reasons = JsonSerializer.Deserialize(
+                    reader.GetString(8),
+                    DeadLetterEvidenceJsonContext.Default.SortedDictionaryStringInt32) ?? [];
+                payload = JsonSerializer.Serialize(
+                    new DeadLetterPurgeLedgerPayload(
+                        "dead_letter_purge",
+                        receivedAt,
+                        reader.GetInt32(5),
+                        reader.GetString(6),
+                        reader.GetString(7),
+                        reasons),
+                    DeadLetterEvidenceJsonContext.Default.DeadLetterPurgeLedgerPayload);
+            }
+
+            rows.Add(new LedgerEvent(sequence, eventId, payload, receivedAt, chainHash));
         }
 
         return rows;

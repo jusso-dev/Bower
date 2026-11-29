@@ -79,8 +79,14 @@ public sealed partial class ManagedPrivacyProfileJob(
                     LogCollectorNotActive(logger);
                     return;
                 case HttpStatusCode.OK:
-                    byte[] document = await ReadBoundedAsync(response.Content, cancellationToken);
-                    Apply(document);
+                    // HttpClient.Timeout stops at ResponseHeadersRead; bound body reads too.
+                    using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                    {
+                        bodyTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+                        byte[] document = await ReadBoundedAsync(response.Content, bodyTimeout.Token);
+                        Apply(document);
+                    }
+
                     return;
                 default:
                     LogUnexpectedStatus(logger, (int)response.StatusCode);

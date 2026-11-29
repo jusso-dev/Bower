@@ -301,10 +301,37 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
 
     private static async Task<byte[]> ReadFileAsync(string path, CancellationToken cancellationToken)
     {
+        if (!Path.IsPathFullyQualified(path)
+            || path.Split(['/', '\\']).Any(segment => segment == ".."))
+        {
+            throw new InvalidOperationException("credential_source.file must be a canonical absolute path without '..' segments.");
+        }
+
+        string fullPath = Path.GetFullPath(path);
+        string? allowedRootsRaw = Environment.GetEnvironmentVariable("BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS");
+        if (!string.IsNullOrWhiteSpace(allowedRootsRaw))
+        {
+            StringComparison comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            string[] roots = allowedRootsRaw.Split(
+                [Path.PathSeparator, ','],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            bool permitted = roots.Any(root =>
+            {
+                string canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+                return fullPath.StartsWith(canonicalRoot, comparison);
+            });
+            if (!permitted)
+            {
+                throw new InvalidOperationException("credential_source.file is outside BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS.");
+            }
+        }
+
         try
         {
             await using FileStream stream = new(
-                path,
+                fullPath,
                 new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous });
             if (stream.CanSeek && stream.Length > GoogleAuthHttp.MaximumSubjectTokenBytes)
             {

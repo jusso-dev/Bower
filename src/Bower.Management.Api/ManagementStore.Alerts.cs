@@ -46,7 +46,7 @@ public sealed partial class ManagementStore
             """,
             cancellationToken);
 
-    internal async Task<AlertMuteRecord> MuteAlertAsync(
+    public async Task<AlertMuteRecord> MuteAlertAsync(
         string conditionId,
         string? collectorId,
         int durationMinutes,

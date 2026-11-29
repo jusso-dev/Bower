@@ -14,7 +14,7 @@
 #          GOOGLE_APPLICATION_CREDENTIALS. Service account key files are refused.
 services:
   bower-cloud:
-    image: ${BOWER_CLOUD_IMAGE:-ghcr.io/jusso-dev/bower-cloud:edge}
+    image: ${BOWER_CLOUD_IMAGE:-ghcr.io/jusso-dev/bower-cloud:1.0.1}
     restart: unless-stopped
     read_only: true
     environment:

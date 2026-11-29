@@ -14,7 +14,7 @@ public static partial class CollectorApplication
     {
         app.MapPost("/v1/packs/{packId}/parsers/{parserIndex:int}/events",
             async (string packId, int parserIndex, HttpContext context,
-                PolicyBundleHolder bundleHolder, SecurityEventProcessor processor, ProducerAuthorization authorization,
+                PolicyBundleHolder bundleHolder, SecurityEventProcessor processor, ProducerAuthorizationHolder authorization,
                 CollectorIdentity identity, EventIdentityConflicts conflicts, IngestAuthentication authentication,
                 PipelineTelemetry telemetry, EventTap tap, TimeProvider clock, CancellationToken cancellationToken) =>
             {
@@ -106,7 +106,10 @@ public static partial class CollectorApplication
                 IngestResponse response = new(result.EventId, result.Action.ToString().ToLowerInvariant(),
                     result.Queued, result.Duplicate, result.Reasons,
                     result.PolicyDecision is null ? null : new IngestPolicyResponse(result.PolicyDecision.PolicyId,
-                        result.PolicyDecision.PolicyVersion, result.PolicyDecision.PolicyHash, result.PolicyDecision.Score));
+                        result.PolicyDecision.PolicyVersion, result.PolicyDecision.PolicyHash, result.PolicyDecision.Score))
+                {
+                    Suppressed = result.Suppressed
+                };
                 int status = result.RedactionRetryRequired ? StatusCodes.Status503ServiceUnavailable : result.Action switch
                 {
                     DecisionAction.Accept or DecisionAction.RedactAndAccept => result.Duplicate ? 200 : 202,
@@ -126,6 +129,7 @@ public static partial class CollectorApplication
                 return Results.Json(response, CollectorJsonContext.Default.IngestResponse, statusCode: status);
             })
             .AddEndpointFilter<IngestAuthenticationFilter>()
+            .AddEndpointFilter<IntakeGateFilter>()
             .AddEndpointFilter<ManagedPrivacyProfileGateFilter>()
             .RequireRateLimiting("ingest");
     }

@@ -241,10 +241,13 @@ public sealed partial class ManagementCommandWorker(
     TimeProvider clock,
     IHostApplicationLifetime lifetime,
     ILogger<ManagementCommandWorker> logger,
-    ManagementEnrolment? enrolment = null) : BackgroundService
+    ManagementEnrolment? enrolment = null,
+    CollectorIntakeGate? intakeGate = null,
+    IDurableEventStore? eventStore = null) : BackgroundService
 {
     public const string CanarySourceAdapter = "management-canary";
     public const string ExecutionFailed = "execution-failed";
+    private const int MaximumDeadLetterReplayBatch = 500;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -275,6 +278,11 @@ public sealed partial class ManagementCommandWorker(
                 ManagementCommandTypes.Reload => Reload(command),
                 ManagementCommandTypes.RotateCredential when enrolment is not null =>
                     await enrolment.RotateAsync(cancellationToken),
+                ManagementCommandTypes.PauseIntake when intakeGate is not null => PauseIntake(),
+                ManagementCommandTypes.ResumeIntake when intakeGate is not null => ResumeIntake(),
+                ManagementCommandTypes.DrainQueue when intakeGate is not null => DrainQueue(),
+                ManagementCommandTypes.ReplayDeadLetters when eventStore is SqliteEventStore sqlite =>
+                    await ReplayDeadLettersAsync(sqlite, cancellationToken),
                 _ => (ManagementCommandResults.Failed, ManagementCommandResults.UnsupportedCommand)
             };
             if (command.Command != ManagementCommandTypes.Reload || status != ManagementCommandResults.Succeeded)
@@ -325,6 +333,43 @@ public sealed partial class ManagementCommandWorker(
         ledger.Complete(command.CommandId, ManagementCommandResults.Succeeded, ManagementCommandResults.RestartRequested);
         ManagedPrivacyProfileJob.RequestSupervisorRestart(lifetime);
         return (ManagementCommandResults.Succeeded, ManagementCommandResults.RestartRequested);
+    }
+
+    private (string Status, string Code) PauseIntake()
+    {
+        intakeGate!.Pause();
+        return (ManagementCommandResults.Succeeded, ManagementCommandResults.IntakePaused);
+    }
+
+    private (string Status, string Code) ResumeIntake()
+    {
+        intakeGate!.Resume();
+        return (ManagementCommandResults.Succeeded, ManagementCommandResults.IntakeResumed);
+    }
+
+    private (string Status, string Code) DrainQueue()
+    {
+        intakeGate!.Pause();
+        return (ManagementCommandResults.Succeeded, ManagementCommandResults.DrainStarted);
+    }
+
+    private static async Task<(string Status, string Code)> ReplayDeadLettersAsync(
+        SqliteEventStore sqlite,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<DeadLetterRecord> deadLetters = await sqlite.ListDeadLetteredAsync(
+            MaximumDeadLetterReplayBatch,
+            cancellationToken);
+        if (deadLetters.Count == 0)
+        {
+            return (ManagementCommandResults.Succeeded, ManagementCommandResults.NoDeadLetters);
+        }
+
+        string[] eventIds = deadLetters.Select(record => record.EventId).ToArray();
+        int replayed = await sqlite.ReplayDeadLetteredAsync(null, eventIds, eventIds.Length, cancellationToken);
+        return replayed > 0
+            ? (ManagementCommandResults.Succeeded, ManagementCommandResults.DeadLettersReplayed)
+            : (ManagementCommandResults.Succeeded, ManagementCommandResults.NoDeadLetters);
     }
 
     /// <summary>

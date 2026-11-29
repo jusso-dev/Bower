@@ -317,7 +317,9 @@ public sealed class HeartbeatV2CollectorTests
         Assert.Equal(2, first["schemaVersion"]!.GetValue<int>());
         Assert.Equal(Bower.Contracts.BowerVersion.Current, first["version"]!.GetValue<string>());
         Assert.Equal(60, first["heartbeatIntervalSeconds"]!.GetValue<int>());
-        Assert.Equal(["run-canary", "reload"], first["commandCapabilities"]!.AsArray().Select(item => item!.GetValue<string>()));
+        Assert.Equal(
+            ["run-canary", "reload", "pause-intake", "resume-intake", "drain-queue", "replay-dead-letters"],
+            first["commandCapabilities"]!.AsArray().Select(item => item!.GetValue<string>()));
         Assert.Empty(first["commandResults"]!.AsArray());
         // Redaction counts by type since process start: counts only, never values.
         Assert.NotNull(first["redactions"]!["observedSince"]);

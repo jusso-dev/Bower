@@ -13,7 +13,8 @@ Issue #108 (epic #116). Later fleet work (#109 enrolment, #110 relay, #111 air-g
   were already sent in v1. Management works out the source health summary from the
   per-source report.
 - Outbound-only commands, delivered in the heartbeat response. The set is closed:
-  `fetch-bundle`, `run-canary`, `reload` and `rotate-credential`. Each command is
+  `fetch-bundle`, `run-canary`, `reload`, `rotate-credential`, `pause-intake`,
+  `resume-intake`, `drain-queue` and `replay-dead-letters`. Each command is
   signed by management and bound to one collector id, a nonce and an expiry. The
   collector reports the result on its next heartbeat.
 - Query-time connectivity: `online`, `stale` (no heartbeat for 2 intervals),

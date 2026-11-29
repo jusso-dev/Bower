@@ -157,7 +157,8 @@ public sealed partial class ManagementHeartbeatJob(
                     sources,
                     outputs),
                 CollectorJsonContext.Default.CollectorRegistration));
-        using HttpResponseMessage registered = await client.SendAsync(registration, cancellationToken);
+        using HttpResponseMessage registered = await client.SendAsync(
+            registration, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!registered.IsSuccessStatusCode)
         {
             LogRegistrationFailure(logger, (int)registered.StatusCode);

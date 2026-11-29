@@ -23,6 +23,9 @@ Authenticated via Microsoft Entra ID (`Bower.Viewer`, `Bower.Operator`, `Bower.A
 | Method | Path | Access |
 |---|---|---|
 | `GET` | `/api/access/me` | Role: `View` |
+| `GET` | `/api/agents` | Role: `View` |
+| `POST` | `/api/agents/heartbeat` | Host policy |
+| `POST` | `/api/agents/{id}/target` | Host policy |
 | `GET` | `/api/alerts/catalogue` | Role: `View` |
 | `GET` | `/api/alerts/channels` | Role: `View` |
 | `POST` | `/api/alerts/mute` | Host policy |
@@ -45,16 +48,26 @@ Authenticated via Microsoft Entra ID (`Bower.Viewer`, `Bower.Operator`, `Bower.A
 | `POST` | `/api/collectors/{id}/commands` | Role: `Operate` |
 | `POST` | `/api/collectors/{id}/credentials/rotate` | Host policy |
 | `POST` | `/api/collectors/{id}/credentials/{credentialId}/revoke` | Host policy |
+| `GET` | `/api/collectors/{id}/endpoint-config/deployment` | Host policy |
 | `POST` | `/api/collectors/{id}/heartbeat` | Host policy |
 | `POST` | `/api/collectors/{id}/privacy-profile` | Role: `Administer` |
 | `POST` | `/api/collectors/{id}/privacy-profile/clear` | Role: `Administer` |
 | `GET` | `/api/collectors/{id}/privacy-profile/deployment` | Host policy |
+| `GET` | `/api/collectors/{id}/producer-scopes/deployment` | Host policy |
 | `POST` | `/api/custom-logs/generate` | Role: `Operate` |
 | `POST` | `/api/custom-logs/preview` | Host policy |
+| `GET` | `/api/endpoint-configs` | Role: `View` |
+| `POST` | `/api/endpoint-configs` | Host policy |
+| `POST` | `/api/endpoint-configs/{id}/approve` | Role: `Approve` |
+| `GET` | `/api/endpoint-configs/{id}/env` | Role: `View` |
+| `POST` | `/api/endpoint-configs/{id}/reject` | Role: `Approve` |
 | `GET` | `/api/enrolment-tokens` | Role: `View` |
 | `POST` | `/api/enrolment-tokens` | Host policy |
 | `POST` | `/api/enrolment-tokens/{id}/revoke` | Host policy |
 | `GET` | `/api/fleet` | Role: `View` |
+| `POST` | `/api/fleet/bulk/command` | Host policy |
+| `POST` | `/api/fleet/bulk/policy` | Host policy |
+| `POST` | `/api/fleet/bulk/privacy-profile` | Host policy |
 | `POST` | `/api/fleet/offline-import` | Host policy |
 | `GET` | `/api/fleet/{id}` | Role: `View` |
 | `GET` | `/api/home` | Role: `View` |
@@ -81,6 +94,12 @@ Authenticated via Microsoft Entra ID (`Bower.Viewer`, `Bower.Operator`, `Bower.A
 | `GET` | `/api/privacy-profiles/versions/{id}` | Role: `View` |
 | `POST` | `/api/privacy-profiles/versions/{id}/approve` | Role: `Approve` |
 | `POST` | `/api/privacy-profiles/versions/{id}/reject` | Role: `Approve` |
+| `GET` | `/api/producer-scopes` | Role: `View` |
+| `POST` | `/api/producer-scopes` | Host policy |
+| `POST` | `/api/producer-scopes/{id}/approve` | Role: `Approve` |
+| `GET` | `/api/producer-scopes/{id}/onboarding` | Role: `View` |
+| `POST` | `/api/producer-scopes/{id}/reject` | Role: `Approve` |
+| `POST` | `/api/producer-scopes/{id}/revoke` | Host policy |
 | `GET` | `/api/setup` | Role: `View` |
 | `POST` | `/api/setup/canary` | Host policy |
 | `GET` | `/api/setup/canary/runs/{id}/bundle` | Role: `View` |
