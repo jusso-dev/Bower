@@ -1,0 +1,34 @@
+apiVersion: bower.security/v1
+kind: TelemetryPolicy
+
+metadata:
+  id: BWR-PACK-LINUX-SYSLOG-ACCOUNT
+  name: Linux user account and group changes over syslog
+  version: 1.0.0
+  owner: Security Operations
+  reviewDate: 2027-06-30
+
+match:
+  eventCategories:
+    - account-management
+  eventTypes:
+    - linux_account_management
+
+requirements:
+  requiredFields:
+    - timeGenerated
+    - eventType
+    - eventAction
+    - eventResult
+    - application.name
+    - target.type
+    - target.name
+
+decision:
+  action: accept
+  minimumValueScore: 75
+  neverSample: true
+
+routing:
+  profile: account-management
+  destination: security-events

@@ -1,0 +1,64 @@
+{
+  "version": "1.0",
+  "format": "Json",
+  "fields": [
+    {"sourceName": "id", "type": "Text", "ocsfPath": "metadata.uid", "asimField": "EventOriginalUid", "sensitive": false},
+    {"sourceName": "timestamp", "type": "DateTime", "ocsfPath": "time", "asimField": "TimeGenerated", "sensitive": false},
+    {"sourceName": "hostname", "type": "Text", "ocsfPath": "device.hostname", "asimField": "DvcHostname", "sensitive": false},
+    {"sourceName": "appName", "type": "Text", "ocsfPath": "metadata.product.name", "asimField": "EventProduct", "sensitive": false},
+    {"sourceName": "message", "type": "Text", "ocsfPath": "message", "asimField": "EventMessage", "sensitive": true},
+    {"sourceName": "selected", "type": "Text", "ocsfPath": null, "asimField": null, "sensitive": true},
+    {"sourceName": "outcome", "type": "Text", "ocsfPath": "status", "asimField": "EventResult", "sensitive": true},
+    {"sourceName": "user", "type": "Text", "ocsfPath": "actor.user.name", "asimField": "TargetUsername", "sensitive": true},
+    {"sourceName": "source_ip", "type": "IpAddress", "ocsfPath": "src_endpoint.ip", "asimField": "SrcIpAddr", "sensitive": true},
+    {"sourceName": "reason", "type": "Text", "ocsfPath": "status_detail", "asimField": "EventResultDetails", "sensitive": true},
+    {"sourceName": "auth_method", "type": "Text", "ocsfPath": "auth_protocol", "asimField": "LogonMethod", "sensitive": true}
+  ],
+  "runtime": {
+    "applicationName": "linux-syslog",
+    "environment": "production",
+    "eventCategory": "authentication",
+    "eventType": "linux_ssh_authentication",
+    "eventAction": "authentication.attempt",
+    "eventResult": "unknown",
+    "transforms": [
+      ".selected = \"false\"",
+      ".is_sshd = .appName == \"sshd\" || .appName == \"sshd-session\"",
+      ".f = regex_extract(.message, '^Failed (?<method>password|publickey|keyboard-interactive/pam|none|gssapi-with-mic) for (?<invalid>invalid user )?(?<user>[^ ]+) from (?<ip>[0-9A-Fa-f.:]+)(?:%[A-Za-z0-9_.-]{1,15})? port [0-9]+ ssh2(?<suffix>: [A-Z0-9-]+ [A-Z0-9]+:[A-Za-z0-9+/:=]+(?: ID [^ ]+ \\(serial [0-9]+\\) CA [A-Z0-9-]+ [A-Z0-9]+:[A-Za-z0-9+/:=]+)?)?$')",
+      ".a = regex_extract(.message, '^Accepted (?<method>password|publickey|keyboard-interactive/pam|gssapi-with-mic) for (?<user>[^ ]+) from (?<ip>[0-9A-Fa-f.:]+)(?:%[A-Za-z0-9_.-]{1,15})? port [0-9]+ ssh2(?<suffix>: [A-Z0-9-]+ [A-Z0-9]+:[A-Za-z0-9+/:=]+(?: ID [^ ]+ \\(serial [0-9]+\\) CA [A-Z0-9-]+ [A-Z0-9]+:[A-Za-z0-9+/:=]+)?)?$')",
+      "if .is_sshd && .f.user != null && ((.f.method == \"publickey\" && (.f.suffix != null || .f.invalid != null)) || (.f.method != \"publickey\" && .f.suffix == null)) { .selected = \"true\"; .outcome = \"failure\"; .user = .f.user; .source_ip = .f.ip; .auth_method = .f.method; .reason = lookup(\"fail_methods\", .f.method) }",
+      "if .is_sshd && .a.user != null && ((.a.method == \"publickey\" && .a.suffix != null) || (.a.method != \"publickey\" && .a.suffix == null)) { .selected = \"true\"; .outcome = \"success\"; .user = .a.user; .source_ip = .a.ip; .auth_method = .a.method; .reason = lookup(\"accept_methods\", .a.method) }",
+      "del(.is_sshd)",
+      "del(.f)",
+      "del(.a)"
+    ],
+    "tables": {
+      "fail_methods": {
+        "password": "InvalidCredentials",
+        "publickey": "PublicKeyRejected",
+        "keyboard-interactive/pam": "PamAuthenticationFailed",
+        "none": "NoAuthenticationOffered",
+        "gssapi-with-mic": "GssapiRejected"
+      },
+      "accept_methods": {
+        "password": "PasswordAccepted",
+        "publickey": "PublicKeyAccepted",
+        "keyboard-interactive/pam": "PamAuthenticationAccepted",
+        "gssapi-with-mic": "GssapiAccepted"
+      }
+    },
+    "match": {
+      "selected": "true"
+    },
+    "fields": {
+      "eventId": "id",
+      "timeGenerated": "timestamp",
+      "eventResult": "outcome",
+      "actor.username": "user",
+      "source.ipAddress": "source_ip",
+      "eventOutcomeReason": "reason",
+      "labels.authMethod": "auth_method",
+      "labels.senderHost": "hostname"
+    }
+  }
+}

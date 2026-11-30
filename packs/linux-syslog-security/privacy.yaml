@@ -1,0 +1,11 @@
+apiVersion: bower.security/v1
+kind: PrivacyProfile
+metadata:
+  id: linux-syslog-security-privacy
+  version: 1.0.0
+  description: Default Australian redaction plus HMAC pseudonymisation of actor usernames before persistence.
+fields:
+  # Keyed hash keeps attempts and privileged activity joinable across events without exposing personal usernames.
+  - path: actor.username
+    action: hmac
+maximumFieldLength: 16384

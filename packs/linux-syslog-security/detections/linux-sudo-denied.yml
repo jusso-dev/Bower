@@ -1,0 +1,22 @@
+title: Linux sudo authorisation or authentication denied
+id: bower-pack-linux-syslog-sudo-denied-001
+status: stable
+description: >-
+  A Linux account attempted to run a privileged command with sudo and was denied
+  (not in sudoers, command not allowed, or repeated authentication failure).
+version: 1.0.0
+level: high
+logsource:
+  product: bower
+  service: privileged-access
+detection:
+  selection:
+    EventType: linux_privilege_escalation
+    EventAction: sudo.denied
+    EventResult: Denied
+  condition: selection
+tags:
+  - attack.t1548.003
+  - attack.privilege_escalation
+falsepositives:
+  - Administrators mistyping their password or running a command on a host where they lack sudoers rights

@@ -1,11 +1,14 @@
 # Syslog source
 
 The collector can listen for syslog from a few high-value senders (network
-appliances, legacy Linux services) and turn selected messages into Bower events. It is
+appliances, Linux security services) and turn selected messages into Bower events. It is
 a privacy gateway in front of those senders, not a syslog server for the estate:
-broad syslog fan-in stays with the Azure Monitor Agent. This page is about Bower receiving
-syslog; for Bower writing its events to local syslog for Azure Monitor Agent, see the
-[syslog output](ama-syslog-output.md).
+broad syslog fan-in stays with the Azure Monitor Agent. For a ready-to-use Linux
+deployment using `rsyslog` (`omrelp` + mTLS) or `syslog-ng` with the signed
+`linux-syslog-security` pack (`sshd`, `sudo`, account management), see
+[Transforming Linux syslog with Bower](linux-syslog-transformation.md). This page is the
+reference for Bower receiving syslog; for Bower writing its events to local syslog for
+Azure Monitor Agent, see the [syslog output](ama-syslog-output.md).
 
 ```
 sender ──RELP or TLS (or loopback TCP/UDP)──▶ listener ──▶ parse ──▶ route ──▶ signed pack parser ──▶ redact + policy ──▶ durable queue

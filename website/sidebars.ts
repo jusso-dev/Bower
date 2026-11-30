@@ -10,6 +10,11 @@ const sidebars: SidebarsConfig = {
     },
     {
       "type": "doc",
+      "id": "getting-started/why-bower",
+      "label": "Why Bower (vs AMA and Cribl)"
+    },
+    {
+      "type": "doc",
       "id": "getting-started/first-event",
       "label": "Your first verified event"
     },
@@ -183,6 +188,11 @@ const sidebars: SidebarsConfig = {
       "label": "Connect a source",
       "collapsed": true,
       "items": [
+        {
+          "type": "doc",
+          "id": "deployment/linux-syslog-transformation",
+          "label": "Transform Linux syslog"
+        },
         {
           "type": "doc",
           "id": "deployment/syslog-source",
@@ -454,6 +464,11 @@ const sidebars: SidebarsConfig = {
       "type": "doc",
       "id": "security/producer-scopes",
       "label": "Producer scopes"
+    },
+    {
+      "type": "doc",
+      "id": "security/logging-best-practices",
+      "label": "ACSC and Microsoft best practices"
     },
     {
       "type": "doc",

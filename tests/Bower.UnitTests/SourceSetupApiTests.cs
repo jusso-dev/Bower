@@ -138,6 +138,45 @@ public sealed class SourceSetupApiTests
     }
 
     [Fact]
+    public async Task Plan_SupportsRelpOverTlsWithLinuxSyslogSecurityPack()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        await using WebApplication app = await ManagementApiTests.StartAsync(directory, new FakeClock(Now), cancellationToken);
+        await ActiveCollectorAsync(app, "edge-01", cancellationToken);
+
+        Dictionary<string, string> values = SyslogValues();
+        values["protocol"] = "relp";
+        values["listenerId"] = "linux-relp";
+        values["port"] = "20514";
+        values["clientCertificateAuthorityFile"] = "/etc/bower/syslog/senders-ca.pem";
+        values["pack"] = "linux-syslog-security";
+        values["parser"] = "1";
+        values["appName"] = "sudo";
+        values["application"] = "linux-syslog";
+
+        SourceSetupPlanResult result = await PlanAsync(app, "syslog", "edge-01", values, cancellationToken);
+
+        Assert.True(result.Valid);
+        SourceSetupPlan plan = result.Plan!;
+        SyslogSourceConfiguration syslog = SyslogSourceConfigurationLoader.Parse(File(plan, "syslog.json"));
+        SyslogListenerOptions listener = Assert.Single(syslog.Listeners);
+        Assert.Equal("relp", listener.Protocol);
+        Assert.Equal(20514, listener.Port);
+        Assert.Equal("/etc/bower/syslog/senders-ca.pem", listener.Tls?.ClientCertificateAuthorityFile);
+        Assert.Equal("linux-syslog-security", Assert.Single(listener.Routes).Pack);
+        Assert.Equal(1, Assert.Single(listener.Routes).Parser);
+
+        SourceSetupSnippet rsyslog = Assert.Single(plan.Snippets);
+        Assert.Contains("module(load=\"omrelp\")", rsyslog.Content, StringComparison.Ordinal);
+        Assert.Contains("type=\"omrelp\" target=\"collector.example.org\" port=\"20514\"", rsyslog.Content, StringComparison.Ordinal);
+        Assert.Contains("tls=\"on\"", rsyslog.Content, StringComparison.Ordinal);
+        Assert.Contains("tls.mycert=", rsyslog.Content, StringComparison.Ordinal);
+        Assert.Contains("template=\"RSYSLOG_SyslogProtocol23Format\"", rsyslog.Content, StringComparison.Ordinal);
+        Assert.Contains("if $programname == 'sudo' then {", rsyslog.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Plan_PreviewIsRedactedSyntheticSampleOnly()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

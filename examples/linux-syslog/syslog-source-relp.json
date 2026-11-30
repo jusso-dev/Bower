@@ -1,0 +1,33 @@
+{
+  "apiVersion": "bower.security/v1",
+  "kind": "SyslogSource",
+  "listeners": [
+    {
+      "id": "linux-security-relp",
+      "protocol": "relp",
+      "address": "0.0.0.0",
+      "port": 20514,
+      "allowedSenders": ["192.0.2.0/24"],
+      "idleTimeoutSeconds": 0,
+      "frameTimeoutSeconds": 60,
+      "handshakeStartTimeoutSeconds": 60,
+      "maximumConnections": 128,
+      "tls": {
+        "certificateFile": "/etc/bower/syslog/server.pem",
+        "privateKeyFile": "/etc/bower/syslog/server-key.pem",
+        "clientCertificateAuthorityFile": "/etc/bower/syslog/senders-ca.pem"
+      },
+      "routes": [
+        { "appName": "sshd", "pack": "linux-syslog-security", "parser": 0 },
+        { "appName": "sshd-session", "pack": "linux-syslog-security", "parser": 0 },
+        { "appName": "sudo", "pack": "linux-syslog-security", "parser": 1 },
+        { "appName": "useradd", "pack": "linux-syslog-security", "parser": 2 },
+        { "appName": "usermod", "pack": "linux-syslog-security", "parser": 2 },
+        { "appName": "userdel", "pack": "linux-syslog-security", "parser": 2 },
+        { "appName": "groupadd", "pack": "linux-syslog-security", "parser": 2 },
+        { "appName": "groupdel", "pack": "linux-syslog-security", "parser": 2 },
+        { "appName": "gpasswd", "pack": "linux-syslog-security", "parser": 2 }
+      ]
+    }
+  ]
+}

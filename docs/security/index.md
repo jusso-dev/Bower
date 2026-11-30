@@ -15,9 +15,12 @@ Read the [threat model](threat-model.md) for the data flows and assumptions, the
 [identity and role model](management-identity-and-rbac.md) for management access,
 and [producer scopes](producer-scopes.md) for intake permissions.
 
-The [ISM alignment](ism-alignment.md) document maps controls and evidence. It is not
-certification or a statement that a particular deployment is compliant. Cited ASVS and
-ISM IDs come only from the [verified lists](verified-standards.md).
+The [ACSC and Microsoft logging best practices](logging-best-practices.md) guide maps
+Essential Eight, ISM and Microsoft Sentinel ingestion practices to concrete Bower
+configurations and packs. The [ISM alignment](ism-alignment.md) document maps individual
+controls and evidence. Neither is certification or a statement that a particular
+deployment is compliant. Cited ASVS and ISM IDs come only from the
+[verified lists](verified-standards.md).
 
 ## Privacy controls
 

@@ -12,7 +12,10 @@ signed:
 | `samples/*.jsonl` | Expected decisions and values that must never survive redaction |
 | `dcr/bower-dcr.json` | Generated table and DCR template (`dcr: true`) |
 
-Examples: [`packs/linux-ssh-gateway`](../../packs/linux-ssh-gateway),
+Examples: [`packs/linux-syslog-security`](../../packs/linux-syslog-security) (Linux `sshd`,
+`sudo` and account/group management over RFC 5424/3164 syslog or RELP, uses transforms; see
+[Transforming Linux syslog](linux-syslog-transformation.md)),
+[`packs/linux-ssh-gateway`](../../packs/linux-ssh-gateway),
 [`packs/linux-journald-ssh`](../../packs/linux-journald-ssh) (uses transforms),
 [`packs/linux-authlog-ssh`](../../packs/linux-authlog-ssh) (plain-text auth.log lines from
 the [file tail source](file-tail-source.md), uses transforms) and

@@ -1,5 +1,41 @@
 # Pack runtime event catalogue
 
+`linux-syslog-security` 1.0.0 exposes three signed JSON parsers for RFC 5424 and RFC 3164
+syslog records from the [syslog source](../deployment/syslog-source.md) (`BOWER_SYSLOG_CONFIG`,
+RELP + mTLS or TLS; see [Transforming Linux syslog](../deployment/linux-syslog-transformation.md)):
+
+- **Parser 0 (`00-sshd-syslog`):** transforms `sshd` and `sshd-session` messages using an
+  exact whole-line grammar (preventing username or key-ID IP spoofing, stripping IPv6
+  interface scopes) for both failed (`password`, `publickey`, `keyboard-interactive/pam`,
+  `none`, `gssapi-with-mic`) and accepted (`password`, `publickey`,
+  `keyboard-interactive/pam`, `gssapi-with-mic`) authentication. Produces
+  `linux_ssh_authentication`, category `authentication`, action `authentication.attempt`,
+  result `success` or `failure`, application `linux-syslog`, with `labels.authMethod` and
+  `labels.senderHost`. Policy `BWR-PACK-LINUX-SYSLOG-SSH` 1.0.0 selects; local rule
+  `bower-pack-linux-syslog-ssh-failure-001` tags failures (`T1110`).
+- **Parser 1 (`01-sudo-syslog`):** transforms `sudo` messages for both privileged command
+  execution (`sudo.command`, result `success`) and denials (`sudo.denied`, result `denied`,
+  matching `user NOT in sudoers`, `command not allowed`, `authentication failure`, and
+  incorrect password attempts). Produces `linux_privilege_escalation`, category
+  `privileged-access`, application `linux-syslog`, with `target.name` (run-as user),
+  `labels.sudoCommand` (redacted before persistence), `labels.sudoTty` and
+  `labels.senderHost`. Policy `BWR-PACK-LINUX-SYSLOG-SUDO` 1.0.0 selects; local rule
+  `bower-pack-linux-syslog-sudo-denied-001` tags denials (`T1548.003`).
+- **Parser 2 (`02-account-syslog`):** transforms `useradd`, `userdel`, `usermod`,
+  `gpasswd`, `groupadd` and `groupdel` messages into `linux_account_management`, category
+  `account-management`, actions `account.create`, `account.delete`, `group.create`,
+  `group.delete`, `group.member_add` and `group.member_remove`, application `linux-syslog`,
+  with `target.type`, `target.name`, optional `target.id`, `labels.accountTool`,
+  `labels.targetGroup`, optional `labels.invokingUser` and `labels.senderHost`. Duplicate
+  `usermod` shadow-group lines are not selected. Policy `BWR-PACK-LINUX-SYSLOG-ACCOUNT`
+  1.0.0 selects; local rule `bower-pack-linux-syslog-priv-group-001` tags additions to
+  `sudo`, `wheel`, `root`, `admin`, `docker` or `lxd` (`T1098`).
+
+The pack privacy profile (`linux-syslog-security-privacy` 1.0.0) runs default Australian
+redaction (including scrubbing accidental secrets or TFNs inside `sudoCommand`) and
+pseudonymises `actor.username` with HMAC before persistence. Unmatched syslog messages
+and raw `message` fields are never forwarded.
+
 `linux-ssh-gateway` 1.1.0 exposes one signed JSON parser (index 0). The source
 contract is normalized SSH/PAM JSON, with stable original ID, offset timestamp,
 username, source IP and exact result `failure`. It produces only

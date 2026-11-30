@@ -19,11 +19,12 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
     private static readonly SourceFieldOption[] Protocols =
     [
         new("tls", "TLS (recommended)"),
+        new("relp", "RELP over TLS (acknowledged delivery for Linux rsyslog)"),
         new("tcp", "TCP, this host only"),
         new("udp", "UDP, this host only")
     ];
 
-    private static readonly string[] TlsOnly = ["tls"];
+    private static readonly string[] TlsProtocols = ["tls", "relp"];
 
     public override string Id => "syslog";
 
@@ -33,21 +34,21 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
         "Network appliances and Linux services send syslog to a listener on the collector. Only messages a signed pack parser selects become events.";
 
     public override string Why =>
-        "Syslog carries sign-in failures and firewall decisions from systems that cannot run an SDK. Bower keeps only the messages a pack understands.";
+        "Syslog carries sign-in outcomes, sudo usage, account changes and firewall decisions from systems that cannot run an SDK. Bower keeps only the messages a pack understands.";
 
     public override IReadOnlyList<string> Needs =>
     [
-        "An approved collector that loads the signed pack for these messages (for example linux-ssh-gateway).",
-        "For TLS: a server certificate and private key file on the collector host, and the CA that issued it on each sender.",
+        "An approved collector that loads the signed pack for these messages (for example linux-syslog-security or linux-ssh-gateway).",
+        "For TLS or RELP: a server certificate and private key file on the collector host, and the CA that issued it on each sender.",
         "The addresses or ranges of the senders that may connect.",
-        "Someone who can edit the sender's rsyslog configuration."
+        "Someone who can edit the sender's rsyslog or syslog-ng configuration."
     ];
 
     public override IReadOnlyList<SourceFieldRule> Fields { get; } =
     [
         new(new SourceFieldDefinition(
             "protocol", "Protocol", SourceFieldKinds.Choice, true,
-            "TLS works across the network. Plain TCP and UDP are offered only on this host (loopback).",
+            "RELP over TLS gives acknowledged delivery from Linux rsyslog (omrelp). TLS works across the network for syslog-ng and appliances. Plain TCP and UDP are offered only on this host (loopback).",
             "tls", Options: Protocols, MaximumLength: 8)),
         new(
             new SourceFieldDefinition(
@@ -61,11 +62,11 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
             "0.0.0.0", MaximumLength: 45)),
         new(new SourceFieldDefinition(
             "port", "Port", SourceFieldKinds.Number, true,
-            "6514 is the standard syslog-over-TLS port. 1 to 65535.", "6514", Minimum: 1, Maximum: 65_535, MaximumLength: 5)),
+            "6514 is the standard syslog-over-TLS port; 20514 is conventional for RELP over TLS. 1 to 65535.", "6514", Minimum: 1, Maximum: 65_535, MaximumLength: 5)),
         new(new SourceFieldDefinition(
             "handshakeStartTimeoutSeconds", "TLS handshake start timeout (seconds)", SourceFieldKinds.Number, true,
-            "Maximum wait for the first TLS handshake byte. Check lazy sender reconnects; a custom value requires an updated collector.",
-            "60", Minimum: 1, Maximum: 3_600, MaximumLength: 4, ShownWhenField: "protocol", ShownWhenValues: TlsOnly)),
+            "Maximum wait for the first TLS handshake byte (and RELP open). Check lazy sender reconnects; a custom value requires an updated collector.",
+            "60", Minimum: 1, Maximum: 3_600, MaximumLength: 4, ShownWhenField: "protocol", ShownWhenValues: TlsProtocols)),
         new(new SourceFieldDefinition(
             "allowedSenders", "Allowed senders", SourceFieldKinds.AddressList, true,
             "IP addresses or CIDR ranges that may connect, one per line (at most 64). Everything else is refused.",
@@ -73,21 +74,21 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
         new(new SourceFieldDefinition(
             "certificateFile", "Server certificate file", SourceFieldKinds.FilePath, true,
             "Path of the PEM certificate on the collector host.", Placeholder: "/etc/bower/syslog/server.pem",
-            MaximumLength: 260, ShownWhenField: "protocol", ShownWhenValues: TlsOnly)),
+            MaximumLength: 260, ShownWhenField: "protocol", ShownWhenValues: TlsProtocols)),
         new(new SourceFieldDefinition(
             "privateKeyFile", "Server private key file", SourceFieldKinds.SecretReference, true,
             "Path of the PEM private key on the collector host. Enter the path, never the key.",
             Placeholder: "/etc/bower/syslog/server-key.pem", MaximumLength: 260,
-            ShownWhenField: "protocol", ShownWhenValues: TlsOnly)),
+            ShownWhenField: "protocol", ShownWhenValues: TlsProtocols)),
         new(new SourceFieldDefinition(
             "clientCertificateAuthorityFile", "Sender CA file (optional)", SourceFieldKinds.FilePath, false,
             "Set it to require mutual TLS: senders must present a certificate from this CA.",
             Placeholder: "/etc/bower/syslog/senders-ca.pem", MaximumLength: 260,
-            ShownWhenField: "protocol", ShownWhenValues: TlsOnly)),
+            ShownWhenField: "protocol", ShownWhenValues: TlsProtocols)),
         new(
             new SourceFieldDefinition(
                 "appName", "Program name to accept", SourceFieldKinds.Text, false,
-                "Only messages from this program (syslog app-name) reach the parser, for example sshd.", "sshd", MaximumLength: 48),
+                "Only messages from this program (syslog app-name) reach the parser, for example sshd or sudo.", "sshd", MaximumLength: 48),
             AppNamePattern(),
             "Use letters, digits, dots, hyphens, underscores and slashes only."),
         new(
@@ -99,16 +100,16 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
         new(
             new SourceFieldDefinition(
                 "pack", "Pack", SourceFieldKinds.Text, true,
-                "The signed pack whose parser reads these messages. The collector refuses to start if it is not loaded.",
+                "The signed pack whose parser reads these messages (for example linux-syslog-security or linux-ssh-gateway). The collector refuses to start if it is not loaded.",
                 "linux-ssh-gateway", MaximumLength: 64),
             PackPattern(),
             "Use the pack id: lowercase letters, digits and hyphens."),
         new(new SourceFieldDefinition(
             "parser", "Parser number", SourceFieldKinds.Number, true,
-            "The position of the parser in the pack, starting at 0.", "0", Minimum: 0, Maximum: 63, MaximumLength: 2)),
+            "The position of the parser in the pack, starting at 0 (for linux-syslog-security: 0=sshd, 1=sudo, 2=account tools).", "0", Minimum: 0, Maximum: 63, MaximumLength: 2)),
         Application(
             "ssh-gateway",
-            "Must match the parser's applicationName (ssh-gateway for linux-ssh-gateway parser 0), so the collector can report it."),
+            "Must match the parser's applicationName (linux-syslog for linux-syslog-security; ssh-gateway for linux-ssh-gateway parser 0), so the collector can report it."),
         SourceSetupRegistry.Environment(),
         Silence(),
         new(
@@ -133,12 +134,12 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
             return;
         }
 
-        if (values["protocol"] != "tls" && !IPAddress.IsLoopback(address))
+        if (values["protocol"] is not ("tls" or "relp") && !IPAddress.IsLoopback(address))
         {
             checks.Add(Fail(
                 "protocol",
                 "Plain TCP and UDP are unencrypted, so Bower offers them only on this host.",
-                "Choose TLS, or listen on 127.0.0.1. The documented override for isolated networks is a manual change."));
+                "Choose TLS or RELP over TLS, or listen on 127.0.0.1. The documented override for isolated networks is a manual change."));
         }
 
         if (Optional(values, "appName") is null && Optional(values, "hostname") is null)
@@ -174,7 +175,7 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
             ["port"] = int.Parse(values["port"], System.Globalization.CultureInfo.InvariantCulture),
             ["allowedSenders"] = new JsonArray([.. List(values, "allowedSenders").Select(item => (JsonNode)item)])
         };
-        if (protocol == "tls")
+        if (protocol is "tls" or "relp")
         {
             int handshakeStartTimeout = int.Parse(values["handshakeStartTimeoutSeconds"], System.Globalization.CultureInfo.InvariantCulture);
             // The default is implicit so plans continue to load on older collectors that
@@ -219,17 +220,6 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
         string port = values["port"];
         StringBuilder text = new();
         text.Append("# /etc/rsyslog.d/60-bower-").Append(values["listenerId"]).Append(".conf: forward selected messages to the Bower collector.\n");
-        if (protocol == "tls")
-        {
-            text.Append("# The CA that issued the collector's server certificate:\n");
-            text.Append("global(DefaultNetstreamDriverCAFile=\"/etc/rsyslog.d/bower-collector-ca.pem\")\n");
-            if (Optional(values, "clientCertificateAuthorityFile") is not null)
-            {
-                text.Append("# Mutual TLS: this sender's certificate (issued by the sender CA) and key:\n");
-                text.Append("global(DefaultNetstreamDriverCertFile=\"/etc/rsyslog.d/bower-sender.pem\"\n");
-                text.Append("       DefaultNetstreamDriverKeyFile=\"/etc/rsyslog.d/bower-sender-key.pem\")\n");
-            }
-        }
 
         List<string> conditions = [];
         if (Optional(values, "appName") is { } appName)
@@ -243,6 +233,53 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
         }
 
         string indent = conditions.Count > 0 ? "  " : string.Empty;
+        if (protocol == "relp")
+        {
+            text.Append("global(maxMessageSize=\"64k\")\n");
+            text.Append("module(load=\"omrelp\")\n");
+            text.Append("main_queue(queue.timeoutEnqueue=\"86400000\")\n");
+            if (conditions.Count > 0)
+            {
+                text.Append("if ").Append(string.Join(" and ", conditions)).Append(" then {\n");
+            }
+
+            text.Append(indent).Append("action(type=\"omrelp\" target=\"").Append(target).Append("\" port=\"").Append(port).Append("\"\n");
+            text.Append(indent).Append("       template=\"RSYSLOG_SyslogProtocol23Format\"\n");
+            text.Append(indent).Append("       tls=\"on\" tls.cacert=\"/etc/rsyslog.d/bower-collector-ca.pem\"\n");
+            if (Optional(values, "clientCertificateAuthorityFile") is not null)
+            {
+                text.Append(indent).Append("       tls.mycert=\"/etc/rsyslog.d/bower-sender.pem\" tls.myprivkey=\"/etc/rsyslog.d/bower-sender-key.pem\"\n");
+            }
+
+            text.Append(indent).Append("       tls.authmode=\"name\" tls.permittedpeer=[\"").Append(target).Append("\"]\n");
+            text.Append(indent).Append("       windowSize=\"128\" timeout=\"90\" conn.timeout=\"10\" rebindInterval=\"0\"\n");
+            text.Append(indent).Append("       queue.type=\"LinkedList\" queue.filename=\"bower_relp_").Append(values["listenerId"]).Append("\" queue.saveOnShutdown=\"on\"\n");
+            text.Append(indent).Append("       queue.maxDiskSpace=\"2g\" queue.timeoutEnqueue=\"86400000\"\n");
+            text.Append(indent).Append("       action.resumeRetryCount=\"-1\" action.resumeInterval=\"5\" action.reportSuspension=\"on\")\n");
+            if (conditions.Count > 0)
+            {
+                text.Append("}\n");
+            }
+
+            return new SourceSetupSnippet(
+                "Sender: rsyslog (RELP over TLS)",
+                "Install rsyslog-relp, add this to the Linux sender, validate with rsyslogd -N1, and restart rsyslog. Bower sends 200 OK only after durable commit.",
+                "rsyslog",
+                text.ToString());
+        }
+
+        if (protocol == "tls")
+        {
+            text.Append("# The CA that issued the collector's server certificate:\n");
+            text.Append("global(DefaultNetstreamDriverCAFile=\"/etc/rsyslog.d/bower-collector-ca.pem\")\n");
+            if (Optional(values, "clientCertificateAuthorityFile") is not null)
+            {
+                text.Append("# Mutual TLS: this sender's certificate (issued by the sender CA) and key:\n");
+                text.Append("global(DefaultNetstreamDriverCertFile=\"/etc/rsyslog.d/bower-sender.pem\"\n");
+                text.Append("       DefaultNetstreamDriverKeyFile=\"/etc/rsyslog.d/bower-sender-key.pem\")\n");
+            }
+        }
+
         if (protocol == "tls")
         {
             text.Append("# A .NET collector sends TLS 1.3 session tickets that rsyslog never reads, which hides a\n");

@@ -1,0 +1,30 @@
+apiVersion: bower.security/v1
+kind: Pack
+metadata:
+  id: linux-syslog-security
+  version: 1.0.0
+  name: Linux syslog security (SSH, sudo and account management)
+  description: >-
+    Signed starter pack for Linux hosts forwarding RFC 5424 or RFC 3164 syslog (over RELP
+    or TLS) to Bower's syslog source (BOWER_SYSLOG_CONFIG). Deterministic, bounded transform
+    programs extract OpenSSH authentication outcomes (failed and accepted), sudo privileged
+    command execution and denials, and shadow-utils account and group changes before
+    host-side Australian privacy redaction, HMAC username pseudonymisation, and default-deny
+    policy evaluation. Unmatched syslog noise is never persisted or forwarded.
+  owner: Security Operations
+policies:
+  - policies/linux-syslog-ssh.yaml
+  - policies/linux-syslog-sudo.yaml
+  - policies/linux-syslog-account.yaml
+privacyProfile: privacy.yaml
+parsers:
+  - parsers/00-sshd-syslog.json
+  - parsers/01-sudo-syslog.json
+  - parsers/02-account-syslog.json
+detections:
+  - detections/linux-ssh-auth-failure.yml
+  - detections/linux-sudo-denied.yml
+  - detections/linux-privileged-group-added.yml
+samples:
+  - samples/linux-syslog.jsonl
+dcr: true

@@ -9,6 +9,11 @@ Never send raw unrestricted debug traffic to Bower: configure each appliance to 
 only security-relevant facilities (authentication, firewall denies, threat, and
 configuration changes) and pair every listener with a signed Bower pack parser.
 
+For Linux fleets transforming `sshd`, `sudo`, and account/group changes with acknowledged
+RELP delivery (`omrelp` + mutual TLS) and the signed `linux-syslog-security` starter pack,
+see [Transforming Linux syslog with Bower](linux-syslog-transformation.md) and the
+ready-to-use configs under [`examples/linux-syslog/`](../../examples/linux-syslog/).
+
 ## 1. Linux rsyslog (RFC 5424 over TLS)
 
 Install `rsyslog-gnutls` (or `rsyslog-openssl`), place the collector's CA bundle at

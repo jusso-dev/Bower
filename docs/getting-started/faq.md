@@ -1,5 +1,16 @@
 # Frequently asked questions
 
+## Why use Bower instead of Microsoft AMA or Cribl?
+
+AMA, Cribl and Elastic move logs, but they stop at upload/API acceptance rather than
+query-verified proof of arrival in Sentinel, and they either filter/redact in the cloud
+after data leaves your host or rely on paid/probabilistic processors. Bower runs
+deterministic, checksum-validated Australian privacy redaction on the host before
+persistence, enforces default-deny semantic selection with bounded signed transforms,
+maintains a hash-chained tamper-evident queue, and proves Sentinel arrival with
+`bower evidence run`. You can also pair Bower with AMA on Linux (`BOWER_OUTPUT=ama-syslog`).
+See [Why Bower (over AMA, Cribl, and Elastic)](why-bower.md).
+
 ## Is Bower a SIEM?
 
 No. Bower is a self-hosted security telemetry bridge. It delivers useful, protected

@@ -50,9 +50,14 @@ Local tests do not prove tenant delivery or complete detection of arbitrary secr
 | **AWS and Google Cloud, same contract** | GuardDuty, Security Hub, high-value CloudTrail, Security Command Center and admin audit logs arrive as the same semantic events through the same redaction and policy; cloud queues are acknowledged only after the collector accepts, with no stored cloud keys and Australian region pinning | Per-cloud connectors that forward everything, or polling with stored access keys |
 | **Sovereignty** | Self-hosted, region checks for Australian endpoints, no data leaves your tenant except to your Sentinel | Hosted control planes; Sentinel processes Australian workspace data in a US region |
 
-The comparison reflects vendor documentation reviewed in October 2026; see the
-[competitive analysis](docs/research/competitive-analysis-2026-10.md) for sources and
-caveats.
+The comparison reflects vendor documentation reviewed in October 2026; see
+[Why Bower (vs AMA, Cribl, and Elastic)](docs/getting-started/why-bower.md) for a
+detailed decision guide, [ACSC and Microsoft logging best practices](docs/security/logging-best-practices.md)
+for ISM / Essential Eight / Sentinel alignment,
+[Transforming Linux syslog with Bower](docs/deployment/linux-syslog-transformation.md)
+for Linux `rsyslog`/`syslog-ng` agents and the signed `linux-syslog-security` starter pack,
+and the [competitive analysis](docs/research/competitive-analysis-2026-10.md) for sources
+and caveats.
 
 ![Bower management console fleet posture: collector, pending, unhealthy, stale and queued counts with an exceptions table and source coverage](docs/images/bower-management-overview.png)
 
@@ -195,7 +200,9 @@ Full design: [architecture](docs/architecture/overview.md).
 | AWS security signal | GuardDuty, Security Hub and high-value CloudTrail via EventBridge → SQS, plus Bower events from CloudWatch Logs via Firehose → S3; CloudFormation, signed `aws-security` pack, `bower-cloud` agent with IAM-role credentials |
 | Google Cloud security signal | Security Command Center findings and Admin Activity audit logs via Pub/Sub with Australian storage policy; Terraform, signed `gcp-security` pack, ADC / Workload Identity Federation (key files refused) |
 | Windows Event Log source | Channel and event ID allow-list per signed pack parser, generated query, durable bookmarks in the queue database (C# collector on Windows; [details](docs/deployment/windows-event-log-source.md)) |
-| File, REST sources | Not implemented |
+| Syslog & RELP source | RFC 5424/3164 over RELP + mTLS (acknowledged after durable commit), TLS, TCP and UDP routed into signed packs such as `linux-syslog-security` (SSH, `sudo`, account management). [Linux syslog guide](docs/deployment/linux-syslog-transformation.md) |
+| File tail & journald sources | Local file tail (`BOWER_FILE_CONFIG`, rotation-safe cursors, `O_NOFOLLOW`, `linux-authlog-ssh`) and allow-listed `systemd-journald` (`linux-journald-ssh`) |
+| Generic REST pull sources | Not implemented (Microsoft Graph Intune pull is implemented via `BOWER_MICROSOFT_CONFIG`) |
 | Sentinel query proof/evidence bundle | Implemented: canary + KQL arrival + retention + ISM/E8 mapping, signed (`bower evidence`); tenant test required |
 | Signed Bower Packs | Implemented: policy, privacy profile, parsers (with an optional bounded, deterministic transform program that runs before redaction), detections, samples, DCR template; tested before signing |
 | DCR generator, drift and doctor | Implemented: schema-driven ARM template, live/offline drift, ingestion preflight, region checks |

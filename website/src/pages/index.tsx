@@ -67,12 +67,12 @@ const FEATURES = [
 ];
 
 const PATHS = [
+  { title: "Linux syslog transformation", text: "Receive rsyslog (RELP + mTLS) or syslog-ng, transform SSH, sudo and account logs with linux-syslog-security, and redact before storage.", to: "/deployment/linux-syslog-transformation/" },
   { title: "Linux and Windows hosts", text: "deb, rpm and MSI packages, offline bundles and an Ansible role.", to: "/deployment/installers/" },
   { title: "Azure Monitor Agent", text: "Send events through local syslog and a collection rule into BowerSecurity_CL.", to: "/getting-started/azure-monitor-agent/" },
   { title: "AWS CloudWatch agent", text: "Write a file the agent ships; the cloud forwarder brings it to the collector.", to: "/getting-started/aws-cloudwatch-agent/" },
   { title: "Containers and sidecars", text: "Collector, console and API images, plus a Docker sidecar for labelled containers.", to: "/deployment/container-images/" },
-  { title: "AWS and Google Cloud", text: "GuardDuty, Security Hub, CloudTrail and Security Command Center through one contract.", to: "/deployment/aws/" },
-  { title: "Relay networks", text: "Mutual TLS between segmented networks, with an allow-list of collectors.", to: "/deployment/relay/" }
+  { title: "AWS, Google Cloud & relays", text: "GuardDuty, Security Hub, CloudTrail, SCC and mTLS relay networks through one contract.", to: "/deployment/aws/" }
 ];
 
 const SOURCES = ["ASP.NET Core", "Next.js", "Express · Fastify · NestJS", "Django · Flask · FastAPI", "Rails", "Laravel", "Spring Boot", "Go log/slog", "Syslog", "Windows Event Log", "Local files", "Docker containers"];
@@ -149,7 +149,7 @@ export default function Home() {
         <section className={styles.strip} aria-label="Bower at a glance">
           <div><strong>5</strong><span>stages, Collect to Prove</span></div>
           <div><strong>6</strong><span>outputs, from Logs Ingestion to S3</span></div>
-          <div><strong>7</strong><span>signed packs</span></div>
+          <div><strong>9</strong><span>signed packs</span></div>
           <div><strong>0</strong><span>events kept that policy does not name</span></div>
         </section>
 
@@ -209,12 +209,12 @@ export default function Home() {
         </section>
 
         <section className={styles.section}>
-          <SectionHead n="05" eyebrow="Compare" title="Bower and a typical log shipper.">
+          <SectionHead n="05" eyebrow="Compare" title="Why Bower over AMA, Cribl, or a generic shipper.">
             From vendor documentation reviewed in October 2026. Local tests do not prove tenant delivery.
           </SectionHead>
           <div className={styles.compareWrap}>
             <table className={styles.compare}>
-              <thead><tr><th scope="col"><span className={styles.srOnly}>Topic</span></th><th scope="col">Bower</th><th scope="col">Typical alternative</th></tr></thead>
+              <thead><tr><th scope="col"><span className={styles.srOnly}>Topic</span></th><th scope="col">Bower</th><th scope="col">Typical alternative (AMA, Cribl, Elastic)</th></tr></thead>
               <tbody>
                 {COMPARE.map(([row, bower, other]) => (
                   <tr key={row}><th scope="row">{row}</th><td>{bower}</td><td>{other}</td></tr>
@@ -222,6 +222,11 @@ export default function Home() {
               </tbody>
             </table>
           </div>
+          <p className={styles.center}>
+            <Link to="/getting-started/why-bower/">Full comparison: Bower vs AMA, Cribl and Elastic →</Link>
+            {" · "}
+            <Link to="/security/logging-best-practices/">ACSC and Microsoft best practices →</Link>
+          </p>
         </section>
 
         <section className={styles.final}>

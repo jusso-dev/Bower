@@ -1,0 +1,29 @@
+title: Linux account added to privileged group
+id: bower-pack-linux-syslog-priv-group-001
+status: stable
+description: >-
+  A Linux user account was added to a high-privilege group (sudo, wheel, root, admin,
+  docker, or lxd) via usermod or gpasswd.
+version: 1.0.0
+level: high
+logsource:
+  product: bower
+  service: account-management
+detection:
+  selection:
+    EventType: linux_account_management
+    EventAction: group.member_add
+    targetGroup:
+      - sudo
+      - wheel
+      - root
+      - admin
+      - docker
+      - lxd
+  condition: selection
+tags:
+  - attack.t1098
+  - attack.persistence
+  - attack.privilege_escalation
+falsepositives:
+  - Approved administrator onboarding or break-glass provisioning

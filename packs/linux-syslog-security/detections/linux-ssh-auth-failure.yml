@@ -1,0 +1,19 @@
+title: Linux SSH sign-in failure over syslog
+id: bower-pack-linux-syslog-ssh-failure-001
+status: stable
+description: Failed OpenSSH authentication forwarded from a Linux host over syslog.
+version: 1.0.0
+level: medium
+logsource:
+  product: bower
+  service: authentication
+detection:
+  selection:
+    EventType: linux_ssh_authentication
+    EventResult: Failure
+  condition: selection
+tags:
+  - attack.t1110
+  - attack.credential_access
+falsepositives:
+  - Users mistyping passwords or presenting an expired SSH key

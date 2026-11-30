@@ -24,6 +24,9 @@ exact test event in Sentinel proves delivery. A simulated run is labelled
 
 ## Pick your next step
 
+- **Evaluating Bower against AMA, Cribl or Elastic?** Read [Why Bower (over AMA, Cribl, and Elastic)](why-bower.md).
+- **Transforming Linux syslog for Microsoft Sentinel?** Follow [Transforming Linux syslog with Bower](../deployment/linux-syslog-transformation.md) with the signed `linux-syslog-security` pack.
+- **Aligning to ACSC ISM, Essential Eight or Microsoft Sentinel guidance?** See [ACSC and Microsoft logging best practices](../security/logging-best-practices.md).
 - **New to Bower?** Follow [your first verified event](first-event.md).
 - **Planning an installation?** [Choose a deployment](deployment.md).
 - **Already using the console?** Find the [dashboard guides](../guides/index.md).
