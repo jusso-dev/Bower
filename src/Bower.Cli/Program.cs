@@ -37,6 +37,7 @@ static async Task<int> RunAsync(string[] args)
             ["pack", "diff", .. string[] rest] => PackCommands.Diff(rest),
             ["evidence", "run", .. string[] rest] => await EvidenceCommands.RunAsync(rest),
             ["evidence", "verify", .. string[] rest] => EvidenceCommands.Verify(rest),
+            ["init", "linux-syslog", .. string[] rest] => InitCommands.LinuxSyslog(rest),
             ["developer", "init", .. string[] rest] => DeveloperInit(rest),
             ["privacy", "validate", .. string[] rest] => PrivacyCommands.Validate(rest),
             ["policy", "test", .. string[] rest] => await PolicyCommands.TestAsync(rest),

@@ -34,6 +34,26 @@ internal sealed record InitOutput(
     [property: JsonPropertyName("framework")] string Framework,
     [property: JsonPropertyName("note")] string Note);
 
+/// <summary><c>bower init linux-syslog</c> output: metadata and file paths only, never key material.</summary>
+internal sealed record LinuxSyslogInitOutput(
+    [property: JsonPropertyName("initialized")] bool Initialized,
+    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("output")] string Output,
+    [property: JsonPropertyName("outDir")] string OutDir,
+    [property: JsonPropertyName("packId")] string PackId,
+    [property: JsonPropertyName("packVersion")] string PackVersion,
+    [property: JsonPropertyName("signedByKeyId")] string SignedByKeyId,
+    [property: JsonPropertyName("packHash")] string PackHash,
+    [property: JsonPropertyName("packPath")] string PackPath,
+    [property: JsonPropertyName("publicKeyPath")] string PublicKeyPath,
+    [property: JsonPropertyName("syslogConfigPath")] string SyslogConfigPath,
+    [property: JsonPropertyName("expectationsPath")] string ExpectationsPath,
+    [property: JsonPropertyName("envPath")] string EnvPath,
+    [property: JsonPropertyName("rsyslogConfigPath")] string RsyslogConfigPath,
+    [property: JsonPropertyName("applyScriptPath")] string ApplyScriptPath,
+    [property: JsonPropertyName("syslogTransport")] string SyslogTransport,
+    [property: JsonPropertyName("azureIdentity")] string AzureIdentity);
+
 internal sealed record PackInspectOutput(
     string Id,
     string Version,
@@ -273,6 +293,7 @@ internal sealed record BundleImportOutput(
 [JsonSerializable(typeof(PolicyValidationOutput))]
 [JsonSerializable(typeof(PipelineValidationOutput))]
 [JsonSerializable(typeof(InitOutput))]
+[JsonSerializable(typeof(LinuxSyslogInitOutput))]
 [JsonSerializable(typeof(PackInspectOutput))]
 [JsonSerializable(typeof(PackTestReportOutput))]
 [JsonSerializable(typeof(PrivacyValidationOutput))]

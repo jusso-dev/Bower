@@ -55,6 +55,9 @@ Commands:
   bower queue verify --database FILE [--expect-head SEQUENCE:HASH]
   bower queue backup --database FILE --output BACKUP [--collector-id ID]
   bower queue restore --backup BACKUP --database FILE [--allow-damaged]
+  bower init linux-syslog [--out-dir DIR] [--pack-source DIR] [--mode local-msi|gateway-relp|gateway-tls]
+        [--dce-endpoint URL] [--dcr-id ID] [--azure-client-id GUID] [--output azure-logs-ingestion|ama-syslog]
+        [--allowed-senders CIDR,...] [--collector-host HOST] [--signing-key PRIVATE.pem] [--json]
   bower developer init [--path PATH]
   bower privacy validate FILE [--hmac-key-file FILE] [--sample FILE]
   bower policy test EVENT.json... [--policy-directory DIR] [--pack FILE --trusted-key PUB]
@@ -97,6 +100,7 @@ Commands:
 | `bower keys` | [Signed packs](../deployment/packs.md) |
 | `bower pack` | [Signed packs](../deployment/packs.md) |
 | `bower evidence` | [Evidence bundles](../operations/evidence-bundles.md) |
+| `bower init` | [Transform Linux syslog](../deployment/linux-syslog-transformation.md) |
 | `bower developer` | [ASP.NET Core](../developer-integration/aspnetcore.md) |
 | `bower privacy` | [Custom redaction rules](../privacy/custom-redaction-rules.md) |
 | `bower policy` | [Suppression, population diff and archive](../operations/suppression-archive-and-source-silence.md) |

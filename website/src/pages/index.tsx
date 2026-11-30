@@ -11,8 +11,19 @@ import styles from "./index.module.css";
 
 const INSTALLS = [
   {
+    id: "linux-msi",
+    label: "Linux + MSI",
+    language: "bash",
+    code: `# Azure VM / Azure Arc: Managed Identity (zero client secrets, zero TLS certs on loopback RELP)
+bower init linux-syslog --pack-source ./packs/linux-syslog-security \\
+  --dce-endpoint "$DCE" --dcr-id "$DCR" --out-dir ./bower-setup
+sudo ./bower-setup/apply-linux.sh
+bower doctor && bower evidence run --collector-url http://127.0.0.1:4319`,
+    guide: "/deployment/linux-syslog-transformation/"
+  },
+  {
     id: "linux",
-    label: "Linux",
+    label: "Linux offline",
     language: "bash",
     code: `tar -xzf bower-collector-offline-0.1.0-linux-amd64.tar.gz
 cd bower-collector-offline-0.1.0-linux-amd64

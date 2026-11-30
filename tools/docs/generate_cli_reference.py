@@ -27,6 +27,7 @@ GUIDES = {
     "keys": ("Signed packs", "../deployment/packs.md"),
     "pack": ("Signed packs", "../deployment/packs.md"),
     "evidence": ("Evidence bundles", "../operations/evidence-bundles.md"),
+    "init": ("Transform Linux syslog", "../deployment/linux-syslog-transformation.md"),
     "developer": ("ASP.NET Core", "../developer-integration/aspnetcore.md"),
     "privacy": ("Custom redaction rules", "../privacy/custom-redaction-rules.md"),
     "policy": ("Suppression, population diff and archive", "../operations/suppression-archive-and-source-silence.md"),

@@ -48,6 +48,7 @@ Local tests do not prove tenant delivery or complete detection of arbitrary secr
 | **Tamper evidence** | Hash-chained queue ledger, head witnessed by the management plane | Not offered at the collector |
 | **Signed content** | Packs (policy, privacy profile, parsers, detections, samples, DCR) are signed, hash-pinned and tested before signing | Unsigned community content |
 | **AWS and Google Cloud, same contract** | GuardDuty, Security Hub, high-value CloudTrail, Security Command Center and admin audit logs arrive as the same semantic events through the same redaction and policy; cloud queues are acknowledged only after the collector accepts, with no stored cloud keys and Australian region pinning | Per-cloud connectors that forward everything, or polling with stored access keys |
+| **Zero-secret Managed Identity (MSI)** | Uses Azure VM / Azure Arc Managed Identity by default (`BOWER_AZURE_CREDENTIAL=managed-identity`) with single-DCR RBAC (`deploy/bicep/main.bicep`) and 1-command `bower init linux-syslog` setup (zero client secrets, zero TLS certs in local loopback RELP mode) | AMA uses MSI too, but forwards raw unredacted logs off-host; Cribl typically uses Entra client secrets and manual DCRs |
 | **Sovereignty** | Self-hosted, region checks for Australian endpoints, no data leaves your tenant except to your Sentinel | Hosted control planes; Sentinel processes Australian workspace data in a US region |
 
 The comparison reflects vendor documentation reviewed in October 2026; see
