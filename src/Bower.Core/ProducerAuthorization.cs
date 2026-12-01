@@ -188,24 +188,29 @@ public sealed class ProducerAuthorization
 /// Thread-safe holder combining local startup producer scopes with verified ECDSA-signed
 /// managed scopes pulled from the Management API.
 /// </summary>
-public sealed class ProducerAuthorizationHolder(ProducerAuthorization baseline)
+public sealed class ProducerAuthorizationHolder(ProducerAuthorization baseline, TimeProvider? clock = null)
 {
-    private ProducerAuthorization current = baseline ?? throw new ArgumentNullException(nameof(baseline));
-    private string? managedHash;
+    private sealed record Deployment(ProducerAuthorization Combined, string Hash, DateTimeOffset ExpiresAt);
+    private readonly ProducerAuthorization local = baseline ?? throw new ArgumentNullException(nameof(baseline));
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
+    private Deployment? managed;
 
-    public ProducerAuthorization Current => Volatile.Read(ref current);
+    private Deployment? Active => Volatile.Read(ref managed) is { } deployment && time.GetUtcNow() < deployment.ExpiresAt
+        ? deployment : null;
 
-    public string? ManagedScopesHash => Volatile.Read(ref managedHash);
+    public ProducerAuthorization Current => Active?.Combined ?? local;
+
+    public string? ManagedScopesHash => Active?.Hash;
 
     public bool IsAuthorized(string producer, JsonElement candidate) =>
         Current.IsAuthorized(producer, candidate);
 
-    public void ApplyManagedScopes(ProducerAuthorization managed, string scopesHash)
+    public void ApplyManagedScopes(ProducerAuthorization authorization, string hash, DateTimeOffset expiresAt)
     {
-        ArgumentNullException.ThrowIfNull(managed);
-        ArgumentException.ThrowIfNullOrWhiteSpace(scopesHash);
-        ProducerAuthorization combined = baseline.MergeWith(managed);
-        Volatile.Write(ref current, combined);
-        Volatile.Write(ref managedHash, scopesHash);
+        ArgumentNullException.ThrowIfNull(authorization);
+        ArgumentException.ThrowIfNullOrWhiteSpace(hash);
+        Deployment? previous = Volatile.Read(ref managed);
+        ProducerAuthorization combined = previous?.Hash == hash ? previous.Combined : local.MergeWith(authorization);
+        Volatile.Write(ref managed, new Deployment(combined, hash, expiresAt));
     }
 }

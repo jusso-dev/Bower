@@ -9,9 +9,8 @@ using Bower.Source.File;
 namespace Bower.Source.Docker;
 
 /// <summary>
-/// Position in a container's json-file log. The fingerprint identifies the file by its
-/// first bytes (which never change once written), so rotation is detected even though
-/// Docker reuses the same file name.
+/// Position in a container's json-file log. The prefix digest and the open handle's
+/// file identifier distinguish retained generations when Docker reuses the log name.
 /// <para>
 /// <paramref name="Discarding"/> (additive, omitted when false) means <paramref name="Offset"/>
 /// is the next physical chunk of an oversized logical line: chunks up to and including its
@@ -22,7 +21,8 @@ public sealed record DockerLogCursor(
     int SchemaVersion,
     string Fingerprint,
     long Offset,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Discarding = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Discarding = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FileId = null)
 {
     public const int CurrentSchemaVersion = 1;
 
@@ -59,7 +59,8 @@ public sealed record DockerLogRecord(
     DateTimeOffset? Time,
     string FileFingerprint,
     long StartOffset,
-    long EndOffset);
+    long EndOffset,
+    string? FileId = null);
 
 public sealed record DockerLogBatch(
     IReadOnlyList<DockerLogRecord> Records,
@@ -107,13 +108,32 @@ public static class DockerJsonLogReader
         FileTailHandle? rotated = null;
         try
         {
-            return FileTailFiles.Plan(
+            FileTailHandle? Previous() => rotated ??= FileTailHandle.OpenWithPrefixIdentity(container.LogPath + ".1");
+            bool migrated = false;
+            if (current is not null && cursor is { FileId: null, Fingerprint.Length: > 0 })
+            {
+                // A v1 prefix alone cannot prove which generation owns the offset. Drain
+                // its retained predecessor first, otherwise replay current conservatively.
+                if (Previous() is { } previous && previous.Fingerprint == cursor.Fingerprint)
+                {
+                    cursor = current.Fingerprint == previous.Fingerprint || cursor.Offset > previous.Length
+                        ? new DockerLogCursor(DockerLogCursor.CurrentSchemaVersion, previous.Fingerprint!, 0, FileId: previous.FileId)
+                        : cursor with { FileId = previous.FileId };
+                }
+                else
+                {
+                    cursor = new DockerLogCursor(DockerLogCursor.CurrentSchemaVersion, current.Fingerprint!, 0, FileId: current.FileId);
+                }
+                migrated = true;
+            }
+            DockerLogBatch batch = FileTailFiles.Plan(
                 current,
-                fileId: null,
-                () => rotated ??= FileTailHandle.OpenWithPrefixIdentity(container.LogPath + ".1"),
+                current?.FileId,
+                Previous,
                 cursor is null ? null : Shared(cursor),
                 options.StartAtEnd ? StartAtEndPolicy : ReplayPolicy,
                 new Decoder(options));
+            return migrated ? batch with { RotationGap = true } : batch;
         }
         finally
         {
@@ -175,11 +195,11 @@ public static class DockerJsonLogReader
 
     // Mapped by name; Docker's JSON and schema version stay DockerLogCursor's own (see Docker()).
     private static FileTailCursor Shared(DockerLogCursor cursor) =>
-        new(cursor.SchemaVersion, cursor.Fingerprint, cursor.Offset, cursor.Discarding);
+        new(cursor.SchemaVersion, cursor.Fingerprint, cursor.Offset, cursor.Discarding, cursor.FileId);
 
     /// <summary>Docker's own schema version, independent of the file tail cursor's.</summary>
     internal static DockerLogCursor Docker(FileTailCursor cursor) =>
-        new(DockerLogCursor.CurrentSchemaVersion, cursor.Fingerprint, cursor.Offset, cursor.Discarding);
+        new(DockerLogCursor.CurrentSchemaVersion, cursor.Fingerprint, cursor.Offset, cursor.Discarding, cursor.FileId);
 
     private static DockerLogBatch ReadFile(
         FileTailHandle file,
@@ -282,7 +302,7 @@ public static class DockerJsonLogReader
                     pendingTime,
                     cursor.Fingerprint,
                     pendingStart,
-                    position));
+                    position, cursor.FileId));
             }
 
             committed = position;

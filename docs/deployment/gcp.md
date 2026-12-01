@@ -99,6 +99,8 @@ memory until five minutes before expiry and are never logged or written to disk.
 
 ## Delivery guarantees
 
+- Upgrade collectors before forwarders. Before pulling, the agent requires authenticated
+  `GET /health/intake` to report `ready`. An invalid ingest receipt leaves the message retryable.
 - A message is acknowledged only after its event was accepted or rejected by policy.
 - Backpressure sets the ack deadline to `BOWER_RETRY_SECONDS`; Pub/Sub redelivers
   afterwards. The agent does not pull while the collector is unreachable.

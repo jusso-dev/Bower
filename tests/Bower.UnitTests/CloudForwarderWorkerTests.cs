@@ -48,6 +48,8 @@ public sealed class CloudForwarderWorkerTests
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge)]
     [InlineData(HttpStatusCode.Conflict)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
     [InlineData(HttpStatusCode.Unauthorized)]
@@ -879,7 +881,7 @@ public sealed class CloudForwarderWorkerTests
         {
             if (request.Method == HttpMethod.Get)
             {
-                return new HttpResponseMessage(HttpStatusCode.OK);
+                return ForwardingReceiptTests.Ready();
             }
 
             string body = await request.Content!.ReadAsStringAsync(cancellationToken);
@@ -889,7 +891,7 @@ public sealed class CloudForwarderWorkerTests
                 await clock.Delay(wait, cancellationToken);
             }
 
-            return new HttpResponseMessage(respond(body));
+            return ForwardingReceiptTests.Receipt(body, respond(body));
         }
     }
 
@@ -941,7 +943,7 @@ public sealed class CloudForwarderWorkerTests
             respond(request);
     }
 
-    /// <summary>Collector stand-in: /health reports reachability; /v1/events uses the responder.</summary>
+    /// <summary>Collector stand-in: /health/intake reports readiness; /v1/events uses the responder.</summary>
     private sealed class Collector(Func<string, HttpStatusCode> respond, bool reachable = true) : HttpMessageHandler
     {
         public List<string> Bodies { get; } = [];
@@ -954,14 +956,14 @@ public sealed class CloudForwarderWorkerTests
         {
             if (request.Method == HttpMethod.Get)
             {
-                return reachable ? new HttpResponseMessage(HttpStatusCode.OK) : throw new HttpRequestException("connection refused");
+                return reachable ? ForwardingReceiptTests.Ready() : throw new HttpRequestException("connection refused");
             }
 
             string body = await request.Content!.ReadAsStringAsync(cancellationToken);
             Bodies.Add(body);
             Authorizations.Add(request.Headers.Authorization?.ToString() ?? string.Empty);
             Origins.Add(request.Headers.TryGetValues(Bower.Forwarding.OriginHeader.Name, out IEnumerable<string>? values) ? values.Single() : null);
-            return new HttpResponseMessage(respond(body));
+            return ForwardingReceiptTests.Receipt(body, respond(body));
         }
     }
 }

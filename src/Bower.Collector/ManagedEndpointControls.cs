@@ -14,7 +14,8 @@ public sealed record VerifiedProducerScopeDeployment(
     string CollectorId,
     string Environment,
     string ScopesHash,
-    ProducerAuthorization Authorization);
+    ProducerAuthorization Authorization,
+    DateTimeOffset ExpiresAt);
 
 public sealed record VerifiedEndpointConfig(
     string CollectorId,
@@ -98,7 +99,7 @@ public static class ManagedEndpointControlVerifier
         try
         {
             ProducerAuthorization authorization = ProducerAuthorization.FromJson(scopesNode.ToJsonString());
-            return new VerifiedProducerScopeDeployment(docCollector, environment, scopesHash, authorization);
+            return new VerifiedProducerScopeDeployment(docCollector, environment, scopesHash, authorization, expiresAt);
         }
         catch (FormatException)
         {
@@ -257,15 +258,16 @@ public sealed partial class ManagedEndpointControlSyncJob(
 
         VerifiedProducerScopeDeployment? verified = ManagedEndpointControlVerifier.VerifyProducerScopes(
             bytes, settings.CollectorId, trustedKeys, clock.GetUtcNow());
-        if (verified is null)
+        if (verified is null || verified.Environment != settings.Environment)
         {
             LogVerificationFailed(logger, "producer-scopes");
             return;
         }
 
-        if (!string.Equals(producerHolder.ManagedScopesHash, verified.ScopesHash, StringComparison.Ordinal))
+        bool changed = producerHolder.ManagedScopesHash != verified.ScopesHash;
+        producerHolder.ApplyManagedScopes(verified.Authorization, verified.ScopesHash, verified.ExpiresAt);
+        if (changed)
         {
-            producerHolder.ApplyManagedScopes(verified.Authorization, verified.ScopesHash);
             LogProducerScopesApplied(logger, verified.ScopesHash, verified.Authorization.ScopeCount);
         }
     }
@@ -288,21 +290,15 @@ public sealed partial class ManagedEndpointControlSyncJob(
 
         VerifiedEndpointConfig? verified = ManagedEndpointControlVerifier.VerifyEndpointConfig(
             bytes, settings.CollectorId, trustedKeys, clock.GetUtcNow());
-        if (verified is null)
+        if (verified is null || verified.Environment != settings.Environment)
         {
             LogVerificationFailed(logger, "endpoint-config");
             return;
         }
 
-        if (verified.IntakePaused && !intakeGate.IsPaused)
+        if (intakeGate.SetConfiguredPause(verified.IntakePaused))
         {
-            intakeGate.Pause();
-            LogEndpointConfigApplied(logger, verified.ConfigHash, verified.OutputMode, true);
-        }
-        else if (!verified.IntakePaused && intakeGate.IsPaused)
-        {
-            intakeGate.Resume();
-            LogEndpointConfigApplied(logger, verified.ConfigHash, verified.OutputMode, false);
+            LogEndpointConfigApplied(logger, verified.ConfigHash, verified.OutputMode, verified.IntakePaused);
         }
     }
 

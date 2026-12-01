@@ -8,31 +8,29 @@ namespace Bower.Collector;
 public sealed class CollectorIntakeGate(TimeProvider? clock = null)
 {
     private readonly TimeProvider time = clock ?? TimeProvider.System;
-    private int paused;
-    private long pausedAtTicks;
+    private long commandPause;
+    private long configuredPause;
 
-    public bool IsPaused => Volatile.Read(ref paused) != 0;
+    public bool IsPaused => PausedAt.HasValue;
 
     public DateTimeOffset? PausedAt
     {
         get
         {
-            long ticks = Volatile.Read(ref pausedAtTicks);
+            long command = Volatile.Read(ref commandPause);
+            long configured = Volatile.Read(ref configuredPause);
+            long ticks = command == 0 || configured == 0 ? Math.Max(command, configured) : Math.Min(command, configured);
             return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
         }
     }
 
-    public void Pause()
-    {
-        Volatile.Write(ref pausedAtTicks, time.GetUtcNow().UtcTicks);
-        Volatile.Write(ref paused, 1);
-    }
+    public void Pause() => Interlocked.CompareExchange(ref commandPause, time.GetUtcNow().UtcTicks, 0);
 
-    public void Resume()
-    {
-        Volatile.Write(ref paused, 0);
-        Volatile.Write(ref pausedAtTicks, 0);
-    }
+    public void Resume() => Volatile.Write(ref commandPause, 0);
+
+    public bool SetConfiguredPause(bool paused) => paused
+        ? Interlocked.CompareExchange(ref configuredPause, time.GetUtcNow().UtcTicks, 0) == 0
+        : Interlocked.Exchange(ref configuredPause, 0) != 0;
 }
 
 /// <summary>Rejects HTTP intake with 503 while <see cref="CollectorIntakeGate.IsPaused"/> is set.</summary>

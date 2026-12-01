@@ -203,7 +203,7 @@ public static class FileTailFiles
                 // its start and count the gap: a restore replays with the same event ids.
                 if (otherFile)
                 {
-                    return Previous(at) is not null
+                    return Previous(at) is { } previous && (policy.DrainCopyOfSameIdentity || previous.FileId == at.FileId)
                         ? Drain(StartDrain(at, FileTailCursor.RenameDrain))
                         : decoder.Scan(current!, Normal(fingerprint!, 0, fileId), false, true);
                 }
@@ -222,7 +222,7 @@ public static class FileTailFiles
                 return decoder.Scan(current!, Normal(fingerprint!, 0, fileId), false, true);
             }
 
-            if (sameFile)
+            if (sameFile && policy.DrainCopyOfSameIdentity)
             {
                 // The same file rewritten in place (its first line changed): copytruncate.
                 if (Previous(at) is not null)
@@ -235,8 +235,9 @@ public static class FileTailFiles
                     : decoder.Scan(current!, Normal(fingerprint, 0, fileId), false, true);
             }
 
-            // Another file at the path: rename rotation when path.1 is ours.
-            if (Previous(at) is not null)
+            // A renamed Docker file keeps its open-handle ID. A copy of the current
+            // inode that was truncated in place can have a different ID.
+            if (Previous(at) is { } predecessor && (!otherFile || policy.DrainCopyOfSameIdentity || predecessor.FileId == at.FileId))
             {
                 return Drain(StartDrain(at, FileTailCursor.RenameDrain));
             }

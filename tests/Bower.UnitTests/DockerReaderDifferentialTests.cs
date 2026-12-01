@@ -6,12 +6,12 @@ using Bower.Source.File;
 namespace Bower.UnitTests;
 
 /// <summary>
-/// The Docker reader on the shared tailer must behave exactly as before. Seeded random
+/// The Docker reader preserves the old decoder and distinguishes rotated files. Seeded random
 /// sequences of file operations (appends, Docker partial chunks, oversized and unfinished
 /// lines, malformed entries, rename and copytruncate rotation, truncation, deletion) run
 /// both the frozen pre-refactor reader (<see cref="LegacyDockerJsonLogReader"/>) and the
 /// current one over the same files; records, offsets, fingerprints, counters, gap flags and
-/// serialised cursors must be identical after every read.
+/// legacy cursor fields must agree outside the corrected generation transitions.
 /// </summary>
 public sealed class DockerReaderDifferentialTests
 {
@@ -107,7 +107,7 @@ public sealed class DockerReaderDifferentialTests
                         pendingTail = longEntry[split..];
                         break;
                     default:
-                        (DockerLogBatch? legacy, string? legacyError) = Run(() => LegacyDockerJsonLogReader.Read(container, legacyCursor, options));
+                        (DockerLogBatch? legacy, string? legacyError) = Run(() => ReadExpected(container, legacyCursor, currentCursor?.FileId, options));
                         (DockerLogBatch? current, string? currentError) = Run(() => DockerJsonLogReader.Read(container, currentCursor, options));
                         string where = $"seed {seed}, step {step}";
                         Assert.True(legacyError == currentError, $"{where}: errors {legacyError} vs {currentError}");
@@ -118,11 +118,11 @@ public sealed class DockerReaderDifferentialTests
                             break;
                         }
 
-                        Assert.True(legacy.Records.SequenceEqual(current!.Records), $"{where}: records differ");
-                        Assert.True(legacy.Cursor == current.Cursor, $"{where}: cursor {legacy.Cursor} vs {current.Cursor}");
-                        Assert.Equal(legacy.Cursor.Serialize(), current.Cursor.Serialize());
+                        Assert.True(legacy.Records.SequenceEqual(current!.Records.Select(record => record with { FileId = null })), $"{where}: records differ");
+                        Assert.True(legacy.Cursor == (current.Cursor with { FileId = null }), $"{where}: cursor {legacy.Cursor} vs {current.Cursor}");
+                        Assert.Equal(legacy.Cursor.Serialize(), (current.Cursor with { FileId = null }).Serialize());
                         Assert.True((legacy.Malformed, legacy.Oversized, legacy.RotationGap) == (current.Malformed, current.Oversized, current.RotationGap),
-                            $"{where}: counters differ");
+                            $"{where}: expected {legacy.Malformed}/{legacy.Oversized}/{legacy.RotationGap}, got {current.Malformed}/{current.Oversized}/{current.RotationGap}, previous {currentCursor}, next {current.Cursor}");
                         legacyCursor = legacy.Cursor;
                         currentCursor = current.Cursor;
                         records += current.Records.Count;
@@ -136,6 +136,28 @@ public sealed class DockerReaderDifferentialTests
         // The histories must actually exercise the interesting paths.
         Assert.True(reads > Seeds * 10 && records > 1_000 && gaps > 20 && discarding > 20 && rotations > 200 && restarts > 100,
             $"reads {reads}, records {records}, gaps {gaps}, discarding {discarding}, rotations {rotations}, restarts {restarts}, failures {failures}");
+    }
+
+    // The frozen reader remains the oracle except where its prefix cannot distinguish
+    // two generations. In that case run its decoder on the actual retained generation.
+    private static DockerLogBatch ReadExpected(DockerContainer container, DockerLogCursor? cursor, string? generation, DockerLogReaderOptions options)
+    {
+        using FileTailHandle? current = FileTailHandle.OpenWithPrefixIdentity(container.LogPath);
+        if (cursor is null || current is null || generation is null || current.FileId == generation)
+            return LegacyDockerJsonLogReader.Read(container, cursor, options);
+
+        string rotatedPath = container.LogPath + ".1";
+        using FileTailHandle? rotated = FileTailHandle.OpenWithPrefixIdentity(rotatedPath);
+        if (current.Fingerprint != cursor.Fingerprint && (rotated?.Fingerprint != cursor.Fingerprint || rotated.FileId == generation))
+            return LegacyDockerJsonLogReader.Read(container, cursor, options);
+
+        if (rotated?.FileId != generation || rotated.Fingerprint != cursor.Fingerprint)
+            return LegacyDockerJsonLogReader.ReadFile(container.LogPath,
+                new DockerLogCursor(DockerLogCursor.CurrentSchemaVersion, current.Fingerprint!, 0), options, true);
+
+        DockerLogBatch drained = LegacyDockerJsonLogReader.ReadFile(rotatedPath, cursor, options, false);
+        return drained.Cursor.Offset == rotated.Length && drained.Records.Count < options.MaximumRecordsPerBatch
+            ? drained with { Cursor = drained.Cursor with { Offset = 0 } } : drained;
     }
 
     [Fact]

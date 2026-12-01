@@ -33,7 +33,7 @@ function stub(getFleet: () => Response) {
     if (path === "/api/fleet") return getFleet();
     if (path === "/api/fleet/edge-2") return respond(relay);
     if (path === "/api/collectors/edge-2") return respond({
-      id: relay.id, machineName: relay.machineName, environment: relay.site,
+      id: relay.id, machineName: relay.machineName, environment: relay.site, reportedEnvironment: "Unapproved site",
       status: "Active", version: "0.1.0", queueDepth: 3, deadLettered: 0,
       deliveryStatus: "healthy", policyHash: "default", lastSeenAt: relay.lastSeenAt,
       sources: [{ id: "syslog", type: "syslog", status: "healthy", lastEventAt: null }],
@@ -121,6 +121,7 @@ describe("Plain-language fleet", () => {
     fireEvent.click(await screen.findByRole("link", { name: "View details for Branch collector" }));
     expect(await screen.findByRole("region", { name: "Branch collector" })).toBeTruthy();
     expect(await screen.findByText("No acceptance reported yet", { exact: false })).toBeTruthy();
+    expect(screen.getByText("Registration denied for Unapproved site")).toBeTruthy();
     expect(screen.getByText("Through a relay")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Configured sources" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Approve|Suspend|Revoke/ })).toBeNull();

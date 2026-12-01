@@ -68,7 +68,7 @@ messages are a contract: change them only with a migration note.
   a change here must keep `DockerSourceTests`, `DockerSidecarWorkerTests`,
   `DockerCursorCompatibilityTests`, `DockerReaderDifferentialTests` and
   `DockerSharedTailerTests` passing unchanged. The Docker reader maps cursors by name
-  (`Shared()` and `Docker()`), so keep `FileTailCursor`'s `Fingerprint`, `Offset` and
+  (`Shared()` and `Docker()`), so keep `FileTailCursor`'s `FileId`, `Fingerprint`, `Offset` and
   `Discarding` with the meanings `DockerLogCursor` gives them. Docker's JSON and schema
   version are `DockerLogCursor`'s own, and it keeps none of the rotation fields, so nothing
   under Docker's policy may depend on them.

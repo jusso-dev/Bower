@@ -879,3 +879,7 @@ fields.
   `1.75 × (M + 4 MiB)`; volumes sized for the old figure may reach the critical
   watermark while a large backlog is acknowledged (intake pauses; nothing is lost).
 - Power loss, filesystem corruption and backup/restore are not covered here.
+
+## Queue capacity accounting
+
+On startup the collector reconciles outstanding payload bytes once under the SQLite writer lock. A singleton total and table triggers then account for inserts, state changes and deletes in the same transaction, including rollback and source savepoints. The schema-v5 extension also counts writes from older binaries. On large existing queues, allow time for the startup scan before enabling intake.

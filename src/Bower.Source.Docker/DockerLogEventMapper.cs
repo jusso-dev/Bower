@@ -118,7 +118,7 @@ public sealed partial class DockerLogEventMapper(DockerMapperOptions options)
         // Deterministic id: re-reading the same bytes yields the same event, so the
         // collector queue deduplicates replays after restarts or rotation.
         string originalId = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-            $"{container.Id}\u001f{record.FileFingerprint}\u001f{record.StartOffset}")))[..32];
+            $"{container.Id}\u001f{record.FileFingerprint}\u001f{record.FileId}\u001f{record.StartOffset}")))[..32];
         string lineDigest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(record.Text)));
         string? user = Group(match, "user");
         string? address = Group(match, "ip");

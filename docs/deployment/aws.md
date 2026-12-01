@@ -136,8 +136,8 @@ stored in Bower.
 
 ## Delivery guarantees
 
-- A message is deleted only after every event in it was accepted (2xx) or
-  definitively rejected by policy (400/413/422).
+- SQS deletes a message after every event has a matching collector receipt or a
+  confirmed permanent refusal. A bare proxy error or a 2xx login page leaves it retryable.
 - Collector backpressure (503, 5xx, 401/403, network errors) releases the message
   with `BOWER_RETRY_SECONDS` visibility; a 429 is retried in place.
 - Every received message is leased by elapsed time: on receive the agent sets its
@@ -146,9 +146,10 @@ stored in Bower.
   S3 reads, forwarding or 429 retries are still running. If a renewal fails or the lease
   deadline passes, work on that message stops and it is neither deleted nor released;
   SQS redelivers it and the collector deduplicates its deterministic event ids.
-- Before each receive the agent probes the collector's `/health`. While the collector
-  is unreachable it does not receive, so an outage does not spend delivery attempts
-  and push healthy messages into the dead-letter queue.
+- Before each receive the agent requires an authenticated `GET /health/intake` JSON
+  response with status `ready`. Upgrade collectors before agents. While intake is
+  paused, waiting for managed privacy, full, or unreachable, the agent stops receiving.
+  Messages keep their remaining delivery attempts until intake recovers.
 - Malformed messages are made visible again immediately so SQS moves them to the
   dead-letter queue after `MaxReceiveCount`. Inspect them there and use SQS
   dead-letter queue redrive after fixing the cause.

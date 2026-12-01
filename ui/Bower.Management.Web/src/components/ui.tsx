@@ -83,7 +83,12 @@ export function CollectorTable({
               <td data-label="Status">
                 <StatusBadge status={collector.status} />
               </td>
-              {!compact && <td data-label="Environment">{collector.environment}</td>}
+              {!compact && (
+                <td data-label="Environment">
+                  {collector.environment}
+                  {collector.reportedEnvironment && <small>Registration denied for {collector.reportedEnvironment}</small>}
+                </td>
+              )}
               {!compact && <td data-label="Sources">{collector.sources.length}</td>}
               <td data-label="Queue">{collector.queueDepth.toLocaleString()}</td>
               <td data-label="Delivery">

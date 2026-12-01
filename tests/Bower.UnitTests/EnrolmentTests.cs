@@ -206,6 +206,25 @@ public sealed class EnrolmentTests
     }
 
     [Fact]
+    public async Task EnvironmentMoveRequiresCollectorBoundTokenAndReturnsToPending()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(Start);
+        await using WebApplication app = await StartAsync(directory, clock, ct);
+        await EnrolAndApproveAsync(app, clock, ct);
+        clock.Advance(CollectorEnrolment.CredentialLifetime + TimeSpan.FromDays(1));
+
+        const string target = "staging";
+        string unbound = await CreateTokenAsync(app, ct, environment: target);
+        Assert.Equal(HttpStatusCode.Forbidden, (await EnrolAsync(app, unbound, ct, environment: target)).Status);
+        string bound = await CreateTokenAsync(app, ct, collectorId: CollectorId, environment: target);
+        var moved = await EnrolAsync(app, bound, ct, environment: target);
+        Assert.Equal(HttpStatusCode.Accepted, moved.Status);
+        Assert.Equal(CollectorStatus.Pending, moved.Credential!.Status);
+    }
+
+    [Fact]
     public async Task Credentials_AreBoundToTheirCollectorAndRefusedWhenForgedExpiredOrRevoked()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
@@ -643,11 +662,12 @@ public sealed class EnrolmentTests
         WebApplication app,
         CancellationToken ct,
         int? hours = null,
-        string? collectorId = null)
+        string? collectorId = null,
+        string environment = Environment)
     {
         using HttpResponseMessage response = await Client(app, BowerRoles.Administrator).PostAsJsonAsync(
             "/api/enrolment-tokens",
-            new EnrolmentTokenRequest(Environment, "Expected on-prem collector", collectorId, hours),
+            new EnrolmentTokenRequest(environment, "Expected on-prem collector", collectorId, hours),
             ct);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<IssuedEnrolmentToken>(Json, ct))!.Token;

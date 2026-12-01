@@ -51,6 +51,13 @@ public sealed partial class FunctionCollector(
     public static CollectorResponse Health() =>
         Json(200, new HealthResponse("healthy"), FunctionJsonContext.Default.HealthResponse);
 
+    public async Task<CollectorResponse> IntakeReadinessAsync(string? authorizationHeader, CancellationToken cancellationToken)
+    {
+        AuthenticationOutcome auth = await authenticator.AuthenticateAsync(authorizationHeader, cancellationToken);
+        return auth.Caller is null ? AuthenticationFailed(auth.Failure)
+            : Json(200, new HealthResponse("ready"), FunctionJsonContext.Default.HealthResponse);
+    }
+
     public async Task<CollectorResponse> StatusAsync(string? authorizationHeader, CancellationToken cancellationToken)
     {
         AuthenticationOutcome authentication = await authenticator.AuthenticateAsync(authorizationHeader, cancellationToken);

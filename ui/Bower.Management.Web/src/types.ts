@@ -34,6 +34,7 @@ export interface Collector {
   id: string;
   machineName: string;
   environment: string;
+  reportedEnvironment?: string | null;
   version: string;
   status: CollectorStatus;
   principalObjectId: string;

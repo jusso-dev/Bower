@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Bower.Abstractions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 
@@ -24,7 +25,11 @@ public sealed class CollectorFunctions(FunctionCollector collector)
         CollectorResponse response = await collector.IngestAsync(
             new IngestRequest(Header(request, "Authorization"), Header(request, "Content-Type"), length, request.Body),
             cancellationToken);
-        return await WriteAsync(request, response, cancellationToken);
+        HttpResponseData result = await WriteAsync(request, response, cancellationToken);
+        string? correlation = Header(request, IngestReceipt.Header);
+        if (response.StatusCode is 400 or 413 or 422 && IngestReceipt.IsValid(correlation))
+            result.Headers.Add(IngestReceipt.Header, correlation!);
+        return result;
     }
 
     /// <summary>Anonymous liveness: status only, no configuration or delivery detail.</summary>
@@ -33,6 +38,12 @@ public sealed class CollectorFunctions(FunctionCollector collector)
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "health")] HttpRequestData request,
         CancellationToken cancellationToken) =>
         WriteAsync(request, FunctionCollector.Health(), cancellationToken);
+
+    [Function("intake-readiness")]
+    public async Task<HttpResponseData> IntakeReadinessAsync(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "health/intake")] HttpRequestData request,
+        CancellationToken cancellationToken) =>
+        await WriteAsync(request, await collector.IntakeReadinessAsync(Header(request, "Authorization"), cancellationToken), cancellationToken);
 
     /// <summary>Metadata-only status for authenticated producers (policy hash, mode, limits).</summary>
     [Function("status")]

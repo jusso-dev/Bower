@@ -34,7 +34,16 @@ ready-to-use onboarding kit:
    `ProducerAuthorizationHolder` without a restart.
 5. An administrator (`Bower.Administrator`) can revoke an approved scope
    (`POST /api/producer-scopes/{id}/revoke`), removing it from subsequent signed
-   deployments.
+   deployments. Each verified deployment is valid for 24 hours. A disconnected collector
+   falls back to its local startup scopes when its managed grant expires. A successful
+   refresh renews the deadline even if the set is unchanged.
+
+Collector registration binds the environment. A conflicting report is denied and audited
+as `collector.environment-change-denied`. Machine details show the reported environment
+until the collector registers with its bound value again. Before upgrading management, reconcile existing
+active bindings against the approved inventory. Move a token-enrolled host with a new
+collector-bound enrolment token for the target environment and a fresh approval. For
+Entra enrolment, register a new collector ID and approve its environment.
 
 ## Collector output and AMA endpoint configuration
 
@@ -52,7 +61,7 @@ guardrails across an environment or for a specific collector:
   ready-to-apply environment file for systemd, Ansible, or container deployments.
 - Collectors also poll `GET /api/collectors/{id}/endpoint-config/deployment` (signed
   `bower.collector-endpoint-config/v1`). When the verified config sets `intakePaused`,
-  the collector toggles its intake gate automatically.
+  the collector maintains a configured pause independently of command pauses. Both must be cleared for intake to resume.
 
 ## Agent endpoint registry and controls
 

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
+using Bower.Abstractions;
 
 namespace Bower.Forwarding;
 
@@ -19,7 +21,10 @@ public enum SendOutcome
     Throttled,
 
     /// <summary>The ingest token was refused. Retry later; needs operator action.</summary>
-    Unauthorized
+    Unauthorized,
+
+    /// <summary>Response could not prove a disposition for this event. Retry without settling.</summary>
+    InvalidReceipt
 }
 
 /// <summary>
@@ -42,6 +47,8 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
+        string correlation = Guid.NewGuid().ToString("N");
+        request.Headers.Add(IngestReceipt.Header, correlation);
         if (!string.IsNullOrEmpty(origin))
         {
             request.Headers.TryAddWithoutValidation(OriginHeader.Name, origin);
@@ -54,16 +61,42 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
 
         try
         {
-            // Only the status matters: do not buffer the response body (bounded drain on dispose).
+            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(client.Timeout);
             using HttpResponseMessage response = await client.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken);
-            return Classify(response.StatusCode);
+                deadline.Token);
+            HttpStatusCode status = response.StatusCode;
+            SendOutcome outcome = Classify(status);
+            if (outcome != SendOutcome.InvalidReceipt) return outcome;
+            bool refusal = status is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity or HttpStatusCode.RequestEntityTooLarge;
+            if (refusal &&
+                (response.Headers.TryGetValues(IngestReceipt.Header, out var echoed) && echoed.SequenceEqual([correlation])
+                || status == HttpStatusCode.RequestEntityTooLarge && request.Content.Headers.ContentLength > RedactedEventIdentity.MaximumDocumentBytes))
+            {
+                return SendOutcome.Rejected;
+            }
+
+            using JsonDocument? receipt = await ReadJsonAsync(response.Content, deadline.Token);
+            using JsonDocument sent = JsonDocument.Parse(json);
+            if (receipt is null || Text(sent.RootElement, "eventId") is not { Length: > 0 } id
+                || Text(receipt.RootElement, "eventId") != id) return SendOutcome.InvalidReceipt;
+            if (refusal)
+            {
+                return (status, Text(receipt.RootElement, "decision")) is
+                    (HttpStatusCode.BadRequest, "quarantine") or (HttpStatusCode.UnprocessableEntity, "reject")
+                    ? SendOutcome.Rejected : SendOutcome.InvalidReceipt;
+            }
+            return ValidReceipt(receipt.RootElement, status) ? SendOutcome.Accepted : SendOutcome.InvalidReceipt;
+        }
+        catch (JsonException)
+        {
+            return SendOutcome.InvalidReceipt;
         }
         catch (Exception exception) when (
-            exception is HttpRequestException
-                || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            exception is HttpRequestException or IOException
+                || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return SendOutcome.RetryLater;
         }
@@ -77,28 +110,58 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
     {
         try
         {
-            using HttpResponseMessage response = await client.GetAsync(
-                "health",
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken);
-            return response.IsSuccessStatusCode;
+            using HttpRequestMessage probe = new(HttpMethod.Get, "health/intake");
+            if (!string.IsNullOrEmpty(ingestToken)) probe.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ingestToken);
+            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(client.Timeout);
+            using HttpResponseMessage response = await client.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (response.StatusCode != HttpStatusCode.OK) return false;
+            using JsonDocument? body = await ReadJsonAsync(response.Content, deadline.Token);
+            return body is not null && Text(body.RootElement, "status") == "ready";
         }
         catch (Exception exception) when (
-            exception is HttpRequestException
-                || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            exception is HttpRequestException or IOException or JsonException
+                || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return false;
         }
     }
 
+    private static async Task<JsonDocument?> ReadJsonAsync(HttpContent content, CancellationToken token)
+    {
+        if (!string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
+            || content.Headers.ContentLength > 64 * 1024) return null;
+        await content.LoadIntoBufferAsync(64 * 1024, token);
+        return JsonDocument.Parse(await content.ReadAsByteArrayAsync(token),
+            new JsonDocumentOptions { AllowDuplicateProperties = false });
+    }
+
+    private static string? Text(JsonElement root, string key) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out JsonElement field)
+            && field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+
+    private static bool ValidReceipt(JsonElement receipt, HttpStatusCode status)
+    {
+        if (Text(receipt, "decision") is not ("accept" or "redactandaccept")) return false;
+
+        string? disposition = null;
+        foreach (JsonProperty field in receipt.EnumerateObject())
+        {
+            if (field.Name is not ("queued" or "duplicate" or "suppressed" or "delivered")) continue;
+            if (field.Value.ValueKind == JsonValueKind.False) continue;
+            if (field.Value.ValueKind != JsonValueKind.True || disposition is not null) return false;
+            disposition = field.Name;
+        }
+        return disposition is not null && (disposition == "duplicate") == (status == HttpStatusCode.OK);
+    }
+
+    /// <summary>Classifies a bare HTTP status. A final disposition requires the receipt checked by SendAsync.</summary>
     public static SendOutcome Classify(HttpStatusCode status) =>
         status switch
         {
-            HttpStatusCode.OK or HttpStatusCode.Accepted => SendOutcome.Accepted,
-            HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => SendOutcome.Rejected,
+            HttpStatusCode.OK or HttpStatusCode.Accepted or HttpStatusCode.BadRequest
+                or HttpStatusCode.UnprocessableEntity or HttpStatusCode.RequestEntityTooLarge => SendOutcome.InvalidReceipt,
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => SendOutcome.Unauthorized,
-            // 413 can never succeed for this event; treat like a rejection.
-            HttpStatusCode.RequestEntityTooLarge => SendOutcome.Rejected,
             HttpStatusCode.TooManyRequests => SendOutcome.Throttled,
             _ => SendOutcome.RetryLater
         };

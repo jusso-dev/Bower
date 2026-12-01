@@ -7,7 +7,7 @@ Read-only Docker source for the sidecar.
 - Forward only Bower envelopes and recognised security signals. Unrecognised lines
   are dropped here; Bower is not a generic log shipper.
 - Never put raw log lines in labels or attributes. Use digests and offsets.
-- Event ids derive from container id, file fingerprint and offset so replays
+- Event ids derive from container id, file identifier, prefix fingerprint and offset so replays
   deduplicate.
 - Keep reads bounded (line, batch and byte limits) and consume only complete lines.
 - Match signal patterns with `RegexOptions.NonBacktracking` and no match timeout. A
@@ -16,9 +16,9 @@ Read-only Docker source for the sidecar.
 - File identity, rotation, truncation and the start position come from the shared tailer
   (`Bower.Source.File.FileTailFiles.Plan`); this project owns only the json-file decoder
   (entries, 16 KiB chunk join, malformed entries, oversized discard, bounds). Docker keeps
-  its own policy: 64-byte identity (`FileTailHandle.OpenWithPrefixIdentity`), every length
+  its own policy: 64-byte prefix digest and open-handle file ID (`FileTailHandle.OpenWithPrefixIdentity`), every length
   measured again where the old reader measured it (`FileTailLength.Measured`: truncation,
-  the start-at-end scan, leaving a drained `.1`), no device or inode use, no rotation grace
+  the start-at-end scan, leaving a drained `.1`), no rotation grace
   window or drain cap, no copy drain on a same-identity truncation, no abandoned-generation
   tracking, waiting while the current file cannot be identified, and the oversized discard
   carried across rotation. `DockerLogCursor` keeps no rotation state, so each read detects a

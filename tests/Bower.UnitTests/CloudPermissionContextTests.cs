@@ -16,6 +16,7 @@ using Bower.PolicyEngine;
 using Bower.Redaction.Privacy;
 using Bower.Source.Aws;
 using Bower.Source.Gcp;
+using Microsoft.Data.Sqlite;
 
 namespace Bower.UnitTests;
 
@@ -297,11 +298,22 @@ public sealed class CloudPermissionContextTests
             Assert.Empty(IngestionPreflight.Check(Encoding.UTF8.GetBytes(item.Payload), SentinelSchema.Default));
         }
 
-        foreach (string file in Directory.GetFiles(directory.Path, "queue.db*"))
+        // Pin a read snapshot while inspecting WAL and shared memory. SQLite can unlink
+        // those files when the last pooled connection closes between enumeration and open.
+        await using (SqliteConnection inspection = new(new SqliteConnectionStringBuilder { DataSource = database, Pooling = false }.ToString()))
         {
-            string bytes = Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file, cancellationToken));
-            Assert.DoesNotContain(Canary, bytes, StringComparison.Ordinal);
-            Assert.DoesNotContain(KeyCanary, bytes, StringComparison.Ordinal);
+            await inspection.OpenAsync(cancellationToken);
+            using SqliteTransaction snapshot = inspection.BeginTransaction(deferred: true);
+            using SqliteCommand read = inspection.CreateCommand();
+            read.Transaction = snapshot;
+            read.CommandText = "SELECT COUNT(*) FROM queue_events_v5;";
+            Assert.Equal((long)candidates.Length, await read.ExecuteScalarAsync(cancellationToken));
+            foreach (string file in Directory.GetFiles(directory.Path, "queue.db*"))
+            {
+                string bytes = Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file, cancellationToken));
+                Assert.DoesNotContain(Canary, bytes, StringComparison.Ordinal);
+                Assert.DoesNotContain(KeyCanary, bytes, StringComparison.Ordinal);
+            }
         }
 
         CaptureHandler capture = new();

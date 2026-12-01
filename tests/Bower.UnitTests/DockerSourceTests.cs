@@ -371,6 +371,34 @@ public sealed class DockerSourceTests
     }
 
     [Fact]
+    public void Reader_RotationWithIdenticalPrefixDrainsBothGenerationsAndAssignsDistinctIds()
+    {
+        using TemporaryDirectory root = new();
+        DockerContainer container = DockerFixture.Catalogued(root);
+        string line = "Failed password for invalid user " + new string('a', 70) + " from 192.0.2.1 port 12345 ssh2\n";
+        DockerFixture.Append(container, line, "old tail\n");
+        DockerLogReaderOptions options = new() { StartAtEnd = false, MaximumRecordsPerBatch = 1 };
+        DockerLogBatch first = DockerJsonLogReader.Read(container, null, options);
+        File.Move(container.LogPath, container.LogPath + ".1");
+        DockerFixture.Append(container, line, "new tail\n");
+        DockerLogBatch remaining = DockerJsonLogReader.Read(container, DockerLogCursor.Deserialize(first.Cursor.Serialize()), options);
+        Assert.Equal("old tail", Assert.Single(remaining.Records).Text);
+        DockerLogBatch switched = DockerJsonLogReader.Read(container, remaining.Cursor, options);
+        DockerLogBatch next = DockerJsonLogReader.Read(container, switched.Cursor, options);
+        DockerLogRecord oldLine = Assert.Single(first.Records), newLine = Assert.Single(next.Records);
+        Assert.Equal(oldLine.FileFingerprint, newLine.FileFingerprint);
+        Assert.NotNull(newLine.FileId);
+        Assert.NotEqual(oldLine.FileId, newLine.FileId);
+        string EventId(DockerLogRecord record)
+        {
+            using JsonDocument document = JsonDocument.Parse(Mapper().Map(container, record, TestEvents.Now).Json!);
+            return document.RootElement.GetProperty("eventId").GetString()!;
+        }
+        Assert.NotEqual(EventId(oldLine), EventId(newLine));
+        Assert.Equal(EventId(newLine), EventId(Assert.Single(DockerJsonLogReader.Read(container, switched.Cursor, options).Records)));
+    }
+
+    [Fact]
     public void Reader_DrainsRotatedFileBeforeSwitchingToNewFile()
     {
         using TemporaryDirectory root = new();

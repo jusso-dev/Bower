@@ -90,12 +90,12 @@ docker compose -f deploy/docker/compose.sidecar-demo.yaml up --build
 ## Delivery guarantees
 
 - **At least once.** The cursor for each container advances only past lines the
-  collector accepted (`200`/`202`), definitively refused (`400`/`413`/`422`), or the
+  collector acknowledged with a matching event ID and disposition (`200`/`202`), definitively refused (`400`/`413`/`422`), or the
   sidecar intentionally dropped. On `429`, `503`, `5xx`, `401`/`403` or a network
   error it stops, keeps its position and backs off.
 - **Restarts.** Cursors live in SQLite on the `bower-sidecar-state` volume, so a
   restarted sidecar resumes where it stopped.
-- **Rotation.** Files are identified by their first bytes, so Docker's
+- **Rotation.** Files are identified by their device/file ID and prefix digest, so Docker's
   `max-size`/`max-file` rotation is detected; the rotated file is drained before the
   new one. If a log rotates more than once between passes, the gap is logged.
 - **Bounds.** Lines over 64 KiB are counted and skipped; each pass reads at most
@@ -107,16 +107,17 @@ docker compose -f deploy/docker/compose.sidecar-demo.yaml up --build
 
 ## Cursor format
 
-Each container's cursor is JSON in the state database:
-`{"schemaVersion":1,"fingerprint":"<sha256 of first 64 bytes>","offset":<bytes>}`.
-While an oversized line is being skipped the cursor also carries
-`"discarding":true`, meaning `offset` is the next physical chunk of that line. The
-field is additive and omitted when false, so cursors written before it existed read
-unchanged and normal cursors serialise byte-for-byte as before. It holds no line
-content. Truncation or a missed rotation clears it; a rotation the sidecar drains
-carries it into the new file, so the rest of a line split by rotation is still
-skipped. Downgrading is not recommended while a line is being skipped: an older
-sidecar ignores the field and reads the rest of that line as if it were a new line.
+Each cursor stores schema version 1, the first 64 bytes' SHA-256 digest, byte offset,
+and an additive `fileId` from the open file handle. A true `discarding` flag means
+the reader is skipping the remainder of an oversized line. The cursor contains no log content.
+
+On upgrade from a cursor without `fileId`, a matching retained `.1` is drained first.
+If both files share that prefix, the sidecar replays both from zero. Without a matching
+predecessor it replays the current file from zero. Each upgrade replay reports a rotation gap.
+Recognised authentication signals use generation-qualified event IDs, so this one-time
+replay can produce duplicates of signals sent before upgrade. Application-provided
+envelope IDs are preserved. Older binaries ignore `fileId` and lose rotation protection.
+A filesystem restore that changes device/file IDs can likewise cause replay.
 
 ## Security model
 

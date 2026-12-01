@@ -140,9 +140,8 @@ public sealed class FileTailHandle : IDisposable
     }
 
     /// <summary>
-    /// The Docker source's open, exactly as before the shared tailer: a plain shared read
-    /// (no link or handle checks; the Docker root is mounted read-only) and an identity of the
-    /// first 64 bytes. Null when the file is missing or shorter. A file that shrinks between
+    /// Opens the Docker log for shared reading and takes its file ID and 64-byte prefix
+    /// digest from the same handle. Null when the file is missing or shorter. A file that shrinks between
     /// the length check and the read throws <see cref="EndOfStreamException"/>, which the
     /// sidecar logs and backs off from, as it did.
     /// </summary>
@@ -176,7 +175,8 @@ public sealed class FileTailHandle : IDisposable
                 throw new EndOfStreamException();
             }
 
-            FileTailHandle handle = new(stream, length, default, Convert.ToHexStringLower(SHA256.HashData(prefix)));
+            FileTailHandle handle = new(stream, length, default, Convert.ToHexStringLower(SHA256.HashData(prefix)),
+                DockerFileId.Read(stream.SafeFileHandle));
             AfterOpen?.Invoke(path);
             return handle;
         }
@@ -344,6 +344,10 @@ internal static partial class LinuxTailFile
             throw new IOException(FileTailFailures.ReadFailed);
         }
     }
+
+    internal static string HandleId(SafeFileHandle handle) =>
+        StatxHandle(handle, "", EmptyPath, TypeAndInode, out Statx stat) == 0 && (stat.Mask & TypeAndInode) == TypeAndInode
+            ? Id(stat) : throw new IOException(FileTailFailures.ReadFailed);
 
     internal static string? FileIdOf(string path) =>
         StatxPath(CurrentDirectory, path, SymlinkNoFollow, TypeAndInode, out Statx named) == 0

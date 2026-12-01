@@ -273,16 +273,18 @@ public sealed partial class ManagementStore
 
         string? boundPrincipal = null;
         string? lifecycle = null;
+        string? previousEnvironment = null;
         await using (SqliteCommand select = connection.CreateCommand())
         {
             select.Transaction = transaction;
-            select.CommandText = "SELECT principal_object_id, status FROM collectors WHERE id = $id;";
+            select.CommandText = "SELECT principal_object_id, status, environment FROM collectors WHERE id = $id;";
             select.Parameters.AddWithValue("$id", request.CollectorId);
             await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken))
             {
                 boundPrincipal = reader.GetString(0);
                 lifecycle = reader.GetString(1);
+                previousEnvironment = reader.GetString(2);
             }
         }
 
@@ -300,6 +302,11 @@ public sealed partial class ManagementStore
 
         if (boundPrincipal is not null && token.CollectorId is null)
         {
+            if (previousEnvironment != request.Environment)
+            {
+                return await RefuseAsync(EnrolmentRefusals.CollectorNotEnrollable, tokenId);
+            }
+
             long activeCredentials = Convert.ToInt64(
                 await ScalarAsync(
                     connection,
@@ -352,6 +359,7 @@ public sealed partial class ManagementStore
             ON CONFLICT(id) DO UPDATE SET
                 machine_name = excluded.machine_name,
                 environment = excluded.environment,
+                reported_environment = NULL,
                 version = excluded.version,
                 status = 'Pending',
                 last_seen_at = excluded.last_seen_at,

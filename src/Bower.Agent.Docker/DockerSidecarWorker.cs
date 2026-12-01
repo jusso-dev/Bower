@@ -115,7 +115,7 @@ public sealed partial class DockerSidecarWorker(
                     next = new DockerLogCursor(
                         DockerLogCursor.CurrentSchemaVersion,
                         record.FileFingerprint,
-                        record.StartOffset);
+                        record.StartOffset, FileId: record.FileId);
                     stoppedBy = outcome;
                     break;
                 }
@@ -135,6 +135,7 @@ public sealed partial class DockerSidecarWorker(
                 }
             }
 
+            if (stoppedBy is SendOutcome.InvalidReceipt) LogInvalidReceipt(logger);
             if (stoppedBy is SendOutcome.Unauthorized)
             {
                 LogUnauthorized(logger);
@@ -169,12 +170,15 @@ public sealed partial class DockerSidecarWorker(
     private static partial void LogPassFailure(ILogger logger, string failureType);
 
     [LoggerMessage(EventId = 3003, Level = LogLevel.Warning,
-        Message = "Container {Container} log rotated more than once between reads; some lines were not collected.")]
+        Message = "Container {Container} log generation could not be confirmed; some lines may be replayed or missing.")]
     private static partial void LogRotationGap(ILogger logger, string container);
 
     [LoggerMessage(EventId = 3004, Level = LogLevel.Warning,
         Message = "Cursor for {Container} changed concurrently; it will be re-read.")]
     private static partial void LogCursorConflict(ILogger logger, string container);
+
+    [LoggerMessage(EventId = 3006, Level = LogLevel.Warning, Message = "Invalid collector receipt; retaining the source cursor.")]
+    private static partial void LogInvalidReceipt(ILogger logger);
 
     [LoggerMessage(EventId = 3005, Level = LogLevel.Error,
         Message = "Collector refused the ingest token. Check BOWER_INGEST_TOKEN; forwarding is paused.")]

@@ -6,8 +6,8 @@ namespace Bower.UnitTests;
 /// <summary>
 /// Cursors persisted by the Docker reader before it moved onto the shared tailer
 /// (<c>Bower.Source.File.FileTailFiles</c>). The literals are exactly what that code wrote
-/// to <c>source_cursors</c> for these files; the current reader must resume from them and
-/// write the same values back, so an upgraded sidecar neither replays nor skips lines.
+/// to <c>source_cursors</c> for these files. Ambiguous generations replay once, and the
+/// first committed upgraded cursor records its file identifier.
 /// </summary>
 public sealed class DockerCursorCompatibilityTests
 {
@@ -24,7 +24,7 @@ public sealed class DockerCursorCompatibilityTests
     private const string PersistedAtEnd = """{"schemaVersion":1,"fingerprint":"f67ca8f19d9e999a38c0028f52d1777224229b7374e19d291863c9759ad19895","offset":202}""";
 
     [Fact]
-    public async Task CursorPersistedByTheOldReader_ResumesWithoutReplayOrSkipAndIsWrittenBackUnchanged()
+    public async Task CursorWithoutGeneration_ReplaysCurrentAndPersistsGenerationOnce()
     {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         using TemporaryDirectory root = new();
@@ -39,16 +39,14 @@ public sealed class DockerCursorCompatibilityTests
         DockerLogBatch batch = DockerJsonLogReader.Read(container, stored, new DockerLogReaderOptions());
 
         Assert.Equal(new DockerLogCursor(1, Fingerprint, 102), stored);
-        DockerLogRecord record = Assert.Single(batch.Records);
-        Assert.Equal(Second.TrimEnd('\n'), record.Text);
-        Assert.Equal((Fingerprint, 102L, 202L), (record.FileFingerprint, record.StartOffset, record.EndOffset));
-        Assert.Equal(PersistedAtEnd, batch.Cursor.Serialize());
-        Assert.False(batch.RotationGap);
-
-        // A fresh read from the start persists the same value the old reader did.
-        DockerLogBatch replay = DockerJsonLogReader.Read(container, null, new DockerLogReaderOptions { StartAtEnd = false });
-        Assert.Equal(PersistedAtEnd, replay.Cursor.Serialize());
-        Assert.Equal(PersistedAtEnd, DockerJsonLogReader.Read(container, null, new DockerLogReaderOptions()).Cursor.Serialize());
+        Assert.Equal([First.TrimEnd('\n'), Second.TrimEnd('\n')], batch.Records.Select(record => record.Text));
+        Assert.True(batch.RotationGap);
+        Assert.NotNull(batch.Cursor.FileId);
+        Assert.Equal(PersistedAtEnd, (batch.Cursor with { FileId = null }).Serialize());
+        Assert.All(batch.Records, record => Assert.Equal(batch.Cursor.FileId, record.FileId));
+        DockerLogBatch resumed = DockerJsonLogReader.Read(container, DockerLogCursor.Deserialize(batch.Cursor.Serialize()), new());
+        Assert.Empty(resumed.Records);
+        Assert.False(resumed.RotationGap);
     }
 
     [Fact]
@@ -66,10 +64,10 @@ public sealed class DockerCursorCompatibilityTests
         DockerLogBatch batch = DockerJsonLogReader.Read(container, DockerLogCursor.Deserialize(persisted), options);
 
         Assert.Equal(1, batch.Oversized);
-        Assert.Equal("after the long line", Assert.Single(batch.Records).Text);
+        Assert.Equal([First.TrimEnd('\n'), "after the long line"], batch.Records.Select(record => record.Text));
         Assert.Equal(
             """{"schemaVersion":1,"fingerprint":"FP","offset":412}""".Replace("FP", DockerFingerprint(container), StringComparison.Ordinal),
-            batch.Cursor.Serialize());
+            (batch.Cursor with { FileId = null }).Serialize());
     }
 
     [Fact]
@@ -83,7 +81,7 @@ public sealed class DockerCursorCompatibilityTests
             container, DockerLogCursor.Deserialize("""{"schemaVersion":1,"fingerprint":"","offset":0}"""), new DockerLogReaderOptions());
 
         Assert.Equal([First.TrimEnd('\n'), Second.TrimEnd('\n')], batch.Records.Select(record => record.Text));
-        Assert.Equal(PersistedAtEnd, batch.Cursor.Serialize());
+        Assert.Equal(PersistedAtEnd, (batch.Cursor with { FileId = null }).Serialize());
     }
 
     [Fact]
@@ -99,8 +97,26 @@ public sealed class DockerCursorCompatibilityTests
         DockerLogBatch next = DockerJsonLogReader.Read(container, drained.Cursor, new DockerLogReaderOptions());
 
         Assert.Equal(Second.TrimEnd('\n'), Assert.Single(drained.Records).Text);
-        Assert.Equal((DockerFingerprint(container), 0L, false), (drained.Cursor.Fingerprint, drained.Cursor.Offset, drained.RotationGap));
+        Assert.Equal((DockerFingerprint(container), 0L, true), (drained.Cursor.Fingerprint, drained.Cursor.Offset, drained.RotationGap));
         Assert.Equal(2, next.Records.Count);
+    }
+
+    [Fact]
+    public void AmbiguousLegacyPrefixReplaysBothRetainedGenerationsOnce()
+    {
+        using TemporaryDirectory root = new();
+        DockerContainer container = DockerFixture.Catalogued(root);
+        DockerFixture.Append(container, First, "retained old line\n");
+        File.Move(container.LogPath, container.LogPath + ".1");
+        DockerFixture.Append(container, First, "current new line\n");
+        var options = new DockerLogReaderOptions();
+        DockerLogBatch old = DockerJsonLogReader.Read(container, DockerLogCursor.Deserialize(PersistedAfterFirst), options);
+        Assert.True(old.RotationGap);
+        Assert.Equal([First.TrimEnd('\n'), "retained old line"], old.Records.Select(record => record.Text));
+        DockerLogBatch current = DockerJsonLogReader.Read(container, DockerLogCursor.Deserialize(old.Cursor.Serialize()), options);
+        Assert.Equal([First.TrimEnd('\n'), "current new line"], current.Records.Select(record => record.Text));
+        Assert.False(current.RotationGap);
+        Assert.Empty(DockerJsonLogReader.Read(container, DockerLogCursor.Deserialize(current.Cursor.Serialize()), options).Records);
     }
 
     private static string DockerFingerprint(DockerContainer container)

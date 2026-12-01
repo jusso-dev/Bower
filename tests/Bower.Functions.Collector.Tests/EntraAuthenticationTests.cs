@@ -152,6 +152,11 @@ public sealed class EntraAuthenticationTests
         using Harness harness = new();
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
+        Assert.Equal(401, (await harness.Collector.IntakeReadinessAsync(null, cancellation)).StatusCode);
+        CollectorResponse ready = await harness.Collector.IntakeReadinessAsync("Bearer " + harness.Entra.Token(), cancellation);
+        Assert.Equal(200, ready.StatusCode);
+        Assert.Equal("""{"status":"ready"}""", ready.Body);
+
         CollectorResponse health = FunctionCollector.Health();
         CollectorResponse anonymous = await harness.Collector.StatusAsync(null, cancellation);
         CollectorResponse status = await harness.Collector.StatusAsync("Bearer " + harness.Entra.Token(), cancellation);

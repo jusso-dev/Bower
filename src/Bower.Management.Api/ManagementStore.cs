@@ -122,6 +122,7 @@ public sealed partial class ManagementStore(string databasePath)
             """,
             cancellationToken);
         // Additive migrations for databases created by earlier versions.
+        await AddColumnIfMissingAsync(connection, "collectors", "reported_environment", "TEXT NULL", cancellationToken);
         await AddColumnIfMissingAsync(connection, "collectors", "desired_policy_hash", "TEXT NULL", cancellationToken);
         await AddColumnIfMissingAsync(connection, "collectors", "ledger_sequence", "INTEGER NULL", cancellationToken);
         await AddColumnIfMissingAsync(connection, "collectors", "ledger_hash", "TEXT NULL", cancellationToken);
@@ -171,6 +172,22 @@ public sealed partial class ManagementStore(string databasePath)
             throw new CollectorIdentityConflictException(registration.CollectorId);
         }
 
+        string? boundEnvironment = await ScalarAsync(connection, transaction,
+            "SELECT environment FROM collectors WHERE id = $id;", ("$id", registration.CollectorId), cancellationToken);
+        if (boundEnvironment is not null && !string.Equals(boundEnvironment, registration.Environment, StringComparison.Ordinal))
+        {
+            int changed = await CommandAsync(connection, transaction,
+                "UPDATE collectors SET reported_environment = $reported WHERE id = $id AND reported_environment IS NOT $reported;",
+                [("$reported", registration.Environment), ("$id", registration.CollectorId)], cancellationToken);
+            if (changed != 0)
+            {
+                await InsertAuditAsync(connection, transaction, "collector.environment-change-denied",
+                    registration.CollectorId, principalObjectId, registration.CollectorId, now, cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+            throw new CollectorStateException(registration.CollectorId, "environment-mismatch");
+        }
+
         string? lifecycle = await ScalarAsync(connection, transaction,
             "SELECT status FROM collectors WHERE id = $id;",
             ("$id", registration.CollectorId), cancellationToken);
@@ -194,7 +211,7 @@ public sealed partial class ManagementStore(string databasePath)
                 $now, $now, $configuration, $policy)
             ON CONFLICT(id) DO UPDATE SET
                 machine_name = excluded.machine_name,
-                environment = excluded.environment,
+                reported_environment = NULL,
                 version = excluded.version,
                 last_seen_at = excluded.last_seen_at,
                 configuration_hash = excluded.configuration_hash,
@@ -703,7 +720,8 @@ public sealed partial class ManagementStore(string databasePath)
         DateTimeOffset? LastDelivery,
         CanaryReport? Canary,
         string? Capabilities,
-        DateTimeOffset? FailingSince);
+        DateTimeOffset? FailingSince,
+        string? ReportedEnvironment);
 
     private static CollectorRow ReadCollectorRow(SqliteDataReader reader) =>
         new(
@@ -730,7 +748,8 @@ public sealed partial class ManagementStore(string databasePath)
             ParseOptional(reader, "last_successful_delivery_at"),
             ReadCanary(reader),
             ReadOptionalString(reader, "command_capabilities"),
-            ParseOptional(reader, "delivery_failing_since"));
+            ParseOptional(reader, "delivery_failing_since"),
+            ReadOptionalString(reader, "reported_environment"));
 
     private static CollectorRecord ToCollectorRecord(
         CollectorRow row,
@@ -744,7 +763,8 @@ public sealed partial class ManagementStore(string databasePath)
             sources, outputs, jobs, row.DesiredPolicy, row.LedgerSequence, row.DeadLettered,
             desiredPrivacyProfile, row.ReportedPrivacyProfile, row.SchemaVersion, row.Interval,
             row.OldestUndelivered, row.LastDelivery, row.Canary, SplitCapabilities(row.Capabilities),
-            row.FailingSince);
+            row.FailingSince)
+        { ReportedEnvironment = row.ReportedEnvironment };
 
     private static async Task<Dictionary<string, List<SourceReport>>> ReadAllSourcesAsync(
         SqliteConnection connection,

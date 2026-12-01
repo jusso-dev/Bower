@@ -11,6 +11,7 @@ All endpoints return metadata or post-redaction views only; management storage n
 | Method | Path | Access |
 |---|---|---|
 | `GET` | `/health` | Host policy |
+| `GET` | `/health/intake` | Host policy |
 | `GET` | `/health/live` | Host policy |
 | `GET` | `/v1/status` | Host policy |
 | `POST` | `/v1/events` | Host policy |

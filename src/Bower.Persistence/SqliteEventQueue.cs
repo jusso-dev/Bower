@@ -41,6 +41,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
     private static readonly TimeSpan WalTruncateInterval = TimeSpan.FromSeconds(10);
     private long nextWalTruncateTicks;
     private long refusedIntakePages;
+    private int refusedPayloadBytes;
     private readonly TimeProvider clock;
     private readonly StorageGuard? storage;
 
@@ -141,7 +142,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             CREATE INDEX IF NOT EXISTS ix_queue_events_state_bytes ON queue_events_v5(state, payload_bytes, received_at);
             INSERT OR IGNORE INTO schema_history(version, applied_at, hash)
             VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'bower-queue-v4-capacity-index');
-            """ + AuxiliarySchema + DeadLetterPurgeSchema + "\n" + ConfigReloadSchema;
+            """ + AuxiliarySchema + DeadLetterPurgeSchema + "\n" + ConfigReloadSchema + "\n" + CapacitySchema;
         await check.ExecuteNonQueryAsync(cancellationToken);
         await repair.CommitAsync(cancellationToken);
         ApplyRestrictivePermissions();
@@ -213,7 +214,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             CREATE INDEX IF NOT EXISTS ix_queue_events_delivered_at
                 ON queue_events(state, delivered_at);
 
-            -- Covering index for the per-enqueue capacity SUM and the snapshot query.
+            -- Covering index for queue snapshots and compatibility with older writers.
             -- payload_bytes and received_at sit after the payload column, so without it
             -- both queries read every stored payload (including overflow pages).
             CREATE INDEX IF NOT EXISTS ix_queue_events_state_bytes
@@ -395,6 +396,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         long allowedBytes = candidate.UsesStorageReserve ? maximumBytes + HealthRecordReserveBytes : maximumBytes;
         if (payloadBytes > allowedBytes - currentBytes)
         {
+            if (!candidate.UsesStorageReserve && payloadBytes <= maximumBytes) Volatile.Write(ref refusedPayloadBytes, payloadBytes);
             throw new QueueCapacityExceededException(allowedBytes, currentBytes, payloadBytes);
         }
 
@@ -1360,6 +1362,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         {
             if (!reserve)
             {
+                if (needed <= limit && payloadBytes <= maximumBytes) Volatile.Write(ref refusedPayloadBytes, payloadBytes);
                 long recorded = Interlocked.Read(ref refusedIntakePages);
                 while (needed > recorded && Interlocked.CompareExchange(ref refusedIntakePages, needed, recorded) != recorded)
                 {
@@ -1380,27 +1383,65 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             maximumPages / 2,
             Math.Max(maximumPages * SettlementReservePercent / 100, SettlementReserveMinimumBytes / pageSize));
 
+    // Database triggers cover every writer, including older binaries and source savepoints.
+    // Reconcile at startup in the same immediate transaction that installs the triggers.
+    private const string CapacitySchema = """
+        CREATE TABLE IF NOT EXISTS queue_capacity (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            undelivered_bytes INTEGER NOT NULL CHECK (undelivered_bytes >= 0)
+        );
+        INSERT OR REPLACE INTO queue_capacity
+        SELECT 1, COALESCE(SUM(payload_bytes), 0) FROM queue_events_v5 WHERE state <> 3;
+        CREATE TRIGGER IF NOT EXISTS queue_capacity_insert AFTER INSERT ON queue_events_v5
+        WHEN NEW.state <> 3 BEGIN
+            UPDATE queue_capacity SET undelivered_bytes = undelivered_bytes + NEW.payload_bytes WHERE id = 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS queue_capacity_remove AFTER DELETE ON queue_events_v5
+        WHEN OLD.state <> 3 BEGIN
+            UPDATE queue_capacity SET undelivered_bytes = undelivered_bytes - OLD.payload_bytes WHERE id = 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS queue_capacity_change AFTER UPDATE OF state, payload_bytes ON queue_events_v5
+        WHEN (NEW.state = 3) <> (OLD.state = 3) OR NEW.payload_bytes <> OLD.payload_bytes BEGIN
+            UPDATE queue_capacity SET undelivered_bytes = undelivered_bytes
+                + CASE WHEN NEW.state <> 3 THEN NEW.payload_bytes ELSE 0 END
+                - CASE WHEN OLD.state <> 3 THEN OLD.payload_bytes ELSE 0 END WHERE id = 1;
+        END;
+        """;
+
     private static async Task<long> GetUndeliveredBytesAsync(
         SqliteConnection connection,
-        SqliteTransaction transaction,
+        SqliteTransaction? transaction,
         CancellationToken cancellationToken)
     {
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
-        // Delivered rows are retained for idempotency only and are purged by retention,
-        // so they do not count against the backpressure limit.
-        command.CommandText =
-            """
-            SELECT COALESCE(SUM(payload_bytes), 0)
-            FROM queue_events_v5
-            WHERE state IN ($queued, $uploading, $retrying, $dead_lettered);
-            """;
-        command.Parameters.AddWithValue("$queued", (int)QueueState.Queued);
-        command.Parameters.AddWithValue("$uploading", (int)QueueState.Uploading);
-        command.Parameters.AddWithValue("$retrying", (int)QueueState.Retrying);
-        command.Parameters.AddWithValue("$dead_lettered", (int)QueueState.DeadLettered);
-        object? result = await command.ExecuteScalarAsync(cancellationToken);
-        return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+        command.CommandText = "SELECT undelivered_bytes FROM queue_capacity WHERE id = 1;";
+        return await command.ExecuteScalarAsync(cancellationToken) is long bytes
+            ? bytes : throw new InvalidDataException("Queue capacity accounting is missing.");
+    }
+
+    public async Task<bool> HasIntakeCapacityAsync(CancellationToken cancellationToken)
+    {
+        if (storage?.Evaluate().State == StorageState.Critical) return false;
+        await using SqliteConnection connection = await OpenAsync(cancellationToken);
+        if (!StorageWithinBudget())
+        {
+            await TryTruncateWalAsync(connection, cancellationToken);
+            if (!StorageWithinBudget()) return false;
+        }
+        int refused = Volatile.Read(ref refusedPayloadBytes);
+        await using SqliteCommand pages = connection.CreateCommand();
+        pages.CommandText = "SELECT page_size, page_count - freelist_count FROM pragma_page_size, pragma_page_count, pragma_freelist_count;";
+        await using (SqliteDataReader reader = await pages.ExecuteReaderAsync(cancellationToken))
+        {
+            await reader.ReadAsync(cancellationToken);
+            long pageSize = reader.GetInt64(0);
+            if (reader.GetInt64(1) + refused / pageSize + 8 > IntakePageLimit(MaximumStorageBytes / 4 / pageSize, pageSize)) return false;
+        }
+        long used = await GetUndeliveredBytesAsync(connection, null, cancellationToken);
+        if (maximumBytes - used < Math.Max(1, refused)) return false;
+        Interlocked.CompareExchange(ref refusedPayloadBytes, 0, refused);
+        return true;
     }
 
     private static long GetInt64OrZero(SqliteDataReader reader, int ordinal)

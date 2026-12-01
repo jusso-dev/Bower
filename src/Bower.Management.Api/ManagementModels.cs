@@ -167,6 +167,9 @@ public sealed record CollectorRecord(
     /// </summary>
     public string? Connectivity { get; init; }
 
+    /// <summary>Latest conflicting registration, cleared when the collector reports its bound environment again.</summary>
+    public string? ReportedEnvironment { get; init; }
+
     /// <summary>Source counts from the per-source report of the last heartbeat.</summary>
     public SourceHealthSummary SourceSummary => new(
         Sources.Count,

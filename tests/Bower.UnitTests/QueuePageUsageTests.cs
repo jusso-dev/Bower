@@ -3,9 +3,11 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using Bower.Abstractions;
 using Bower.Collector;
+using Bower.Forwarding;
 using Bower.Persistence;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Bower.UnitTests;
 
@@ -98,6 +100,19 @@ public sealed class QueuePageUsageTests
         JsonElement activity = body.RootElement.GetProperty("deliveryActivity");
         Assert.Equal(JsonValueKind.Null, activity.GetProperty("lastFailureCode").ValueKind);
         Assert.Equal(JsonValueKind.Null, activity.GetProperty("lastSuccessfulDeliveryAt").ValueKind);
+
+        var forwarding = new CollectorClient(client, Token);
+        Assert.True(await forwarding.IsReachableAsync(cancellationToken));
+        var gate = app.Services.GetRequiredService<CollectorIntakeGate>();
+        gate.Pause();
+        gate.SetConfiguredPause(false);
+        Assert.False(await forwarding.IsReachableAsync(cancellationToken));
+        gate.SetConfiguredPause(true);
+        gate.Resume();
+        Assert.False(await forwarding.IsReachableAsync(cancellationToken));
+        gate.SetConfiguredPause(false);
+        Assert.True(await forwarding.IsReachableAsync(cancellationToken));
+        Assert.False(await new CollectorClient(client, "invalid").IsReachableAsync(cancellationToken));
 
         // Liveness answers even when the queue database is gone: it never opens storage.
         await app.StopAsync(cancellationToken);

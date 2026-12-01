@@ -63,12 +63,13 @@ public sealed class EndpointControlsTests
         Assert.NotNull(verified);
         Assert.Null(ManagedEndpointControlVerifier.VerifyProducerScopes(wire, "other-collector", [publicPem], Now.AddMinutes(3)));
 
-        ProducerAuthorizationHolder holder = new(ProducerAuthorization.FromJson(null));
+        ManualTimeProvider scopeClock = new(Now);
+        ProducerAuthorizationHolder holder = new(ProducerAuthorization.FromJson(null), scopeClock);
         using JsonDocument candidate = JsonDocument.Parse(
             """{"application":{"name":"checkout-api","environment":"production"}}""");
         Assert.False(holder.IsAuthorized("default", candidate.RootElement));
 
-        holder.ApplyManagedScopes(verified.Authorization, verified.ScopesHash);
+        holder.ApplyManagedScopes(verified.Authorization, verified.ScopesHash, verified.ExpiresAt);
         Assert.True(holder.IsAuthorized("default", candidate.RootElement));
 
         // Revocation removes scope from subsequent signed deployments.
@@ -78,6 +79,32 @@ public sealed class EndpointControlsTests
         SignedProducerScopeDeployment? afterRevoke = await store.BuildSignedProducerScopeDeploymentAsync(
             "edge-01", "collector-oid-1", signer, Now.AddMinutes(5), ct);
         Assert.Empty(afterRevoke!.Scopes);
+        scopeClock.Advance(TimeSpan.FromHours(23));
+        holder.ApplyManagedScopes(verified.Authorization, verified.ScopesHash, verified.ExpiresAt.AddHours(1));
+        scopeClock.Advance(TimeSpan.FromHours(1.5));
+        Assert.True(holder.IsAuthorized("default", candidate.RootElement));
+        scopeClock.Advance(TimeSpan.FromHours(1));
+        Assert.False(holder.IsAuthorized("default", candidate.RootElement));
+        Assert.Null(holder.ManagedScopesHash);
+    }
+
+    [Fact]
+    public async Task ActiveCollectorCannotChangeEnvironmentOnRegistration()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory dir = new();
+        ManagementStore store = new(Path.Combine(dir.Path, "management.db"));
+        await store.InitializeAsync(ct);
+        await RegisterActiveCollectorAsync(store, "edge", "staging", "principal", ct);
+        var registration = new Bower.Management.Api.CollectorRegistration("edge", "host", "production", "1", "cfg", "pol", [], []);
+        await Assert.ThrowsAsync<CollectorStateException>(() => store.RegisterAsync(registration, "principal", Now, ct));
+        await Assert.ThrowsAsync<CollectorStateException>(() => store.RegisterAsync(registration, "principal", Now, ct));
+        CollectorRecord collector = (await store.GetAsync("edge", ct))!;
+        Assert.Equal("staging", collector.Environment);
+        Assert.Equal("production", collector.ReportedEnvironment);
+        Assert.Single(await store.ListAuditAsync(ct), entry => entry.Action == "collector.environment-change-denied");
+        collector = await store.RegisterAsync(registration with { Environment = "staging" }, "principal", Now, ct);
+        Assert.Null(collector.ReportedEnvironment);
     }
 
     [Fact]

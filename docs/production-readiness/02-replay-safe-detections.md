@@ -691,7 +691,7 @@ see [How we tested this](#how-we-tested-this)). The upgrade and recovery campaig
 | Windows Event Log / WEC | `winevt-` + SHA-256 of channel, computer, record ID and time created |
 | Syslog (firewall) | `syslog-` + SHA-256 of listener, sender address and exact frame bytes |
 | HTTP ingest, SDK | Producer-supplied; the SDK uses one UUIDv7 per event across retries |
-| Docker source | `docker-` + SHA-256 of container, log file fingerprint and offset |
+| Docker source | `docker-` + truncated SHA-256 of container ID, log prefix fingerprint, file ID and line offset |
 | AWS / GCP mappers | SHA-256 of source ID, kind, original ID and time |
 
 `CollectorId` is `BOWER_COLLECTOR_ID`, otherwise the `collector-id` file beside `queue.db`,

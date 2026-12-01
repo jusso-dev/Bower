@@ -205,7 +205,7 @@ public sealed class DockerSidecarWorkerTests
             string body = await request.Content!.ReadAsStringAsync(cancellationToken);
             Bodies.Add(body);
             Authorizations.Add(request.Headers.Authorization?.ToString() ?? string.Empty);
-            return new HttpResponseMessage(respond(body));
+            return ForwardingReceiptTests.Receipt(body, respond(body));
         }
     }
 }

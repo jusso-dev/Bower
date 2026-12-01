@@ -5,6 +5,7 @@ using System.Text.Json;
 using Bower.Abstractions;
 using Bower.Collector;
 using Bower.Contracts;
+using Bower.Forwarding;
 using Bower.Packs;
 using Bower.PolicyEngine;
 using Microsoft.AspNetCore.Builder;
@@ -65,6 +66,11 @@ public sealed class CollectorHostTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Null(response.Headers.RetryAfter);
         Assert.Empty(await app.Services.GetRequiredService<IDurableEventStore>().LeaseAsync(10, TimeSpan.FromMinutes(1), cancellation));
+        var forwarder = new CollectorClient(client, Token);
+        Assert.Equal(SendOutcome.Rejected, await forwarder.SendAsync(json.ToJsonString(), cancellation));
+        Assert.Equal(SendOutcome.Accepted, await forwarder.SendAsync(body, cancellation));
+        Assert.Equal(SendOutcome.Accepted, await forwarder.SendAsync(body, cancellation));
+        Assert.Single(await app.Services.GetRequiredService<IDurableEventStore>().LeaseAsync(10, TimeSpan.FromMinutes(1), cancellation));
     }
 
     [Fact]

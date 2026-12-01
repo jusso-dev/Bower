@@ -315,7 +315,7 @@ public static partial class CollectorApplication
         builder.Services.AddSingleton(
             new CollectorIdentity(settings.CollectorId, settings.Version, "local-http", settings.ConfigurationHash()));
         builder.Services.AddSingleton(sources.Producers);
-        builder.Services.AddSingleton(new ProducerAuthorizationHolder(sources.Producers));
+        builder.Services.AddSingleton(services => new ProducerAuthorizationHolder(sources.Producers, services.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(sources.Ingest);
         builder.Services.AddRateLimiter(options =>
         {
@@ -659,6 +659,9 @@ public static partial class CollectorApplication
                     {
                         context.Response.Headers.RetryAfter = RedactionRetryAfterSeconds;
                     }
+                    if (statusCode is 400 or 422 && context.Request.Headers[IngestReceipt.Header].ToString() is { } correlation
+                        && IngestReceipt.IsValid(correlation))
+                        context.Response.Headers[IngestReceipt.Header] = correlation;
                     return Results.Json(response, CollectorJsonContext.Default.IngestResponse, statusCode: statusCode);
                 })
             .AddEndpointFilter<IngestAuthenticationFilter>()
@@ -671,6 +674,16 @@ public static partial class CollectorApplication
         app.MapGet(
             "/health/live",
             () => Results.Json(new HealthResponse("alive"), CollectorJsonContext.Default.HealthResponse));
+
+        app.MapGet("/health/intake", async (CollectorIntakeGate gate, ManagedPrivacyProfileState privacy,
+            IDurableEventStore queue, HttpContext context, CancellationToken token) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            bool ready = !gate.IsPaused && privacy.AcceptsEvents && queue is SqliteEventStore sqlite
+                && await sqlite.HasIntakeCapacityAsync(token);
+            return Results.Json(new HealthResponse(ready ? "ready" : "unavailable"), CollectorJsonContext.Default.HealthResponse,
+                statusCode: ready ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
+        }).AddEndpointFilter<IngestAuthenticationFilter>();
 
         // Readiness and status for probes: status only, no queue metadata without a token.
         app.MapGet(

@@ -130,7 +130,7 @@ internal static class LegacyDockerJsonLogReader
         }
     }
 
-    private static DockerLogBatch ReadFile(
+    internal static DockerLogBatch ReadFile(
         string path,
         DockerLogCursor cursor,
         DockerLogReaderOptions options,

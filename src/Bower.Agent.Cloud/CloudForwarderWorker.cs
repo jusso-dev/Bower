@@ -194,6 +194,7 @@ public sealed partial class CloudForwarderWorker(
 
             if (stoppedBy is not null)
             {
+                if (stoppedBy is SendOutcome.InvalidReceipt) LogInvalidReceipt(logger);
                 if (stoppedBy is SendOutcome.Unauthorized)
                 {
                     LogUnauthorized(logger, source.Name);
@@ -366,6 +367,9 @@ public sealed partial class CloudForwarderWorker(
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
     }
+
+    [LoggerMessage(EventId = 4010, Level = LogLevel.Warning, Message = "Invalid collector receipt; retaining upstream messages.")]
+    private static partial void LogInvalidReceipt(ILogger logger);
 
     [LoggerMessage(EventId = 4001, Level = LogLevel.Information,
         Message = "{Source} pass: {Messages} message(s), {Forwarded} event(s) forwarded, {Rejected} rejected by policy, {Unsupported} unsupported, {Malformed} malformed, {LeaseLost} lease(s) lost, {Skipped} log line(s) skipped as not a Bower envelope.")]

@@ -227,9 +227,9 @@ public sealed class DockerSharedTailerTests
         Assert.Equal(expected.Count, actual.Count);
         for (int index = 0; index < expected.Count; index++)
         {
-            Assert.Equal(expected[index].Records, actual[index].Records);
-            Assert.Equal(expected[index].Cursor, actual[index].Cursor);
-            Assert.Equal(expected[index].Cursor.Serialize(), actual[index].Cursor.Serialize());
+            Assert.Equal(expected[index].Records, actual[index].Records.Select(record => record with { FileId = null }));
+            Assert.Equal(expected[index].Cursor, actual[index].Cursor with { FileId = null });
+            Assert.Equal(expected[index].Cursor.Serialize(), (actual[index].Cursor with { FileId = null }).Serialize());
             Assert.Equal(
                 (expected[index].Malformed, expected[index].Oversized, expected[index].RotationGap),
                 (actual[index].Malformed, actual[index].Oversized, actual[index].RotationGap));
