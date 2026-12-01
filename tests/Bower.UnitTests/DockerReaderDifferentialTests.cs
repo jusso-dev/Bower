@@ -155,8 +155,10 @@ public sealed class DockerReaderDifferentialTests
             return LegacyDockerJsonLogReader.ReadFile(container.LogPath,
                 new DockerLogCursor(DockerLogCursor.CurrentSchemaVersion, current.Fingerprint!, 0), options, true);
 
+        // Drained, or path.1 was rewritten in place shorter than the cursor (same inode, as
+        // File.Copy overwrite does): either way the reader moves to the current file.
         DockerLogBatch drained = LegacyDockerJsonLogReader.ReadFile(rotatedPath, cursor, options, false);
-        return drained.Cursor.Offset == rotated.Length && drained.Records.Count < options.MaximumRecordsPerBatch
+        return drained.Cursor.Offset >= rotated.Length && drained.Records.Count < options.MaximumRecordsPerBatch
             ? drained with { Cursor = drained.Cursor with { Offset = 0 } } : drained;
     }
 
