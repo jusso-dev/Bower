@@ -108,10 +108,11 @@ const config: Config = {
         {
           title: "Start",
           items: [
+            { label: "Send app security logs", to: "/getting-started/send-app-logs/" },
+            { label: "High-value log examples", to: "/developer-integration/high-value-examples/" },
             { label: "Your first verified event", to: "/getting-started/first-event/" },
             { label: "Choose a deployment", to: "/getting-started/deployment/" },
-            { label: "Concepts", to: "/getting-started/concepts/" },
-            { label: "FAQ", to: "/getting-started/faq/" }
+            { label: "Concepts & FAQ", to: "/getting-started/concepts/" }
           ]
         },
         {

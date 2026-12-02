@@ -50,6 +50,16 @@ docker pull ghcr.io/jusso-dev/bower-web:edge`,
     guide: "/deployment/container-images/"
   },
   {
+    id: "app-event",
+    label: "App logs",
+    language: "bash",
+    code: `# Try locally in 5 minutes (BOWER_OUTPUT=none — nothing leaves your machine)
+examples/asvs-logging/run-local-collector.sh
+# In another shell with BOWER_COLLECTOR_URL and BOWER_INGEST_TOKEN exported:
+bower tap --collector "$BOWER_COLLECTOR_URL" --stage redacted`,
+    guide: "/getting-started/send-app-logs/"
+  },
+  {
     id: "test",
     label: "First event",
     language: "bash",
@@ -78,12 +88,12 @@ const FEATURES = [
 ];
 
 const PATHS = [
-  { title: "Linux syslog transformation", text: "Receive rsyslog (RELP + mTLS) or syslog-ng, transform SSH, sudo and account logs with linux-syslog-security, and redact before storage.", to: "/deployment/linux-syslog-transformation/" },
-  { title: "Linux and Windows hosts", text: "deb, rpm and MSI packages, offline bundles and an Ansible role.", to: "/deployment/installers/" },
-  { title: "Azure Monitor Agent", text: "Send events through local syslog and a collection rule into BowerSecurity_CL.", to: "/getting-started/azure-monitor-agent/" },
-  { title: "AWS CloudWatch agent", text: "Write a file the agent ships; the cloud forwarder brings it to the collector.", to: "/getting-started/aws-cloudwatch-agent/" },
-  { title: "Containers and sidecars", text: "Collector, console and API images, plus a Docker sidecar for labelled containers.", to: "/deployment/container-images/" },
-  { title: "AWS, Google Cloud & relays", text: "GuardDuty, Security Hub, CloudTrail, SCC and mTLS relay networks through one contract.", to: "/deployment/aws/" }
+  { title: "Send high-value logs from my app", text: "5-minute local quick start plus copy-paste JSON and SDK examples for auth, roles, exports and access denials.", to: "/getting-started/send-app-logs/" },
+  { title: "Transform Linux syslog for Sentinel", text: "Receive rsyslog (RELP + mTLS) or syslog-ng, transform SSH, sudo and account logs with linux-syslog-security, and redact before storage.", to: "/deployment/linux-syslog-transformation/" },
+  { title: "Install on Linux and Windows hosts", text: "deb, rpm and MSI packages, offline bundles and an Ansible role.", to: "/deployment/installers/" },
+  { title: "Pair with Azure Monitor Agent", text: "Send events through local syslog and a collection rule into BowerSecurity_CL.", to: "/getting-started/azure-monitor-agent/" },
+  { title: "Run in containers or sidecars", text: "Collector, console and API images, plus a Docker sidecar for labelled containers.", to: "/deployment/container-images/" },
+  { title: "Collect from AWS, GCP or relays", text: "GuardDuty, Security Hub, CloudTrail, SCC, CloudWatch agent and mTLS relay networks through one contract.", to: "/deployment/aws/" }
 ];
 
 const SOURCES = ["ASP.NET Core", "Next.js", "Express · Fastify · NestJS", "Django · Flask · FastAPI", "Rails", "Laravel", "Spring Boot", "Go log/slog", "Syslog", "Windows Event Log", "Local files", "Docker containers"];
@@ -196,8 +206,8 @@ export default function Home() {
         </section>
 
         <section className={styles.section}>
-          <SectionHead n="03" eyebrow="Deploy" title="Run it where your events already are.">
-            Start with the guide for your environment, then send your first verified event.
+          <SectionHead n="03" eyebrow="I'm trying to…" title="Start with the job in front of you.">
+            Pick your goal below, or jump straight into high-value application log examples.
           </SectionHead>
           <div className={styles.paths}>
             {PATHS.map((path, index) => (
@@ -211,12 +221,16 @@ export default function Home() {
 
         <section className={styles.section}>
           <SectionHead n="04" eyebrow="Connect" title="Sources and frameworks.">
-            SDK guides for common web frameworks, plus host sources selected by signed pack parsers.
+            SDK and web framework guides for sending high-value app events, plus host sources selected by signed pack parsers.
           </SectionHead>
           <ul className={styles.chips}>
             {SOURCES.map((source) => <li key={source}>{source}</li>)}
           </ul>
-          <p className={styles.center}><Link to="/guides/">All guides →</Link></p>
+          <p className={styles.center}>
+            <Link to="/developer-integration/high-value-examples/">High-value log examples →</Link>
+            {" · "}
+            <Link to="/guides/">All guides →</Link>
+          </p>
         </section>
 
         <section className={styles.section}>

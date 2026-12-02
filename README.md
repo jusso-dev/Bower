@@ -1,6 +1,6 @@
 # Bower
 
-[Documentation](https://jusso-dev.github.io/Bower/) · [Get started](https://jusso-dev.github.io/Bower/getting-started/) · [Tour the console](https://jusso-dev.github.io/Bower/guides/console-tour/)
+[Documentation](https://jusso-dev.github.io/Bower/) · [Get started](https://jusso-dev.github.io/Bower/getting-started/) · [Send app logs](https://jusso-dev.github.io/Bower/getting-started/send-app-logs/) · [High-value log examples](https://jusso-dev.github.io/Bower/developer-integration/high-value-examples/) · [Tour the console](https://jusso-dev.github.io/Bower/guides/console-tour/)
 
 ![Bower turns scattered application noise into trusted security signal through Collect, Select, Arrange, Deliver and Prove](docs/images/bower-readme-hero.png)
 
@@ -22,6 +22,17 @@
 
 **Turn application security events into selected signal, with privacy controls
 applied before persistence and forwarding.**
+
+## Start with what you're trying to do
+
+| I'm trying to… | Start here |
+|---|---|
+| **Send high-value security logs from my app** (5-minute local quick start) | [Send high-value security logs from your app](docs/getting-started/send-app-logs.md) |
+| **See concrete examples of high-value events** (JSON, C#, Node, Python & what not to send) | [High-value security log examples](docs/developer-integration/high-value-examples.md) |
+| **Prove an event actually arrived in Microsoft Sentinel** | [Your first verified event](docs/getting-started/first-event.md) |
+| **Transform Linux `sshd`/`sudo` syslog for Sentinel** | [Transform Linux syslog](docs/deployment/linux-syslog-transformation.md) |
+| **Pick the right deployment path** (Linux, Windows, containers, AWS, GCP, AMA, relays) | [Choose a deployment](docs/getting-started/deployment.md) |
+| **Compare Bower with AMA, Cribl or Elastic** | [Why Bower](docs/getting-started/why-bower.md) |
 
 ## Part of the Microsoft security logging stack
 

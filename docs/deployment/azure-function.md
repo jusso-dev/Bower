@@ -43,6 +43,73 @@ collector), `PackDetectionRedactor`, `SecurityEventProcessor`,
 `Bower.Packs` and `ProducerAuthorization` to `Bower.Core` for this; the HTTP
 collector's behaviour is unchanged.
 
+## Hosting behind Azure API Management (send from anywhere & external third parties)
+
+**I'm trying to let internal apps anywhere and external third parties (partners, vendors, SaaS, MSSPs) send high-value security logs into Sentinel without exposing the Function App publicly or handing out Entra credentials to partners.**
+
+Place **Azure API Management (APIM)** in front of `Bower.Functions.Collector` (with public network access disabled on the Function App and traffic routed over Private Link / VNet integration). That gives every producer one stable HTTPS endpoint (`https://ingest.company.com/v1/events`) while keeping strict tenant isolation between internal workloads and external third parties.
+
+![Bower serverless ingest architecture on Microsoft Azure with Azure API Management, Azure Functions, Microsoft Entra ID, Azure Key Vault, Azure Monitor DCR and Microsoft Sentinel](../images/azure-apim-functions-ingest.svg)
+
+### Pattern A: Internal and multi-cloud apps (Entra token pass-through)
+
+Apps running in Azure, AWS, GCP or on-premises authenticate directly with Microsoft Entra ID (Managed Identity, Workload Identity Federation or service principal) for the `Bower.Producer` role:
+
+1. Create an **Internal** APIM product mapped to `POST /v1/events`.
+2. In the APIM inbound policy, enforce `validate-azure-ad-token` (audience `api://<ingest-client-id>`, single tenant), a per-caller rate limit and the 1 MiB body limit, then pass the `Authorization: Bearer …` header straight through to the Function App over Private Link.
+3. Map each caller's `oid` (or `azp`) to its exact `application.name` and `environment` in `BOWER_PRODUCER_SCOPES_JSON`. The Function App still validates the Entra token and producer scope in code (defence in depth).
+
+### Pattern B: External third parties (partner-scoped token exchange)
+
+External third parties never receive access to your Entra tenant, never hold client secrets for your Bower Ingest API, and never connect directly to the Function App:
+
+1. **Create one User-Assigned Managed Identity (UAMI) per partner** (for example `uami-bower-partner-acme`), attach it to APIM, and assign it the `Bower.Producer` app role on your Bower Ingest API enterprise application.
+2. **Pin that partner's `principalId` (`oid`) in `BOWER_PRODUCER_SCOPES_JSON`** on the Function App so it can only emit events for its own `application.name` and `environment`:
+
+   ```json
+   [
+     {
+       "producer": "<partner-acme-uami-principal-oid>",
+       "applicationName": "partner-acme-gateway",
+       "environment": "production"
+     }
+   ]
+   ```
+
+   Because each partner has its own UAMI `oid`, Partner A can never spoof Partner B or an internal application — even if their subscription key is compromised.
+3. **Create a dedicated APIM product and subscription for that partner** with mutual TLS (client certificate stored/rotated via Azure Key Vault), IP allow-listing, per-partner rate limits, header stripping, and `authentication-managed-identity`:
+
+   ```xml
+   <inbound>
+     <base />
+     <ip-filter action="allow">
+       <address-range from="203.0.113.1" to="203.0.113.30" />
+     </ip-filter>
+     <choose>
+       <when condition="@(context.Request.Certificate == null || !context.Request.Certificate.Verify() || context.Request.Certificate.Thumbprint != &quot;{{partner-acme-thumbprint}}&quot;)">
+         <return-response>
+           <set-status code="403" reason="Invalid client certificate" />
+         </return-response>
+       </when>
+     </choose>
+     <rate-limit-by-key calls="120" renewal-period="60" counter-key="@(context.Subscription.Id)" />
+     <set-header name="Ocp-Apim-Subscription-Key" exists-action="delete" />
+     <authentication-managed-identity
+       resource="api://<bower-ingest-client-id>"
+       client-id="<partner-acme-uami-client-id>" />
+   </inbound>
+   ```
+
+   *(If a partner supports OIDC / OAuth 2.0 client credentials from their own identity provider, replace the mTLS check with `<validate-jwt>` against the partner's OpenID configuration and expected `iss`/`aud`/`sub` before swapping to the partner's UAMI token.)*
+
+### Security and operational guardrails for APIM + Functions
+
+- **Disable public network access on the Function App** once APIM VNet / Private Endpoint routing is in place so callers cannot bypass APIM quotas, WAF rules or partner checks.
+- **Keep redaction and default-deny inside Bower Functions.** Every event — internal or third-party — still passes through Bower's Privacy & Secret Protection Engine and approved policy bundle before reaching Azure Monitor.
+- **No local durable queue.** Because `Bower.Functions.Collector` is stateless, instruct both internal producers and third parties to retry with exponential backoff on HTTP `429` and `503` (honouring `Retry-After`) and keep `eventId` stable across retries so KQL (`BowerSecurityEvents`) deduplicates cleanly.
+- **Auditable provenance in Sentinel.** Every row carries `collector.sourceAdapter = azure-function:<oid>`, letting SOC analysts distinguish internal workloads from each external partner in `BowerSecurity_CL`.
+- **Prove arrival with a canary.** HTTP `202` from APIM/Functions proves Azure Monitor accepted the batch, not that Sentinel indexed it; run a read-only verifier canary query in `BowerSecurity_CL`.
+
 ## Endpoints and responses
 
 | Route | Auth | Purpose |

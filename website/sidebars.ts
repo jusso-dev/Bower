@@ -10,23 +10,28 @@ const sidebars: SidebarsConfig = {
     },
     {
       "type": "doc",
-      "id": "getting-started/why-bower",
-      "label": "Why Bower (vs AMA and Cribl)"
+      "id": "getting-started/send-app-logs",
+      "label": "Send app security logs (5 min)"
     },
     {
       "type": "doc",
       "id": "getting-started/first-event",
-      "label": "Your first verified event"
-    },
-    {
-      "type": "doc",
-      "id": "getting-started/concepts",
-      "label": "Concepts"
+      "label": "Your first verified event (Sentinel)"
     },
     {
       "type": "doc",
       "id": "getting-started/deployment",
       "label": "Choose a deployment"
+    },
+    {
+      "type": "doc",
+      "id": "getting-started/why-bower",
+      "label": "Why Bower (vs AMA and Cribl)"
+    },
+    {
+      "type": "doc",
+      "id": "getting-started/concepts",
+      "label": "Concepts"
     },
     {
       "type": "doc",
@@ -53,6 +58,73 @@ const sidebars: SidebarsConfig = {
     {
       "type": "doc",
       "id": "guides/index"
+    },
+    {
+      "type": "category",
+      "label": "Send application logs",
+      "collapsed": true,
+      "items": [
+        {
+          "type": "doc",
+          "id": "developer-integration/high-value-examples",
+          "label": "High-value log examples"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/aspnetcore",
+          "label": "ASP.NET Core (.NET SDK)"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/asvs-logging-frameworks",
+          "label": "Web frameworks (ASVS pack)"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/frameworks/nextjs",
+          "label": "Next.js"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/frameworks/node",
+          "label": "Express, Fastify, NestJS"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/frameworks/python",
+          "label": "Django, Flask, FastAPI"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/frameworks/rails",
+          "label": "Rails"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/frameworks/laravel",
+          "label": "Laravel"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/frameworks/spring-boot",
+          "label": "Spring Boot"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/frameworks/go",
+          "label": "Go with log/slog"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/custom-log-parser",
+          "label": "Custom parsers"
+        },
+        {
+          "type": "doc",
+          "id": "developer-integration/transform-language",
+          "label": "Transform language"
+        }
+      ]
     },
     {
       "type": "category",
@@ -185,7 +257,7 @@ const sidebars: SidebarsConfig = {
     },
     {
       "type": "category",
-      "label": "Connect a source",
+      "label": "Connect a host or cloud source",
       "collapsed": true,
       "items": [
         {
@@ -237,61 +309,6 @@ const sidebars: SidebarsConfig = {
           "type": "doc",
           "id": "deployment/ama-companion",
           "label": "Azure Monitor Agent companion"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/aspnetcore",
-          "label": "ASP.NET Core"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/asvs-logging-frameworks",
-          "label": "Web frameworks (ASVS pack)"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/frameworks/nextjs",
-          "label": "Next.js"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/frameworks/node",
-          "label": "Express, Fastify, NestJS"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/frameworks/python",
-          "label": "Django, Flask, FastAPI"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/frameworks/rails",
-          "label": "Rails"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/frameworks/laravel",
-          "label": "Laravel"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/frameworks/spring-boot",
-          "label": "Spring Boot"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/frameworks/go",
-          "label": "Go with log/slog"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/custom-log-parser",
-          "label": "Custom parsers"
-        },
-        {
-          "type": "doc",
-          "id": "developer-integration/transform-language",
-          "label": "Transform language"
         }
       ]
     },

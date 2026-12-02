@@ -1,0 +1,361 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 676" width="1060" height="676" role="img" aria-labelledby="diagram-title diagram-desc">
+  <title id="diagram-title">Hosting Bower on Azure Functions behind Azure API Management</title>
+  <desc id="diagram-desc">Official Microsoft Azure architecture diagram showing internal apps anywhere and external third parties sending high-value security logs through Azure API Management over Private Link to Bower Azure Functions Collector, then via Managed Identity to Azure Monitor Data Collection Rules and Microsoft Sentinel BowerSecurity_CL.</desc>
+  <defs>
+    <style>
+      .f { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+
+    <!-- Official Microsoft Azure Logo gradients -->
+    <linearGradient id="ms-az-1" x1="42" y1="8" x2="21" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#114A8B"/>
+      <stop offset="1" stop-color="#0669BC"/>
+    </linearGradient>
+    <linearGradient id="ms-az-2" x1="46" y1="7" x2="71" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3CCBF4"/>
+      <stop offset="1" stop-color="#2892DF"/>
+    </linearGradient>
+
+    <!-- Subtle drop shadow for cards -->
+    <filter id="card-shadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+
+    <!-- Arrowheads -->
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M1 1.5L9 5L1 8.5z" fill="#0078D4"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M1 1.5L9 5L1 8.5z" fill="#008272"/>
+    </marker>
+    <marker id="arr-navy" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M1 1.5L9 5L1 8.5z" fill="#005A9E"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1.5L9 5L1 8.5z" fill="#B45309"/>
+    </marker>
+
+    <!-- Dot grid for Azure tenant zone -->
+    <pattern id="azure-dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.85" fill="#0078D4" fill-opacity="0.13"/>
+    </pattern>
+
+    <!-- Official Microsoft Azure Public Service Icons (V25) -->
+    <symbol id="icon-apps" viewBox="0 0 18 18">
+<defs><radialGradient id="az_apps_e2cf8746-c9a8-4eee-86c2-4951983c6032" cx="13428.81" cy="3518.86" r="56.67" gradientTransform="translate(-2005.33 -518.83) scale(0.15)" gradientUnits="userSpaceOnUse"><stop offset="0.18" stop-color="#5ea0ef" /><stop offset="1" stop-color="#0078d4" /></radialGradient><linearGradient id="az_apps_bdd213dd-d313-473c-8ff4-0133fd3a9033" x1="4.4" y1="11.48" x2="4.37" y2="7.53" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ccc" /><stop offset="1" stop-color="#fcfcfc" /></linearGradient><linearGradient id="az_apps_afcc63c5-3649-4476-a742-bcb53a569f3c" x1="10.13" y1="15.45" x2="10.13" y2="11.9" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ccc" /><stop offset="1" stop-color="#fcfcfc" /></linearGradient><linearGradient id="az_apps_bd873f0b-9954-4aa5-a3df-9f4c64e8729d" x1="14.18" y1="11.15" x2="14.18" y2="7.38" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ccc" /><stop offset="1" stop-color="#fcfcfc" /></linearGradient></defs><path id="az_apps_ee75dd06-1aca-4f76-9d11-d05a284020ad" d="M14.21,15.72A8.5,8.5,0,0,1,3.79,2.28l.09-.06a8.5,8.5,0,0,1,10.33,13.5" fill="url(#az_apps_e2cf8746-c9a8-4eee-86c2-4951983c6032)" /><path d="M6.69,7.23A13,13,0,0,1,15.6,3.65a8.47,8.47,0,0,0-1.49-1.44,14.34,14.34,0,0,0-4.69,1.1A12.54,12.54,0,0,0,5.34,6.13,2.76,2.76,0,0,1,6.69,7.23Z" fill="#fff" opacity="0.6" /><path d="M2.48,10.65a17.86,17.86,0,0,0-.83,2.62,7.82,7.82,0,0,0,.62.92c.18.23.35.44.55.65A17.94,17.94,0,0,1,3.9,11.37,2.76,2.76,0,0,1,2.48,10.65Z" fill="#fff" opacity="0.6" /><path d="M3.46,6.11a12,12,0,0,1-.69-2.94,8.15,8.15,0,0,0-1.1,1.45A12.69,12.69,0,0,0,2.24,7,2.69,2.69,0,0,1,3.46,6.11Z" fill="#f2f2f2" opacity="0.55" /><circle cx="4.38" cy="8.68" r="2.73" fill="url(#az_apps_bdd213dd-d313-473c-8ff4-0133fd3a9033)" /><path d="M8.36,13.67A1.77,1.77,0,0,1,8.9,12.4a11.88,11.88,0,0,1-2.53-1.86,2.74,2.74,0,0,1-1.49.83,13.1,13.1,0,0,0,1.45,1.28A12.12,12.12,0,0,0,8.38,13.9,1.79,1.79,0,0,1,8.36,13.67Z" fill="#f2f2f2" opacity="0.55" /><path d="M14.66,13.88a12,12,0,0,1-2.76-.32.41.41,0,0,1,0,.11,1.75,1.75,0,0,1-.51,1.24,13.69,13.69,0,0,0,3.42.24A8.21,8.21,0,0,0,16,13.81,11.5,11.5,0,0,1,14.66,13.88Z" fill="#f2f2f2" opacity="0.55" /><circle cx="10.13" cy="13.67" r="1.78" fill="url(#az_apps_afcc63c5-3649-4476-a742-bcb53a569f3c)" /><path d="M12.32,8.93a1.83,1.83,0,0,1,.61-1A25.5,25.5,0,0,1,8.47,3.79a16.91,16.91,0,0,1-2-2.92,7.64,7.64,0,0,0-1.09.42A18.14,18.14,0,0,0,7.53,4.47,26.44,26.44,0,0,0,12.32,8.93Z" fill="#f2f2f2" opacity="0.7" /><circle cx="14.18" cy="9.27" r="1.89" fill="url(#az_apps_bd873f0b-9954-4aa5-a3df-9f4c64e8729d)" /><path d="M17.35,10.54,17,10.37l0,0-.3-.16-.06,0L16.38,10l-.07,0L16,9.8a1.76,1.76,0,0,1-.64.92c.12.08.25.15.38.22l.08.05.35.19,0,0,.86.45h0a8.63,8.63,0,0,0,.29-1.11Z" fill="#f2f2f2" opacity="0.55" /><circle cx="4.38" cy="8.68" r="2.73" fill="url(#az_apps_bdd213dd-d313-473c-8ff4-0133fd3a9033)" /><circle cx="10.13" cy="13.67" r="1.78" fill="url(#az_apps_afcc63c5-3649-4476-a742-bcb53a569f3c)" />
+    </symbol>
+    <symbol id="icon-external" viewBox="0 0 18 18">
+<g><path d="M16.814,13.026a.7.7,0,0,1-.7.709H11.28a.7.7,0,0,1-.709-.7V5.081a.7.7,0,0,1,.7-.709h4.81a.7.7,0,0,1,.71.694v7.96Z" fill="#59b4d9" /><path d="M11.706,5.79h1.7V7.777h-1.7Zm2.27,0h1.7V7.777h-1.7Zm-2.27,3.122h1.7V10.9h-1.7Zm2.27,0h1.7V10.9h-1.7Z" fill="#fff" /><path d="M7.429,13.026a.7.7,0,0,1-.7.709H1.9a.7.7,0,0,1-.71-.694V5.081a.7.7,0,0,1,.7-.709H6.691a.7.7,0,0,1,.71.694v.015" fill="#0072c6" /><path d="M2.321,5.79h1.7V7.777h-1.7Zm2.27,0h1.7V7.777h-1.7ZM2.321,8.912h1.7V10.9h-1.7Zm2.27,0h1.7V10.9h-1.7Z" fill="#59b4d9" /><path d="M9.143,17.5a3.519,3.519,0,0,0,3.493-3.185H11.589a2.456,2.456,0,0,1-2.428,2.154,2.36,2.36,0,0,1-1.895-.941L8.419,14.3H5.5v3.11l1.054-1.122A3.368,3.368,0,0,0,9.143,17.5ZM8.989,1.531a2.355,2.355,0,0,1,1.893.943L9.73,3.7h2.924V.589L11.6,1.71A3.372,3.372,0,0,0,9.006.5,3.517,3.517,0,0,0,5.513,3.7H6.558A2.456,2.456,0,0,1,8.989,1.531Z" fill="#ff8c00" /></g>
+    </symbol>
+    <symbol id="icon-apim" viewBox="0 0 18 18">
+<defs><linearGradient id="az_apim_bf8a9583-aae9-48ff-87d8-fb8f44e7d6bd" x1="9" y1="16.82" x2="9" y2="1.18" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#198ab3" /><stop offset="0.09" stop-color="#1f9dc4" /><stop offset="0.24" stop-color="#28b5d9" /><stop offset="0.4" stop-color="#2dc6e9" /><stop offset="0.57" stop-color="#31d1f2" /><stop offset="0.78" stop-color="#32d4f5" /></linearGradient><linearGradient id="az_apim_f9b1bb8c-728e-4abf-bce5-6c11ac170c5b" x1="8.36" y1="11.35" x2="8.36" y2="14.46" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#c69aeb" /><stop offset="1" stop-color="#6f4bb2" /></linearGradient></defs><path d="M14.18,5.89A4.85,4.85,0,0,0,9.23,1.18,5,5,0,0,0,4.48,4.47,4.61,4.61,0,0,0,.5,9,4.67,4.67,0,0,0,5.29,13.5a3,3,0,0,0,.42,0h1.2a1.47,1.47,0,0,1-.11-.56v0A1.51,1.51,0,0,1,7,12.21H5.6l-.31,0A3.41,3.41,0,0,1,1.77,9,3.33,3.33,0,0,1,4.68,5.73l.76-.12.25-.73A3.73,3.73,0,0,1,9.23,2.45,3.6,3.6,0,0,1,12.91,5.9V7L14,7.15a2.59,2.59,0,0,1,2.26,2.49,2.63,2.63,0,0,1-2.62,2.54h-.15l-.08,0h-1A3.92,3.92,0,0,0,8.54,9a.64.64,0,1,0,0,1.27,2.65,2.65,0,0,1,0,5.29.64.64,0,1,0,0,1.27,3.92,3.92,0,0,0,3.87-3.34h1.05a.64.64,0,0,0,.2,0A3.91,3.91,0,0,0,17.5,9.64,3.86,3.86,0,0,0,14.18,5.89Z" fill="url(#az_apim_bf8a9583-aae9-48ff-87d8-fb8f44e7d6bd)" /><rect x="6.8" y="11.35" width="3.12" height="3.12" rx="1.54" fill="url(#az_apim_f9b1bb8c-728e-4abf-bce5-6c11ac170c5b)" />
+    </symbol>
+    <symbol id="icon-privatelink" viewBox="0 0 18 18">
+<defs><linearGradient id="az_privatelink_fd061228-22be-425e-9131-0b8cca0e5d17" x1="7.699" y1="259.22" x2="7.699" y2="263.711" gradientTransform="translate(0 -250)" gradientUnits="userSpaceOnUse"><stop offset="0.23" stop-color="#5ea0ef" /><stop offset="0.32" stop-color="#5b9fee" /><stop offset="0.48" stop-color="#509aeb" /><stop offset="0.57" stop-color="#3f92e6" /><stop offset="0.75" stop-color="#2688df" /><stop offset="0.93" stop-color="#127fd9" /></linearGradient><linearGradient id="az_privatelink_ea9649a6-04b5-47d6-8247-ed3ab9ff9d06" x1="9.927" y1="261.091" x2="9.927" y2="265.582" gradientTransform="translate(0 -250)" gradientUnits="userSpaceOnUse"><stop offset="0.02" stop-color="#5ea0ef" /><stop offset="0.14" stop-color="#5b9fee" /><stop offset="0.23" stop-color="#5b9fee" /><stop offset="0.34" stop-color="#509aeb" /><stop offset="0.44" stop-color="#3f92e6" /><stop offset="0.63" stop-color="#2688df" /><stop offset="0.93" stop-color="#127fd9" /></linearGradient></defs><path d="M8.252,2.521H9.374V9.594H8.252Z" fill="#7a7a7a" /><path d="M10.459,2.3A1.647,1.647,0,1,1,8.813.65h0A1.646,1.646,0,0,1,10.459,2.3Z" fill="#1490df" /><path d="M8.588,9.22h-1.8a2.246,2.246,0,0,0-.348,4.461,2.415,2.415,0,0,1,.022-.835,1.418,1.418,0,0,1,.326-2.8h1.8a1.422,1.422,0,0,1,0,2.844H8.094a1.078,1.078,0,0,0-.1.45,1.022,1.022,0,0,0,.071.374h.527a2.246,2.246,0,1,0,0-4.491Z" fill="url(#az_privatelink_fd061228-22be-425e-9131-0b8cca0e5d17)" /><path d="M11.182,11.121a2.642,2.642,0,0,1,.026.344,2.317,2.317,0,0,1-.049.491,1.418,1.418,0,0,1-.325,2.8h-1.8a1.423,1.423,0,0,1,0-2.845h.494a1.042,1.042,0,0,0,.1-.449,1.018,1.018,0,0,0-.071-.374H9.037a2.246,2.246,0,0,0,0,4.491h1.8a2.246,2.246,0,0,0,.348-4.461Z" fill="url(#az_privatelink_ea9649a6-04b5-47d6-8247-ed3ab9ff9d06)" /><path d="M5.58,16.525l-.412.415a.28.28,0,0,1-.4,0l-4.607-4.6a.566.566,0,0,1,0-.8l.416-.412,5,4.992a.276.276,0,0,1,0,.391h0Z" fill="#50e6ff" /><path d="M5.082,7.02l.46.46a.282.282,0,0,1,0,.4L.625,12.809l-.461-.457a.566.566,0,0,1,0-.8L4.685,7.02A.28.28,0,0,1,5.082,7.02Z" fill="#1490df" /><path d="M12.417,16.851a.278.278,0,0,1-.006-.392h0l.006,0,5-4.989.416.416a.566.566,0,0,1,0,.8l-4.611,4.588a.277.277,0,0,1-.391.006h0l-.006-.005Z" fill="#50e6ff" /><path d="M13.311,7.349l4.525,4.536a.563.563,0,0,1,0,.793l-.461.46L12.454,8.206a.289.289,0,0,1,0-.4l.46-.456A.282.282,0,0,1,13.311,7.349Z" fill="#1490df" />
+    </symbol>
+    <symbol id="icon-functions" viewBox="0 0 18 18">
+<defs><linearGradient id="az_functions_b403aca7-f387-4434-96b4-ae157edc835f" x1="-175.993" y1="-343.723" x2="-175.993" y2="-359.232" gradientTransform="translate(212.573 370.548) scale(1.156 1.029)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fea11b" /><stop offset="0.284" stop-color="#fea51a" /><stop offset="0.547" stop-color="#feb018" /><stop offset="0.8" stop-color="#ffc314" /><stop offset="1" stop-color="#ffd70f" /></linearGradient></defs><g><path d="M2.37,7.475H3.2a.267.267,0,0,1,.267.267v6.148a.533.533,0,0,1-.533.533H2.1a0,0,0,0,1,0,0V7.741a.267.267,0,0,1,.267-.267Z" transform="translate(12.507 16.705) rotate(134.919)" fill="#50e6ff" /><path d="M2.325,3.6h.833a.267.267,0,0,1,.267.267v6.583a0,0,0,0,1,0,0H2.591a.533.533,0,0,1-.533-.533V3.865A.267.267,0,0,1,2.325,3.6Z" transform="translate(5.759 0.114) rotate(44.919)" fill="#1490df" /></g><g><path d="M14.53,7.475h.833a.533.533,0,0,1,.533.533v6.148a.267.267,0,0,1-.267.267H14.8a.267.267,0,0,1-.267-.267V7.475a0,0,0,0,1,0,0Z" transform="translate(12.223 -7.555) rotate(45.081)" fill="#50e6ff" /><path d="M15.108,3.6h.833a0,0,0,0,1,0,0v6.583a.267.267,0,0,1-.267.267h-.833a.267.267,0,0,1-.267-.267V4.131a.533.533,0,0,1,.533-.533Z" transform="translate(31.022 1.222) rotate(135.081)" fill="#1490df" /></g><path d="M8.459,9.9H4.87a.193.193,0,0,1-.2-.181.166.166,0,0,1,.018-.075L8.991,1.13a.206.206,0,0,1,.186-.106h4.245a.193.193,0,0,1,.2.181.165.165,0,0,1-.035.1L8.534,7.966h4.928a.193.193,0,0,1,.2.181.176.176,0,0,1-.052.122L5.421,16.788c-.077.046-.624.5-.356-.189h0Z" fill="url(#az_functions_b403aca7-f387-4434-96b4-ae157edc835f)" />
+    </symbol>
+    <symbol id="icon-monitor" viewBox="0 0 18 18">
+<defs><radialGradient id="az_monitor_ac8b32da-30ca-4b92-8d0f-8d2d5ef278a0" cx="5.72" cy="7.45" r="8.42" gradientTransform="translate(3.23 1.51) scale(1.01 1.01)" gradientUnits="userSpaceOnUse"><stop offset="0.18" stop-color="#5ea0ef" /><stop offset="0.56" stop-color="#5c9fee" /><stop offset="0.69" stop-color="#559ced" /><stop offset="0.78" stop-color="#4a97e9" /><stop offset="0.86" stop-color="#3990e4" /><stop offset="0.93" stop-color="#2387de" /><stop offset="0.99" stop-color="#087bd6" /><stop offset="1" stop-color="#0078d4" /></radialGradient><radialGradient id="az_monitor_a9954820-cb38-4943-9842-f0a568d2b015" cx="28.18" cy="202.29" r="2.7" gradientTransform="translate(-17.77 -185.01) scale(0.95)" gradientUnits="userSpaceOnUse"><stop offset="0.19" stop-color="#8c8e90" /><stop offset="0.35" stop-color="#848688" /><stop offset="0.6" stop-color="#6e7071" /><stop offset="0.91" stop-color="#4a4b4c" /><stop offset="1" stop-color="#3e3f3f" /></radialGradient></defs><ellipse cx="9" cy="9" rx="8.5" ry="8.47" fill="url(#az_monitor_ac8b32da-30ca-4b92-8d0f-8d2d5ef278a0)" /><ellipse cx="9" cy="9" rx="7.4" ry="7.37" fill="#fff" /><path d="M2.72,9.44a6.24,6.24,0,0,0,1.82,4l2-2a3.53,3.53,0,0,1-1-2Z" fill="#9cebff" /><path d="M13.13,4.27A6.25,6.25,0,0,0,9.44,2.74V5.53a3.41,3.41,0,0,1,1.71.7Z" fill="#32bedd" /><path d="M4.87,4.27l2,2a3.41,3.41,0,0,1,1.71-.7V2.74A6.25,6.25,0,0,0,4.87,4.27Z" fill="#32bedd" /><path d="M11.78,6.85a3.6,3.6,0,0,1,.71,1.71h2.79a6.16,6.16,0,0,0-1.53-3.67Z" fill="#32bedd" /><path d="M6.22,6.85l-2-2A6.16,6.16,0,0,0,2.72,8.56H5.51A3.6,3.6,0,0,1,6.22,6.85Z" fill="#50e6ff" /><path d="M14.14,7a.45.45,0,0,0-.57-.25L9.45,8.41l.32.81,4.12-1.63A.44.44,0,0,0,14.14,7Z" fill="#f04049" /><ellipse cx="9" cy="9" rx="1.2" ry="1.2" fill="url(#az_monitor_a9954820-cb38-4943-9842-f0a568d2b015)" />
+    </symbol>
+    <symbol id="icon-dcr" viewBox="0 0 18 18">
+<defs><linearGradient id="az_dcr_bbff16ce-7aad-4b86-8bb2-89788b5b99a6" x1="10.463" y1="15.888" x2="10.463" y2="-2.112" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0078d4" /><stop offset="1" stop-color="#5ea0ef" /></linearGradient><linearGradient id="az_dcr_b0f3e3a3-1263-4ba0-98ae-dae6e73e6321" x1="7.179" y1="0.537" x2="7.179" y2="12.51" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#50e6ff" /><stop offset="1" stop-color="#32bedd" /></linearGradient></defs><rect x="3.113" width="14.7" height="18" rx="0.6" fill="url(#az_dcr_bbff16ce-7aad-4b86-8bb2-89788b5b99a6)" /><rect x="0.187" y="1.867" width="13.985" height="7.291" rx="0.541" fill="url(#az_dcr_b0f3e3a3-1263-4ba0-98ae-dae6e73e6321)" /><path d="M11.887,4.423H5.069a.122.122,0,0,1-.124-.12V3.9a.123.123,0,0,1,.123-.123h6.818a.124.124,0,0,1,.124.123v.4a.122.122,0,0,1-.122.123Zm-7.9.291V3.488a.212.212,0,0,0-.212-.212H2.547a.212.212,0,0,0-.212.211h0V4.714a.211.211,0,0,0,.211.211H3.773a.211.211,0,0,0,.212-.211Z" fill="#fff" /><path d="M11.886,7.023H5.069A.124.124,0,0,1,4.945,6.9h0V6.494a.124.124,0,0,1,.124-.124h6.816a.125.125,0,0,1,.124.124v.4a.125.125,0,0,1-.123.125ZM3.68,6.194H2.657v1.02H3.68V6.194m.107-.321A.216.216,0,0,1,4,6.087V7.32a.214.214,0,0,1-.214.213H2.55a.213.213,0,0,1-.213-.213V6.083A.213.213,0,0,1,2.55,5.87Z" fill="#fff" opacity="0.8" /><path d="M13.382,11.108a.121.121,0,0,0-.084-.035.118.118,0,0,0-.117.119v1.365h0v.122H3.113v1.773H13.181v1.385a.118.118,0,0,0,.2.084L15.705,13.6l0,0a.117.117,0,0,0,0-.166Z" fill="#83b9f9" />​
+    </symbol>
+    <symbol id="icon-sentinel" viewBox="0 0 18 18">
+<defs><linearGradient id="az_sentinel_aff60ddf-eec1-40bf-8bf5-f3e3b50e8818" x1="9" y1="16.21" x2="9" y2="0.62" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#1b93eb" /><stop offset="0.21" stop-color="#2095eb" /><stop offset="0.44" stop-color="#2e9ced" /><stop offset="0.69" stop-color="#45a7ef" /><stop offset="0.95" stop-color="#64b6f1" /><stop offset="1" stop-color="#6bb9f2" /></linearGradient></defs><path d="M16,8.44c0,4.57-5.53,8.25-6.73,9a.43.43,0,0,1-.46,0C7.57,16.69,2,13,2,8.44V2.94a.44.44,0,0,1,.43-.44C6.77,2.39,5.78.5,9,.5s2.23,1.89,6.53,2a.44.44,0,0,1,.43.44Z" fill="#1b93eb" /><path d="M15.38,8.48c0,4.2-5.07,7.57-6.17,8.25a.4.4,0,0,1-.42,0c-1.1-.68-6.17-4.05-6.17-8.25v-5A.41.41,0,0,1,3,3c3.94-.11,3-1.83,6-1.83S11.05,2.93,15,3a.41.41,0,0,1,.39.4Z" fill="url(#az_sentinel_aff60ddf-eec1-40bf-8bf5-f3e3b50e8818)" /><path d="M9,6.53A2.88,2.88,0,0,1,11.84,9a.49.49,0,0,0,.49.4h1.4a.49.49,0,0,0,.5-.53,5.26,5.26,0,0,0-10.46,0,.49.49,0,0,0,.5.53h1.4A.49.49,0,0,0,6.16,9,2.88,2.88,0,0,1,9,6.53Z" fill="#c3f1ff" /><circle cx="9" cy="9.4" r="1.91" fill="#fff" />
+    </symbol>
+    <symbol id="icon-entra_mi" viewBox="0 0 18 18">
+<defs><linearGradient id="az_entra_mi_uuid-38c07977-ab9a-48eb-a668-cda3102bbd85" x1="7.697" y1="779.168" x2="14.082" y2="786.631" gradientTransform="translate(0 791.516) scale(1 -1)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#225086" /><stop offset="1" stop-color="#0055c5" /></linearGradient><linearGradient id="az_entra_mi_uuid-aed4a7bc-b380-4c34-b841-2d0f34d24f17" x1="6.364" y1="778.164" x2="6.364" y2="794.412" gradientTransform="translate(0 791.516) scale(1 -1)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6df" /><stop offset="1" stop-color="#0294e4" /></linearGradient><linearGradient id="az_entra_mi_uuid-e2a7b7f2-bf16-4a76-ba27-7d149ab8a194" x1="9.001" y1="775.956" x2="9.001" y2="794.845" gradientTransform="translate(0 791.516) scale(1 -1)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#44dbf9" /><stop offset="1" stop-color="#cbf8ff" /></linearGradient><linearGradient id="az_entra_mi_uuid-c67f3364-071c-41f9-a175-d3de1f837e0a" x1="13.5" y1="774.721" x2="13.5" y2="790.782" gradientTransform="translate(0 791.516) scale(1 -1)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#041642" /><stop offset="1" stop-color="#041642" stop-opacity=".25" /></linearGradient></defs><g><path d="m17.647,9.906L10.147,1.445c-.599-.676-1.694-.676-2.294,0L.353,9.906c-.579.654-.428,1.641.323,2.111l7.499,4.688c.5.313,1.148.313,1.648,0l7.499-4.688c.751-.469.902-1.457.323-2.111h0Z" fill="url(#az_entra_mi_uuid-38c07977-ab9a-48eb-a668-cda3102bbd85)" stroke-width="0" /><path d="m10.148,1.445c-.599-.676-1.694-.676-2.294,0L.354,9.906c-.579.654-.428,1.641.323,2.111,0,0,2.776,1.735,3.126,1.954.388.242,1.033.511,1.715.511.621,0,1.197-.18,1.676-.487,0,0,0,0,.002-.001l1.804-1.128-4.364-2.728,4.474-5.047c.55-.627,1.377-1.026,2.302-1.026.472,0,.917.107,1.314.292l-2.579-2.909v-.002Z" fill="url(#az_entra_mi_uuid-aed4a7bc-b380-4c34-b841-2d0f34d24f17)" stroke-width="0" /><polygon points="4.636 10.138 4.688 10.17 9.001 12.866 9.001 12.866 13.365 10.138 13.366 10.138 13.365 10.138 9.001 5.214 4.636 10.138" fill="url(#az_entra_mi_uuid-e2a7b7f2-bf16-4a76-ba27-7d149ab8a194)" stroke-width="0" /><path d="m9.001,16.939c.287,0,.574-.078.824-.234l7.499-4.688c.751-.469.902-1.457.323-2.111L10.148,1.445c-.3-.338-.723-.507-1.147-.507v16.001Z" fill="url(#az_entra_mi_uuid-c67f3364-071c-41f9-a175-d3de1f837e0a)" fill-opacity=".5" isolation="isolate" opacity=".5" stroke-width="0" /></g><g><path id="az_entra_mi_uuid-f6648d86-048a-4f40-a6df-7ce120116a98" d="m16.512,10.831c.464-.458.468-1.206.01-1.67-.003-.003-.006-.006-.01-.01h0l-2.035-2.035c-.461-.461-1.208-.461-1.669,0h0l-2.035,2.035c-.456.467-.456,1.213,0,1.679l1.7,1.7c.061.063.094.147.092.234v3.155c-.003.108.041.213.122.285l.773.773c.095.104.255.112.359.017.006-.005.012-.011.017-.017l.743-.743h0l.448-.448c.058-.059.058-.154,0-.214l-.316-.315c-.067-.059-.074-.162-.014-.23.005-.005.009-.01.014-.014l.316-.316c.059-.063.059-.161,0-.224l-.316-.316c-.065-.054-.073-.15-.019-.215.006-.007.012-.013.019-.019l.316-.326c.058-.059.058-.154,0-.214l-.448-.448v-.163l1.934-1.944Zm-2.87-3.226c.371,0,.672.301.672.672s-.301.672-.672.672-.672-.301-.672-.672h0c0-.371.301-.672.672-.672Z" fill="#ffca00" stroke-width="0" /><path id="az_entra_mi_uuid-e1697bf4-8e5d-4d62-90c9-6569d79d4944" d="m13.133,16.042h0c.055.057.145.058.201.003.031-.03.047-.072.043-.115v-2.605c.002-.051-.021-.1-.061-.132h0c-.064-.045-.153-.03-.199.034-.02.029-.029.064-.025.098v2.555c-.02.058-.004.122.041.163Z" fill="#ff9300" isolation="isolate" opacity=".75" stroke-width="0" /><rect id="az_entra_mi_uuid-c930d4c2-9f41-48c7-adf7-acbd73af6fbf" x="12.014" y="9.834" width="3.348" height=".397" rx=".183" ry=".183" fill="#ff9300" isolation="isolate" opacity=".75" stroke-width="0" /><rect id="az_entra_mi_uuid-755aaa46-8b89-45f5-9da0-8a42782c5ddd" x="12.014" y="10.475" width="3.348" height=".397" rx=".183" ry=".183" fill="#ff9300" isolation="isolate" opacity=".75" stroke-width="0" /></g>
+    </symbol>
+    <symbol id="icon-entra_roles" viewBox="0 0 18 18">
+<defs><linearGradient id="az_entra_roles_e78519cd-36d2-4ee5-987f-be84be24d95e" x1="7.93" y1="17.95" x2="7.93" y2="5.62" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5e9624" /><stop offset="1" stop-color="#b4ec36" /></linearGradient><linearGradient id="az_entra_roles_ac3f95ec-6391-4f34-b431-9534d4cdf013" x1="7.95" y1="9.21" x2="7.95" y2="-2.02" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5e9624" /><stop offset="1" stop-color="#b4ec36" /></linearGradient></defs><path d="M14,16.85a1.3,1.3,0,0,0,1.32-1.31.81.81,0,0,0,0-.16c-.52-4.15-2.88-7.53-7.4-7.53S1,10.71.51,15.39A1.34,1.34,0,0,0,1.7,16.85H14Z" fill="url(#az_entra_roles_e78519cd-36d2-4ee5-987f-be84be24d95e)" /><path d="M8,8.83a4.16,4.16,0,0,1-2.26-.66L7.92,14l2.22-5.79A4.2,4.2,0,0,1,8,8.83Z" fill="#fff" /><circle cx="7.95" cy="4.67" r="4.17" fill="url(#az_entra_roles_ac3f95ec-6391-4f34-b431-9534d4cdf013)" /><polygon points="17.49 11.13 17.49 15.37 13.85 17.5 13.85 13.26 17.49 11.13" fill="#32bedd" /><polygon points="17.49 11.13 13.85 13.26 10.21 11.13 13.85 9 17.49 11.13" fill="#9cebff" /><polygon points="13.85 13.26 13.85 17.5 10.21 15.37 10.21 11.13 13.85 13.26" fill="#50e6ff" /><polygon points="10.21 15.37 13.85 13.26 13.85 17.5 10.21 15.37" fill="#9cebff" /><polygon points="17.49 15.37 13.85 13.26 13.85 17.5 17.49 15.37" fill="#50e6ff" />
+    </symbol>
+    <symbol id="icon-keyvault" viewBox="0 0 18 18">
+<defs><radialGradient id="az_keyvault_fb114c93-7c16-4540-899a-0796041629e6" cx="9" cy="9" r="8.5" gradientUnits="userSpaceOnUse"><stop offset="0.18" stop-color="#5ea0ef" /><stop offset="0.56" stop-color="#5c9fee" /><stop offset="0.69" stop-color="#559ced" /><stop offset="0.78" stop-color="#4a97e9" /><stop offset="0.86" stop-color="#3990e4" /><stop offset="0.93" stop-color="#2387de" /><stop offset="0.99" stop-color="#087bd6" /><stop offset="1" stop-color="#0078d4" /></radialGradient><radialGradient id="az_keyvault_ec478bd3-5b38-4e7f-b661-11f355578bff" cx="38.95" cy="182.07" r="9.88" gradientTransform="translate(-28.71 -163.24) scale(0.94 0.94)" gradientUnits="userSpaceOnUse"><stop offset="0.27" stop-color="#ffd70f" /><stop offset="0.49" stop-color="#ffcb12" /><stop offset="0.88" stop-color="#feac19" /><stop offset="1" stop-color="#fea11b" /></radialGradient></defs><path id="az_keyvault_aacf8311-a317-400f-b613-74bd00da5ce3" d="M9,.5A8.5,8.5,0,1,0,17.5,9,8.51,8.51,0,0,0,9,.5ZM9,16.34A7.34,7.34,0,1,1,16.34,9,7.34,7.34,0,0,1,9,16.34Z" fill="url(#az_keyvault_fb114c93-7c16-4540-899a-0796041629e6)" /><circle cx="9" cy="9" r="7.34" fill="#fff" /><g><path id="az_keyvault_bd983c41-db73-40ec-a4f4-da1213fc9924" d="M13.44,7.33a1.84,1.84,0,0,0,0-2.59h0L10.29,1.58a1.83,1.83,0,0,0-2.58,0h0L4.56,4.74a1.84,1.84,0,0,0,0,2.59L7.18,10a.51.51,0,0,1,.15.36v4.88a.63.63,0,0,0,.18.44l1.2,1.2a.41.41,0,0,0,.58,0l1.16-1.16h0l.68-.68a.25.25,0,0,0,0-.34l-.49-.49a.27.27,0,0,1,0-.37l.49-.49a.25.25,0,0,0,0-.34l-.49-.49a.27.27,0,0,1,0-.37l.49-.49a.25.25,0,0,0,0-.34l-.68-.69v-.25ZM9,2.35A1,1,0,0,1,9,4.42,1,1,0,1,1,9,2.35Z" fill="url(#az_keyvault_ec478bd3-5b38-4e7f-b661-11f355578bff)" /><path id="az_keyvault_ad2e7e44-9bfd-4775-8bf4-8ef26a544921" d="M8.18,15.3h0a.23.23,0,0,0,.38-.17v-4a.24.24,0,0,0-.11-.2h0a.22.22,0,0,0-.34.2v4A.28.28,0,0,0,8.18,15.3Z" fill="#ff9300" opacity="0.75" /><rect id="az_keyvault_a996fbff-3936-4b24-b407-369336c143ba" x="6.48" y="5.79" width="5.17" height="0.61" rx="0.28" fill="#ff9300" opacity="0.75" /><rect id="az_keyvault_bb12d31c-3352-4a18-87dd-a169a4a8721d" x="6.48" y="6.78" width="5.17" height="0.61" rx="0.28" fill="#ff9300" opacity="0.75" /></g>
+    </symbol>
+    <symbol id="icon-frontdoor" viewBox="0 0 18 18">
+<defs><linearGradient id="az_frontdoor_aa2ee697-e8d1-4da1-a8c5-64c8ebbb74cf" x1="9" y1="13.83" x2="9" y2="1.07" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0078d4" /><stop offset="0.82" stop-color="#5ea0ef" /></linearGradient></defs><path d="M18,9.83A4,4,0,0,0,14.49,6,5.1,5.1,0,0,0,9.24,1.07a5.23,5.23,0,0,0-5,3.41A4.83,4.83,0,0,0,0,9.12a4.9,4.9,0,0,0,5.07,4.71l.44,0h8.21a.78.78,0,0,0,.22,0A4.09,4.09,0,0,0,18,9.83Z" fill="url(#az_frontdoor_aa2ee697-e8d1-4da1-a8c5-64c8ebbb74cf)" /><path id="az_frontdoor_f0276135-0079-4897-a518-21eb63472c16" d="M6.63,6.82h5.06v7H6.63Z" fill="#f2f2f2" /><path id="az_frontdoor_e528878d-2ed7-4392-94e6-99c6fc971bcb" d="M12.61,6.37l-3.49-2a.25.25,0,0,0-.31.15s0,.06,0,.08V16.68a.25.25,0,0,0,.24.25h.08l3.49-2.06a.25.25,0,0,0,.17-.23v-8A.26.26,0,0,0,12.61,6.37Z" fill="#50e6ff" />
+    </symbol>
+  </defs>
+
+  <!-- Crisp light architectural canvas (readable on both light & dark doc themes) -->
+  <rect x="0.75" y="0.75" width="1058.5" height="674.5" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Top Header Strip -->
+  <g transform="translate(22,16)">
+    <!-- Official Azure A Logo -->
+    <g transform="scale(0.28)">
+      <path fill="url(#ms-az-1)" d="M33.34 6.54h26.04L32.35 86.65a4.15 4.15 0 0 1-3.93 2.81H8.15a4.14 4.14 0 0 1-3.93-5.47L29.4 9.35a4.15 4.15 0 0 1 3.94-2.81Z"/>
+      <path fill="#0078D4" d="M71.18 60.26H29.88a1.91 1.91 0 0 0-1.31 3.31l26.53 24.76a4.17 4.17 0 0 0 2.85 1.13h23.38l-10.15-29.2Z"/>
+      <path fill="url(#ms-az-2)" d="M66.59 9.35a4.14 4.14 0 0 0-3.93-2.81H33.65a4.15 4.15 0 0 1 3.93 2.81l25.18 74.64a4.14 4.14 0 0 1-3.93 5.47h29.02a4.14 4.14 0 0 0 3.93-5.47L66.59 9.35Z"/>
+    </g>
+    <text x="36" y="13" class="f" font-size="14.5" font-weight="700" fill="#0F172A">Bower Serverless Ingest on Microsoft Azure (APIM + Azure Functions)</text>
+    <text x="36" y="29" class="f" font-size="10.8" fill="#475569">Accept high-value security logs from internal workloads anywhere and external third parties without giving partners tenant credentials</text>
+  </g>
+
+  <!-- Top-right Legend -->
+  <g transform="translate(680,18)" class="f" font-size="10" fill="#334155">
+    <circle cx="6" cy="8" r="4" fill="#0078D4"/><text x="15" y="11.5">Internal (Entra JWT)</text>
+    <circle cx="132" cy="8" r="4" fill="#008272"/><text x="141" y="11.5">3rd Party (mTLS + Key)</text>
+    <circle cx="272" cy="8" r="4" fill="#B45309"/><text x="281" y="11.5">Certs / Keys</text>
+  </g>
+
+  <line x1="20" y1="54" x2="1040" y2="54" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- ========================================================= -->
+  <!-- ZONES                                                     -->
+  <!-- ========================================================= -->
+
+  <!-- Left Zone: Producers Anywhere -->
+  <rect x="20" y="68" width="226" height="444" rx="12" fill="#FFFFFF" fill-opacity="0.65" stroke="#CBD5E1" stroke-dasharray="5 4" stroke-width="1.3"/>
+  <text x="34" y="88" class="f" font-size="10" font-weight="700" fill="#475569" letter-spacing="0.06em">PRODUCERS ANYWHERE</text>
+
+  <!-- Right Zone: Your Microsoft Azure Tenant -->
+  <rect x="268" y="68" width="772" height="574" rx="14" fill="url(#azure-dots)" stroke="#0078D4" stroke-opacity="0.55" stroke-width="1.6"/>
+  <path d="M282 68 H1026 A14 14 0 0 1 1040 82 V102 H268 V82 A14 14 0 0 1 282 68 Z" fill="#EBF5FF"/>
+  <line x1="268" y1="102" x2="1040" y2="102" stroke="#BFDBFE" stroke-width="1"/>
+  <g transform="translate(282,75) scale(0.20)">
+    <path fill="url(#ms-az-1)" d="M33.34 6.54h26.04L32.35 86.65a4.15 4.15 0 0 1-3.93 2.81H8.15a4.14 4.14 0 0 1-3.93-5.47L29.4 9.35a4.15 4.15 0 0 1 3.94-2.81Z"/>
+    <path fill="#0078D4" d="M71.18 60.26H29.88a1.91 1.91 0 0 0-1.31 3.31l26.53 24.76a4.17 4.17 0 0 0 2.85 1.13h23.38l-10.15-29.2Z"/>
+    <path fill="url(#ms-az-2)" d="M66.59 9.35a4.14 4.14 0 0 0-3.93-2.81H33.65a4.15 4.15 0 0 1 3.93 2.81l25.18 74.64a4.14 4.14 0 0 1-3.93 5.47h29.02a4.14 4.14 0 0 0 3.93-5.47L66.59 9.35Z"/>
+  </g>
+  <text x="308" y="89" class="f" font-size="11" font-weight="700" fill="#005A9E" letter-spacing="0.04em">YOUR MICROSOFT AZURE TENANT  ·  AUSTRALIA EAST</text>
+  <text x="1026" y="89" text-anchor="end" class="f" font-size="10" fill="#475569">Self-hosted · TLS 1.2+ · Zero stored Azure secrets</text>
+
+  <!-- Private VNet / Private Link Inner Boundary -->
+  <rect x="520" y="114" width="506" height="400" rx="11" fill="#FFFFFF" fill-opacity="0.72" stroke="#0078D4" stroke-opacity="0.45" stroke-dasharray="4 3" stroke-width="1.3"/>
+  <use href="#icon-privatelink" x="532" y="121" width="18" height="18"/>
+  <text x="556" y="134" class="f" font-size="10" font-weight="700" fill="#005A9E" letter-spacing="0.05em">PRIVATE AZURE BOUNDARY (PUBLIC ACCESS DISABLED ON FUNCTIONS)</text>
+
+  <!-- ========================================================= -->
+  <!-- LEFT CALLERS                                              -->
+  <!-- ========================================================= -->
+
+  <!-- Card 1: Internal Apps -->
+  <g filter="url(#card-shadow)">
+    <rect x="32" y="102" width="202" height="186" rx="10" fill="#FFFFFF" stroke="#0078D4" stroke-width="1.5"/>
+    <path d="M42 102 H224 A10 10 0 0 1 234 112 V108 H32 V112 A10 10 0 0 1 42 102 Z" fill="#0078D4"/>
+  </g>
+  <use href="#icon-apps" x="44" y="116" width="34" height="34"/>
+  <text x="86" y="130" class="f" font-size="12.5" font-weight="700" fill="#0F172A">Internal Apps</text>
+  <text x="86" y="145" class="f" font-size="9.8" fill="#475569">Azure · AWS · GCP · On-prem</text>
+  <line x1="44" y1="158" x2="222" y2="158" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="44" y="174" class="f" font-size="10" font-weight="600" fill="#0F172A">Direct Entra identity:</text>
+  <text x="44" y="190" class="f" font-size="9.5" fill="#475569">• Azure MI, WIF or Service Principal</text>
+  <text x="44" y="205" class="f" font-size="9.5" fill="#475569">• Entra v2 JWT (Bower.Producer)</text>
+  <text x="44" y="220" class="f" font-size="9.5" fill="#475569">• POST /v1/events (JSON envelope)</text>
+  <text x="44" y="235" class="f" font-size="9.5" fill="#475569">• Retries locally on 429 / 503</text>
+  <rect x="44" y="250" width="178" height="26" rx="6" fill="#EBF5FF" stroke="#93C5FD"/>
+  <text x="133" y="267" text-anchor="middle" class="f" font-size="9.6" font-weight="700" fill="#005A9E">Auth: Entra Bearer JWT</text>
+
+  <!-- Card 2: External 3rd Parties -->
+  <g filter="url(#card-shadow)">
+    <rect x="32" y="306" width="202" height="194" rx="10" fill="#FFFFFF" stroke="#008272" stroke-width="1.5"/>
+    <path d="M42 306 H224 A10 10 0 0 1 234 316 V312 H32 V316 A10 10 0 0 1 42 306 Z" fill="#008272"/>
+  </g>
+  <use href="#icon-external" x="44" y="320" width="34" height="34"/>
+  <text x="86" y="334" class="f" font-size="12.5" font-weight="700" fill="#0F172A">External 3rd Parties</text>
+  <text x="86" y="349" class="f" font-size="9.8" fill="#475569">SaaS · Partners · MSSPs</text>
+  <line x1="44" y1="362" x2="222" y2="362" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="44" y="378" class="f" font-size="10" font-weight="600" fill="#0F172A">Zero tenant credentials:</text>
+  <text x="44" y="394" class="f" font-size="9.5" fill="#475569">• No direct Function App access</text>
+  <text x="44" y="409" class="f" font-size="9.5" fill="#475569">• Per-partner APIM Subscription Key</text>
+  <text x="44" y="424" class="f" font-size="9.5" fill="#475569">• mTLS client cert or OIDC JWT</text>
+  <text x="44" y="439" class="f" font-size="9.5" fill="#475569">• IP allow-list &amp; per-partner quota</text>
+  <text x="44" y="454" class="f" font-size="9.5" fill="#475569">• Pinned to own partner app name</text>
+  <rect x="44" y="464" width="178" height="26" rx="6" fill="#E6F7F5" stroke="#5EEAD4"/>
+  <text x="133" y="481" text-anchor="middle" class="f" font-size="9.6" font-weight="700" fill="#0F766E">Auth: mTLS + APIM Key / OIDC</text>
+
+  <!-- ========================================================= -->
+  <!-- AZURE API MANAGEMENT (APIM)                               -->
+  <!-- ========================================================= -->
+  <g filter="url(#card-shadow)">
+    <rect x="284" y="114" width="206" height="398" rx="11" fill="#FFFFFF" stroke="#0078D4" stroke-width="1.6"/>
+    <path d="M295 114 H479 A11 11 0 0 1 490 125 V121 H284 V125 A11 11 0 0 1 295 114 Z" fill="#0078D4"/>
+  </g>
+  <use href="#icon-apim" x="296" y="130" width="38" height="38"/>
+  <text x="342" y="146" class="f" font-size="13" font-weight="700" fill="#0F172A">Azure API</text>
+  <text x="342" y="162" class="f" font-size="13" font-weight="700" fill="#0F172A">Management</text>
+  <text x="387" y="182" text-anchor="middle" class="m" font-size="9.2" fill="#005A9E">ingest.company.com/v1/events</text>
+  <line x1="296" y1="192" x2="478" y2="192" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- Internal Product -->
+  <rect x="296" y="202" width="182" height="78" rx="8" fill="#F0F7FF" stroke="#93C5FD"/>
+  <text x="306" y="219" class="f" font-size="10.2" font-weight="700" fill="#005A9E">Internal API Product</text>
+  <text x="306" y="235" class="f" font-size="9.3" fill="#334155">1. validate-azure-ad-token</text>
+  <text x="306" y="250" class="f" font-size="9.3" fill="#334155">2. Rate limit &amp; 1 MiB body cap</text>
+  <text x="306" y="265" class="f" font-size="9.3" fill="#334155">3. Pass through Entra JWT</text>
+
+  <!-- Partner Product -->
+  <rect x="296" y="290" width="182" height="128" rx="8" fill="#F0FDFA" stroke="#5EEAD4"/>
+  <text x="306" y="307" class="f" font-size="10.2" font-weight="700" fill="#0F766E">Partner API Product</text>
+  <text x="306" y="323" class="f" font-size="9.3" fill="#334155">1. Check mTLS cert thumbprint</text>
+  <text x="306" y="337" class="f" font-size="9.3" fill="#334155">   + Subscription Key + IP filter</text>
+  <text x="306" y="352" class="f" font-size="9.3" fill="#334155">2. Per-partner quota &amp; burst</text>
+  <text x="306" y="367" class="f" font-size="9.3" fill="#334155">3. Strip partner key / headers</text>
+  <text x="306" y="382" class="f" font-size="9.3" font-weight="700" fill="#0F172A">4. Mint partner Entra token</text>
+  <text x="306" y="396" class="f" font-size="9.3" font-weight="700" fill="#0F172A">   via User-Assigned MI</text>
+  <text x="306" y="410" class="f" font-size="8.9" fill="#475569">   (1 MI per partner → strict oid)</text>
+
+  <!-- Edge Hardening -->
+  <rect x="296" y="428" width="182" height="72" rx="8" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <use href="#icon-frontdoor" x="305" y="438" width="22" height="22"/>
+  <text x="333" y="448" class="f" font-size="9.8" font-weight="700" fill="#0F172A">Edge Hardening</text>
+  <text x="333" y="461" class="f" font-size="8.8" fill="#475569">Front Door WAF · TLS 1.2+</text>
+  <text x="306" y="478" class="f" font-size="9" fill="#475569">• JSON only · VNet / Private Link</text>
+  <text x="306" y="491" class="f" font-size="9" fill="#475569">• Audit logs per partner key</text>
+
+  <!-- ========================================================= -->
+  <!-- BOWER AZURE FUNCTIONS COLLECTOR                           -->
+  <!-- ========================================================= -->
+  <g filter="url(#card-shadow)">
+    <rect x="534" y="148" width="242" height="356" rx="11" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
+    <path d="M545 148 H765 A11 11 0 0 1 776 159 V155 H534 V159 A11 11 0 0 1 545 148 Z" fill="#F59E0B"/>
+  </g>
+  <use href="#icon-functions" x="546" y="164" width="38" height="38"/>
+  <text x="592" y="180" class="f" font-size="13" font-weight="700" fill="#0F172A">Bower Functions</text>
+  <text x="592" y="196" class="f" font-size="10.2" font-weight="600" fill="#475569">Flex Consumption · .NET 11</text>
+  <line x1="546" y1="209" x2="764" y2="209" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="546" y="225" class="f" font-size="10" font-weight="700" fill="#0F172A">In-request Bower pipeline:</text>
+
+  <!-- 5 pipeline steps -->
+  <g class="f" font-size="9.2">
+    <rect x="546" y="233" width="218" height="40" rx="7" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <circle cx="561" cy="253" r="8.5" fill="#0078D4"/>
+    <text x="561" y="256.5" text-anchor="middle" font-size="9.2" font-weight="700" fill="#FFFFFF">1</text>
+    <text x="576" y="249" font-weight="700" fill="#0F172A">Entra JWT &amp; Role Check</text>
+    <text x="576" y="263" fill="#475569">iss, tid, aud, Bower.Producer (401/403)</text>
+
+    <rect x="546" y="279" width="218" height="40" rx="7" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <circle cx="561" cy="299" r="8.5" fill="#008272"/>
+    <text x="561" y="302.5" text-anchor="middle" font-size="9.2" font-weight="700" fill="#FFFFFF">2</text>
+    <text x="576" y="295" font-weight="700" fill="#0F172A">Producer Scope Pinning</text>
+    <text x="576" y="309" fill="#475569">oid/azp owns app + env (no spoofing)</text>
+
+    <rect x="546" y="325" width="218" height="40" rx="7" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <circle cx="561" cy="345" r="8.5" fill="#DC2626"/>
+    <text x="561" y="348.5" text-anchor="middle" font-size="9.2" font-weight="700" fill="#FFFFFF">3</text>
+    <text x="576" y="341" font-weight="700" fill="#0F172A">Privacy &amp; Secret Engine</text>
+    <text x="576" y="355" fill="#475569">AU TFN, Medicare &amp; secrets redacted</text>
+
+    <rect x="546" y="371" width="218" height="40" rx="7" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <circle cx="561" cy="391" r="8.5" fill="#7C3AED"/>
+    <text x="561" y="394.5" text-anchor="middle" font-size="9.2" font-weight="700" fill="#FFFFFF">4</text>
+    <text x="576" y="387" font-weight="700" fill="#0F172A">Default-Deny Policy</text>
+    <text x="576" y="401" fill="#475569">Signed packs + schema → 400 / 422</text>
+
+    <rect x="546" y="417" width="218" height="40" rx="7" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <circle cx="561" cy="437" r="8.5" fill="#059669"/>
+    <text x="561" y="440.5" text-anchor="middle" font-size="9.2" font-weight="700" fill="#FFFFFF">5</text>
+    <text x="576" y="433" font-weight="700" fill="#0F172A">Ack-Gated Upload</text>
+    <text x="576" y="447" fill="#475569">202 only after DCR ack; else 429/503</text>
+  </g>
+
+  <text x="655" y="477" text-anchor="middle" class="f" font-size="9" fill="#475569">No Function keys · No local queue · No payload logs</text>
+  <text x="655" y="493" text-anchor="middle" class="m" font-size="9" fill="#005A9E">sourceAdapter = azure-function:&lt;oid&gt;</text>
+
+  <!-- ========================================================= -->
+  <!-- AZURE MONITOR DCR & MICROSOFT SENTINEL                    -->
+  <!-- ========================================================= -->
+
+  <!-- Card 4: Azure Monitor + DCR -->
+  <g filter="url(#card-shadow)">
+    <rect x="812" y="150" width="202" height="146" rx="11" fill="#FFFFFF" stroke="#0078D4" stroke-width="1.5"/>
+    <path d="M823 150 H1003 A11 11 0 0 1 1014 161 V157 H812 V161 A11 11 0 0 1 823 150 Z" fill="#0078D4"/>
+  </g>
+  <use href="#icon-monitor" x="824" y="164" width="32" height="32"/>
+  <use href="#icon-dcr" x="974" y="166" width="28" height="28"/>
+  <text x="862" y="178" class="f" font-size="12" font-weight="700" fill="#0F172A">Azure Monitor</text>
+  <text x="862" y="192" class="f" font-size="9.8" fill="#475569">Logs Ingestion API</text>
+  <line x1="824" y1="204" x2="1002" y2="204" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="824" y="220" class="f" font-size="9.8" font-weight="700" fill="#0F172A">DCE + Single Direct DCR</text>
+  <text x="824" y="236" class="f" font-size="9.2" fill="#475569">• Stream: Custom-BowerSecurity</text>
+  <text x="824" y="251" class="f" font-size="9.2" fill="#475569">• Function MI has Monitoring</text>
+  <text x="824" y="265" class="f" font-size="9.2" fill="#475569">  Metrics Publisher on this DCR</text>
+  <text x="824" y="279" class="f" font-size="9.2" fill="#475569">  only (least privilege)</text>
+
+  <!-- Card 5: Microsoft Sentinel -->
+  <g filter="url(#card-shadow)">
+    <rect x="812" y="330" width="202" height="174" rx="11" fill="#FFFFFF" stroke="#0078D4" stroke-width="1.6"/>
+    <path d="M823 330 H1003 A11 11 0 0 1 1014 341 V337 H812 V341 A11 11 0 0 1 823 330 Z" fill="#005A9E"/>
+  </g>
+  <use href="#icon-sentinel" x="824" y="344" width="34" height="34"/>
+  <text x="866" y="359" class="f" font-size="12" font-weight="700" fill="#0F172A">Microsoft Sentinel</text>
+  <text x="866" y="374" class="m" font-size="10" fill="#005A9E">BowerSecurity_CL</text>
+  <line x1="824" y1="386" x2="1002" y2="386" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="824" y="402" class="f" font-size="9.3" fill="#475569">• Replay-safe KQL parser</text>
+  <text x="824" y="416" class="f" font-size="9.3" fill="#475569">  deduplicates by EventId</text>
+  <text x="824" y="431" class="f" font-size="9.3" fill="#475569">• Partner vs internal origin</text>
+  <text x="824" y="445" class="f" font-size="9.3" fill="#475569">  tracked in CollectorId / Adapter</text>
+  <rect x="824" y="456" width="178" height="36" rx="7" fill="#ECFDF5" stroke="#6EE7B7"/>
+  <text x="913" y="471" text-anchor="middle" class="f" font-size="9.4" font-weight="700" fill="#047857">Prove Arrival (Read-Only Verifier)</text>
+  <text x="913" y="484" text-anchor="middle" class="f" font-size="8.8" fill="#065F46">Canary KQL query → Evidence bundle</text>
+
+  <!-- ========================================================= -->
+  <!-- BOTTOM CONTROL PLANE: ENTRA ID + KEY VAULT                -->
+  <!-- ========================================================= -->
+
+  <!-- Microsoft Entra ID & Managed Identities -->
+  <g filter="url(#card-shadow)">
+    <rect x="284" y="534" width="366" height="96" rx="10" fill="#FFFFFF" stroke="#0078D4" stroke-opacity="0.65" stroke-width="1.4"/>
+  </g>
+  <use href="#icon-entra_roles" x="296" y="548" width="34" height="34"/>
+  <use href="#icon-entra_mi" x="298" y="586" width="30" height="30"/>
+  <text x="342" y="554" class="f" font-size="12" font-weight="700" fill="#0F172A">Microsoft Entra ID &amp; Managed Identities</text>
+  <text x="342" y="571" class="f" font-size="9.3" fill="#475569">• Single-tenant Bower Ingest API (v2 tokens, no client secret)</text>
+  <text x="342" y="586" class="f" font-size="9.3" fill="#475569">• App-only role Bower.Producer (internal + partner UAMIs)</text>
+  <text x="342" y="601" class="f" font-size="9.3" fill="#475569">• Function Managed Identity → DCR upload (least privilege)</text>
+  <text x="342" y="617" class="f" font-size="9.1" font-weight="600" fill="#005A9E">OIDC signing keys validated in code (fails closed)</text>
+
+  <!-- Azure Key Vault -->
+  <g filter="url(#card-shadow)">
+    <rect x="668" y="534" width="358" height="96" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-opacity="0.65" stroke-width="1.4"/>
+  </g>
+  <use href="#icon-keyvault" x="682" y="560" width="42" height="42"/>
+  <text x="734" y="554" class="f" font-size="12" font-weight="700" fill="#0F172A">Azure Key Vault</text>
+  <text x="734" y="571" class="f" font-size="9.3" fill="#475569">• Partner mTLS CA &amp; client certificate rotation for APIM</text>
+  <text x="734" y="586" class="f" font-size="9.3" fill="#475569">• Custom domain TLS cert (ingest.company.com)</text>
+  <text x="734" y="601" class="f" font-size="9.3" fill="#475569">• Optional HMAC key for privacy profile pseudonymisation</text>
+  <text x="734" y="617" class="f" font-size="9.1" font-weight="600" fill="#B45309">Accessed via Managed Identity · Azure RBAC only</text>
+
+  <!-- ========================================================= -->
+  <!-- ARROWS & FLOW LABELS                                      -->
+  <!-- ========================================================= -->
+
+  <!-- Internal Apps -> APIM -->
+  <path d="M234 196 H279" fill="none" stroke="#0078D4" stroke-width="2.5" marker-end="url(#arr-blue)"/>
+  <rect x="236" y="174" width="41" height="17" rx="4" fill="#FFFFFF" stroke="#93C5FD"/>
+  <text x="256.5" y="185.5" text-anchor="middle" class="f" font-size="8.6" font-weight="700" fill="#005A9E">HTTPS</text>
+
+  <!-- External 3rd Parties -> APIM -->
+  <path d="M234 402 H279" fill="none" stroke="#008272" stroke-width="2.5" marker-end="url(#arr-teal)"/>
+  <rect x="236" y="380" width="41" height="17" rx="4" fill="#FFFFFF" stroke="#5EEAD4"/>
+  <text x="256.5" y="391.5" text-anchor="middle" class="f" font-size="8.6" font-weight="700" fill="#0F766E">mTLS</text>
+
+  <!-- APIM -> Functions (Private Link) -->
+  <path d="M490 241 H529" fill="none" stroke="#0078D4" stroke-width="2.3" marker-end="url(#arr-blue)"/>
+  <path d="M490 352 H529" fill="none" stroke="#008272" stroke-width="2.3" marker-end="url(#arr-teal)"/>
+  <text x="506" y="298" text-anchor="middle" class="f" font-size="8.4" font-weight="700" fill="#005A9E" transform="rotate(-90 506 298)">PRIVATE LINK</text>
+
+  <!-- Functions -> Azure Monitor -->
+  <path d="M776 222 H807" fill="none" stroke="#005A9E" stroke-width="2.5" marker-end="url(#arr-navy)"/>
+  <text x="791.5" y="213" text-anchor="middle" class="f" font-size="8.6" font-weight="700" fill="#005A9E">MI</text>
+
+  <!-- Azure Monitor -> Sentinel -->
+  <path d="M913 296 V325" fill="none" stroke="#005A9E" stroke-width="2.5" marker-end="url(#arr-navy)"/>
+  <rect x="873" y="303" width="80" height="16" rx="4" fill="#FFFFFF" stroke="#93C5FD"/>
+  <text x="913" y="314" text-anchor="middle" class="f" font-size="8.4" font-weight="700" fill="#005A9E">DCR Transform</text>
+
+  <!-- Entra ID -> APIM & Functions -->
+  <path d="M366 534 V517" fill="none" stroke="#0078D4" stroke-dasharray="3.5 3" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+  <path d="M582 534 V509" fill="none" stroke="#0078D4" stroke-dasharray="3.5 3" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+
+  <!-- Key Vault -> Functions & APIM -->
+  <path d="M718 534 V509" fill="none" stroke="#B45309" stroke-dasharray="3.5 3" stroke-width="1.5" marker-end="url(#arr-amber)"/>
+  <path d="M694 534 V523 H434 V517" fill="none" stroke="#B45309" stroke-dasharray="3.5 3" stroke-width="1.5" marker-end="url(#arr-amber)"/>
+
+  <!-- Bottom left micro attribution -->
+  <text x="22" y="661" class="f" font-size="8.8" fill="#64748B">Microsoft Azure architecture icons © Microsoft Corporation (used under Microsoft Azure Architecture Icon terms).</text>
+</svg>

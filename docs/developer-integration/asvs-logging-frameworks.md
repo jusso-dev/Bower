@@ -1,5 +1,11 @@
 # Security events from web frameworks
 
+**I'm trying to wire Bower security events into my web framework (Next.js, Node.js, Python, Go, Rails, Laravel, Spring Boot or ASP.NET Core).**
+
+New to Bower? Start with the 5-minute walkthrough in
+[Send high-value security logs from your app](../getting-started/send-app-logs.md) and browse
+copy-paste payloads in [High-value security log examples](high-value-examples.md).
+
 This page covers what every framework guide shares: what to send, how to send it, and the
 four things that go wrong most often (client IP, request IDs, secrets in events, log
 injection). Then pick your stack:

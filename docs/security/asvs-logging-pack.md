@@ -307,8 +307,10 @@ For Australian government readers. This adds to, and doesn't repeat, the
 - No ASVS ID from the pre-check failed verification. The application, not Bower, meets the
   controls the events report on (rate limits, MFA, session revocation, V16.5 error handling).
 - The analytics rules are statically tested only. No live Sentinel run is claimed.
-- The SDK (`Bower.Sdk`) has typed helpers only for the three default events. Other families
-  are sent as envelopes over HTTP (see the [framework guides](../developer-integration/asvs-logging-frameworks.md));
-  typed helpers are a follow-up.
+- The .NET SDK (`Bower.Sdk`) provides typed helpers for both default events (`IBowerTelemetry`)
+  and all eleven ASVS pack families (`IAsvsTelemetry`); see
+  [ASP.NET Core instrumentation](../developer-integration/aspnetcore.md). Other languages send
+  envelopes over HTTP using the lightweight helpers in the
+  [framework guides](../developer-integration/asvs-logging-frameworks.md).
 - User agent and route are labels, not first-class columns. Query them as `Labels.userAgent`
   and `Labels.route`.
