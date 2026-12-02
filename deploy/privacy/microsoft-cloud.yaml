@@ -23,4 +23,8 @@ fields:
     action: hmac
   - path: target.name
     action: hmac
+  - path: labels.callingUserId
+    action: hmac
+  - path: labels.sourceIdentityName
+    action: hmac
 maximumFieldLength: 16384

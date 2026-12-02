@@ -1,0 +1,14 @@
+{
+  "value": [
+    {
+      "auditid": "6f000001-0000-4000-8000-000000000002",
+      "createdon": "{{end}}",
+      "action": 57,
+      "operation": 2,
+      "objecttypecode": "role",
+      "_objectid_value": "7f000001-0000-4000-8000-000000000002",
+      "_userid_value": "0b7c1d3e-0000-4000-8000-000000000101",
+      "transactionid": "8f000001-0000-4000-8000-000000000002"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+title: Power Platform DLP policy deleted
+id: bower-pack-power-platform-dlp-policy-deleted-001
+status: stable
+description: >-
+  A Power Platform Data Loss Prevention (DLP) policy was deleted, which can allow business
+  connectors to share data with non-business connectors without restriction.
+version: 1.0.0
+level: high
+logsource:
+  product: bower
+  service: power_platform_activity
+detection:
+  selection:
+    EventType: power_platform_activity
+    EventAction:
+      - DeleteDlpPolicy
+      - RemoveDlpPolicy
+      - DeleteTenantDlpPolicy
+  condition: selection
+tags:
+  - attack.t1562.001
+  - attack.defense_evasion
+falsepositives:
+  - Planned DLP policy consolidation

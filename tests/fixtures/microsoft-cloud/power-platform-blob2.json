@@ -1,0 +1,25 @@
+[
+  {
+    "Id": "9a000001-0000-4000-8000-000000000098",
+    "RecordType": 15,
+    "CreationTime": "{{end}}",
+    "Operation": "FileAccessed",
+    "Workload": "SharePoint",
+    "UserId": "sharepoint.user@contoso.example"
+  },
+  {
+    "Id": "9a000001-0000-4000-8000-000000000003",
+    "RecordType": 256,
+    "CreationTime": "{{end}}",
+    "Operation": "DeleteEnvironment",
+    "Workload": "PowerPlatform",
+    "ResultStatus": "Succeeded",
+    "UserId": "megan.bowen@contoso.example",
+    "UserKey": "0b7c1d3e-0000-4000-8000-000000000101",
+    "UserType": 0,
+    "ClientIP": "2001:db8::55",
+    "ObjectId": "env-finance-prod",
+    "EnvironmentName": "env-finance-prod",
+    "DisplayName": "Finance Production"
+  }
+]

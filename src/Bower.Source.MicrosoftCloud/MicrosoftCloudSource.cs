@@ -318,6 +318,11 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
         }
 
         input.State = "running";
+        if (input.Reader is PowerPlatformActivityReader activityReader)
+        {
+            return await PollActivityFeedAsync(input, activityReader, cursor, version, span, cancellationToken);
+        }
+
         int submitted = 0;
         int pages = 0;
         bool restarted = false;
@@ -390,6 +395,183 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
         }
     }
 
+    private async Task<MicrosoftCloudPollResult> PollActivityFeedAsync(
+        Input input,
+        PowerPlatformActivityReader reader,
+        MicrosoftCloudCursor cursor,
+        long version,
+        MicrosoftCloudSpan span,
+        CancellationToken cancellationToken)
+    {
+        MicrosoftCloudInputOptions options = input.Options;
+        if (!input.SubscriptionVerified)
+        {
+            await reader.EnsureSubscriptionAsync(http, options, cancellationToken);
+            input.SubscriptionVerified = true;
+        }
+
+        int submitted = 0;
+        int requests = 0;
+        bool restarted = false;
+        bool startedSubscription = false;
+        HashSet<string> visited = new(StringComparer.Ordinal);
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (cursor.PendingBlobs is { Count: > 0 } blobs)
+            {
+                string blobUri = blobs[0];
+                int startOffset = cursor.BlobOffset ?? 0;
+                IReadOnlyList<string?> records;
+                try
+                {
+                    records = await reader.ReadBlobAsync(http, options, blobUri, cancellationToken);
+                }
+                catch (MicrosoftCloudException exception) when (
+                    exception.Code == MicrosoftCloudFailures.RequestRefused && !restarted)
+                {
+                    restarted = true;
+                    Interlocked.Increment(ref input.Counters.PageRestarts);
+                    cursor = cursor with { Page = null, PendingBlobs = null, BlobOffset = null };
+                    version = await CommitAsync(input, cursor, version, cancellationToken);
+                    visited.Clear();
+                    continue;
+                }
+
+                Interlocked.Increment(ref input.Counters.Pages);
+                requests++;
+                for (int index = startOffset; index < records.Count; index++)
+                {
+                    Interlocked.Increment(ref input.Counters.Items);
+                    string? record = records[index];
+                    if (record is null)
+                    {
+                        Interlocked.Increment(ref input.Counters.OutOfScope);
+                        continue;
+                    }
+
+                    MicrosoftCloudSubmitOutcome outcome = await sink.SubmitAsync(options, record, cancellationToken);
+                    if (outcome == MicrosoftCloudSubmitOutcome.Unavailable)
+                    {
+                        if (index > startOffset)
+                        {
+                            cursor = cursor with { BlobOffset = index };
+                            version = await CommitAsync(input, cursor, version, cancellationToken);
+                            input.Observe(cursor);
+                        }
+
+                        input.State = "backpressure";
+                        Interlocked.Increment(ref input.Counters.Backpressure);
+                        return new MicrosoftCloudPollResult(submitted, true, false);
+                    }
+
+                    submitted++;
+                    input.Count(outcome, clock.GetUtcNow());
+                    if (submitted >= options.MaxRecordsPerPoll && index + 1 < records.Count)
+                    {
+                        cursor = cursor with { BlobOffset = index + 1 };
+                        version = await CommitAsync(input, cursor, version, cancellationToken);
+                        input.Observe(cursor);
+                        return new MicrosoftCloudPollResult(submitted, false, true);
+                    }
+                }
+
+                IReadOnlyList<string>? remaining = blobs.Count > 1 ? [.. blobs.Skip(1)] : null;
+                if (remaining is not null)
+                {
+                    cursor = cursor with { PendingBlobs = remaining, BlobOffset = null };
+                    version = await CommitAsync(input, cursor, version, cancellationToken);
+                    input.Observe(cursor);
+                }
+                else if (cursor.Page is not null)
+                {
+                    cursor = cursor with { PendingBlobs = null, BlobOffset = null };
+                    version = await CommitAsync(input, cursor, version, cancellationToken);
+                    input.Observe(cursor);
+                }
+                else
+                {
+                    cursor = Close(cursor);
+                    version = await CommitAsync(input, cursor, version, cancellationToken);
+                    input.Observe(cursor);
+                    DateTimeOffset settled = clock.GetUtcNow() - TimeSpan.FromSeconds(options.SettleDelaySeconds);
+                    bool more = settled - span.End > TimeSpan.FromSeconds(configuration.PollIntervalSeconds);
+                    return new MicrosoftCloudPollResult(submitted, false, more);
+                }
+
+                if (submitted >= options.MaxRecordsPerPoll || requests >= MaximumPagesPerPoll)
+                {
+                    return new MicrosoftCloudPollResult(submitted, false, true);
+                }
+
+                continue;
+            }
+
+            (IReadOnlyList<string> contentUris, string? nextPageUri) listing;
+            try
+            {
+                listing = await reader.ReadListingPageAsync(http, options, span, cursor.Page, cancellationToken);
+            }
+            catch (MicrosoftCloudException exception) when (exception.Code == MicrosoftCloudFailures.SubscriptionMissing)
+            {
+                input.SubscriptionVerified = false;
+                if (options.StartSubscription && !startedSubscription)
+                {
+                    startedSubscription = true;
+                    await reader.StartSubscriptionAsync(http, options, cancellationToken);
+                    input.SubscriptionVerified = true;
+                    continue;
+                }
+
+                throw;
+            }
+            catch (MicrosoftCloudException exception) when (
+                exception.Code == MicrosoftCloudFailures.RequestRefused && cursor.Page is not null && !restarted)
+            {
+                restarted = true;
+                Interlocked.Increment(ref input.Counters.PageRestarts);
+                cursor = cursor with { Page = null, PendingBlobs = null, BlobOffset = null };
+                version = await CommitAsync(input, cursor, version, cancellationToken);
+                visited.Clear();
+                continue;
+            }
+
+            if (listing.nextPageUri is not null && !visited.Add(listing.nextPageUri))
+            {
+                throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseInvalid);
+            }
+
+            Interlocked.Increment(ref input.Counters.Pages);
+            requests++;
+            if (listing.contentUris.Count > 0)
+            {
+                cursor = cursor with { Page = listing.nextPageUri, PendingBlobs = listing.contentUris, BlobOffset = 0 };
+                version = await CommitAsync(input, cursor, version, cancellationToken);
+                input.Observe(cursor);
+            }
+            else if (listing.nextPageUri is not null)
+            {
+                cursor = cursor with { Page = listing.nextPageUri, PendingBlobs = null, BlobOffset = null };
+                version = await CommitAsync(input, cursor, version, cancellationToken);
+                input.Observe(cursor);
+            }
+            else
+            {
+                cursor = Close(cursor);
+                version = await CommitAsync(input, cursor, version, cancellationToken);
+                input.Observe(cursor);
+                DateTimeOffset settled = clock.GetUtcNow() - TimeSpan.FromSeconds(options.SettleDelaySeconds);
+                bool more = settled - span.End > TimeSpan.FromSeconds(configuration.PollIntervalSeconds);
+                return new MicrosoftCloudPollResult(submitted, false, more);
+            }
+
+            if (requests >= MaximumPagesPerPoll)
+            {
+                return new MicrosoftCloudPollResult(submitted, false, true);
+            }
+        }
+    }
+
     /// <summary>The open window or snapshot, or a new one when one is due; null span when caught up.</summary>
     private static MicrosoftCloudCursor Open(Input input, MicrosoftCloudCursor cursor, DateTimeOffset now, out MicrosoftCloudSpan? span, out bool gap)
     {
@@ -450,18 +632,20 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
         }
 
         span = new MicrosoftCloudSpan(lower, upper);
-        return cursor with { WindowStart = lower, WindowEnd = upper, Page = null };
+        return cursor with { WindowStart = lower, WindowEnd = upper, Page = null, PendingBlobs = null, BlobOffset = null };
     }
 
     private static MicrosoftCloudCursor Close(MicrosoftCloudCursor cursor) =>
         cursor.SnapshotDate is { } date
-            ? cursor with { CompletedDate = date, SnapshotDate = null, SnapshotAt = null, Page = null }
+            ? cursor with { CompletedDate = date, SnapshotDate = null, SnapshotAt = null, Page = null, PendingBlobs = null, BlobOffset = null }
             : cursor with
             {
                 Committed = cursor.Committed is { } committed && committed > cursor.WindowEnd ? committed : cursor.WindowEnd,
                 WindowStart = null,
                 WindowEnd = null,
-                Page = null
+                Page = null,
+                PendingBlobs = null,
+                BlobOffset = null
             };
 
     private async Task<long> CommitAsync(Input input, MicrosoftCloudCursor cursor, long version, CancellationToken cancellationToken)
@@ -487,6 +671,8 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
         public Counters Counters { get; } = new();
 
         public volatile string State = "starting";
+
+        public bool SubscriptionVerified;
 
         public long LastPollTicks;
 

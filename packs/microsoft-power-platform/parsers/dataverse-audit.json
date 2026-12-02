@@ -1,0 +1,185 @@
+{
+  "version": "1.0",
+  "format": "Json",
+  "fields": [
+    {
+      "sourceName": "id",
+      "type": "Text",
+      "ocsfPath": "metadata.uid",
+      "asimField": "EventOriginalUid",
+      "sensitive": false
+    },
+    {
+      "sourceName": "input",
+      "type": "Text",
+      "ocsfPath": null,
+      "asimField": null,
+      "sensitive": false
+    },
+    {
+      "sourceName": "sourceKind",
+      "type": "Text",
+      "ocsfPath": "metadata.log_name",
+      "asimField": "EventOriginalSubType",
+      "sensitive": false
+    },
+    {
+      "sourceName": "tenantId",
+      "type": "Text",
+      "ocsfPath": "cloud.account.uid",
+      "asimField": "DvcScopeId",
+      "sensitive": false
+    },
+    {
+      "sourceName": "auditId",
+      "type": "Text",
+      "ocsfPath": "metadata.original_uid",
+      "asimField": "EventOriginalUid",
+      "sensitive": false
+    },
+    {
+      "sourceName": "createdOn",
+      "type": "DateTime",
+      "ocsfPath": "time",
+      "asimField": "TimeGenerated",
+      "sensitive": false
+    },
+    {
+      "sourceName": "environmentHost",
+      "type": "Text",
+      "ocsfPath": "cloud.region",
+      "asimField": "DvcHostname",
+      "sensitive": false
+    },
+    {
+      "sourceName": "actionCode",
+      "type": "Text",
+      "ocsfPath": "activity_id",
+      "asimField": "EventOriginalType",
+      "sensitive": false
+    },
+    {
+      "sourceName": "actionName",
+      "type": "Text",
+      "ocsfPath": "api.operation",
+      "asimField": "Operation",
+      "sensitive": false
+    },
+    {
+      "sourceName": "operationCode",
+      "type": "Text",
+      "ocsfPath": null,
+      "asimField": null,
+      "sensitive": false
+    },
+    {
+      "sourceName": "operationName",
+      "type": "Text",
+      "ocsfPath": "activity_name",
+      "asimField": "EventType",
+      "sensitive": false
+    },
+    {
+      "sourceName": "objectTypeCode",
+      "type": "Text",
+      "ocsfPath": "resources.type",
+      "asimField": "TargetAppType",
+      "sensitive": false
+    },
+    {
+      "sourceName": "objectId",
+      "type": "Text",
+      "ocsfPath": "resources.uid",
+      "asimField": "TargetAppId",
+      "sensitive": false
+    },
+    {
+      "sourceName": "userId",
+      "type": "Text",
+      "ocsfPath": "actor.user.uid",
+      "asimField": "ActorUserId",
+      "sensitive": true
+    },
+    {
+      "sourceName": "callingUserId",
+      "type": "Text",
+      "ocsfPath": "actor.invoked_by",
+      "asimField": "ActingAppId",
+      "sensitive": true
+    },
+    {
+      "sourceName": "transactionId",
+      "type": "Text",
+      "ocsfPath": "metadata.correlation_uid",
+      "asimField": "EventOriginalUid",
+      "sensitive": false
+    },
+    {
+      "sourceName": "selected",
+      "type": "Text",
+      "ocsfPath": null,
+      "asimField": null,
+      "sensitive": false
+    },
+    {
+      "sourceName": "action",
+      "type": "Text",
+      "ocsfPath": "api.operation",
+      "asimField": "Operation",
+      "sensitive": false
+    },
+    {
+      "sourceName": "actor_id",
+      "type": "Text",
+      "ocsfPath": "actor.user.uid",
+      "asimField": "ActorUserId",
+      "sensitive": true
+    },
+    {
+      "sourceName": "target_type",
+      "type": "Text",
+      "ocsfPath": "resources.type",
+      "asimField": "TargetAppType",
+      "sensitive": false
+    },
+    {
+      "sourceName": "correlation",
+      "type": "Text",
+      "ocsfPath": "metadata.correlation_uid",
+      "asimField": null,
+      "sensitive": false
+    }
+  ],
+  "runtime": {
+    "applicationName": "microsoft-power-platform",
+    "environment": "production",
+    "eventCategory": "administrative-activity",
+    "eventType": "dataverse_audit",
+    "eventAction": "dataverse.audit",
+    "eventResult": "success",
+    "transforms": [
+      "if .sourceKind == \"dataverse-audit\" && .createdOn != null && .auditId != null { .selected = \"true\" } else { .selected = \"false\" }",
+      ".action = coalesce(.actionName, .actionCode, \"unknown\")",
+      ".actor_id = coalesce(.userId, .callingUserId, \"unknown\")",
+      ".target_type = coalesce(.objectTypeCode, \"DataverseRecord\")",
+      ".correlation = coalesce(.transactionId, .auditId)"
+    ],
+    "match": {
+      "selected": "true"
+    },
+    "fields": {
+      "eventId": "id",
+      "timeGenerated": "createdOn",
+      "eventAction": "action",
+      "actor.userId": "actor_id",
+      "target.type": "target_type",
+      "target.id": "objectId",
+      "request.correlationId": "correlation",
+      "labels.dataverseAuditId": "auditId",
+      "labels.dataverseEnvironmentHost": "environmentHost",
+      "labels.dataverseActionCode": "actionCode",
+      "labels.dataverseOperation": "operationName",
+      "labels.callingUserId": "callingUserId"
+    }
+  }
+}

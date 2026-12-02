@@ -1,0 +1,23 @@
+title: Power Platform environment deleted
+id: bower-pack-power-platform-environment-deleted-001
+status: stable
+description: >-
+  A Power Platform environment was deleted, removing apps, flows and Dataverse audit trails
+  hosted inside that environment.
+version: 1.0.0
+level: high
+logsource:
+  product: bower
+  service: power_platform_activity
+detection:
+  selection:
+    EventType: power_platform_activity
+    EventAction:
+      - DeleteEnvironment
+      - RemoveEnvironment
+  condition: selection
+tags:
+  - attack.t1485
+  - attack.impact
+falsepositives:
+  - Scheduled decommission of a sandbox or test environment

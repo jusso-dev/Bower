@@ -31,8 +31,11 @@ public static class MicrosoftCloudFailures
     public const string Throttled = "mscloud-throttled";
     public const string Unavailable = "mscloud-unavailable";
 
-    /// <summary>Another 4xx (bad filter, expired page link, missing subscription).</summary>
+    /// <summary>Another 4xx (bad filter, expired page link).</summary>
     public const string RequestRefused = "mscloud-request-refused";
+
+    /// <summary>Office 365 Management Activity API Audit.General subscription is not enabled.</summary>
+    public const string SubscriptionMissing = "subscription-missing";
 
     /// <summary>A next link or content URI is not HTTPS on the host allow-listed for the input's kind.</summary>
     public const string HostRefused = "mscloud-host-refused";
@@ -120,7 +123,8 @@ public sealed class MicrosoftCloudHttp(
         MicrosoftCloudInputOptions input,
         string scope,
         string allowedHost,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<KeyValuePair<string, string>>? extraHeaders = null)
     {
         if (!IsAllowed(uri, allowedHost))
         {
@@ -149,6 +153,14 @@ public sealed class MicrosoftCloudHttp(
             using HttpRequestMessage request = new(method, uri);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (extraHeaders is not null)
+            {
+                foreach (KeyValuePair<string, string> header in extraHeaders)
+                {
+                    request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                }
+            }
+
             if (method == HttpMethod.Post)
             {
                 request.Content = new ByteArrayContent([]);
@@ -213,6 +225,11 @@ public sealed class MicrosoftCloudHttp(
 
                 if (!response.IsSuccessStatusCode)
                 {
+                    if (status == HttpStatusCode.BadRequest && await IsSubscriptionMissingAsync(response, cancellationToken))
+                    {
+                        throw new MicrosoftCloudException(MicrosoftCloudFailures.SubscriptionMissing, status);
+                    }
+
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.RequestRefused, status);
                 }
 
@@ -331,4 +348,53 @@ public sealed class MicrosoftCloudHttp(
 
     internal static string Time(DateTimeOffset value) =>
         value.UtcDateTime.ToString("yyyy'-'MM'-'dd'T'HH':'mm':'ss'Z'", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Office 365 Management Activity API returns HTTP 400 with error code AF20024 when the
+    /// Audit.General subscription has not been started. Never exposes the body text.
+    /// </summary>
+    private static async Task<bool> IsSubscriptionMissingAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            const int maximumErrorBytes = 8_192;
+            if (response.Content.Headers.ContentLength > maximumErrorBytes)
+            {
+                return false;
+            }
+
+            await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using MemoryStream buffer = new();
+            byte[] chunk = new byte[2_048];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+            {
+                if (buffer.Length + read > maximumErrorBytes)
+                {
+                    return false;
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+
+            if (buffer.Length == 0)
+            {
+                return false;
+            }
+
+            using JsonDocument document = JsonDocument.Parse(
+                buffer.GetBuffer().AsMemory(0, (int)buffer.Length),
+                new JsonDocumentOptions { MaxDepth = 16 });
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("error", out JsonElement error)
+                && error.ValueKind == JsonValueKind.Object
+                && error.TryGetProperty("code", out JsonElement code)
+                && code.ValueKind == JsonValueKind.String
+                && string.Equals(code.GetString(), "AF20024", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
 }

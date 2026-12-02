@@ -1,0 +1,43 @@
+[
+  {
+    "Id": "9a000001-0000-4000-8000-000000000001",
+    "RecordType": 187,
+    "CreationTime": "{{start}}",
+    "Operation": "DeleteDlpPolicy",
+    "Workload": "PowerPlatform",
+    "ResultStatus": "Succeeded",
+    "UserId": "megan.bowen@contoso.example",
+    "UserKey": "0b7c1d3e-0000-4000-8000-000000000101",
+    "UserType": 0,
+    "ClientIP": "203.0.113.55",
+    "ObjectId": "dlp-policy-prod-01",
+    "EnvironmentName": "Default-a1b2c3d4-0000-4000-8000-00000000aaaa",
+    "PolicyName": "Production connector boundary",
+    "CorrelationId": "c0ffee01-0000-4000-8000-000000000001"
+  },
+  {
+    "Id": "9a000001-0000-4000-8000-000000000099",
+    "RecordType": 1,
+    "CreationTime": "{{start}}",
+    "Operation": "MailItemsAccessed",
+    "Workload": "Exchange",
+    "ResultStatus": "Succeeded",
+    "UserId": "exchange.user@contoso.example",
+    "ClientIP": "203.0.113.99"
+  },
+  {
+    "Id": "9a000001-0000-4000-8000-000000000002",
+    "RecordType": 30,
+    "CreationTime": "{{mid}}",
+    "Operation": "CreateFlow",
+    "Workload": "MicrosoftFlow",
+    "ResultStatus": "Succeeded",
+    "UserId": "adele.vance@contoso.example",
+    "UserKey": "0b7c1d3e-0000-4000-8000-000000000102",
+    "UserType": 0,
+    "ClientIP": "198.51.100.77",
+    "ObjectId": "flow-001",
+    "EnvironmentName": "env-finance-prod",
+    "FlowName": "Invoice export flow"
+  }
+]

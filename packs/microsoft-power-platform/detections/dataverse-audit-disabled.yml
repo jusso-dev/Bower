@@ -1,0 +1,25 @@
+title: Dataverse auditing disabled or audit log deleted
+id: bower-pack-dataverse-audit-disabled-001
+status: stable
+description: >-
+  Auditing was stopped at the organisation, table or column level in Dataverse, or audit
+  log partitions were deleted.
+version: 1.0.0
+level: high
+logsource:
+  product: bower
+  service: dataverse_audit
+detection:
+  selection:
+    EventType: dataverse_audit
+    dataverseActionCode:
+      - "108"
+      - "109"
+      - "110"
+      - "111"
+  condition: selection
+tags:
+  - attack.t1562.008
+  - attack.defense_evasion
+falsepositives:
+  - Authorised audit retention purge in non-production environments

@@ -1,0 +1,26 @@
+{
+  "value": [
+    {
+      "auditid": "6f000001-0000-4000-8000-000000000001",
+      "createdon": "{{start}}",
+      "action": 110,
+      "operation": 2,
+      "objecttypecode": "organization",
+      "_objectid_value": "7f000001-0000-4000-8000-000000000001",
+      "_userid_value": "0b7c1d3e-0000-4000-8000-000000000101",
+      "_callinguserid_value": "0b7c1d3e-0000-4000-8000-000000000102",
+      "transactionid": "8f000001-0000-4000-8000-000000000001",
+      "changedata": "secret-business-row-must-never-be-read"
+    },
+    {
+      "auditid": "6f000001-0000-4000-8000-000000000099",
+      "createdon": "{{start}}",
+      "action": 2,
+      "operation": 2,
+      "objecttypecode": "account",
+      "_objectid_value": "7f000001-0000-4000-8000-000000000099",
+      "_userid_value": "0b7c1d3e-0000-4000-8000-000000000101"
+    }
+  ],
+  "@odata.nextLink": "https://contoso-prod.crm6.dynamics.com/api/data/v9.2/audits?$skiptoken=dv-page2"
+}

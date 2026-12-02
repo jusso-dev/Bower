@@ -40,6 +40,7 @@ public sealed record MicrosoftCloudCertificateCredential(string ClientId, string
 /// <param name="RecordTypes">power-platform-activity only: Office 365 audit record types to keep (default all Power Platform types).</param>
 /// <param name="PublisherIdentifier">power-platform-activity only: the publisher GUID sent for throttling quota.</param>
 /// <param name="StartSubscription">power-platform-activity only: start the Audit.General subscription if it is missing. Never stopped.</param>
+/// <param name="AuditTables">dataverse-audit only: logical table names required when opting into row create, update or delete actions (1, 2, 3).</param>
 public sealed record MicrosoftCloudInputOptions(
     string Id,
     string SourceKind,
@@ -55,7 +56,8 @@ public sealed record MicrosoftCloudInputOptions(
     IReadOnlyList<int>? AuditActions = null,
     IReadOnlyList<int>? RecordTypes = null,
     string? PublisherIdentifier = null,
-    bool StartSubscription = false)
+    bool StartSubscription = false,
+    IReadOnlyList<string>? AuditTables = null)
 {
     /// <summary>Durable cursor key in the queue database's source cursor table.</summary>
     [JsonIgnore]
@@ -71,7 +73,19 @@ public static class MicrosoftCloudKinds
     /// <summary>Daily Microsoft Graph <c>deviceManagement/managedDevices</c> compliance snapshot.</summary>
     public const string IntuneDeviceCompliance = "intune-device-compliance";
 
-    public static readonly IReadOnlyList<string> All = [IntuneAudit, IntuneDeviceCompliance];
+    /// <summary>Dataverse Web API <c>/api/data/v9.2/audits</c>.</summary>
+    public const string DataverseAudit = "dataverse-audit";
+
+    /// <summary>Office 365 Management Activity API <c>Audit.General</c>, filtered to Power Platform record types only.</summary>
+    public const string PowerPlatformActivity = "power-platform-activity";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        IntuneAudit,
+        IntuneDeviceCompliance,
+        DataverseAudit,
+        PowerPlatformActivity
+    ];
 }
 
 public static class MicrosoftCloudSourceConfigurationLoader
@@ -82,6 +96,25 @@ public static class MicrosoftCloudSourceConfigurationLoader
 
     /// <summary>Default compliance states kept by the compliance snapshot: everything that needs attention.</summary>
     public static readonly IReadOnlyList<string> DefaultComplianceStates = ["noncompliant", "inGracePeriod", "conflict", "error"];
+
+    /// <summary>
+    /// Default Dataverse audit actions: sharing (14, 48, 49), role assignment (53-56),
+    /// role privilege changes (57-59), table/column deletion and audit setting changes (100-111).
+    /// Row CRUD (1, 2, 3) is opt-in per table only.
+    /// </summary>
+    public static readonly IReadOnlyList<int> DefaultDataverseAuditActions =
+    [
+        14, 48, 49,
+        53, 54, 55, 56,
+        57, 58, 59,
+        100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111
+    ];
+
+    /// <summary>Power Platform Office 365 Management Activity API record types only (never the general Unified Audit Log).</summary>
+    public static readonly IReadOnlyList<int> DefaultPowerPlatformRecordTypes = [256, 30, 45, 79, 187];
+
+    private static readonly HashSet<int> AllowedPowerPlatformRecordTypes = [30, 45, 79, 187, 256];
+    private static readonly HashSet<int> DataverseRowCrudActions = [1, 2, 3];
 
     private static readonly HashSet<string> ComplianceStateNames = new(
         // compliant is deliberately absent: compliant devices are never collected.
@@ -223,12 +256,67 @@ public static class MicrosoftCloudSourceConfigurationLoader
             }
         }
 
-        if (input.EnvironmentUrl is not null || input.AuditActions is not null)
+        bool dataverse = input.SourceKind == MicrosoftCloudKinds.DataverseAudit;
+        if (dataverse)
         {
-            throw Invalid(id, "environmentUrl and auditActions apply to dataverse-audit only.");
+            if (string.IsNullOrWhiteSpace(input.EnvironmentUrl) || !TryGetDataverseHost(input.EnvironmentUrl, out _))
+            {
+                throw Invalid(id, "environmentUrl must be an HTTPS Dataverse host (https://<environment>.crm*.dynamics.com) with no path or query.");
+            }
+
+            if (input.AuditActions is not null)
+            {
+                if (input.AuditActions.Count is < 1 or > 64
+                    || input.AuditActions.Any(action => action is < 1 or > 999)
+                    || input.AuditActions.Distinct().Count() != input.AuditActions.Count)
+                {
+                    throw Invalid(id, "auditActions must list 1 to 64 distinct Dataverse audit action codes between 1 and 999.");
+                }
+
+                if (input.AuditActions.Any(DataverseRowCrudActions.Contains) && input.AuditTables is not { Count: > 0 })
+                {
+                    throw Invalid(id, "row create, update and delete actions (1, 2, 3) require an explicit auditTables allow-list.");
+                }
+            }
+
+            if (input.AuditTables is not null)
+            {
+                if (input.AuditTables.Count is < 1 or > 32
+                    || input.AuditTables.Any(table => !IsLogicalTableName(table))
+                    || input.AuditTables.Distinct(StringComparer.Ordinal).Count() != input.AuditTables.Count)
+                {
+                    throw Invalid(id, "auditTables must list 1 to 32 distinct lowercase Dataverse logical table names.");
+                }
+            }
+        }
+        else if (input.EnvironmentUrl is not null || input.AuditActions is not null || input.AuditTables is not null)
+        {
+            throw Invalid(id, "environmentUrl, auditActions and auditTables apply to dataverse-audit only.");
         }
 
-        if (input.RecordTypes is not null || input.PublisherIdentifier is not null || input.StartSubscription)
+        bool powerPlatform = input.SourceKind == MicrosoftCloudKinds.PowerPlatformActivity;
+        if (powerPlatform)
+        {
+            if (input.RecordTypes is not null)
+            {
+                if (input.RecordTypes.Count is < 1 or > 5
+                    || input.RecordTypes.Any(code => !AllowedPowerPlatformRecordTypes.Contains(code))
+                    || input.RecordTypes.Distinct().Count() != input.RecordTypes.Count)
+                {
+                    throw Invalid(id, "recordTypes must list a distinct subset of Power Platform record types (30, 45, 79, 187, 256).");
+                }
+            }
+
+            if (input.PublisherIdentifier is not null)
+            {
+                if (!Guid.TryParseExact(input.PublisherIdentifier, "D", out Guid publisher) || publisher == Guid.Empty
+                    || !string.Equals(input.PublisherIdentifier, publisher.ToString("D"), StringComparison.Ordinal))
+                {
+                    throw Invalid(id, "publisherIdentifier must be a lowercase GUID.");
+                }
+            }
+        }
+        else if (input.RecordTypes is not null || input.PublisherIdentifier is not null || input.StartSubscription)
         {
             throw Invalid(id, "recordTypes, publisherIdentifier and startSubscription apply to power-platform-activity only.");
         }
@@ -236,6 +324,67 @@ public static class MicrosoftCloudSourceConfigurationLoader
 
     internal static IReadOnlyList<string> ComplianceStates(MicrosoftCloudInputOptions input) =>
         input.ComplianceStates ?? DefaultComplianceStates;
+
+    internal static IReadOnlyList<int> DataverseAuditActions(MicrosoftCloudInputOptions input) =>
+        input.AuditActions ?? DefaultDataverseAuditActions;
+
+    internal static IReadOnlyList<int> PowerPlatformRecordTypes(MicrosoftCloudInputOptions input) =>
+        input.RecordTypes ?? DefaultPowerPlatformRecordTypes;
+
+    internal static string PublisherIdentifier(MicrosoftCloudInputOptions input) =>
+        input.PublisherIdentifier ?? input.TenantId;
+
+    internal static string DataverseHost(MicrosoftCloudInputOptions input) =>
+        TryGetDataverseHost(input.EnvironmentUrl, out string host)
+            ? host
+            : throw new InvalidDataException($"Microsoft cloud input {input.Id}: invalid Dataverse environmentUrl.");
+
+    internal static bool TryGetDataverseHost(string? environmentUrl, out string host)
+    {
+        host = string.Empty;
+        if (string.IsNullOrWhiteSpace(environmentUrl)
+            || environmentUrl.Length > 256
+            || !Uri.TryCreate(environmentUrl, UriKind.Absolute, out Uri? uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
+            || !uri.IsDefaultPort
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment)
+            || (uri.AbsolutePath.Length > 0 && uri.AbsolutePath != "/"))
+        {
+            return false;
+        }
+
+        string candidate = uri.IdnHost.ToLowerInvariant();
+        string[] labels = candidate.Split('.');
+        if (labels.Length != 4
+            || labels[2] != "dynamics"
+            || labels[3] != "com"
+            || !IsDnsLabel(labels[0])
+            || !IsCrmLabel(labels[1]))
+        {
+            return false;
+        }
+
+        host = candidate;
+        return true;
+
+        static bool IsDnsLabel(string label) =>
+            label.Length is >= 1 and <= 63
+            && (char.IsAsciiLetterLower(label[0]) || char.IsAsciiDigit(label[0]))
+            && (char.IsAsciiLetterLower(label[^1]) || char.IsAsciiDigit(label[^1]))
+            && label.All(character => char.IsAsciiLetterLower(character) || char.IsAsciiDigit(character) || character == '-');
+
+        static bool IsCrmLabel(string label) =>
+            label.StartsWith("crm", StringComparison.Ordinal)
+            && label.Length is >= 3 and <= 6
+            && label[3..].All(char.IsAsciiDigit);
+    }
+
+    private static bool IsLogicalTableName(string? name) =>
+        name is { Length: >= 1 and <= 64 }
+        && char.IsAsciiLetterLower(name[0])
+        && name.All(character => char.IsAsciiLetterLower(character) || char.IsAsciiDigit(character) || character == '_');
 
     private static bool IsInputId(string? id) =>
         id is { Length: >= 1 and <= 63 }

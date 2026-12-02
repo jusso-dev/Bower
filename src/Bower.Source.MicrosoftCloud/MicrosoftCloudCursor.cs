@@ -19,6 +19,8 @@ namespace Bower.Source.MicrosoftCloud;
 /// <param name="CompletedDate">Snapshot kinds: the last UTC day whose snapshot finished (yyyy-MM-dd).</param>
 /// <param name="SnapshotDate">Snapshot kinds: the UTC day of the open snapshot.</param>
 /// <param name="SnapshotAt">Snapshot kinds: when the open snapshot started; the event time of its records.</param>
+/// <param name="PendingBlobs">power-platform-activity only: remaining validated content blob URIs from the current listing page.</param>
+/// <param name="BlobOffset">power-platform-activity only: 0-based index of the next item to process inside <c>PendingBlobs[0]</c>.</param>
 public sealed record MicrosoftCloudCursor(
     int SchemaVersion,
     string SourceKind,
@@ -28,9 +30,12 @@ public sealed record MicrosoftCloudCursor(
     string? Page = null,
     string? CompletedDate = null,
     string? SnapshotDate = null,
-    DateTimeOffset? SnapshotAt = null)
+    DateTimeOffset? SnapshotAt = null,
+    IReadOnlyList<string>? PendingBlobs = null,
+    int? BlobOffset = null)
 {
     public const int CurrentSchemaVersion = 1;
+    internal const int MaximumPendingBlobs = 2_000;
 
     public string Serialize() => JsonSerializer.Serialize(this, MicrosoftCloudCursorJsonContext.Default.MicrosoftCloudCursor);
 
@@ -66,6 +71,30 @@ public sealed record MicrosoftCloudCursor(
         bool windowFields = cursor.Committed is not null || cursor.WindowStart is not null;
         bool snapshotFields = cursor.CompletedDate is not null || cursor.SnapshotDate is not null;
         if (snapshotKind ? windowFields : snapshotFields)
+        {
+            return null;
+        }
+
+        // Content blob tracking belongs to power-platform-activity only.
+        bool activityKind = string.Equals(kind, MicrosoftCloudKinds.PowerPlatformActivity, StringComparison.Ordinal);
+        if (!activityKind && (cursor.PendingBlobs is not null || cursor.BlobOffset is not null))
+        {
+            return null;
+        }
+
+        if (cursor.PendingBlobs is not null)
+        {
+            if (cursor.WindowStart is null
+                || cursor.PendingBlobs.Count is < 1 or > MaximumPendingBlobs
+                || cursor.PendingBlobs.Any(blob => string.IsNullOrWhiteSpace(blob)
+                    || blob.Length > MicrosoftCloudHttp.MaximumUriLength
+                    || !Uri.TryCreate(blob, UriKind.Absolute, out _)))
+            {
+                return null;
+            }
+        }
+
+        if (cursor.BlobOffset is { } offset && (cursor.PendingBlobs is null || offset < 0))
         {
             return null;
         }

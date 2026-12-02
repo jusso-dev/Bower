@@ -1,0 +1,25 @@
+title: Dataverse security role privileges modified
+id: bower-pack-dataverse-role-privilege-changed-001
+status: stable
+description: >-
+  Privileges were added to, removed from or replaced on a Dataverse security role, which
+  can escalate access to sensitive business tables or audit administration.
+version: 1.0.0
+level: medium
+logsource:
+  product: bower
+  service: dataverse_audit
+detection:
+  selection:
+    EventType: dataverse_audit
+    dataverseActionCode:
+      - "57"
+      - "58"
+      - "59"
+  condition: selection
+tags:
+  - attack.t1098
+  - attack.persistence
+  - attack.privilege_escalation
+falsepositives:
+  - Planned security role updates during solution deployment

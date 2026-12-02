@@ -1,0 +1,29 @@
+apiVersion: bower.security/v1
+kind: Pack
+metadata:
+  id: microsoft-power-platform
+  version: 1.0.0
+  name: Microsoft Power Platform and Dataverse security audit
+  description: >-
+    Dataverse security audit events (sharing, role assignments, role privilege changes,
+    schema deletions and audit setting changes) and Power Platform / Power Automate admin
+    and maker activity from the Office 365 Management Activity API (Power Platform record
+    types only; other Unified Audit Log workloads are dropped in memory). Signed transforms
+    map each record to the Bower envelope inside the collector. Dataverse change data and
+    attribute values are never requested. Composes with other packs: it ships no privacy
+    profile; use deploy/privacy/microsoft-cloud.yaml to pseudonymise people and names.
+  owner: Security Operations
+policies:
+  - policies/dataverse-audit.yaml
+  - policies/power-platform-activity.yaml
+parsers:
+  - parsers/dataverse-audit.json
+  - parsers/power-platform-activity.json
+detections:
+  - detections/power-platform-dlp-policy-deleted.yml
+  - detections/power-platform-environment-deleted.yml
+  - detections/dataverse-audit-disabled.yml
+  - detections/dataverse-role-privilege-changed.yml
+samples:
+  - samples/power-platform.jsonl
+dcr: true
