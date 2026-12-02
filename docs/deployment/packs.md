@@ -21,6 +21,10 @@ Examples: [`packs/linux-syslog-security`](../../packs/linux-syslog-security) (Li
 the [file tail source](file-tail-source.md), uses transforms) and
 [`packs/microsoft-intune`](../../packs/microsoft-intune) (Intune audit events and device
 compliance from the [Microsoft cloud source](microsoft-cloud-sources.md), uses transforms),
+[`packs/microsoft-power-platform`](../../packs/microsoft-power-platform) (Dataverse audit
+and Power Platform / Power Automate activity, uses transforms),
+[`packs/microsoft-entra-provisioning`](../../packs/microsoft-entra-provisioning) (Entra ID
+provisioning logs, uses transforms),
 [`packs/windows-security-logon`](../../packs/windows-security-logon) (Security event 4625
 from the [Windows Event Log source](windows-event-log-source.md), uses transforms). [`packs/owasp-asvs-app-logging`](../../packs/owasp-asvs-app-logging) selects
 semantic application events with no parser (see the

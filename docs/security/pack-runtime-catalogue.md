@@ -153,3 +153,30 @@ email addresses and resource names. Local rules: `bower-pack-intune-device-wipe-
 1.1.0 adds the audit event id, Intune device id and snapshot day labels, drops the outcome
 reason (it repeated the result) and the last sync and grace period labels (parser mapping
 limit), and limits the RBAC rule to changes.
+
+`microsoft-power-platform` 1.0.0 exposes two signed JSON parsers for records from the
+[Microsoft cloud source](../deployment/microsoft-cloud-sources.md). Parser 0 maps
+`dataverse-audit` records (Dataverse `/api/data/v9.2/audits` without `changedata` or
+`attributemask`) to `dataverse_audit`, category `administrative-activity`, application
+`microsoft-power-platform`, with labels for the Dataverse audit id, environment host,
+action code, operation name and calling user id. Parser 1 maps `power-platform-activity`
+records (Office 365 Management Activity API `Audit.General` filtered in memory to Power
+Platform record types `256`, `30`, `45`, `79`, `187`) to `power_platform_activity`,
+category `administrative-activity`, application `microsoft-power-platform`, with labels for
+the activity id, record type, record type name, workload and environment id. Policies
+`BWR-PACK-DATAVERSE-AUDIT` 1.0.0 and `BWR-PACK-POWER-PLATFORM-ACTIVITY` 1.0.0 select. The
+pack ships no privacy profile; use `deploy/privacy/microsoft-cloud.yaml`. Local rules:
+`bower-pack-power-platform-dlp-policy-deleted-001`,
+`bower-pack-power-platform-environment-deleted-001`,
+`bower-pack-dataverse-audit-disabled-001` and
+`bower-pack-dataverse-role-privilege-changed-001`.
+
+`microsoft-entra-provisioning` 1.0.0 exposes one signed JSON parser for `entra-provisioning`
+records (Graph `/v1.0/auditLogs/provisioning` without `errorInformation.reason` or
+`modifiedProperties`). It produces `entra_provisioning`, category `identity-management`,
+application `microsoft-entra-provisioning`, with labels for the provisioning id, job id,
+error code, error category, source system and target system. Policy
+`BWR-PACK-ENTRA-PROVISIONING` 1.0.0 selects. The pack ships no privacy profile; use
+`deploy/privacy/microsoft-cloud.yaml` to pseudonymise identity display names. Local rules:
+`bower-pack-entra-provisioning-failure-001` and
+`bower-pack-entra-provisioning-deprovision-001`.

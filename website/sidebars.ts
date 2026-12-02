@@ -303,7 +303,7 @@ const sidebars: SidebarsConfig = {
         {
           "type": "doc",
           "id": "deployment/microsoft-cloud-sources",
-          "label": "Microsoft cloud (Intune)"
+          "label": "Microsoft cloud sources"
         },
         {
           "type": "doc",

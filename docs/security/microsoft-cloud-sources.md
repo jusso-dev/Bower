@@ -8,35 +8,37 @@ personal information each event type carries, and how to switch a source off. Se
 ## Trust boundary
 
 The collector makes outbound HTTPS requests to Microsoft APIs with a bearer token for one
-tenant. This is a new outbound trust boundary: API responses are untrusted input, and the
-token must never reach anything other than the API it was issued for.
+tenant. This is an outbound trust boundary: API responses are untrusted input, and the token
+must never reach anything other than the API it was issued for.
 
 | Control | How |
 |---|---|
-| Token destination | Each source kind allow-lists exactly one host (`graph.microsoft.com` for Intune). Requests, `@odata.nextLink` and stored page links must be HTTPS on that host at the default port with no user info, or the poll fails with `mscloud-host-refused` before any request is sent. A refused next link is never stored in the cursor. |
+| Token destination | Each source kind allow-lists exactly one host: `graph.microsoft.com` (`intune-audit`, `intune-device-compliance`, `entra-provisioning`), the configured `https://<env>.crm*.dynamics.com` host (`dataverse-audit`), or `manage.office.com` (`power-platform-activity`). Requests, `@odata.nextLink`, `NextPageUri`, content blob `contentUri`s and stored page links must be HTTPS on that host at the default port with no user info, or the poll fails with `mscloud-host-refused` before any request is sent. A refused link is never stored in the cursor. |
 | Redirects | Never followed. A 3xx fails the poll (`mscloud-redirect-refused`). |
 | Response size | 16 MiB per response and JSON depth 32; larger fails with `mscloud-response-too-large`. |
-| Record size | Values clipped to the envelope limit of the field they map to (128 for actions and target types, 256 for labels and identities), with a per-record budget that keeps the escaped record below the pack parser's 32 KiB limit. IP addresses are canonicalised (a `:port` is stripped) or left out, so an odd address never drops the event. |
+| Record size | Values clipped to the envelope limit of the field they map to (128 for actions, target types and Power Platform flow/app names, 256 for labels and identities), with a per-record budget that keeps the escaped record below the pack parser's 32 KiB limit. IP addresses are canonicalised (a `:port` is stripped) or left out, so an odd address never drops the event. |
 | Failure reporting | Status, logs and exceptions carry a stable code and the HTTP status only. Response bodies, URLs with queries and tokens are never logged or shown. |
-| Default deny | A record becomes an event only through a signed pack parser's match filter, then the Privacy & Secret Protection Engine and default-deny policy. |
+| Default deny | A record becomes an event only through a signed pack parser's match filter, then the Privacy & Secret Protection Engine and default-deny policy. Out-of-scope workloads (for example non-Power-Platform `Audit.General` records or compliant Intune devices) are dropped in memory before any parser. |
 
 ## Permissions
 
-Application permissions, read-only, admin consent required. Use a dedicated app
-registration (or the collector's managed identity) for Bower, not one shared with other
-tools.
+Application permissions, read-only, admin consent required. Use a dedicated app registration
+(or the collector's managed identity) for Bower, not one shared with other tools.
 
-| Source kind | Microsoft Graph application permission | Licence |
+| Source kind | Permission / role | Licence |
 |---|---|---|
-| `intune-audit` | `DeviceManagementApps.Read.All` | Intune |
-| `intune-device-compliance` | `DeviceManagementManagedDevices.Read.All` | Intune |
+| `intune-audit` | Graph `DeviceManagementApps.Read.All` | Intune |
+| `intune-device-compliance` | Graph `DeviceManagementManagedDevices.Read.All` | Intune |
+| `dataverse-audit` | Dataverse application user with custom role granting only `prvReadAuditSummary` | Power Platform / Dataverse |
+| `power-platform-activity` | Office 365 Management APIs `ActivityFeed.Read` | Microsoft 365 / Power Platform |
+| `entra-provisioning` | Graph `AuditLog.Read.All` and `Directory.Read.All` | Entra ID P1 or P2 |
 
 `DeviceManagementApps.Read.All` is the permission Microsoft documents as least privileged
-for `deviceManagement/auditEvents`. It also allows reading Intune app configuration; Bower
-reads only `auditEvents`. `DeviceManagementManagedDevices.Read.All` allows reading full
-device inventory; Bower requests only the compliance fields with `$select` and never asks
-for the device name, IMEI, serial number, phone number, MAC addresses, email address or
-hardware details.
+for `deviceManagement/auditEvents`. `DeviceManagementManagedDevices.Read.All` allows reading
+full device inventory; Bower requests only the compliance fields with `$select` and never
+asks for device name, IMEI, serial number, phone number, MAC addresses, email address or
+hardware details. For Dataverse, `$select` never requests `changedata` or `attributemask`.
+For Entra provisioning, `errorInformation.reason` and `modifiedProperties` are never read.
 
 ## Tokens and credentials
 
@@ -55,15 +57,17 @@ hardware details.
 
 - One cursor row per input (`mscloud:<id>`) in the queue database's `source_cursors`
   table, with the same file permissions as the queue. It holds times, the source kind and,
-  while a window is open, the next page link (an API URL with a skip token, no credential).
-- The cursor moves past a page only after every record in it is durably queued or
-  definitively dropped. A crash re-reads at most one page; event ids make the copies queue
-  duplicates.
+  while a window is open, the next page link (and for `power-platform-activity`, remaining
+  validated `contentUri`s and the current blob item offset). No credentials are stored.
+- The cursor moves past a page or content blob only after every record in it is durably
+  queued or definitively dropped. A crash re-reads at most one page or remaining blob tail;
+  deterministic event ids make copies queue duplicates.
 - A damaged cursor or one written for another source kind fails closed
   (`mscloud-cursor-invalid`): the input stops instead of re-reading an unbounded window.
   To reset an input deliberately, stop the collector and delete its `mscloud:<id>` row.
-- The API keeps seven days. A collector stopped longer resumes at the seven day floor and
-  counts a gap; that data is not recoverable from the API.
+- Audit APIs keep at most seven days (Activity Feed strictly seven days). A collector
+  stopped longer resumes at the seven day floor and counts a gap; that data is not
+  recoverable from the API.
 
 ## Personal information by event type
 
@@ -75,8 +79,11 @@ addresses.
 
 | Event type | Personal or sensitive fields kept | Treatment | Never collected |
 |---|---|---|---|
-| `intune_audit` | Actor user principal name or service principal name, actor object id, actor IP address, resource display name | UPN, object id and resource name are HMAC pseudonyms; IP address kept for detections | Modified property old and new values, actor permissions list |
-| `intune_device_compliance` | Primary user principal name and object id, operating system and version, ownership, encryption and jailbreak state | UPN and object id are HMAC pseudonyms; the Entra and Intune device ids identify the device | Device name, IMEI, MEID, serial number, phone number, Wi-Fi and Ethernet MAC addresses, email address, hardware inventory, compliant devices (refused in `complianceStates`) |
+| `intune_audit` | Actor UPN or service principal name, actor object id, actor IP address, resource display name | UPN, object id and resource name are HMAC pseudonyms; IP address kept for detections | Modified property old and new values, actor permissions list |
+| `intune_device_compliance` | Primary UPN and object id, OS and version, ownership, encryption and jailbreak state | UPN and object id are HMAC pseudonyms; Entra and Intune device ids identify the device | Device name, IMEI, MEID, serial number, phone number, Wi-Fi/Ethernet MACs, email address, hardware inventory, compliant devices |
+| `dataverse_audit` | User id, calling user id, target table and record GUID | User id and calling user id are HMAC pseudonyms | `changedata`, `attributemask`, business row values (row CRUD is disabled by default and opt-in per table) |
+| `power_platform_activity` | Actor UPN and user key, client IP address, truncated flow/app/policy display name | UPN, user key and display name are HMAC pseudonyms (names truncated to 128 chars before redaction); client IP kept for detections | Non-Power-Platform `Audit.General` workloads (Exchange, SharePoint, Teams, Entra) — dropped in memory before redaction and persistence |
+| `entra_provisioning` | Service principal/initiator name and id, target identity type, id and display name, source/target system names, error code and category | Initiator and identity display names are HMAC pseudonyms | `errorInformation.reason` (echoes raw attribute values), `modifiedProperties` values, Entra sign-in and audit logs |
 
 IP addresses are personal information under the Privacy Act 1988 when they can identify a
 person. They are kept because sign-in and admin anomaly detection depend on them. If your
@@ -88,8 +95,9 @@ policy does not allow that, add `- path: source.ipAddress` with `action: hmac` (
 1. Remove the input from `BOWER_MICROSOFT_CONFIG` (or unset the variable) and restart the
    collector. The cursor row is kept, so turning it back on resumes within the seven day
    floor.
-2. To revoke access at once, remove the Graph permission, the admin consent or the app
-   registration in Entra. The input reports `mscloud-permission-denied` and reads nothing.
+2. To revoke access at once, remove the API permission, Dataverse role, admin consent or
+   app registration in Entra. The input reports `mscloud-permission-denied` and reads
+   nothing.
 3. To remove the data already delivered, purge it in Log Analytics; Bower keeps queue rows
    only for the delivered retention period (`BOWER_QUEUE_RETENTION_HOURS`).
 
@@ -97,7 +105,9 @@ policy does not allow that, add `- path: source.ipAddress` with `action: hmac` (
 
 - A compromised collector host can use the collector's credential to read what the
   permissions above allow. Keep the identity dedicated and the permissions to this list.
-- `DeviceManagementApps.Read.All` is broader than audit read. Microsoft offers no narrower
-  permission for Intune audit events.
-- Audit records Microsoft writes more than the overlap (10 minutes by default) after their
-  activity time are missed. Increase `overlapSeconds` if you see late arrivals.
+- `ActivityFeed.Read` and `AuditLog.Read.All` allow reading broader workloads than Bower
+  requests; Bower enforces its allow-list in memory and rejects non-Power-Platform record
+  types at configuration load.
+- Audit records written more than the overlap (10 minutes by default) after their activity
+  time (or up to 90 minutes for the Office 365 Activity Feed) can be missed unless
+  `settleDelaySeconds` and `overlapSeconds` are sized for that latency.

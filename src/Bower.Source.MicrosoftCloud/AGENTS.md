@@ -32,12 +32,14 @@ migration note.
   committed. Restart an expired page link at most once per poll and fail on a repeated
   next link, so a poll can never spin.
 - Cursors live in the queue database's `source_cursors` table (`mscloud:<id>`), schema 1.
-  Store a newly opened window before reading it. Move past a page only once every record
-  in it is durably enqueued or definitively dropped; commit after every page. Backpressure
-  keeps the page; never drop for backpressure. A damaged or other-kind cursor fails closed
-  (`mscloud-cursor-invalid`). A refused stored page link restarts the window from its first
-  page (`PageRestarts`). A cursor older than the API's look-back starts at the floor and
-  counts a gap; never claim otherwise.
+  Store a newly opened window before reading it. Move past a page or content blob only once
+  every record in it is durably enqueued or definitively dropped; commit after every page
+  (and per blob / mid-blob offset for `power-platform-activity`). Backpressure keeps the
+  page or blob offset; never drop for backpressure. A damaged or other-kind cursor fails
+  closed (`mscloud-cursor-invalid`). Missing `Audit.General` subscription reports
+  `subscription-missing` without retry storms. A refused stored page or blob link restarts
+  the window from its first page (`PageRestarts`). A cursor older than the API's look-back
+  starts at the floor and counts a gap; never claim otherwise.
 - Event ids: `mscloud-` and 32 hex characters of SHA-256 over input, kind, tenant, source
   record id and record content, written as the record's first field. Overlap and crash
   re-reads must give the same id; change the derivation only with a migration note.
