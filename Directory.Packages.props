@@ -24,8 +24,8 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.0" />
     <!-- Also lifts JwtBearer's IdentityModel (its floor is 8.19.2) through transitive pinning;
          the Functions collector validates Entra tokens with them directly. -->
-    <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.23.0" />
-    <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.23.0" />
+    <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
+    <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.25.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <!-- Aspire local harness only (Bower.ServiceDefaults, Bower.AppHost, Bower.AppHost.Tests);
          see docs/architecture/dependencies.md. Never shipped in a production image or package
