@@ -1,0 +1,22 @@
+title: Entra provisioning failure
+id: bower-pack-entra-provisioning-failure-001
+status: stable
+description: >-
+  An Entra ID provisioning job failed to synchronise or update an identity between a
+  source and target system. Bursts indicate broken HR-driven deprovisioning, expired SCIM
+  credentials or attribute conflicts.
+version: 1.0.0
+level: medium
+logsource:
+  product: bower
+  service: entra_provisioning
+detection:
+  selection:
+    EventType: entra_provisioning
+    EventResult: failure
+  condition: selection
+tags:
+  - attack.t1078
+  - attack.persistence
+falsepositives:
+  - Transient target SCIM endpoint maintenance

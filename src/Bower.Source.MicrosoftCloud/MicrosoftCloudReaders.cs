@@ -72,6 +72,7 @@ internal abstract class MicrosoftCloudReader
         MicrosoftCloudKinds.IntuneDeviceCompliance => new IntuneComplianceReader(),
         MicrosoftCloudKinds.DataverseAudit => new DataverseAuditReader(),
         MicrosoftCloudKinds.PowerPlatformActivity => new PowerPlatformActivityReader(),
+        MicrosoftCloudKinds.EntraProvisioning => new EntraProvisioningReader(),
         _ => throw new InvalidDataException("Unsupported Microsoft cloud source kind.")
     };
 
@@ -633,4 +634,73 @@ internal sealed class PowerPlatformActivityReader : MicrosoftCloudReader
         256 => "PowerPlatformEnvironment",
         _ => "PowerPlatformResource"
     };
+}
+
+/// <summary>
+/// <c>GET /v1.0/auditLogs/provisioning</c>, filtered to the window on <c>activityDateTime</c>
+/// and paged with <c>@odata.nextLink</c>. Least privileged application permissions:
+/// <c>AuditLog.Read.All</c> and <c>Directory.Read.All</c>. Error reason text (which echoes
+/// attribute values) and modified property values are never read.
+/// </summary>
+internal sealed class EntraProvisioningReader : GraphReader
+{
+    public override Uri FirstPage(MicrosoftCloudInputOptions input, MicrosoftCloudSpan span)
+    {
+        string filter = $"activityDateTime ge {MicrosoftCloudHttp.Time(span.Start)} and activityDateTime lt {MicrosoftCloudHttp.Time(span.End)}";
+        return new Uri($"https://{GraphHost}/v1.0/auditLogs/provisioning?$filter={MicrosoftCloudHttp.Escape(filter)}");
+    }
+
+    public override MicrosoftCloudPage Read(MicrosoftCloudInputOptions input, MicrosoftCloudSpan span, MicrosoftCloudResponse response)
+    {
+        (IReadOnlyList<JsonElement> items, string? next) = ODataPage(response);
+        List<string> records = new(items.Count);
+        int outOfScope = 0;
+        foreach (JsonElement item in items)
+        {
+            string? id = MicrosoftCloudRecord.String(item, "id");
+            string? time = MicrosoftCloudRecord.Time(MicrosoftCloudRecord.String(item, "activityDateTime"));
+            if (id is null || time is null)
+            {
+                outOfScope++;
+                continue;
+            }
+
+            JsonElement statusInfo = MicrosoftCloudRecord.Object(item, "provisioningStatusInfo");
+            JsonElement errorInfo = MicrosoftCloudRecord.Object(statusInfo, "errorInformation");
+            JsonElement initiatedBy = MicrosoftCloudRecord.Object(item, "initiatedBy");
+            JsonElement servicePrincipal = MicrosoftCloudRecord.Object(item, "servicePrincipal");
+            JsonElement sourceSystem = MicrosoftCloudRecord.Object(item, "sourceSystem");
+            JsonElement targetSystem = MicrosoftCloudRecord.Object(item, "targetSystem");
+            JsonElement sourceIdentity = MicrosoftCloudRecord.Object(item, "sourceIdentity");
+            JsonElement targetIdentity = MicrosoftCloudRecord.Object(item, "targetIdentity");
+
+            // Never read errorInformation.reason or modifiedProperties: they echo raw attribute values.
+            records.Add(new MicrosoftCloudRecord(input)
+                .Add("provisioningId", id, IntuneAuditReader.Label)
+                .Add("activityDateTime", time)
+                .Add("jobId", MicrosoftCloudRecord.String(item, "jobId"), IntuneAuditReader.Label)
+                .Add("cycleId", MicrosoftCloudRecord.String(item, "cycleId"), IntuneAuditReader.Label)
+                .Add("changeId", MicrosoftCloudRecord.String(item, "changeId"), IntuneAuditReader.Label)
+                .Add("provisioningAction", MicrosoftCloudRecord.String(item, "provisioningAction"), IntuneAuditReader.Action)
+                .Add("status", MicrosoftCloudRecord.String(statusInfo, "status"), IntuneAuditReader.Label)
+                .Add("errorCode", MicrosoftCloudRecord.String(errorInfo, "errorCode"), IntuneAuditReader.Label)
+                .Add("errorCategory", MicrosoftCloudRecord.String(errorInfo, "errorCategory"), IntuneAuditReader.Label)
+                .Add("initiatorType", MicrosoftCloudRecord.String(initiatedBy, "initiatorType"), IntuneAuditReader.Label)
+                .Add("initiatorId", MicrosoftCloudRecord.String(initiatedBy, "id"), IntuneAuditReader.Label)
+                .Add("initiatorDisplayName", MicrosoftCloudRecord.String(initiatedBy, "displayName"), IntuneAuditReader.Label)
+                .Add("servicePrincipalId", MicrosoftCloudRecord.String(servicePrincipal, "id"), IntuneAuditReader.Label)
+                .Add("servicePrincipalName", MicrosoftCloudRecord.String(servicePrincipal, "name"), IntuneAuditReader.Label)
+                .Add("sourceSystemName", MicrosoftCloudRecord.String(sourceSystem, "displayName"), IntuneAuditReader.Label)
+                .Add("targetSystemName", MicrosoftCloudRecord.String(targetSystem, "displayName"), IntuneAuditReader.Label)
+                .Add("sourceIdentityType", MicrosoftCloudRecord.String(sourceIdentity, "identityType"), IntuneAuditReader.Action)
+                .Add("sourceIdentityId", MicrosoftCloudRecord.String(sourceIdentity, "id"), IntuneAuditReader.Label)
+                .Add("sourceIdentityName", MicrosoftCloudRecord.String(sourceIdentity, "displayName"), IntuneAuditReader.Label)
+                .Add("targetIdentityType", MicrosoftCloudRecord.String(targetIdentity, "identityType"), IntuneAuditReader.Action)
+                .Add("targetIdentityId", MicrosoftCloudRecord.String(targetIdentity, "id"), IntuneAuditReader.Label)
+                .Add("targetIdentityName", MicrosoftCloudRecord.String(targetIdentity, "displayName"), IntuneAuditReader.Label)
+                .Build(id));
+        }
+
+        return new MicrosoftCloudPage(records, next, items.Count, outOfScope);
+    }
 }

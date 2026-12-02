@@ -79,12 +79,16 @@ public static class MicrosoftCloudKinds
     /// <summary>Office 365 Management Activity API <c>Audit.General</c>, filtered to Power Platform record types only.</summary>
     public const string PowerPlatformActivity = "power-platform-activity";
 
+    /// <summary>Microsoft Graph <c>auditLogs/provisioning</c>.</summary>
+    public const string EntraProvisioning = "entra-provisioning";
+
     public static readonly IReadOnlyList<string> All =
     [
         IntuneAudit,
         IntuneDeviceCompliance,
         DataverseAudit,
-        PowerPlatformActivity
+        PowerPlatformActivity,
+        EntraProvisioning
     ];
 }
 

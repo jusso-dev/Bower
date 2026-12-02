@@ -1,0 +1,23 @@
+title: Entra provisioning unexpected deprovisioning or disable
+id: bower-pack-entra-provisioning-deprovision-001
+status: stable
+description: >-
+  An Entra ID provisioning job deleted or disabled an identity in a target system. Monitor
+  for unexpected mass deprovisioning or removal of privileged service accounts.
+version: 1.0.0
+level: medium
+logsource:
+  product: bower
+  service: entra_provisioning
+detection:
+  selection:
+    EventType: entra_provisioning
+    EventAction:
+      - delete
+      - disable
+  condition: selection
+tags:
+  - attack.t1531
+  - attack.impact
+falsepositives:
+  - Routine employee offboarding from the authoritative HR source

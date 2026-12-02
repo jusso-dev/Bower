@@ -1,0 +1,283 @@
+{
+  "version": "1.0",
+  "format": "Json",
+  "fields": [
+    {
+      "sourceName": "id",
+      "type": "Text",
+      "ocsfPath": "metadata.uid",
+      "asimField": "EventOriginalUid",
+      "sensitive": false
+    },
+    {
+      "sourceName": "input",
+      "type": "Text",
+      "ocsfPath": null,
+      "asimField": null,
+      "sensitive": false
+    },
+    {
+      "sourceName": "sourceKind",
+      "type": "Text",
+      "ocsfPath": "metadata.log_name",
+      "asimField": "EventOriginalSubType",
+      "sensitive": false
+    },
+    {
+      "sourceName": "tenantId",
+      "type": "Text",
+      "ocsfPath": "cloud.account.uid",
+      "asimField": "DvcScopeId",
+      "sensitive": false
+    },
+    {
+      "sourceName": "provisioningId",
+      "type": "Text",
+      "ocsfPath": "metadata.original_uid",
+      "asimField": "EventOriginalUid",
+      "sensitive": false
+    },
+    {
+      "sourceName": "activityDateTime",
+      "type": "DateTime",
+      "ocsfPath": "time",
+      "asimField": "TimeGenerated",
+      "sensitive": false
+    },
+    {
+      "sourceName": "jobId",
+      "type": "Text",
+      "ocsfPath": "metadata.product.feature.uid",
+      "asimField": null,
+      "sensitive": false
+    },
+    {
+      "sourceName": "cycleId",
+      "type": "Text",
+      "ocsfPath": "metadata.correlation_uid",
+      "asimField": "EventOriginalUid",
+      "sensitive": false
+    },
+    {
+      "sourceName": "changeId",
+      "type": "Text",
+      "ocsfPath": null,
+      "asimField": null,
+      "sensitive": false
+    },
+    {
+      "sourceName": "provisioningAction",
+      "type": "Text",
+      "ocsfPath": "api.operation",
+      "asimField": "Operation",
+      "sensitive": false
+    },
+    {
+      "sourceName": "status",
+      "type": "Text",
+      "ocsfPath": "status",
+      "asimField": "EventOriginalResultDetails",
+      "sensitive": false
+    },
+    {
+      "sourceName": "errorCode",
+      "type": "Text",
+      "ocsfPath": "status_code",
+      "asimField": "EventResultDetails",
+      "sensitive": false
+    },
+    {
+      "sourceName": "errorCategory",
+      "type": "Text",
+      "ocsfPath": "status_detail",
+      "asimField": "EventOriginalResultDetails",
+      "sensitive": false
+    },
+    {
+      "sourceName": "initiatorType",
+      "type": "Text",
+      "ocsfPath": "actor.user.type",
+      "asimField": "ActorUserType",
+      "sensitive": false
+    },
+    {
+      "sourceName": "initiatorId",
+      "type": "Text",
+      "ocsfPath": "actor.user.uid",
+      "asimField": "ActorUserId",
+      "sensitive": true
+    },
+    {
+      "sourceName": "initiatorDisplayName",
+      "type": "Text",
+      "ocsfPath": "actor.user.name",
+      "asimField": "ActorUsername",
+      "sensitive": true
+    },
+    {
+      "sourceName": "servicePrincipalId",
+      "type": "Text",
+      "ocsfPath": "actor.app_uid",
+      "asimField": "ActingAppId",
+      "sensitive": false
+    },
+    {
+      "sourceName": "servicePrincipalName",
+      "type": "Text",
+      "ocsfPath": "actor.app_name",
+      "asimField": "ActingAppName",
+      "sensitive": false
+    },
+    {
+      "sourceName": "sourceSystemName",
+      "type": "Text",
+      "ocsfPath": "src_endpoint.name",
+      "asimField": "SrcAppName",
+      "sensitive": false
+    },
+    {
+      "sourceName": "targetSystemName",
+      "type": "Text",
+      "ocsfPath": "dst_endpoint.name",
+      "asimField": "TargetAppName",
+      "sensitive": false
+    },
+    {
+      "sourceName": "sourceIdentityType",
+      "type": "Text",
+      "ocsfPath": null,
+      "asimField": null,
+      "sensitive": false
+    },
+    {
+      "sourceName": "sourceIdentityId",
+      "type": "Text",
+      "ocsfPath": null,
+      "asimField": null,
+      "sensitive": true
+    },
+    {
+      "sourceName": "sourceIdentityName",
+      "type": "Text",
+      "ocsfPath": null,
+      "asimField": null,
+      "sensitive": true
+    },
+    {
+      "sourceName": "targetIdentityType",
+      "type": "Text",
+      "ocsfPath": "resources.type",
+      "asimField": "TargetUserType",
+      "sensitive": false
+    },
+    {
+      "sourceName": "targetIdentityId",
+      "type": "Text",
+      "ocsfPath": "resources.uid",
+      "asimField": "TargetUserId",
+      "sensitive": false
+    },
+    {
+      "sourceName": "targetIdentityName",
+      "type": "Text",
+      "ocsfPath": "resources.name",
+      "asimField": "TargetUsername",
+      "sensitive": true
+    },
+    {
+      "sourceName": "selected",
+      "type": "Text",
+      "ocsfPath": null,
+      "asimField": null,
+      "sensitive": false
+    },
+    {
+      "sourceName": "action",
+      "type": "Text",
+      "ocsfPath": "api.operation",
+      "asimField": "Operation",
+      "sensitive": false
+    },
+    {
+      "sourceName": "result",
+      "type": "Text",
+      "ocsfPath": "status",
+      "asimField": "EventResult",
+      "sensitive": false
+    },
+    {
+      "sourceName": "actor",
+      "type": "Text",
+      "ocsfPath": "actor.user.name",
+      "asimField": "ActorUsername",
+      "sensitive": true
+    },
+    {
+      "sourceName": "actor_id",
+      "type": "Text",
+      "ocsfPath": "actor.user.uid",
+      "asimField": "ActorUserId",
+      "sensitive": true
+    },
+    {
+      "sourceName": "target_type",
+      "type": "Text",
+      "ocsfPath": "resources.type",
+      "asimField": "TargetUserType",
+      "sensitive": false
+    },
+    {
+      "sourceName": "correlation",
+      "type": "Text",
+      "ocsfPath": "metadata.correlation_uid",
+      "asimField": null,
+      "sensitive": false
+    }
+  ],
+  "runtime": {
+    "applicationName": "microsoft-entra-provisioning",
+    "environment": "production",
+    "eventCategory": "identity-management",
+    "eventType": "entra_provisioning",
+    "eventAction": "entra.provisioning",
+    "eventResult": "unknown",
+    "transforms": [
+      "if .sourceKind == \"entra-provisioning\" && .activityDateTime != null && .provisioningId != null { .selected = \"true\" } else { .selected = \"false\" }",
+      ".action = coalesce(lower(.provisioningAction), \"other\")",
+      ".result = coalesce(lookup(\"results\", lower(.status)), \"unknown\")",
+      ".actor = coalesce(.servicePrincipalName, .initiatorDisplayName, .initiatorType, \"unknown\")",
+      ".actor_id = coalesce(.servicePrincipalId, .initiatorId, \"unknown\")",
+      ".target_type = coalesce(.targetIdentityType, .sourceIdentityType, \"Identity\")",
+      ".correlation = coalesce(.cycleId, .changeId, .provisioningId)"
+    ],
+    "tables": {
+      "results": {
+        "success": "success",
+        "failure": "failure",
+        "warning": "failure",
+        "skipped": "unknown"
+      }
+    },
+    "match": {
+      "selected": "true"
+    },
+    "fields": {
+      "eventId": "id",
+      "timeGenerated": "activityDateTime",
+      "eventAction": "action",
+      "eventResult": "result",
+      "actor.username": "actor",
+      "actor.userId": "actor_id",
+      "target.type": "target_type",
+      "target.id": "targetIdentityId",
+      "target.name": "targetIdentityName",
+      "request.correlationId": "correlation",
+      "labels.provisioningId": "provisioningId",
+      "labels.jobId": "jobId",
+      "labels.errorCode": "errorCode",
+      "labels.errorCategory": "errorCategory",
+      "labels.sourceSystem": "sourceSystemName",
+      "labels.targetSystem": "targetSystemName"
+    }
+  }
+}

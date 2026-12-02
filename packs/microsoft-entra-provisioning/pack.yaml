@@ -1,0 +1,23 @@
+apiVersion: bower.security/v1
+kind: Pack
+metadata:
+  id: microsoft-entra-provisioning
+  version: 1.0.0
+  name: Microsoft Entra provisioning logs
+  description: >-
+    Entra ID provisioning events from Microsoft Graph (/v1.0/auditLogs/provisioning) via
+    the Bower Microsoft cloud source (BOWER_MICROSOFT_CONFIG): HR-driven creates, updates,
+    deprovisioning and failures. Error reason text and modified property values are never
+    read from the API. Composes with other packs: it ships no privacy profile; use
+    deploy/privacy/microsoft-cloud.yaml to pseudonymise identity display names.
+  owner: Security Operations
+policies:
+  - policies/entra-provisioning.yaml
+parsers:
+  - parsers/entra-provisioning.json
+detections:
+  - detections/entra-provisioning-failure.yml
+  - detections/entra-provisioning-deprovision.yml
+samples:
+  - samples/entra-provisioning.jsonl
+dcr: true

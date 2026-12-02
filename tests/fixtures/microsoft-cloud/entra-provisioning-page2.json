@@ -1,0 +1,40 @@
+{
+  "value": [
+    {
+      "id": "prov-0002",
+      "activityDateTime": "{{end}}",
+      "jobId": "Workday2AAD.job1",
+      "cycleId": "cycle-0002",
+      "changeId": "change-0002",
+      "provisioningAction": "disable",
+      "provisioningStatusInfo": {
+        "status": "success"
+      },
+      "initiatedBy": {
+        "initiatorType": "system",
+        "id": "init-0001",
+        "displayName": "Azure AD Provisioning Service"
+      },
+      "servicePrincipal": {
+        "id": "sp-0001",
+        "name": "Workday Inbound Provisioning"
+      },
+      "sourceSystem": {
+        "displayName": "Workday"
+      },
+      "targetSystem": {
+        "displayName": "Azure Active Directory"
+      },
+      "sourceIdentity": {
+        "identityType": "User",
+        "id": "wd-1002",
+        "displayName": "adele.vance@contoso.example"
+      },
+      "targetIdentity": {
+        "identityType": "User",
+        "id": "0b7c1d3e-0000-4000-8000-000000000102",
+        "displayName": "adele.vance@contoso.example"
+      }
+    }
+  ]
+}

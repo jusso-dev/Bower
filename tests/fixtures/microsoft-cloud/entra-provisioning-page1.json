@@ -1,0 +1,53 @@
+{
+  "value": [
+    {
+      "id": "prov-0001",
+      "activityDateTime": "{{start}}",
+      "jobId": "Workday2AAD.job1",
+      "cycleId": "cycle-0001",
+      "changeId": "change-0001",
+      "provisioningAction": "create",
+      "provisioningStatusInfo": {
+        "status": "failure",
+        "errorInformation": {
+          "errorCode": "DuplicateTargetEntries",
+          "errorCategory": "nonServiceFailure",
+          "reason": "secret-attribute-value-must-never-be-read"
+        }
+      },
+      "initiatedBy": {
+        "initiatorType": "system",
+        "id": "init-0001",
+        "displayName": "Azure AD Provisioning Service"
+      },
+      "servicePrincipal": {
+        "id": "sp-0001",
+        "name": "Workday Inbound Provisioning"
+      },
+      "sourceSystem": {
+        "displayName": "Workday"
+      },
+      "targetSystem": {
+        "displayName": "Azure Active Directory"
+      },
+      "sourceIdentity": {
+        "identityType": "User",
+        "id": "wd-1001",
+        "displayName": "megan.bowen@contoso.example"
+      },
+      "targetIdentity": {
+        "identityType": "User",
+        "id": "0b7c1d3e-0000-4000-8000-000000000101",
+        "displayName": "megan.bowen@contoso.example"
+      },
+      "modifiedProperties": [
+        {
+          "displayName": "mobilePhone",
+          "oldValue": "secret-old-phone",
+          "newValue": "secret-new-phone"
+        }
+      ]
+    }
+  ],
+  "@odata.nextLink": "https://graph.microsoft.com/v1.0/auditLogs/provisioning?$skiptoken=prov-page2"
+}

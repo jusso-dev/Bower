@@ -1,0 +1,39 @@
+apiVersion: bower.security/v1
+kind: TelemetryPolicy
+
+metadata:
+  id: BWR-PACK-ENTRA-PROVISIONING
+  name: Microsoft Entra provisioning events
+  version: 1.0.0
+  owner: Security Operations
+  reviewDate: 2027-06-30
+
+match:
+  eventCategories:
+    - identity-management
+  eventTypes:
+    - entra_provisioning
+
+requirements:
+  requiredFields:
+    - timeGenerated
+    - eventType
+    - eventAction
+    - eventResult
+    - application.name
+    - target.type
+  atLeastOne:
+    - actor.username
+    - actor.userId
+  recommendedFields:
+    - request.correlationId
+    - target.id
+
+decision:
+  action: accept
+  minimumValueScore: 75
+  neverSample: true
+
+routing:
+  profile: cloud-control-plane
+  destination: security-events
