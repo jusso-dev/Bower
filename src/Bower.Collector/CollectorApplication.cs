@@ -596,6 +596,17 @@ public static partial class CollectorApplication
                     CollectorIdentity identity,
                     CancellationToken cancellationToken) =>
                 {
+                    // The JSON reader accepts invalid UTF-8 inside a string and only fails when the
+                    // value is transcoded, which surfaced as an unhandled 500. Reject it up front,
+                    // before authorization or processing reads any string.
+                    if (!System.Text.Unicode.Utf8.IsValid(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(candidate)))
+                    {
+                        return Results.Json(
+                            new ErrorResponse("Request body must be valid UTF-8 JSON."),
+                            CollectorJsonContext.Default.ErrorResponse,
+                            statusCode: StatusCodes.Status400BadRequest);
+                    }
+
                     // Record which producer credential sent the event (never the token).
                     string producer = context.Items[IngestAuthenticationFilter.ProducerItem] as string ?? "anonymous";
                     if (!authorization.IsAuthorized(producer, candidate))

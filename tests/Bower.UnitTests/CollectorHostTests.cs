@@ -74,6 +74,29 @@ public sealed class CollectorHostTests
     }
 
     [Fact]
+    public async Task Ingest_InvalidUtf8InsideJsonStringIsBadRequestNotServerError()
+    {
+        // Penetration test vuln-0002: raw 0xFF 0xFE inside a JSON string passed the JSON
+        // reader and failed on transcoding as an unhandled 500 with a stack trace in the log.
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        await using WebApplication app = await StartAsync(directory, Token, cancellation);
+        using HttpClient client = app.GetTestClient();
+        byte[] body = [.. "{\"schemaVersion\":\"1.0.0\",\"eventId\":\"m-242\",\"x\":\""u8, 0xFF, 0xFE, .. "\"}"u8];
+        using HttpRequestMessage request = new(HttpMethod.Post, "/v1/events") { Content = new ByteArrayContent(body) };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+
+        using HttpResponseMessage response = await client.SendAsync(request, cancellation);
+        string text = await response.Content.ReadAsStringAsync(cancellation);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("valid UTF-8", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("m-242", text, StringComparison.Ordinal);
+        Assert.Empty(await app.Services.GetRequiredService<IDurableEventStore>().LeaseAsync(10, TimeSpan.FromMinutes(1), cancellation));
+    }
+
+    [Fact]
     public async Task Ingest_IdentityChangedByPrivacyIsRetryableAndNeverQueued()
     {
         CancellationToken cancellation = TestContext.Current.CancellationToken;

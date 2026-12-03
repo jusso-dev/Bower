@@ -1,51 +1,67 @@
 using System.Text.RegularExpressions;
+using Bower.Redaction.Detectors;
 using Bower.Redaction.Privacy;
 using Bower.Redaction.Validation;
 
 namespace Bower.Redaction.Detectors.Financial;
 
-public sealed partial class CreditCardDetector : ISensitiveDetector
+/// <summary>
+/// Payment card number: 13 to 19 digits, Luhn and a known network prefix required. Groups may
+/// be joined by spaces, hyphens or zero-width characters in any layout, or by dots, slashes,
+/// underscores or middle dots (or split across array elements) in an exact printed layout, so
+/// URL path segments and dotted forms are found while decimals and versions are not.
+/// </summary>
+public sealed class CreditCardDetector : ISensitiveDetector
 {
+    // Printed layouts: 16 and 19 digits in fours, Amex 4-6-5, Diners 4-6-4 and 4-4-6,
+    // 13-digit Visa 4-4-5.
+    private static readonly int[][] GroupedLayouts =
+    [
+        [4, 4, 4, 4],
+        [4, 4, 4, 4, 3],
+        [4, 6, 5],
+        [4, 6, 4],
+        [4, 4, 6],
+        [4, 4, 5]
+    ];
+
     public string Id => DetectorIds.CreditCard;
     public string Category => DetectorCategories.Financial;
 
-    public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches) =>
+        DigitGroupScanner.Detect(text, 13, 19, IsCard, matches, Id, Category);
+
+    private static bool IsCard(ReadOnlySpan<char> digits, ReadOnlySpan<int> layout, bool grouped, out string? subKind)
     {
-        if (text.IsEmpty)
+        subKind = null;
+        if (grouped && !MatchesGroupedLayout(layout))
         {
-            return;
+            return false;
         }
 
-        foreach (ValueMatch match in CardRegex().EnumerateMatches(text))
+        if (!ChecksumAlgorithms.Luhn(digits))
         {
-            string digits = ChecksumAlgorithms.DigitsOnly(text.Slice(match.Index, match.Length));
-            if (digits.Length is < 13 or > 19)
-            {
-                continue;
-            }
-
-            if (!ChecksumAlgorithms.Luhn(digits))
-            {
-                continue;
-            }
-
-            string? network = ClassifyNetwork(digits);
-            if (network is null)
-            {
-                continue;
-            }
-
-            matches.Add(new DetectionMatch(
-                Id,
-                Category,
-                match.Index,
-                match.Length,
-                Validated: true,
-                SubKind: network));
+            return false;
         }
+
+        subKind = ClassifyNetwork(digits);
+        return subKind is not null;
     }
 
-    private static string? ClassifyNetwork(string digits)
+    private static bool MatchesGroupedLayout(ReadOnlySpan<int> layout)
+    {
+        foreach (int[] candidate in GroupedLayouts)
+        {
+            if (layout.SequenceEqual(candidate))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? ClassifyNetwork(ReadOnlySpan<char> digits)
     {
         if (digits[0] == '4' && digits.Length is 13 or 16 or 19)
         {
@@ -60,45 +76,42 @@ public sealed partial class CreditCardDetector : ISensitiveDetector
                 return "Mastercard";
             }
 
-            if (digits.StartsWith("2221", StringComparison.Ordinal) ||
-                digits.StartsWith("2720", StringComparison.Ordinal) ||
-                (int.TryParse(digits.AsSpan(0, 4), out int p4) && p4 is >= 2221 and <= 2720))
+            if (digits.StartsWith("2221") ||
+                digits.StartsWith("2720") ||
+                (int.TryParse(digits[..4], out int p4) && p4 is >= 2221 and <= 2720))
             {
                 return "Mastercard";
             }
 
-            if (digits.StartsWith("6011", StringComparison.Ordinal) ||
-                digits.StartsWith("65", StringComparison.Ordinal))
+            if (digits.StartsWith("6011") ||
+                digits.StartsWith("65"))
             {
                 return "Discover";
             }
 
-            if (digits.StartsWith("35", StringComparison.Ordinal))
+            if (digits.StartsWith("35"))
             {
                 return "JCB";
             }
         }
 
         if (digits.Length == 15 &&
-            (digits.StartsWith("34", StringComparison.Ordinal) ||
-             digits.StartsWith("37", StringComparison.Ordinal)))
+            (digits.StartsWith("34") ||
+             digits.StartsWith("37")))
         {
             return "Amex";
         }
 
         if (digits.Length is 14 or 16 &&
-            (digits.StartsWith("36", StringComparison.Ordinal) ||
-             digits.StartsWith("38", StringComparison.Ordinal) ||
-             digits.StartsWith("300", StringComparison.Ordinal)))
+            (digits.StartsWith("36") ||
+             digits.StartsWith("38") ||
+             (digits.StartsWith("30") && digits[2] is >= '0' and <= '5')))
         {
             return "Diners";
         }
 
         return null;
     }
-
-    [GeneratedRegex(@"\b(?:\d[ -]*?){13,19}\b", RegexOptions.CultureInvariant)]
-    private static partial Regex CardRegex();
 }
 
 public sealed partial class BsbAccountDetector : RegexDetectorBase
@@ -107,8 +120,11 @@ public sealed partial class BsbAccountDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Financial;
     protected override Regex Pattern => BsbRegex();
 
+    // BSB (3-3 digits, any common separator) then the account number, separated by a slash,
+    // colon or spaces, or by an "account", "acct" or "acc" label. Digit lookarounds instead of
+    // \b so a run such as "BSB062000 ACCOUNT12345678" is still found.
     [GeneratedRegex(
-        @"\b(\d{3}[-\s]?\d{3})(?:[/\s:]+|[\s]*account[\s#:]*)(\d{4,10})\b",
+        @"(?<![\d.,])(\d{3}[\s\-.,_/\u00B7\u200B-\u200D\u2060\uFEFF]?\d{3})(?:[/\s:]+|\s*(?:account|acct|acc)(?:\s*(?:no\.?|number))?[\s#:.]*)(\d{4,10})(?![\d]|[.,]\d)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BsbRegex();
 }

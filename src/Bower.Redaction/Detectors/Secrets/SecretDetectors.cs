@@ -68,6 +68,11 @@ public sealed partial class GcpSecretDetector : RegexDetectorBase
     private static partial Regex GcpRegex();
 }
 
+/// <summary>
+/// JSON Web Token (JWS compact form): three base64url segments where the header or the claims
+/// segment decodes to JSON. The header is not required to start with <c>eyJ</c> (a JSON object
+/// with no leading space), so a token with a reordered, padded or array header is still found.
+/// </summary>
 public sealed partial class JwtDetector : RegexDetectorBase
 {
     public override string Id => DetectorIds.Jwt;
@@ -77,31 +82,82 @@ public sealed partial class JwtDetector : RegexDetectorBase
 
     protected override bool Validate(ReadOnlySpan<char> matched)
     {
-        // Three Base64URL segments separated by '.'.
         int first = matched.IndexOf('.');
-        if (first <= 0)
-        {
-            return false;
-        }
-
-        int second = matched[(first + 1)..].IndexOf('.');
-        if (second <= 0)
-        {
-            return false;
-        }
-
-        int secondAbs = first + 1 + second;
-        if (secondAbs >= matched.Length - 1)
-        {
-            return false;
-        }
-
-        // Header should decode as JSON starting with '{' (Base64 of eyJ...).
-        return matched.StartsWith("eyJ", StringComparison.Ordinal);
+        int second = first + 1 + matched[(first + 1)..].IndexOf('.');
+        return StartsLikeJson(matched[..first]) || StartsLikeJson(matched[(first + 1)..second]);
     }
 
+    /// <summary>
+    /// True when a base64url segment decodes to JSON structure: '{' then '"' (an object with a
+    /// member), or '[' then a value, whitespace allowed between. A word such as "example" decodes
+    /// to '{' followed by a control byte, so it does not qualify.
+    /// </summary>
+    internal static bool StartsLikeJson(ReadOnlySpan<char> segment)
+    {
+        // Twelve characters decode to nine bytes: room for whitespace around the bracket.
+        Span<byte> decoded = stackalloc byte[9];
+        int length = Math.Min(segment.Length, 12) & ~3;
+        int written = 0;
+        for (int index = 0; index < length; index += 4)
+        {
+            int value = 0;
+            for (int offset = 0; offset < 4; offset++)
+            {
+                int sextet = Sextet(segment[index + offset]);
+                if (sextet < 0)
+                {
+                    return false;
+                }
+
+                value = (value << 6) | sextet;
+            }
+
+            decoded[written++] = (byte)(value >> 16);
+            decoded[written++] = (byte)(value >> 8);
+            decoded[written++] = (byte)value;
+        }
+
+        ReadOnlySpan<byte> json = decoded[..written];
+        int bracket = SkipWhitespace(json, 0);
+        int next = SkipWhitespace(json, bracket + 1);
+        if (next >= json.Length)
+        {
+            return false;
+        }
+
+        return json[bracket] switch
+        {
+            (byte)'{' => json[next] == (byte)'"',
+            (byte)'[' => json[next] is (byte)'"' or (byte)'{' or (byte)'[' or (byte)']' or (>= (byte)'0' and <= (byte)'9'),
+            _ => false
+        };
+    }
+
+    private static int SkipWhitespace(ReadOnlySpan<byte> json, int index)
+    {
+        while (index < json.Length && json[index] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+        {
+            index++;
+        }
+
+        return index;
+    }
+
+    private static int Sextet(char character) => character switch
+    {
+        >= 'A' and <= 'Z' => character - 'A',
+        >= 'a' and <= 'z' => character - 'a' + 26,
+        >= '0' and <= '9' => character - '0' + 52,
+        '-' => 62,
+        '_' => 63,
+        _ => -1
+    };
+
+    // Each segment is a maximal base64url run (the lookarounds start and end it there), so an
+    // attempt only starts at a run start and reads at most three runs: linear. The first three
+    // segments of a five-segment JWE match too.
     [GeneratedRegex(
-        @"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
+        @"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])",
         RegexOptions.CultureInvariant)]
     private static partial Regex JwtRegex();
 }
@@ -112,8 +168,10 @@ public sealed partial class OAuthTokenDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => OAuthRegex();
 
+    // access_token, Access-Token, refresh token and the like, with ':' or '=', and an
+    // optional "Bearer" scheme before the token value.
     [GeneratedRegex(
-        @"\b(?:access_token|refresh_token|id_token)\s*[:=]\s*[A-Za-z0-9\-._~+/]+=*",
+        @"(?<![A-Za-z0-9])(?:access|refresh|id)[_\- ]?token\s*[:=]\s*(?:Bearer\s+)?[A-Za-z0-9\-._~+/]+=*",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OAuthRegex();
 }
@@ -190,7 +248,8 @@ public sealed partial class ApiKeyDetector : ISensitiveDetector
     [GeneratedRegex(@"\bsk-ant-[A-Za-z0-9\-_]{20,}\b", RegexOptions.CultureInvariant)]
     private static partial Regex AnthropicRegex();
 
-    [GeneratedRegex(@"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b", RegexOptions.CultureInvariant)]
+    // Canonical form is ghp_...; dot and hyphen forms are the same secret.
+    [GeneratedRegex(@"\b(?:ghp|gho|ghu|ghs|ghr)[._-][A-Za-z0-9]{36,}\b", RegexOptions.CultureInvariant)]
     private static partial Regex GitHubRegex();
 
     [GeneratedRegex(@"\bglpat-[A-Za-z0-9\-_]{20,}\b", RegexOptions.CultureInvariant)]
@@ -269,8 +328,11 @@ public sealed partial class EnvironmentVariableSecretDetector : RegexDetectorBas
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => EnvRegex();
 
+    // Credential assignments in any case, with '=' or ':' and an optional "Bearer" scheme:
+    // PASSWORD=..., password: ..., Client-Secret = .... The key vocabulary is fixed, so case
+    // folding adds few false positives; over-redaction is the safe side for credentials.
     [GeneratedRegex(
-        @"\b(?:PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY|CLIENT_SECRET|ACCESS_KEY|AUTH_TOKEN)\s*=\s*\S+",
-        RegexOptions.CultureInvariant)]
+        @"(?<![A-Za-z0-9])(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_\-]?KEY|PRIVATE[_\-]?KEY|CLIENT[_\-]?SECRET|ACCESS[_\-]?KEY|AUTH[_\-]?TOKEN)\s*[:=]\s*(?:Bearer\s+)?\S+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EnvRegex();
 }

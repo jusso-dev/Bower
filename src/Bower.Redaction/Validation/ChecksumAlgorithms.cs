@@ -196,10 +196,14 @@ public static class ChecksumAlgorithms
         return Luhn(digits);
     }
 
+    /// <summary>
+    /// The decimal digits of <paramref name="value"/>, folded to ASCII: fullwidth and other
+    /// Unicode decimal digits count, so masks keep the last four digits of any spelling.
+    /// </summary>
     public static string DigitsOnly(ReadOnlySpan<char> value)
     {
-        // Matches can be long (the card pattern allows unbounded separators between
-        // digits), so only small inputs go on the stack: a 1 MiB value would overflow it.
+        // Callers pass bounded matches, but only small inputs go on the stack: a 1 MiB
+        // value would overflow it.
         Span<char> buffer = value.Length <= 256 ? stackalloc char[value.Length] : new char[value.Length];
         int count = 0;
         foreach (char c in value)
@@ -207,6 +211,10 @@ public static class ChecksumAlgorithms
             if (c is >= '0' and <= '9')
             {
                 buffer[count++] = c;
+            }
+            else if (char.IsDigit(c))
+            {
+                buffer[count++] = (char)('0' + (int)char.GetNumericValue(c));
             }
         }
 
