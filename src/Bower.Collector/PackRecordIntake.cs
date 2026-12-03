@@ -80,16 +80,16 @@ internal sealed class PackRecordIntake(
         TOutcome tooLarge,
         TOutcome unavailable,
         TOutcome rejected) => outcome switch
-    {
-        PackRecordOutcome.Queued => queued,
-        PackRecordOutcome.Duplicate => duplicate,
-        PackRecordOutcome.Suppressed => suppressed,
-        PackRecordOutcome.NotSelected => notSelected,
-        PackRecordOutcome.Invalid => invalid,
-        PackRecordOutcome.TooLarge => tooLarge,
-        PackRecordOutcome.Unavailable => unavailable,
-        _ => rejected
-    };
+        {
+            PackRecordOutcome.Queued => queued,
+            PackRecordOutcome.Duplicate => duplicate,
+            PackRecordOutcome.Suppressed => suppressed,
+            PackRecordOutcome.NotSelected => notSelected,
+            PackRecordOutcome.Invalid => invalid,
+            PackRecordOutcome.TooLarge => tooLarge,
+            PackRecordOutcome.Unavailable => unavailable,
+            _ => rejected
+        };
 
     public async ValueTask<PackRecordOutcome> SubmitAsync(
         string pack,

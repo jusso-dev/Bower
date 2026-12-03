@@ -71,7 +71,8 @@ public sealed class FileTailAndCursorModelPropertyTests
                 {
                     dir.Dispose();
                     return ValueTask.CompletedTask;
-                });
+                }
+                );
             },
             nextCommand: (r, _) =>
             {
@@ -88,95 +89,95 @@ public sealed class FileTailAndCursorModelPropertyTests
                 switch (cmd.Op)
                 {
                     case TailOp.AppendNormal:
-                    {
-                        StringBuilder sb = new();
-                        for (int i = 0; i < cmd.Count; i++)
                         {
-                            sb.Append("line-").Append(model.Sequence++).Append(' ').Append('a', 64).Append('\n');
-                        }
+                            StringBuilder sb = new();
+                            for (int i = 0; i < cmd.Count; i++)
+                            {
+                                sb.Append("line-").Append(model.Sequence++).Append(' ').Append('a', 64).Append('\n');
+                            }
 
-                        System.IO.File.AppendAllText(model.Path, sb.ToString(), Encoding.UTF8);
-                        cov.Hit("append");
-                        break;
-                    }
+                            System.IO.File.AppendAllText(model.Path, sb.ToString(), Encoding.UTF8);
+                            cov.Hit("append");
+                            break;
+                        }
 
                     case TailOp.AppendOversized:
-                    {
-                        // Exceeds MaxLineBytes (128); must discard cleanly without livelocking.
-                        System.IO.File.AppendAllText(model.Path, new string('O', 300) + "\n", Encoding.UTF8);
-                        cov.Hit("oversized");
-                        break;
-                    }
-
-                    case TailOp.RenameRotate when System.IO.File.Exists(model.Path):
-                    {
-                        System.IO.File.Move(model.Path, model.RotatedPath, overwrite: true);
-                        System.IO.File.WriteAllText(
-                            model.Path,
-                            $"rot-{model.Sequence++} " + new string('r', 70) + "\n",
-                            Encoding.UTF8);
-                        model.Rotated = true;
-                        cov.Hit("rename-rotate");
-                        break;
-                    }
-
-                    case TailOp.CopyTruncate when System.IO.File.Exists(model.Path):
-                    {
-                        System.IO.File.Copy(model.Path, model.RotatedPath, overwrite: true);
-                        System.IO.File.WriteAllText(
-                            model.Path,
-                            $"ct-{model.Sequence++} " + new string('c', 70) + "\n",
-                            Encoding.UTF8);
-                        model.Rotated = true;
-                        cov.Hit("copytruncate");
-                        break;
-                    }
-
-                    case TailOp.Read:
-                    {
-                        FileTailBatch batch = FileTailReader.Read(model.Path, model.RotatedPath, model.Cursor, options, Cancellation);
-                        Assert.True(batch.Cursor.Offset >= 0);
-                        foreach (FileTailLine line in batch.Lines)
                         {
-                            Assert.True(line.Bytes.Length <= options.MaxLineBytes);
-                            if (!model.Rotated && !line.Oversized)
-                            {
-                                string text = Encoding.UTF8.GetString(line.Bytes);
-                                Assert.True(model.DeliveredLines.Add(text), $"Duplicate line delivered without rotation: {text}");
-                            }
+                            // Exceeds MaxLineBytes (128); must discard cleanly without livelocking.
+                            System.IO.File.AppendAllText(model.Path, new string('O', 300) + "\n", Encoding.UTF8);
+                            cov.Hit("oversized");
+                            break;
                         }
 
-                        model.Cursor = batch.Cursor;
-                        cov.Hit("read");
-                        break;
-                    }
+                    case TailOp.RenameRotate when System.IO.File.Exists(model.Path):
+                        {
+                            System.IO.File.Move(model.Path, model.RotatedPath, overwrite: true);
+                            System.IO.File.WriteAllText(
+                                model.Path,
+                                $"rot-{model.Sequence++} " + new string('r', 70) + "\n",
+                                Encoding.UTF8);
+                            model.Rotated = true;
+                            cov.Hit("rename-rotate");
+                            break;
+                        }
+
+                    case TailOp.CopyTruncate when System.IO.File.Exists(model.Path):
+                        {
+                            System.IO.File.Copy(model.Path, model.RotatedPath, overwrite: true);
+                            System.IO.File.WriteAllText(
+                                model.Path,
+                                $"ct-{model.Sequence++} " + new string('c', 70) + "\n",
+                                Encoding.UTF8);
+                            model.Rotated = true;
+                            cov.Hit("copytruncate");
+                            break;
+                        }
+
+                    case TailOp.Read:
+                        {
+                            FileTailBatch batch = FileTailReader.Read(model.Path, model.RotatedPath, model.Cursor, options, Cancellation);
+                            Assert.True(batch.Cursor.Offset >= 0);
+                            foreach (FileTailLine line in batch.Lines)
+                            {
+                                Assert.True(line.Bytes.Length <= options.MaxLineBytes);
+                                if (!model.Rotated && !line.Oversized)
+                                {
+                                    string text = Encoding.UTF8.GetString(line.Bytes);
+                                    Assert.True(model.DeliveredLines.Add(text), $"Duplicate line delivered without rotation: {text}");
+                                }
+                            }
+
+                            model.Cursor = batch.Cursor;
+                            cov.Hit("read");
+                            break;
+                        }
 
                     case TailOp.AdvanceCursorValid when model.Cursor is not null:
-                    {
-                        bool ok = await cursorStore.TryAdvanceAsync(
-                            "file-tail-pbt",
-                            model.CursorVersion,
-                            model.Cursor.Serialize(),
-                            TestEvents.Now,
-                            Cancellation);
-                        Assert.True(ok);
-                        model.CursorVersion++;
-                        cov.Hit("cursor-advance");
-                        break;
-                    }
+                        {
+                            bool ok = await cursorStore.TryAdvanceAsync(
+                                "file-tail-pbt",
+                                model.CursorVersion,
+                                model.Cursor.Serialize(),
+                                TestEvents.Now,
+                                Cancellation);
+                            Assert.True(ok);
+                            model.CursorVersion++;
+                            cov.Hit("cursor-advance");
+                            break;
+                        }
 
                     case TailOp.AdvanceCursorStale when model.Cursor is not null && model.CursorVersion > 0:
-                    {
-                        bool ok = await cursorStore.TryAdvanceAsync(
-                            "file-tail-pbt",
-                            model.CursorVersion - 1,
-                            model.Cursor.Serialize(),
-                            TestEvents.Now,
-                            Cancellation);
-                        Assert.False(ok);
-                        cov.Hit("cursor-stale-rejected");
-                        break;
-                    }
+                        {
+                            bool ok = await cursorStore.TryAdvanceAsync(
+                                "file-tail-pbt",
+                                model.CursorVersion - 1,
+                                model.Cursor.Serialize(),
+                                TestEvents.Now,
+                                Cancellation);
+                            Assert.False(ok);
+                            cov.Hit("cursor-stale-rejected");
+                            break;
+                        }
                 }
             },
             seeds: 12,

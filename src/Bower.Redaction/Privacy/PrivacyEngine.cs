@@ -1270,42 +1270,42 @@ public sealed partial class PrivacyEngine : IEventRedactor
                         break;
 
                     case JsonTokenType.String:
-                    {
-                        string text = reader.GetString()!;
-                        if (text.Length > policy.MaximumFieldLength
-                            || text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
                         {
-                            return false;
-                        }
+                            string text = reader.GetString()!;
+                            if (text.Length > policy.MaximumFieldLength
+                                || text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
+                            {
+                                return false;
+                            }
 
-                        if (seenKeys.Count == 1 && arrayDepth == 0 && generatedId is not null
-                            && currentProp is "eventId" or "eventOriginalId"
-                            && string.Equals(text, generatedId, StringComparison.Ordinal))
-                        {
+                            if (seenKeys.Count == 1 && arrayDepth == 0 && generatedId is not null
+                                && currentProp is "eventId" or "eventOriginalId"
+                                && string.Equals(text, generatedId, StringComparison.Ordinal))
+                            {
+                                writer.WriteStringValue(text);
+                                break;
+                            }
+
+                            if (HasAnyDetectorMatch(text, currentProp, budget, probe))
+                            {
+                                return false;
+                            }
+
                             writer.WriteStringValue(text);
                             break;
                         }
 
-                        if (HasAnyDetectorMatch(text, currentProp, budget, probe))
-                        {
-                            return false;
-                        }
-
-                        writer.WriteStringValue(text);
-                        break;
-                    }
-
                     case JsonTokenType.Number:
-                    {
-                        string raw = Encoding.UTF8.GetString(reader.ValueSpan);
-                        if (HasAnyDetectorMatch(raw, currentProp, budget, probe))
                         {
-                            return false;
-                        }
+                            string raw = Encoding.UTF8.GetString(reader.ValueSpan);
+                            if (HasAnyDetectorMatch(raw, currentProp, budget, probe))
+                            {
+                                return false;
+                            }
 
-                        writer.WriteRawValue(reader.ValueSpan, skipInputValidation: true);
-                        break;
-                    }
+                            writer.WriteRawValue(reader.ValueSpan, skipInputValidation: true);
+                            break;
+                        }
 
                     case JsonTokenType.True:
                         writer.WriteBooleanValue(true);

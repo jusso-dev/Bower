@@ -68,7 +68,8 @@ public sealed class SqliteQueueModelPropertyTests
                 {
                     dir.Dispose();
                     return ValueTask.CompletedTask;
-                });
+                }
+                );
             },
             nextCommand: (r, model) =>
             {
@@ -86,199 +87,199 @@ public sealed class SqliteQueueModelPropertyTests
                 switch (cmd.Kind)
                 {
                     case OpKind.EnqueueNew:
-                    {
-                        string id = $"evt-{model.NextId++}";
-                        string payload = $$"""{"eventId":"{{id}}","n":{{cmd.Arg}}}""";
-                        string fp = $"sha256:fp-{id}";
-                        EnqueueResult res = await store.EnqueueAsync(new QueuedEvent(id, fp, payload, model.Clock.UtcNow), Cancellation);
-                        Assert.True(res.Enqueued);
-                        Assert.False(res.Duplicate);
-                        model.Rows[id] = new RowModel
                         {
-                            EventId = id,
-                            Fingerprint = fp,
-                            Payload = payload,
-                            PayloadBytes = Encoding.UTF8.GetByteCount(payload),
-                            State = QueueState.Queued
-                        };
-                        cov.Hit("enqueue-new");
-                        break;
-                    }
+                            string id = $"evt-{model.NextId++}";
+                            string payload = $$"""{"eventId":"{{id}}","n":{{cmd.Arg}}}""";
+                            string fp = $"sha256:fp-{id}";
+                            EnqueueResult res = await store.EnqueueAsync(new QueuedEvent(id, fp, payload, model.Clock.UtcNow), Cancellation);
+                            Assert.True(res.Enqueued);
+                            Assert.False(res.Duplicate);
+                            model.Rows[id] = new RowModel
+                            {
+                                EventId = id,
+                                Fingerprint = fp,
+                                Payload = payload,
+                                PayloadBytes = Encoding.UTF8.GetByteCount(payload),
+                                State = QueueState.Queued
+                            };
+                            cov.Hit("enqueue-new");
+                            break;
+                        }
 
                     case OpKind.EnqueueDuplicate when model.Rows.Count > 0:
-                    {
-                        RowModel existing = model.Rows.Values.ElementAt(cmd.Arg % model.Rows.Count);
-                        EnqueueResult res = await store.EnqueueAsync(
-                            new QueuedEvent(existing.EventId, existing.Fingerprint, existing.Payload, model.Clock.UtcNow),
-                            Cancellation);
-                        Assert.False(res.Enqueued);
-                        Assert.True(res.Duplicate);
-                        cov.Hit("enqueue-dup");
-                        break;
-                    }
+                        {
+                            RowModel existing = model.Rows.Values.ElementAt(cmd.Arg % model.Rows.Count);
+                            EnqueueResult res = await store.EnqueueAsync(
+                                new QueuedEvent(existing.EventId, existing.Fingerprint, existing.Payload, model.Clock.UtcNow),
+                                Cancellation);
+                            Assert.False(res.Enqueued);
+                            Assert.True(res.Duplicate);
+                            cov.Hit("enqueue-dup");
+                            break;
+                        }
 
                     case OpKind.Lease:
-                    {
-                        TimeSpan leaseDuration = TimeSpan.FromSeconds(10);
-                        IReadOnlyList<QueuedEvent> leased = await store.LeaseAsync(cmd.Arg, leaseDuration, Cancellation);
-                        foreach (QueuedEvent item in leased)
                         {
-                            Assert.True(model.Rows.TryGetValue(item.EventId, out RowModel? row));
-                            Assert.True(row.State is QueueState.Queued or QueueState.Retrying or QueueState.Uploading);
-                            if (row.State == QueueState.Uploading)
+                            TimeSpan leaseDuration = TimeSpan.FromSeconds(10);
+                            IReadOnlyList<QueuedEvent> leased = await store.LeaseAsync(cmd.Arg, leaseDuration, Cancellation);
+                            foreach (QueuedEvent item in leased)
                             {
-                                Assert.True(row.LeaseUntil <= model.Clock.UtcNow);
-                                if (row.ActiveToken is not null)
+                                Assert.True(model.Rows.TryGetValue(item.EventId, out RowModel? row));
+                                Assert.True(row.State is QueueState.Queued or QueueState.Retrying or QueueState.Uploading);
+                                if (row.State == QueueState.Uploading)
                                 {
-                                    row.StaleTokens.Add(row.ActiveToken);
+                                    Assert.True(row.LeaseUntil <= model.Clock.UtcNow);
+                                    if (row.ActiveToken is not null)
+                                    {
+                                        row.StaleTokens.Add(row.ActiveToken);
+                                    }
                                 }
+
+                                row.State = QueueState.Uploading;
+                                row.ActiveToken = item.LeaseToken;
+                                row.LeaseUntil = model.Clock.UtcNow.Add(leaseDuration);
+                                row.NextAttemptAt = null;
                             }
 
-                            row.State = QueueState.Uploading;
-                            row.ActiveToken = item.LeaseToken;
-                            row.LeaseUntil = model.Clock.UtcNow.Add(leaseDuration);
-                            row.NextAttemptAt = null;
-                        }
+                            if (leased.Count > 0)
+                            {
+                                cov.Hit("lease");
+                            }
 
-                        if (leased.Count > 0)
-                        {
-                            cov.Hit("lease");
+                            break;
                         }
-
-                        break;
-                    }
 
                     case OpKind.AckCurrent:
-                    {
-                        RowModel? target = model.Rows.Values.FirstOrDefault(r => r.State == QueueState.Uploading && r.ActiveToken is not null);
-                        if (target is null)
                         {
+                            RowModel? target = model.Rows.Values.FirstOrDefault(r => r.State == QueueState.Uploading && r.ActiveToken is not null);
+                            if (target is null)
+                            {
+                                break;
+                            }
+
+                            IReadOnlyList<string> notLeased = await store.MarkDeliveredBatchAsync(
+                                [new DeliverySettlement(target.EventId, "ack-ok")],
+                                new Dictionary<string, string> { [target.EventId] = target.ActiveToken! },
+                                Cancellation);
+                            Assert.Empty(notLeased);
+                            target.State = QueueState.Delivered;
+                            target.StaleTokens.Add(target.ActiveToken!);
+                            target.ActiveToken = null;
+                            target.LeaseUntil = null;
+                            target.DeliveredAt = model.Clock.UtcNow;
+                            cov.Hit("ack");
                             break;
                         }
-
-                        IReadOnlyList<string> notLeased = await store.MarkDeliveredBatchAsync(
-                            [new DeliverySettlement(target.EventId, "ack-ok")],
-                            new Dictionary<string, string> { [target.EventId] = target.ActiveToken! },
-                            Cancellation);
-                        Assert.Empty(notLeased);
-                        target.State = QueueState.Delivered;
-                        target.StaleTokens.Add(target.ActiveToken!);
-                        target.ActiveToken = null;
-                        target.LeaseUntil = null;
-                        target.DeliveredAt = model.Clock.UtcNow;
-                        cov.Hit("ack");
-                        break;
-                    }
 
                     case OpKind.AckStale:
-                    {
-                        RowModel? target = model.Rows.Values.FirstOrDefault(r => r.StaleTokens.Count > 0);
-                        if (target is null)
                         {
+                            RowModel? target = model.Rows.Values.FirstOrDefault(r => r.StaleTokens.Count > 0);
+                            if (target is null)
+                            {
+                                break;
+                            }
+
+                            string stale = target.StaleTokens[0];
+                            IReadOnlyList<string> notLeased = await store.MarkDeliveredBatchAsync(
+                                [new DeliverySettlement(target.EventId, "stale-ack")],
+                                new Dictionary<string, string> { [target.EventId] = stale },
+                                Cancellation);
+                            // Stale token MUST be fenced and rejected.
+                            Assert.Contains(target.EventId, notLeased);
+                            cov.Hit("ack-stale-fenced");
                             break;
                         }
-
-                        string stale = target.StaleTokens[0];
-                        IReadOnlyList<string> notLeased = await store.MarkDeliveredBatchAsync(
-                            [new DeliverySettlement(target.EventId, "stale-ack")],
-                            new Dictionary<string, string> { [target.EventId] = stale },
-                            Cancellation);
-                        // Stale token MUST be fenced and rejected.
-                        Assert.Contains(target.EventId, notLeased);
-                        cov.Hit("ack-stale-fenced");
-                        break;
-                    }
 
                     case OpKind.RetryCurrent:
-                    {
-                        RowModel? target = model.Rows.Values.FirstOrDefault(r => r.State == QueueState.Uploading && r.ActiveToken is not null);
-                        if (target is null)
                         {
+                            RowModel? target = model.Rows.Values.FirstOrDefault(r => r.State == QueueState.Uploading && r.ActiveToken is not null);
+                            if (target is null)
+                            {
+                                break;
+                            }
+
+                            DateTimeOffset retryAt = model.Clock.UtcNow.AddSeconds(5);
+                            await store.MarkRetryingAsync(target.EventId, "transient-error", retryAt, target.ActiveToken, Cancellation);
+                            target.State = QueueState.Retrying;
+                            target.StaleTokens.Add(target.ActiveToken!);
+                            target.ActiveToken = null;
+                            target.LeaseUntil = null;
+                            target.NextAttemptAt = retryAt;
+                            cov.Hit("retry");
                             break;
                         }
-
-                        DateTimeOffset retryAt = model.Clock.UtcNow.AddSeconds(5);
-                        await store.MarkRetryingAsync(target.EventId, "transient-error", retryAt, target.ActiveToken, Cancellation);
-                        target.State = QueueState.Retrying;
-                        target.StaleTokens.Add(target.ActiveToken!);
-                        target.ActiveToken = null;
-                        target.LeaseUntil = null;
-                        target.NextAttemptAt = retryAt;
-                        cov.Hit("retry");
-                        break;
-                    }
 
                     case OpKind.DeadLetterCurrent:
-                    {
-                        RowModel? target = model.Rows.Values.FirstOrDefault(r => r.State == QueueState.Uploading && r.ActiveToken is not null);
-                        if (target is null)
                         {
+                            RowModel? target = model.Rows.Values.FirstOrDefault(r => r.State == QueueState.Uploading && r.ActiveToken is not null);
+                            if (target is null)
+                            {
+                                break;
+                            }
+
+                            await store.MarkDeadLetteredAsync(target.EventId, "poison", target.ActiveToken, Cancellation);
+                            target.State = QueueState.DeadLettered;
+                            target.StaleTokens.Add(target.ActiveToken!);
+                            target.ActiveToken = null;
+                            target.LeaseUntil = null;
+                            cov.Hit("dead-letter");
                             break;
                         }
 
-                        await store.MarkDeadLetteredAsync(target.EventId, "poison", target.ActiveToken, Cancellation);
-                        target.State = QueueState.DeadLettered;
-                        target.StaleTokens.Add(target.ActiveToken!);
-                        target.ActiveToken = null;
-                        target.LeaseUntil = null;
-                        cov.Hit("dead-letter");
-                        break;
-                    }
-
                     case OpKind.ReplayDeadLetters:
-                    {
-                        int replayed = await store.ReplayDeadLetteredAsync("poison", null, 10, Cancellation);
-                        List<RowModel> dlqs = model.Rows.Values.Where(r => r.State == QueueState.DeadLettered).Take(10).ToList();
-                        Assert.Equal(dlqs.Count, replayed);
-                        foreach (RowModel row in dlqs)
                         {
-                            row.State = QueueState.Queued;
-                        }
+                            int replayed = await store.ReplayDeadLetteredAsync("poison", null, 10, Cancellation);
+                            List<RowModel> dlqs = model.Rows.Values.Where(r => r.State == QueueState.DeadLettered).Take(10).ToList();
+                            Assert.Equal(dlqs.Count, replayed);
+                            foreach (RowModel row in dlqs)
+                            {
+                                row.State = QueueState.Queued;
+                            }
 
-                        if (replayed > 0)
-                        {
-                            cov.Hit("replay-dlq");
-                        }
+                            if (replayed > 0)
+                            {
+                                cov.Hit("replay-dlq");
+                            }
 
-                        break;
-                    }
+                            break;
+                        }
 
                     case OpKind.PurgeDelivered:
-                    {
-                        DateTimeOffset cutoff = model.Clock.UtcNow;
-                        int purged = await store.PurgeDeliveredAsync(cutoff, 100, Cancellation);
-                        List<string> expectedIds = model.Rows.Values
-                            .Where(r => r.State == QueueState.Delivered && r.DeliveredAt < cutoff)
-                            .Select(r => r.EventId)
-                            .ToList();
-                        Assert.Equal(expectedIds.Count, purged);
-                        foreach (string id in expectedIds)
                         {
-                            model.Rows.Remove(id);
-                        }
+                            DateTimeOffset cutoff = model.Clock.UtcNow;
+                            int purged = await store.PurgeDeliveredAsync(cutoff, 100, Cancellation);
+                            List<string> expectedIds = model.Rows.Values
+                                .Where(r => r.State == QueueState.Delivered && r.DeliveredAt < cutoff)
+                                .Select(r => r.EventId)
+                                .ToList();
+                            Assert.Equal(expectedIds.Count, purged);
+                            foreach (string id in expectedIds)
+                            {
+                                model.Rows.Remove(id);
+                            }
 
-                        if (purged > 0)
-                        {
-                            cov.Hit("purge");
-                        }
+                            if (purged > 0)
+                            {
+                                cov.Hit("purge");
+                            }
 
-                        break;
-                    }
+                            break;
+                        }
 
                     case OpKind.AdvanceClock:
-                    {
-                        model.Clock.Advance(TimeSpan.FromSeconds(15));
-                        cov.Hit("clock");
-                        break;
-                    }
+                        {
+                            model.Clock.Advance(TimeSpan.FromSeconds(15));
+                            cov.Hit("clock");
+                            break;
+                        }
 
                     case OpKind.VerifyLedger:
-                    {
-                        LedgerVerification ledger = await store.VerifyLedgerAsync(Cancellation);
-                        Assert.True(ledger.Intact);
-                        cov.Hit("verify-ledger");
-                        break;
-                    }
+                        {
+                            LedgerVerification ledger = await store.VerifyLedgerAsync(Cancellation);
+                            Assert.True(ledger.Intact);
+                            cov.Hit("verify-ledger");
+                            break;
+                        }
                 }
 
                 // Step-level accounting invariants must hold after EVERY command.
