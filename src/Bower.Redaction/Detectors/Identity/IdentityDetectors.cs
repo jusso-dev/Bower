@@ -21,6 +21,16 @@ public sealed partial class PhoneAuDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Identity;
     protected override Regex Pattern => PhoneAuRegex();
 
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 9 || (!text.Contains('0') && !text.Contains("61", StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
+
     [GeneratedRegex(
         @"\b(?:\+?61[\s\-]?|0)(?:4\d{2}|[2378]\d)[\s\-]?\d{3}[\s\-]?\d{3}\b",
         RegexOptions.CultureInvariant)]
@@ -33,6 +43,16 @@ public sealed partial class PhoneInternationalDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Identity;
     protected override Regex Pattern => PhoneIntlRegex();
 
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 8 || !text.Contains('+'))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
+
     [GeneratedRegex(
         @"(?<!\w)\+[1-9]\d{6,14}\b",
         RegexOptions.CultureInvariant)]
@@ -41,6 +61,9 @@ public sealed partial class PhoneInternationalDetector : RegexDetectorBase
 
 public sealed partial class DateOfBirthDetector : RegexDetectorBase
 {
+    private static readonly System.Buffers.SearchValues<string> Prefilter =
+        System.Buffers.SearchValues.Create(["dob", "birth", "born"], StringComparison.OrdinalIgnoreCase);
+
     public override string Id => DetectorIds.DateOfBirth;
     public override string Category => DetectorCategories.Identity;
     protected override Regex Pattern => DobRegex();
@@ -52,7 +75,7 @@ public sealed partial class DateOfBirthDetector : RegexDetectorBase
 
     public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
     {
-        if (!MayMatch(text))
+        if (text.Length < 10 || !text.ContainsAny(Prefilter))
         {
             return;
         }
@@ -87,6 +110,16 @@ public sealed partial class GpsCoordinateDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Identity;
     protected override Regex Pattern => GpsRegex();
 
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 13 || !text.Contains(',') || !text.Contains('.'))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
+
     [GeneratedRegex(
         @"(?<![\w\-])-?\d{1,2}\.\d{4,},\s*-?\d{1,3}\.\d{4,}\b",
         RegexOptions.CultureInvariant)]
@@ -98,6 +131,16 @@ public sealed partial class IpAddressDetector : RegexDetectorBase
     public override string Id => DetectorIds.IpAddress;
     public override string Category => DetectorCategories.Identity;
     protected override Regex Pattern => IpRegex();
+
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 7 || !text.Contains('.'))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
 
     [GeneratedRegex(
         @"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b",
@@ -111,6 +154,16 @@ public sealed partial class HostnameDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Identity;
     protected override Regex Pattern => HostRegex();
 
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 4 || !text.Contains('.'))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
+
     [GeneratedRegex(
         @"\b(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|au|local|internal|corp)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -119,6 +172,9 @@ public sealed partial class HostnameDetector : RegexDetectorBase
 
 public sealed partial class UsernameDetector : RegexDetectorBase
 {
+    private static readonly System.Buffers.SearchValues<string> Prefilter =
+        System.Buffers.SearchValues.Create(["user", "login"], StringComparison.OrdinalIgnoreCase);
+
     public override string Id => DetectorIds.Username;
     public override string Category => DetectorCategories.Identity;
     protected override Regex Pattern => UsernameRegex();
@@ -130,7 +186,7 @@ public sealed partial class UsernameDetector : RegexDetectorBase
 
     public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
     {
-        if (!MayMatch(text))
+        if (text.Length < 8 || !text.ContainsAny(Prefilter))
         {
             return;
         }

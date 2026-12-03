@@ -122,19 +122,54 @@ public sealed class AmaSpoolOutput : IOutputAdapter
         }
 
         FileStream stream = new(temporaryPath, streamOptions);
+        byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
         try
         {
             await using (stream)
-            await using (StreamWriter writer = new(stream, new UTF8Encoding(false), leaveOpen: true))
             {
-                writer.NewLine = "\n";
+                int buffered = 0;
                 foreach (QueuedEvent item in events)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    await writer.WriteLineAsync(item.Payload.AsMemory(), cancellationToken);
+                    int needed = Encoding.UTF8.GetByteCount(item.Payload) + 1;
+                    if (needed > buffer.Length)
+                    {
+                        if (buffered > 0)
+                        {
+                            await stream.WriteAsync(buffer.AsMemory(0, buffered), cancellationToken);
+                            buffered = 0;
+                        }
+
+                        byte[] large = System.Buffers.ArrayPool<byte>.Shared.Rent(needed);
+                        try
+                        {
+                            int written = Encoding.UTF8.GetBytes(item.Payload, large);
+                            large[written] = (byte)'\n';
+                            await stream.WriteAsync(large.AsMemory(0, written + 1), cancellationToken);
+                        }
+                        finally
+                        {
+                            System.Buffers.ArrayPool<byte>.Shared.Return(large);
+                        }
+
+                        continue;
+                    }
+
+                    if (buffered + needed > buffer.Length)
+                    {
+                        await stream.WriteAsync(buffer.AsMemory(0, buffered), cancellationToken);
+                        buffered = 0;
+                    }
+
+                    buffered += Encoding.UTF8.GetBytes(item.Payload, buffer.AsSpan(buffered));
+                    buffer[buffered++] = (byte)'\n';
                 }
 
-                await writer.FlushAsync(cancellationToken);
+                if (buffered > 0)
+                {
+                    await stream.WriteAsync(buffer.AsMemory(0, buffered), cancellationToken);
+                }
+
                 stream.Flush(true);
             }
 
@@ -146,6 +181,10 @@ public sealed class AmaSpoolOutput : IOutputAdapter
             // never leave a partial temporary file behind.
             TryDelete(temporaryPath);
             throw;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
         }
 
         // The rename is durable only once the ready directory itself is on disk.

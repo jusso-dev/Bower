@@ -1,8 +1,15 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bower.Abstractions;
 using Bower.Redaction.Detectors;
+using Bower.Redaction.Detectors.Australian;
+using Bower.Redaction.Detectors.Classification;
+using Bower.Redaction.Detectors.Crypto;
+using Bower.Redaction.Detectors.Financial;
+using Bower.Redaction.Detectors.Identity;
+using Bower.Redaction.Detectors.Secrets;
 
 namespace Bower.Redaction.Privacy;
 
@@ -15,8 +22,38 @@ public sealed partial class PrivacyEngine : IEventRedactor
 {
     public const int MaximumPayloadBytes = 1_048_576;
 
+    [Flags]
+    private enum DetectorGate : byte
+    {
+        None = 0,
+        NeedsAt = 1 << 0,
+        NeedsDot = 1 << 1,
+        NeedsPlus = 1 << 2,
+        NeedsComma = 1 << 3,
+        NeedsUpper = 1 << 4,
+        NeedsEq = 1 << 5,
+        NeedsDigitLetter = 1 << 6,
+        NeedsIbanPrefix = 1 << 7
+    }
+
+    private readonly record struct CompiledDetector(
+        ISensitiveDetector Detector,
+        CustomPatternDetector? Custom,
+        PrivacyAction Action,
+        bool IsNonRedacting,
+        bool IsAlertOnly,
+        bool IsStructuredNumber,
+        DetectorGate RequiredFlags,
+        byte MinLength,
+        byte MinDigits,
+        byte MinRunDigits);
+
     private readonly PrivacyPolicy policy;
-    private readonly IReadOnlyList<ISensitiveDetector> detectors;
+    private readonly ISensitiveDetector[] detectors;
+    private readonly CompiledDetector[] activeDetectors;
+    private readonly bool hasWholeWordCustomDetectors;
+    private readonly bool fieldNameEnabled;
+    private readonly PrivacyAction fieldNameAction;
     private readonly IFieldNameDetector fieldNameDetector;
     private readonly PolicyApplicator applicator;
 
@@ -32,6 +69,185 @@ public sealed partial class PrivacyEngine : IEventRedactor
         // are used as given.
         this.detectors = (detectors ?? DetectorCatalog.CreateValueDetectors(this.policy)).ToArray();
         this.fieldNameDetector = fieldNameDetector ?? DetectorCatalog.CreateFieldNameDetector(this.policy);
+        fieldNameEnabled = this.policy.IsDetectorEnabled(this.fieldNameDetector.Id);
+        fieldNameAction = this.policy.ResolveAction(this.fieldNameDetector.Id);
+
+        List<CompiledDetector> compiled = new(this.detectors.Length);
+        bool wholeWordCustom = false;
+        foreach (ISensitiveDetector detector in this.detectors)
+        {
+            if (!this.policy.IsDetectorEnabled(detector.Id))
+            {
+                continue;
+            }
+
+            PrivacyAction action = this.policy.ResolveAction(detector.Id);
+            CustomPatternDetector? custom = detector as CustomPatternDetector;
+            if (custom?.RequiresWholeWord == true)
+            {
+                wholeWordCustom = true;
+            }
+
+            (DetectorGate requiredFlags, byte minLength, byte minDigits, byte minRunDigits) = ResolvePreconditions(detector);
+            compiled.Add(new CompiledDetector(
+                detector,
+                custom,
+                action,
+                IsNonRedacting(action),
+                action == PrivacyAction.AlertOnly,
+                CanonicalIdentifierTokens.StructuredNumberDetectorIds.Contains(detector.Id),
+                requiredFlags,
+                minLength,
+                minDigits,
+                minRunDigits));
+        }
+
+        activeDetectors = compiled.ToArray();
+        hasWholeWordCustomDetectors = wholeWordCustom;
+    }
+
+    private static (DetectorGate Flags, byte MinLength, byte MinDigits, byte MinRunDigits) ResolvePreconditions(ISensitiveDetector detector) =>
+        detector switch
+        {
+            TfnDetector => (DetectorGate.None, 8, 8, 8),
+            CrnDetector => (DetectorGate.NeedsDigitLetter, 10, 9, 9),
+            MedicareDetector => (DetectorGate.None, 10, 10, 10),
+            IhiDetector => (DetectorGate.None, 16, 16, 16),
+            PassportDetector => (DetectorGate.None, 16, 7, 7),
+            DriverLicenceDetector => (DetectorGate.None, 10, 6, 6),
+            AbnDetector => (DetectorGate.None, 11, 11, 11),
+            AcnDetector => (DetectorGate.None, 9, 9, 9),
+            DvaDetector => (DetectorGate.None, 6, 4, 4),
+            CreditCardDetector => (DetectorGate.None, 13, 13, 13),
+            BsbAccountDetector => (DetectorGate.None, 11, 10, 6),
+            IbanDetector => (DetectorGate.NeedsIbanPrefix, 15, 2, 2),
+            SwiftBicDetector => (DetectorGate.NeedsUpper, 8, 0, 0),
+            PayIdDetector => (DetectorGate.None, 7, 0, 0),
+            EmailDetector => (DetectorGate.NeedsAt | DetectorGate.NeedsDot, 6, 0, 0),
+            PhoneAuDetector => (DetectorGate.None, 9, 9, 9),
+            PhoneInternationalDetector => (DetectorGate.NeedsPlus, 8, 7, 7),
+            DateOfBirthDetector => (DetectorGate.None, 10, 4, 0),
+            AddressDetector => (DetectorGate.None, 7, 1, 0),
+            GpsCoordinateDetector => (DetectorGate.NeedsDot | DetectorGate.NeedsComma, 13, 10, 0),
+            IpAddressDetector => (DetectorGate.NeedsDot, 7, 4, 0),
+            HostnameDetector => (DetectorGate.NeedsDot, 4, 0, 0),
+            UsernameDetector => (DetectorGate.None, 8, 0, 0),
+            AwsSecretDetector => (DetectorGate.None, 16, 0, 0),
+            AzureSecretDetector => (DetectorGate.NeedsEq, 16, 0, 0),
+            EntraTokenDetector => (DetectorGate.None, 22, 0, 0),
+            GcpSecretDetector => (DetectorGate.None, 6, 0, 0),
+            JwtDetector => (DetectorGate.NeedsDot, 35, 0, 0),
+            OAuthTokenDetector => (DetectorGate.None, 16, 0, 0),
+            ApiKeyDetector => (DetectorGate.None, 16, 0, 0),
+            KubernetesSecretDetector => (DetectorGate.None, 10, 0, 0),
+            DockerCredentialDetector => (DetectorGate.None, 10, 0, 0),
+            DatabaseCredentialDetector => (DetectorGate.None, 12, 0, 0),
+            EnvironmentVariableSecretDetector => (DetectorGate.None, 11, 0, 0),
+            CryptographicMaterialDetector => (DetectorGate.None, 18, 0, 0),
+            SecurityMarkingDetector => (DetectorGate.None, 6, 0, 0),
+            _ => (DetectorGate.None, 0, 0, 0)
+        };
+
+    private static void ComputeTextProfile(
+        ReadOnlySpan<char> span,
+        out DetectorGate flags,
+        out int digitCount,
+        out int maxRunDigits)
+    {
+        if (span.Length > 256)
+        {
+            DetectorGate wide = DetectorGate.NeedsDigitLetter | DetectorGate.NeedsIbanPrefix;
+            if (span.Contains('@')) wide |= DetectorGate.NeedsAt;
+            if (span.Contains('.')) wide |= DetectorGate.NeedsDot;
+            if (span.Contains('+')) wide |= DetectorGate.NeedsPlus;
+            if (span.Contains(',')) wide |= DetectorGate.NeedsComma;
+            if (span.ContainsAnyInRange('A', 'Z')) wide |= DetectorGate.NeedsUpper;
+            if (span.Contains('=')) wide |= DetectorGate.NeedsEq;
+            flags = wide;
+            bool hasDigit = span.ContainsAnyInRange('0', '9');
+            digitCount = hasDigit ? 16 : 0;
+            maxRunDigits = hasDigit ? 16 : 0;
+            return;
+        }
+
+        DetectorGate mask = DetectorGate.None;
+        int digits = 0;
+        int runDigits = 0;
+        int bestRun = 0;
+        int prevKind = 0; // 1 = letter, 2 = digit
+        int letterRun = 0;
+        int postLetterDigits = 0;
+        for (int i = 0; i < span.Length; i++)
+        {
+            char c = span[i];
+            if ((uint)(c - '0') <= 9u)
+            {
+                if (digits < 16)
+                {
+                    digits++;
+                }
+
+                if (++runDigits > bestRun)
+                {
+                    bestRun = runDigits;
+                }
+
+                if (letterRun >= 2)
+                {
+                    if (++postLetterDigits >= 2)
+                    {
+                        mask |= DetectorGate.NeedsIbanPrefix;
+                    }
+                }
+                else
+                {
+                    letterRun = 0;
+                    postLetterDigits = 0;
+                }
+
+                prevKind = 2;
+            }
+            else if ((uint)(c - 'A') <= 25u || (uint)(c - 'a') <= 25u)
+            {
+                if (c <= 'Z')
+                {
+                    mask |= DetectorGate.NeedsUpper;
+                }
+
+                if (prevKind == 2)
+                {
+                    mask |= DetectorGate.NeedsDigitLetter;
+                }
+
+                runDigits = 0;
+                letterRun = prevKind == 1 ? letterRun + 1 : 1;
+                postLetterDigits = 0;
+                prevKind = 1;
+            }
+            else
+            {
+                if (c is not (' ' or '-' or '\t' or '\r' or '\n'))
+                {
+                    runDigits = 0;
+                    switch (c)
+                    {
+                        case '@': mask |= DetectorGate.NeedsAt; break;
+                        case '.': mask |= DetectorGate.NeedsDot; break;
+                        case '+': mask |= DetectorGate.NeedsPlus; break;
+                        case ',': mask |= DetectorGate.NeedsComma; break;
+                        case '=': mask |= DetectorGate.NeedsEq; break;
+                    }
+                }
+
+                letterRun = 0;
+                postLetterDigits = 0;
+                prevKind = 0;
+            }
+        }
+
+        flags = mask;
+        digitCount = digits;
+        maxRunDigits = bestRun > 16 ? 16 : bestRun;
     }
 
     public PrivacyPolicy Policy => policy;
@@ -109,6 +325,37 @@ public sealed partial class PrivacyEngine : IEventRedactor
             return PrivacyScanResult.Fail("payload-too-large", RedactionFailureOrigin.InvalidInput);
         }
 
+        // Zero-DOM fast path for clean JSON when no field rules are configured: validate
+        // structure, duplicate keys, field names, URLs, value detectors and length limits via
+        // Utf8JsonReader and write exact compact JSON via Utf8JsonWriter. If any redaction,
+        // mutation, or "change" field is needed, fall through cleanly to the full JsonNode
+        // rewrite path with zero behavior change.
+        if (policy.FieldRules.Count == 0 && json.Length <= 32_768)
+        {
+            try
+            {
+                if (TryFastCleanJson(json, context, out string? fastResult))
+                {
+                    return new PrivacyScanResult(
+                        true,
+                        fastResult,
+                        [],
+                        PrivacyMetadata.Empty,
+                        [],
+                        [],
+                        null);
+                }
+            }
+            catch (InvalidPrivacyInputException)
+            {
+                return PrivacyScanResult.Fail("redaction-failed", RedactionFailureOrigin.InvalidInput);
+            }
+            catch (Exception)
+            {
+                return PrivacyScanResult.Fail("redaction-failed", RedactionFailureOrigin.Operational);
+            }
+        }
+
         JsonNode? root;
         try
         {
@@ -145,24 +392,52 @@ public sealed partial class PrivacyEngine : IEventRedactor
             ApplyFieldRules(rootObject, findings);
             EnforceFieldLength(rootObject, "$", findings);
 
-            PrivacyMetadata metadata = BuildMetadata(findings);
-            if (policy.EmitMetadata && metadata.HasFindings)
+            PrivacyMetadata metadata;
+            IReadOnlyList<string> removed;
+            IReadOnlyList<string> masked;
+            if (findings.Count == 0)
             {
-                rootObject["privacy"] = MetadataToNode(metadata);
+                metadata = PrivacyMetadata.Empty;
+                removed = [];
+                masked = [];
             }
+            else
+            {
+                metadata = BuildMetadata(findings);
+                if (policy.EmitMetadata && metadata.HasFindings)
+                {
+                    rootObject["privacy"] = MetadataToNode(metadata);
+                }
 
-            List<string> removed = findings
-                .Where(f => f.Action is PrivacyAction.Remove)
-                .Select(f => f.Path)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-            List<string> masked = findings
-                .Where(f => f.Action is PrivacyAction.Mask or PrivacyAction.Sha256
-                    or PrivacyAction.Hmac or PrivacyAction.Encrypt or PrivacyAction.Replace
-                    or PrivacyAction.Truncate)
-                .Select(f => f.Path)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
+                HashSet<string>? removedSet = null;
+                List<string>? removedList = null;
+                HashSet<string>? maskedSet = null;
+                List<string>? maskedList = null;
+                foreach (AppliedFinding f in findings)
+                {
+                    if (f.Action is PrivacyAction.Remove)
+                    {
+                        removedSet ??= new HashSet<string>(StringComparer.Ordinal);
+                        if (removedSet.Add(f.Path))
+                        {
+                            (removedList ??= []).Add(f.Path);
+                        }
+                    }
+                    else if (f.Action is PrivacyAction.Mask or PrivacyAction.Sha256
+                        or PrivacyAction.Hmac or PrivacyAction.Encrypt or PrivacyAction.Replace
+                        or PrivacyAction.Truncate)
+                    {
+                        maskedSet ??= new HashSet<string>(StringComparer.Ordinal);
+                        if (maskedSet.Add(f.Path))
+                        {
+                            (maskedList ??= []).Add(f.Path);
+                        }
+                    }
+                }
+
+                removed = (IReadOnlyList<string>?)removedList ?? [];
+                masked = (IReadOnlyList<string>?)maskedList ?? [];
+            }
 
             string redacted = rootObject.ToJsonString();
             if (Encoding.UTF8.GetByteCount(redacted) > MaximumPayloadBytes)
@@ -238,10 +513,10 @@ public sealed partial class PrivacyEngine : IEventRedactor
             JsonNode? child = originalChild;
             string normalized = NormalizeFieldName(propertyName);
 
-            if (policy.IsDetectorEnabled(fieldNameDetector.Id) &&
+            if (fieldNameEnabled &&
                 fieldNameDetector.MatchesFieldName(normalized))
             {
-                PrivacyAction action = policy.ResolveAction(fieldNameDetector.Id);
+                PrivacyAction action = fieldNameAction;
                 findings.Add(new AppliedFinding(
                     fieldNameDetector.Id,
                     fieldNameDetector.Category,
@@ -534,46 +809,65 @@ public sealed partial class PrivacyEngine : IEventRedactor
             text = safeUrl;
         }
 
-        List<DetectionMatch> matches = [];
+        List<DetectionMatch>? matches = null;
         List<DetectionMatch>? observed = null;
-        List<(int Start, int End)>? identifiers = null;
         ReadOnlySpan<char> span = text.AsSpan();
-        foreach (ISensitiveDetector detector in detectors)
+        ComputeTextProfile(span, out DetectorGate flags, out int digitCount, out int maxRunDigits);
+
+        char[]? rentedWrap = null;
+        ReadOnlySpan<char> wrappedSpan = default;
+        if (hasWholeWordCustomDetectors && span.Length > 0 && span.Length <= CustomPatternDetector.MaximumScannedLength)
         {
-            if (!policy.IsDetectorEnabled(detector.Id))
-            {
-                continue;
-            }
+            int wrappedLen = span.Length + 2;
+            rentedWrap = ArrayPool<char>.Shared.Rent(wrappedLen);
+            Span<char> targetWrap = rentedWrap.AsSpan(0, wrappedLen);
+            targetWrap[0] = CustomPatternTranslator.WholeWordSentinel;
+            span.CopyTo(targetWrap[1..]);
+            targetWrap[span.Length + 1] = CustomPatternTranslator.WholeWordSentinel;
+            wrappedSpan = targetWrap;
+        }
 
-            if (detector is CustomPatternDetector custom)
+        try
+        {
+            foreach (CompiledDetector entry in activeDetectors)
             {
-                // Non-redacting custom detectors (alert-only, or allow set programmatically)
-                // record findings but never claim a span, so they cannot hide other matches.
-                List<DetectionMatch> target = IsNonRedacting(policy.ResolveAction(custom.Id))
+                if (span.Length < entry.MinLength
+                    || digitCount < entry.MinDigits
+                    || maxRunDigits < entry.MinRunDigits
+                    || (flags & entry.RequiredFlags) != entry.RequiredFlags)
+                {
+                    continue;
+                }
+
+                if (entry.Custom is { } custom)
+                {
+                    List<DetectionMatch> target = entry.IsNonRedacting
+                        ? observed ??= []
+                        : matches ??= [];
+                    budget.Scan(custom, span, wrappedSpan, target);
+                    continue;
+                }
+
+                List<DetectionMatch> detectorTarget = entry.IsAlertOnly
                     ? observed ??= []
-                    : matches;
-                budget.Scan(custom, span, target);
-                continue;
+                    : matches ??= [];
+                int before = detectorTarget.Count;
+                entry.Detector.Detect(span, path, detectorTarget);
+                if (detectorTarget.Count > before && entry.IsStructuredNumber)
+                {
+                    CanonicalIdentifierTokens.RemoveContainedLocal(span, detectorTarget, before);
+                }
             }
-
-            // AlertOnly detectors record findings in observed so they never claim a span and
-            // always alert; Allow detectors stay in matches at lower priority than redacting
-            // matches so they never shadow redactions and are suppressed inside redacted spans.
-            List<DetectionMatch> detectorTarget = policy.ResolveAction(detector.Id) == PrivacyAction.AlertOnly
-                ? observed ??= []
-                : matches;
-            int before = detectorTarget.Count;
-            detector.Detect(span, path, detectorTarget);
-            if (detectorTarget.Count > before && CanonicalIdentifierTokens.StructuredNumberDetectorIds.Contains(detector.Id))
+        }
+        finally
+        {
+            if (rentedWrap is not null)
             {
-                // A UUID or dashless GUID is an identifier, not a TFN, card or IBAN that
-                // happens to pass a checksum (see CanonicalIdentifierTokens).
-                identifiers ??= CanonicalIdentifierTokens.Find(span);
-                CanonicalIdentifierTokens.RemoveContained(identifiers, detectorTarget, before);
+                System.Buffers.ArrayPool<char>.Shared.Return(rentedWrap);
             }
         }
 
-        string result = matches.Count == 0 ? text : ApplySelected(text, path, matches, findings);
+        string result = matches is null || matches.Count == 0 ? text : ApplySelected(text, path, matches, findings);
         if (observed is not null)
         {
             foreach (DetectionMatch match in observed)
@@ -595,112 +889,240 @@ public sealed partial class PrivacyEngine : IEventRedactor
 
     private string ApplySelected(string text, string path, List<DetectionMatch> matches, List<AppliedFinding> findings)
     {
+        // Reject zero-length spans in-place before overlap resolution.
+        int validCount = 0;
+        for (int i = 0; i < matches.Count; i++)
+        {
+            if (matches[i].Length > 0)
+            {
+                matches[validCount++] = matches[i];
+            }
+        }
 
-        // Reject zero-length spans before overlap resolution: a zero-length match cannot
-        // redact sensitive text and would shift indices if interleaved with non-empty spans.
-        List<DetectionMatch> nonEmpty = matches.Count == 1
-            ? (matches[0].Length > 0 ? matches : [])
-            : matches.Where(m => m.Length > 0).ToList();
-
-        if (nonEmpty.Count == 0)
+        if (validCount == 0)
         {
             return text;
         }
 
-        // Resolve overlaps: redacting matches always beat Allow matches, then prefer longer
-        // validated matches, then earlier start.
-        List<DetectionMatch> ordered = nonEmpty.Count == 1
-            ? nonEmpty
-            : nonEmpty
-                .OrderBy(m => IsNonRedacting(policy.ResolveAction(m.DetectorId)) ? 1 : 0)
-                .ThenByDescending(m => m.Length)
-                .ThenBy(m => m.Start)
-                .ToList();
-
-        List<DetectionMatch> selected = SelectNonOverlapping(ordered);
-
-        // Apply right-to-left so indices remain valid (strictly non-empty disjoint spans).
-        selected.Sort((a, b) =>
+        if (validCount < matches.Count)
         {
-            int byStart = b.Start.CompareTo(a.Start);
-            return byStart != 0 ? byStart : b.End.CompareTo(a.End);
-        });
-        return ApplyInOnePass(text, path, selected, findings);
+            matches.RemoveRange(validCount, matches.Count - validCount);
+        }
+
+        List<DetectionMatch> selected;
+        if (matches.Count == 1)
+        {
+            return ApplyInOnePassAscending(text, path, matches, findings);
+        }
+        else if (IsAlreadySortedAndDisjoint(matches))
+        {
+            // Fast O(n) path: matches from single-pass detectors (e.g. dense emails/licences/TFNs)
+            // are already sorted ascending by Start and strictly non-overlapping.
+            return ApplyInOnePassAscending(text, path, matches, findings);
+        }
+        else
+        {
+            // Resolve redaction priority once per match (O(n)) instead of O(n log n) inside Sort.
+            int count = matches.Count;
+            (DetectionMatch Match, byte Priority)[] prioritized = new (DetectionMatch, byte)[count];
+            string? cachedId = null;
+            byte cachedPriority = 0;
+            for (int i = 0; i < count; i++)
+            {
+                DetectionMatch m = matches[i];
+                if (!ReferenceEquals(m.DetectorId, cachedId))
+                {
+                    cachedId = m.DetectorId;
+                    cachedPriority = IsNonRedacting(policy.ResolveAction(m.DetectorId)) ? (byte)1 : (byte)0;
+                }
+
+                prioritized[i] = (m, cachedPriority);
+            }
+
+            Array.Sort(prioritized, static (a, b) =>
+            {
+                int c = a.Priority.CompareTo(b.Priority);
+                if (c != 0)
+                {
+                    return c;
+                }
+
+                c = b.Match.Length.CompareTo(a.Match.Length);
+                return c != 0 ? c : a.Match.Start.CompareTo(b.Match.Start);
+            });
+
+            selected = SelectNonOverlapping(prioritized);
+            selected.Sort(static (a, b) =>
+            {
+                int byStart = a.Start.CompareTo(b.Start);
+                return byStart != 0 ? byStart : a.End.CompareTo(b.End);
+            });
+        }
+
+        return ApplyInOnePassAscending(text, path, selected, findings);
+    }
+
+    private static bool IsAlreadySortedAndDisjoint(List<DetectionMatch> matches)
+    {
+        int prevEnd = matches[0].End;
+        for (int i = 1; i < matches.Count; i++)
+        {
+            if (matches[i].Start < prevEnd)
+            {
+                return false;
+            }
+
+            prevEnd = matches[i].End;
+        }
+
+        return true;
     }
 
     /// <summary>
     /// Greedy selection in candidate order: a candidate is kept unless it overlaps an
     /// already kept span. Kept spans never overlap each other, so ordered by (Start, End)
     /// their ends never decrease and only the last kept span starting before the
-    /// candidate's end can overlap it. Binary search keeps this O(n log n) for values
-    /// carrying thousands of matches (the previous pairwise scan was O(n^2)).
+    /// candidate's end can overlap it. A chunked sorted interval list (max 256 spans per
+    /// block) keeps both binary search and insertion sub-linear for values carrying tens of
+    /// thousands of overlapping matches.
     /// </summary>
-    private static List<DetectionMatch> SelectNonOverlapping(List<DetectionMatch> ordered)
+    private static List<DetectionMatch> SelectNonOverlapping((DetectionMatch Match, byte Priority)[] ordered)
     {
-        List<DetectionMatch> selected = [];
-        if (ordered.Count == 1)
+        List<DetectionMatch> selected = new(Math.Min(ordered.Length, 256));
+        if (ordered.Length == 1)
         {
-            selected.Add(ordered[0]);
+            selected.Add(ordered[0].Match);
             return selected;
         }
 
-        List<(int Start, int End)> kept = [];
-        foreach (DetectionMatch candidate in ordered)
+        const int BlockSplitThreshold = 256;
+        const int BlockHalf = BlockSplitThreshold / 2;
+        List<List<(int Start, int End)>> blocks = [];
+
+        for (int idx = 0; idx < ordered.Length; idx++)
         {
-            // Index of the first kept span starting at or after the candidate's end.
-            int low = 0;
-            int high = kept.Count;
-            while (low < high)
+            DetectionMatch candidate = ordered[idx].Match;
+            int candStart = candidate.Start;
+            int candEnd = candidate.End;
+
+            if (blocks.Count == 0)
             {
-                int middle = low + ((high - low) / 2);
-                if (kept[middle].Start < candidate.End)
+                blocks.Add(new List<(int, int)>(16) { (candStart, candEnd) });
+                selected.Add(candidate);
+                continue;
+            }
+
+            // Find the largest block index b whose first span starts before candEnd.
+            int lowB = 0;
+            int highB = blocks.Count;
+            while (lowB < highB)
+            {
+                int midB = lowB + ((highB - lowB) >> 1);
+                if (blocks[midB][0].Start < candEnd)
                 {
-                    low = middle + 1;
+                    lowB = midB + 1;
                 }
                 else
                 {
-                    high = middle;
+                    highB = midB;
                 }
             }
 
-            if (low > 0 && candidate.Start < kept[low - 1].End)
+            if (lowB == 0)
+            {
+                // Every kept span starts at or after candEnd -> no overlap; prepend to block 0.
+                List<(int Start, int End)> first = blocks[0];
+                first.Insert(0, (candStart, candEnd));
+                if (first.Count > BlockSplitThreshold)
+                {
+                    SplitBlock(blocks, 0, first, BlockHalf);
+                }
+
+                selected.Add(candidate);
+                continue;
+            }
+
+            int b = lowB - 1;
+            List<(int Start, int End)> block = blocks[b];
+            int low = 0;
+            int high = block.Count;
+            while (low < high)
+            {
+                int mid = low + ((high - low) >> 1);
+                if (block[mid].Start < candEnd)
+                {
+                    low = mid + 1;
+                }
+                else
+                {
+                    high = mid;
+                }
+            }
+
+            // low >= 1 because block[0].Start < candEnd; block[low - 1] is the rightmost kept
+            // span starting before candEnd, and thus the only span that can overlap candidate.
+            if (candStart < block[low - 1].End)
             {
                 continue;
             }
 
-            // Insert after every kept span that sorts at or before (Start, End).
-            int position = low;
-            while (position > 0
-                && (kept[position - 1].Start > candidate.Start
-                    || (kept[position - 1].Start == candidate.Start && kept[position - 1].End > candidate.End)))
+            block.Insert(low, (candStart, candEnd));
+            if (block.Count > BlockSplitThreshold)
             {
-                position--;
+                SplitBlock(blocks, b, block, BlockHalf);
             }
 
-            kept.Insert(position, (candidate.Start, candidate.End));
             selected.Add(candidate);
         }
 
         return selected;
     }
 
+    private static void SplitBlock(
+        List<List<(int Start, int End)>> blocks,
+        int index,
+        List<(int Start, int End)> block,
+        int half)
+    {
+        int rightCount = block.Count - half;
+        List<(int Start, int End)> right = new(rightCount);
+        for (int i = half; i < block.Count; i++)
+        {
+            right.Add(block[i]);
+        }
+
+        block.RemoveRange(half, rightCount);
+        blocks.Insert(index + 1, right);
+    }
+
     /// <summary>
-    /// Spans are non-empty and disjoint and visited right-to-left, so every replacement
-    /// sees exactly the original text of its span. Builds the result once instead of
-    /// re-concatenating the whole value per match.
+    /// Spans are non-empty, disjoint, and sorted ascending by Start, so a single forward pass
+    /// builds the redacted string once with zero Substring allocations and cached action lookups.
     /// </summary>
-    private string ApplyInOnePass(
+    private string ApplyInOnePassAscending(
         string text,
         string path,
         List<DetectionMatch> selected,
         List<AppliedFinding> findings)
     {
-        string?[] replacements = new string?[selected.Count];
         bool changed = false;
+        int firstRedactedIndex = -1;
+        string? cachedId = null;
+        PrivacyAction cachedAction = default;
         for (int index = 0; index < selected.Count; index++)
         {
             DetectionMatch match = selected[index];
-            PrivacyAction action = policy.ResolveAction(match.DetectorId);
+            PrivacyAction action;
+            if (ReferenceEquals(match.DetectorId, cachedId))
+            {
+                action = cachedAction;
+            }
+            else
+            {
+                cachedId = match.DetectorId;
+                cachedAction = action = policy.ResolveAction(match.DetectorId);
+            }
+
             findings.Add(new AppliedFinding(
                 match.DetectorId,
                 match.Category,
@@ -709,13 +1131,14 @@ public sealed partial class PrivacyEngine : IEventRedactor
                 match.Validated,
                 match.SubKind));
 
-            if (action is PrivacyAction.Allow or PrivacyAction.AlertOnly)
+            if (action is not (PrivacyAction.Allow or PrivacyAction.AlertOnly))
             {
-                continue;
+                changed = true;
+                if (firstRedactedIndex < 0)
+                {
+                    firstRedactedIndex = index;
+                }
             }
-
-            replacements[index] = applicator.Apply(text, match, action);
-            changed = true;
         }
 
         if (!changed)
@@ -725,21 +1148,265 @@ public sealed partial class PrivacyEngine : IEventRedactor
 
         StringBuilder builder = new(text.Length);
         int position = 0;
-        for (int index = selected.Count - 1; index >= 0; index--)
+        ReadOnlySpan<char> textSpan = text.AsSpan();
+        cachedId = null;
+        for (int index = firstRedactedIndex; index < selected.Count; index++)
         {
-            if (replacements[index] is not { } replacement)
+            DetectionMatch match = selected[index];
+            PrivacyAction action;
+            if (ReferenceEquals(match.DetectorId, cachedId))
+            {
+                action = cachedAction;
+            }
+            else
+            {
+                cachedId = match.DetectorId;
+                cachedAction = action = policy.ResolveAction(match.DetectorId);
+            }
+
+            if (action is PrivacyAction.Allow or PrivacyAction.AlertOnly)
             {
                 continue;
             }
 
-            DetectionMatch match = selected[index];
-            builder.Append(text, position, match.Start - position);
-            builder.Append(replacement);
+            builder.Append(textSpan.Slice(position, match.Start - position));
+            applicator.AppendApplied(builder, textSpan.Slice(match.Start, match.Length), match.DetectorId, action);
             position = match.End;
         }
 
-        builder.Append(text, position, text.Length - position);
+        builder.Append(textSpan[position..]);
         return builder.ToString();
+    }
+
+    private bool TryFastCleanJson(string json, RedactionContext context, out string? result)
+    {
+        result = null;
+        int byteCount = Encoding.UTF8.GetByteCount(json);
+        byte[]? rented = byteCount <= 4_096 ? null : ArrayPool<byte>.Shared.Rent(byteCount);
+        Span<byte> utf8 = rented is null ? stackalloc byte[4_096] : rented;
+        try
+        {
+            int written = Encoding.UTF8.GetBytes(json, utf8);
+            Utf8JsonReader reader = new(
+                utf8[..written],
+                new JsonReaderOptions
+                {
+                    AllowTrailingCommas = false,
+                    CommentHandling = JsonCommentHandling.Disallow,
+                    MaxDepth = 32
+                });
+
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return false;
+            }
+
+            string? generatedId = GeneratedEventIds.IsWellFormed(context.GeneratedEventId)
+                ? context.GeneratedEventId
+                : null;
+            CustomScanBudget budget = new();
+            List<DetectionMatch> probe = new(4);
+            Stack<HashSet<string>> seenKeys = new(8);
+            seenKeys.Push(new HashSet<string>(StringComparer.Ordinal));
+            string currentProp = string.Empty;
+            int arrayDepth = 0;
+
+            ArrayBufferWriter<byte> outputBuffer = new(written);
+            using Utf8JsonWriter writer = new(outputBuffer);
+            writer.WriteStartObject();
+
+            while (reader.Read())
+            {
+                switch (reader.TokenType)
+                {
+                    case JsonTokenType.PropertyName:
+                        currentProp = reader.GetString()!;
+                        if (!seenKeys.Peek().Add(currentProp))
+                        {
+                            return false;
+                        }
+
+                        if (seenKeys.Count == 1 && string.Equals(currentProp, "change", StringComparison.Ordinal))
+                        {
+                            return false;
+                        }
+
+                        if (currentProp.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
+                        {
+                            return false;
+                        }
+
+                        if (fieldNameEnabled && fieldNameDetector.MatchesFieldName(NormalizeFieldName(currentProp)))
+                        {
+                            return false;
+                        }
+
+                        if (HasAnyDetectorMatch(currentProp, "$", budget, probe))
+                        {
+                            return false;
+                        }
+
+                        writer.WritePropertyName(currentProp);
+                        break;
+
+                    case JsonTokenType.StartObject:
+                        seenKeys.Push(new HashSet<string>(StringComparer.Ordinal));
+                        writer.WriteStartObject();
+                        break;
+
+                    case JsonTokenType.EndObject:
+                        seenKeys.Pop();
+                        writer.WriteEndObject();
+                        break;
+
+                    case JsonTokenType.StartArray:
+                        arrayDepth++;
+                        writer.WriteStartArray();
+                        break;
+
+                    case JsonTokenType.EndArray:
+                        arrayDepth--;
+                        writer.WriteEndArray();
+                        break;
+
+                    case JsonTokenType.String:
+                    {
+                        string text = reader.GetString()!;
+                        if (text.Length > policy.MaximumFieldLength
+                            || text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
+                        {
+                            return false;
+                        }
+
+                        if (seenKeys.Count == 1 && arrayDepth == 0 && generatedId is not null
+                            && currentProp is "eventId" or "eventOriginalId"
+                            && string.Equals(text, generatedId, StringComparison.Ordinal))
+                        {
+                            writer.WriteStringValue(text);
+                            break;
+                        }
+
+                        if (HasAnyDetectorMatch(text, currentProp, budget, probe))
+                        {
+                            return false;
+                        }
+
+                        writer.WriteStringValue(text);
+                        break;
+                    }
+
+                    case JsonTokenType.Number:
+                    {
+                        string raw = Encoding.UTF8.GetString(reader.ValueSpan);
+                        if (HasAnyDetectorMatch(raw, currentProp, budget, probe))
+                        {
+                            return false;
+                        }
+
+                        writer.WriteRawValue(reader.ValueSpan, skipInputValidation: true);
+                        break;
+                    }
+
+                    case JsonTokenType.True:
+                        writer.WriteBooleanValue(true);
+                        break;
+
+                    case JsonTokenType.False:
+                        writer.WriteBooleanValue(false);
+                        break;
+
+                    case JsonTokenType.Null:
+                        writer.WriteNullValue();
+                        break;
+                }
+            }
+
+            writer.Flush();
+            if (outputBuffer.WrittenCount > MaximumPayloadBytes)
+            {
+                return false;
+            }
+
+            result = Encoding.UTF8.GetString(outputBuffer.WrittenSpan);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    private bool HasAnyDetectorMatch(string text, string fieldSegment, CustomScanBudget budget, List<DetectionMatch> probe)
+    {
+        if (!string.Equals(text, SafeUrl(text, fieldSegment), StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        ReadOnlySpan<char> span = text.AsSpan();
+        ComputeTextProfile(span, out DetectorGate flags, out int digitCount, out int maxRunDigits);
+
+        char[]? rentedWrap = null;
+        ReadOnlySpan<char> wrappedSpan = default;
+        if (hasWholeWordCustomDetectors && span.Length > 0 && span.Length <= CustomPatternDetector.MaximumScannedLength)
+        {
+            int wrappedLen = span.Length + 2;
+            rentedWrap = ArrayPool<char>.Shared.Rent(wrappedLen);
+            Span<char> targetWrap = rentedWrap.AsSpan(0, wrappedLen);
+            targetWrap[0] = CustomPatternTranslator.WholeWordSentinel;
+            span.CopyTo(targetWrap[1..]);
+            targetWrap[span.Length + 1] = CustomPatternTranslator.WholeWordSentinel;
+            wrappedSpan = targetWrap;
+        }
+
+        try
+        {
+            foreach (CompiledDetector entry in activeDetectors)
+            {
+                if (span.Length < entry.MinLength
+                    || digitCount < entry.MinDigits
+                    || maxRunDigits < entry.MinRunDigits
+                    || (flags & entry.RequiredFlags) != entry.RequiredFlags)
+                {
+                    continue;
+                }
+
+                probe.Clear();
+                if (entry.Custom is { } custom)
+                {
+                    budget.Scan(custom, span, wrappedSpan, probe);
+                }
+                else
+                {
+                    entry.Detector.Detect(span, fieldSegment, probe);
+                    if (probe.Count > 0 && entry.IsStructuredNumber)
+                    {
+                        CanonicalIdentifierTokens.RemoveContainedLocal(span, probe, 0);
+                    }
+                }
+
+                if (probe.Count > 0)
+                {
+                    return true;
+                }
+            }
+        }
+        finally
+        {
+            if (rentedWrap is not null)
+            {
+                ArrayPool<char>.Shared.Return(rentedWrap);
+            }
+        }
+
+        return false;
     }
 
     private static PrivacyMetadata BuildMetadata(List<AppliedFinding> findings)
@@ -749,23 +1416,25 @@ public sealed partial class PrivacyEngine : IEventRedactor
             return PrivacyMetadata.Empty;
         }
 
-        List<string> detected = findings
-            .Select(f => f.SubKind is null ? f.DetectorId : $"{f.DetectorId}:{f.SubKind}")
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(x => x, StringComparer.Ordinal)
-            .ToList();
-
+        HashSet<(string DetectorId, string? SubKind)> detectedPairs = new();
         Dictionary<string, string> actions = new(StringComparer.Ordinal);
         foreach (AppliedFinding finding in findings)
         {
+            detectedPairs.Add((finding.DetectorId, finding.SubKind));
             string key = finding.DetectorId;
-            string label = PolicyApplicator.ActionLabel(finding.Action);
             if (!actions.ContainsKey(key))
             {
-                actions[key] = label;
+                actions[key] = PolicyApplicator.ActionLabel(finding.Action);
             }
         }
 
+        List<string> detected = new(detectedPairs.Count);
+        foreach ((string detectorId, string? subKind) in detectedPairs)
+        {
+            detected.Add(subKind is null ? detectorId : $"{detectorId}:{subKind}");
+        }
+
+        detected.Sort(StringComparer.Ordinal);
         return new PrivacyMetadata(detected, actions);
     }
 
@@ -812,7 +1481,11 @@ internal sealed class CustomScanBudget
 {
     private int remaining = CustomPatternDetector.MaximumMatchesPerEvent;
 
-    public void Scan(CustomPatternDetector detector, ReadOnlySpan<char> text, List<DetectionMatch> matches)
+    public void Scan(
+        CustomPatternDetector detector,
+        ReadOnlySpan<char> text,
+        ReadOnlySpan<char> wrapped,
+        List<DetectionMatch> matches)
     {
         if (text.Length > CustomPatternDetector.MaximumScannedLength)
         {
@@ -820,7 +1493,7 @@ internal sealed class CustomScanBudget
         }
 
         int before = matches.Count;
-        if (!detector.Detect(text, matches, remaining))
+        if (!detector.DetectPreWrapped(text, wrapped, matches, remaining))
         {
             throw new InvalidPrivacyInputException();
         }

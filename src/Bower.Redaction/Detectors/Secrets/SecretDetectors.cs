@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.RegularExpressions;
 using Bower.Redaction.Privacy;
 
@@ -5,9 +6,23 @@ namespace Bower.Redaction.Detectors.Secrets;
 
 public sealed partial class AwsSecretDetector : RegexDetectorBase
 {
+    private static readonly SearchValues<string> Prefilter = SearchValues.Create(
+        ["akia", "asia", "secret", "aws_session_token"],
+        StringComparison.OrdinalIgnoreCase);
+
     public override string Id => DetectorIds.Aws;
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => AwsRegex();
+
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 16 || !text.ContainsAny(Prefilter))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
 
     protected override string? SubKind(ReadOnlySpan<char> matched)
     {
@@ -34,9 +49,23 @@ public sealed partial class AwsSecretDetector : RegexDetectorBase
 
 public sealed partial class AzureSecretDetector : RegexDetectorBase
 {
+    private static readonly SearchValues<string> Prefilter = SearchValues.Create(
+        ["DefaultEndpointsProtocol=", "AccountKey=", "SharedAccessSignature=", "sv="],
+        StringComparison.OrdinalIgnoreCase);
+
     public override string Id => DetectorIds.Azure;
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => AzureRegex();
+
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 16 || !text.Contains('=') || !text.ContainsAny(Prefilter))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
 
     [GeneratedRegex(
         @"DefaultEndpointsProtocol=https?;AccountName=[^;]+;AccountKey=[A-Za-z0-9+/=]{20,}|sv=\d{4}-\d{2}-\d{2}[^;\s]*sig=[A-Za-z0-9%]+|SharedAccessSignature=[^\s;]+|AccountKey=[A-Za-z0-9+/=]{40,}",
@@ -46,9 +75,23 @@ public sealed partial class AzureSecretDetector : RegexDetectorBase
 
 public sealed partial class EntraTokenDetector : RegexDetectorBase
 {
+    private static readonly SearchValues<string> Prefilter = SearchValues.Create(
+        ["eyj", "device_code"],
+        StringComparison.OrdinalIgnoreCase);
+
     public override string Id => DetectorIds.Entra;
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => EntraRegex();
+
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 22 || !text.ContainsAny(Prefilter))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
 
     [GeneratedRegex(
         @"\b(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|device_code\s*[:=]\s*[A-Za-z0-9\-_]{10,}",
@@ -58,9 +101,23 @@ public sealed partial class EntraTokenDetector : RegexDetectorBase
 
 public sealed partial class GcpSecretDetector : RegexDetectorBase
 {
+    private static readonly SearchValues<string> Prefilter = SearchValues.Create(
+        ["service_account", "private_key", "AIza", "ya29."],
+        StringComparison.Ordinal);
+
     public override string Id => DetectorIds.Gcp;
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => GcpRegex();
+
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 6 || !text.ContainsAny(Prefilter))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
 
     [GeneratedRegex(
         @"""type""\s*:\s*""service_account""|""private_key""\s*:\s*""-----BEGIN|AIza[0-9A-Za-z\-_]{35}|ya29\.[0-9A-Za-z\-_]+",
@@ -75,9 +132,18 @@ public sealed partial class JwtDetector : RegexDetectorBase
     protected override Regex Pattern => JwtRegex();
     protected override bool RequiresValidation => true;
 
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 7 || !text.Contains("eyJ", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
+
     protected override bool Validate(ReadOnlySpan<char> matched)
     {
-        // Three Base64URL segments separated by '.'.
         int first = matched.IndexOf('.');
         if (first <= 0)
         {
@@ -96,7 +162,6 @@ public sealed partial class JwtDetector : RegexDetectorBase
             return false;
         }
 
-        // Header should decode as JSON starting with '{' (Base64 of eyJ...).
         return matched.StartsWith("eyJ", StringComparison.Ordinal);
     }
 
@@ -112,6 +177,16 @@ public sealed partial class OAuthTokenDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => OAuthRegex();
 
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 10 || !text.Contains("_token", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
+
     [GeneratedRegex(
         @"\b(?:access_token|refresh_token|id_token)\s*[:=]\s*[A-Za-z0-9\-._~+/]+=*",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -126,13 +201,20 @@ public sealed partial class ApiKeyDetector : ISensitiveDetector
     public string Id => DetectorIds.ApiKey;
     public string Category => DetectorCategories.Secrets;
 
-    // Source-generated (AOT-friendly, no Reflection.Emit at startup). No match timeout:
-    // a wall-clock timeout makes the outcome depend on machine load (a valid value
-    // quarantines when the thread is descheduled). Each pattern
-    // is linear in the backtracking engine: it starts at a word boundary and every
-    // unbounded single-class loop is followed by a boundary or a character the loop
-    // cannot consume, so a failed attempt only rescans its own run. Input is bounded by
-    // PrivacyEngine.MaximumPayloadBytes.
+    // Single SIMD pre-filter covering every literal prefix across all 14 compiled patterns.
+    // Patterns that require context (Datadog/PagerDuty) also require one of ContextMarkers.
+    private static readonly SearchValues<string> ExactMarkers = SearchValues.Create(
+        [
+            "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "glpat-", "xox",
+            "sk_live_", "sk_test_", "rk_live_", "rk_test_", "pk_live_", "pk_test_",
+            "SK", "cfx", "v1.0-", "ATATT3", "00", "mongodb", "snowflakecomputing.com"
+        ],
+        StringComparison.Ordinal);
+
+    private static readonly SearchValues<string> ContextMarkers = SearchValues.Create(
+        ["pagerduty", "datadog", "api_key", "apikey"],
+        StringComparison.OrdinalIgnoreCase);
+
     private static readonly (string Provider, Regex Regex)[] Compiled =
     [
         ("OpenAI", OpenAIRegex()),
@@ -153,22 +235,33 @@ public sealed partial class ApiKeyDetector : ISensitiveDetector
 
     public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
     {
-        if (text.IsEmpty)
+        if (text.Length < 12)
+        {
+            return;
+        }
+
+        bool hasExact = text.ContainsAny(ExactMarkers);
+        bool hasContext = text.ContainsAny(ContextMarkers);
+        if (!hasExact && !hasContext)
         {
             return;
         }
 
         foreach ((string provider, Regex regex) in Compiled)
         {
-            // High-FP patterns need context.
             if (provider is "PagerDuty" or "Datadog")
             {
-                if (!text.Contains(provider, StringComparison.OrdinalIgnoreCase) &&
+                if (!hasContext || (
+                    !text.Contains(provider, StringComparison.OrdinalIgnoreCase) &&
                     !text.Contains("api_key", StringComparison.OrdinalIgnoreCase) &&
-                    !text.Contains("apikey", StringComparison.OrdinalIgnoreCase))
+                    !text.Contains("apikey", StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
+            }
+            else if (!hasExact)
+            {
+                continue;
             }
 
             foreach (ValueMatch match in regex.EnumerateMatches(text))
@@ -229,9 +322,23 @@ public sealed partial class ApiKeyDetector : ISensitiveDetector
 
 public sealed partial class KubernetesSecretDetector : RegexDetectorBase
 {
+    private static readonly SearchValues<string> Prefilter = SearchValues.Create(
+        ["eyj", "kubeconfig", "kind:"],
+        StringComparison.OrdinalIgnoreCase);
+
     public override string Id => DetectorIds.Kubernetes;
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => K8sRegex();
+
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 7 || !text.ContainsAny(Prefilter))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
 
     [GeneratedRegex(
         @"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b|kubeconfig|kind:\s*Config[\s\S]{0,80}users:|Bearer\s+eyJ[A-Za-z0-9_-]+\.",
@@ -241,9 +348,23 @@ public sealed partial class KubernetesSecretDetector : RegexDetectorBase
 
 public sealed partial class DockerCredentialDetector : RegexDetectorBase
 {
+    private static readonly SearchValues<string> Prefilter = SearchValues.Create(
+        ["docker", "auths", "\"auth\"", "registry"],
+        StringComparison.OrdinalIgnoreCase);
+
     public override string Id => DetectorIds.Docker;
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => DockerRegex();
+
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 6 || !text.ContainsAny(Prefilter))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
 
     [GeneratedRegex(
         @"(?:\bdocker\s+login\b|\bauths\s*\{|""auth""\s*:\s*""[A-Za-z0-9+/=]{20,}"")|registry[^\n]{0,40}password\s*[:=]\s*\S+",
@@ -253,9 +374,23 @@ public sealed partial class DockerCredentialDetector : RegexDetectorBase
 
 public sealed partial class DatabaseCredentialDetector : RegexDetectorBase
 {
+    private static readonly SearchValues<string> Prefilter = SearchValues.Create(
+        ["://", "password=", "pwd="],
+        StringComparison.OrdinalIgnoreCase);
+
     public override string Id => DetectorIds.Database;
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => DbRegex();
+
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 9 || !text.ContainsAny(Prefilter))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
 
     [GeneratedRegex(
         @"(?:Server|Data Source|Host)=[^;]+;.*(?:Password|Pwd)=[^;]+|jdbc:[a-z0-9]+:\/\/[^\s]+|postgres(?:ql)?:\/\/[^\s]+|mysql:\/\/[^\s]+|mongodb(?:\+srv)?:\/\/[^\s]+|Driver=\{[^}]+\}.*Pwd=",
@@ -268,6 +403,16 @@ public sealed partial class EnvironmentVariableSecretDetector : RegexDetectorBas
     public override string Id => DetectorIds.EnvVar;
     public override string Category => DetectorCategories.Secrets;
     protected override Regex Pattern => EnvRegex();
+
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 7 || !text.Contains('='))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
 
     [GeneratedRegex(
         @"\b(?:PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY|CLIENT_SECRET|ACCESS_KEY|AUTH_TOKEN)\s*=\s*\S+",

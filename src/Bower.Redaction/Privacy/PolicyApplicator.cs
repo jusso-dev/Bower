@@ -42,6 +42,135 @@ public sealed class PolicyApplicator
         };
     }
 
+    /// <summary>Zero-allocation hot-path splice directly into <paramref name="builder"/>.</summary>
+    internal void AppendApplied(StringBuilder builder, ReadOnlySpan<char> span, string detectorId, PrivacyAction action)
+    {
+        switch (action)
+        {
+            case PrivacyAction.Allow:
+            case PrivacyAction.AlertOnly:
+                builder.Append(span);
+                break;
+            case PrivacyAction.Remove:
+                break;
+            case PrivacyAction.Replace:
+                builder.Append(policy.ReplacementText);
+                break;
+            case PrivacyAction.Mask:
+                AppendMasked(builder, span, detectorId);
+                break;
+            case PrivacyAction.Sha256:
+                builder.Append(Sha256(span.ToString()));
+                break;
+            case PrivacyAction.Hmac:
+                if (span.IsWhiteSpace())
+                {
+                    builder.Append(span);
+                }
+                else
+                {
+                    builder.Append(hmacHasher!.Hash(span.ToString(), policy.HmacKeyId));
+                }
+
+                break;
+            case PrivacyAction.Encrypt:
+                builder.Append(Encrypt(span.ToString()) ?? string.Empty);
+                break;
+            default:
+                builder.Append(policy.ReplacementText);
+                break;
+        }
+    }
+
+    private static void AppendMasked(StringBuilder builder, ReadOnlySpan<char> value, string detectorId)
+    {
+        if (detectorId == DetectorIds.Email)
+        {
+            int at = value.IndexOf('@');
+            if (at > 0)
+            {
+                int head = char.IsHighSurrogate(value[0]) ? 0 : 1;
+                if (head > 0)
+                {
+                    builder.Append(value[0]);
+                }
+
+                builder.Append("***");
+                builder.Append(value[at..]);
+                return;
+            }
+        }
+
+        if (detectorId == DetectorIds.CreditCard)
+        {
+            Span<char> last4 = stackalloc char[4];
+            int count = ExtractLast4Digits(value, last4);
+            if (count >= 4)
+            {
+                builder.Append("****-****-****-");
+                builder.Append(last4);
+                return;
+            }
+        }
+
+        if (detectorId is DetectorIds.Tfn or DetectorIds.Medicare
+            or DetectorIds.Ihi or DetectorIds.Crn or DetectorIds.Abn or DetectorIds.Acn
+            or DetectorIds.BsbAccount)
+        {
+            Span<char> last4 = stackalloc char[4];
+            int count = ExtractLast4Digits(value, last4);
+            if (count >= 4)
+            {
+                if (count > 4)
+                {
+                    builder.Append('*', count - 4);
+                }
+
+                builder.Append(last4);
+                return;
+            }
+        }
+
+        if (value.Length <= 4)
+        {
+            builder.Append("****");
+            return;
+        }
+
+        int prefix = char.IsHighSurrogate(value[1]) ? 1 : 2;
+        int suffix = char.IsLowSurrogate(value[^2]) ? 1 : 2;
+        builder.Append(value[..prefix]);
+        builder.Append('*', value.Length - prefix - suffix);
+        builder.Append(value[(value.Length - suffix)..]);
+    }
+
+    private static int ExtractLast4Digits(ReadOnlySpan<char> value, Span<char> last4)
+    {
+        int total = 0;
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            if (c is >= '0' and <= '9')
+            {
+                if (total < 4)
+                {
+                    last4[total] = c;
+                }
+                else
+                {
+                    last4[0] = last4[1];
+                    last4[1] = last4[2];
+                    last4[2] = last4[3];
+                    last4[3] = c;
+                }
+
+                total++;
+            }
+        }
+
+        return total;
+    }
+
     /// <summary>Applies an action to a whole field value (field rules and length limits).</summary>
     public string? ApplyToValue(string value, PrivacyAction action, int? maxLength = null)
     {

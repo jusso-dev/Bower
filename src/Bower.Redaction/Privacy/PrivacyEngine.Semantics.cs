@@ -52,37 +52,61 @@ public sealed partial class PrivacyEngine
 
     // Deliberately discard all query/fragment values, not just familiar token keys.
     // Lexical handling preserves path spelling.
+    private static readonly System.Buffers.SearchValues<string> UrlDelimiters =
+        System.Buffers.SearchValues.Create(["?", "#", "%3f", "%23"], StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsUrlFieldName(ReadOnlySpan<char> segment)
+    {
+        Span<char> norm = stackalloc char[12];
+        int len = 0;
+        foreach (char c in segment)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                if (len >= norm.Length)
+                {
+                    return false;
+                }
+
+                norm[len++] = char.ToLowerInvariant(c);
+            }
+        }
+
+        return norm[..len] is "path" or "url" or "uri" or "href" or "endpoint"
+            or "requesturl" or "requesturi" or "redirecturl" or "redirecturi";
+    }
+
     private static string SafeUrl(string text, string path)
     {
-        ReadOnlySpan<char> segment = path.AsSpan(path.LastIndexOf('.') + 1);
-        int bracket = segment.IndexOf('[');
-        if (bracket >= 0)
-        {
-            segment = segment[..bracket];
-        }
-
-        string name = NormalizeFieldName(segment.ToString());
         bool absolute = text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
             || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
-        if (!absolute && name is not ("path" or "url" or "uri" or "href" or "endpoint"
-            or "requesturl" or "requesturi" or "redirecturl" or "redirecturi"))
+        if (!absolute)
         {
-            return text;
-        }
-
-        if (text.Any(character => char.IsControl(character) || character == '\\'))
-        {
-            return "[redacted]";
-        }
-
-        int end = text.Length;
-        foreach (string delimiter in new[] { "?", "#", "%3f", "%23" })
-        {
-            int index = text.IndexOf(delimiter, StringComparison.OrdinalIgnoreCase);
-            if (index >= 0)
+            ReadOnlySpan<char> segment = path.AsSpan(path.LastIndexOf('.') + 1);
+            int bracket = segment.IndexOf('[');
+            if (bracket >= 0)
             {
-                end = Math.Min(end, index);
+                segment = segment[..bracket];
             }
+
+            if (!IsUrlFieldName(segment))
+            {
+                return text;
+            }
+        }
+
+        foreach (char character in text)
+        {
+            if (char.IsControl(character) || character == '\\')
+            {
+                return "[redacted]";
+            }
+        }
+
+        int end = text.AsSpan().IndexOfAny(UrlDelimiters);
+        if (end < 0)
+        {
+            end = text.Length;
         }
 
         string safe = text[..end];

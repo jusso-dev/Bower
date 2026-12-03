@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Bower.Abstractions;
 using Bower.Contracts;
 
@@ -5,151 +6,248 @@ namespace Bower.PolicyEngine;
 
 public sealed class DeterministicPolicyEvaluator : ITelemetryPolicyEvaluator
 {
-    private readonly LoadedPolicy[] policies;
+    private sealed class CompiledPolicy
+    {
+        public required LoadedPolicy Loaded { get; init; }
+        public required TelemetryPolicy Policy { get; init; }
+        public required FrozenSet<string>? Categories { get; init; }
+        public required FrozenSet<string>? Actions { get; init; }
+        public required FrozenSet<string>? Results { get; init; }
+        public required FrozenSet<string>? Severities { get; init; }
+        public required string[] RequiredFields { get; init; }
+        public required string[] AtLeastOne { get; init; }
+        public required string[] RecommendedFields { get; init; }
+        public required string[] MissingRecommendedWarnings { get; init; }
+        public required string AtLeastOneLabel { get; init; }
+        public required DecisionAction ConfiguredAction { get; init; }
+    }
+
+    private static readonly PolicyDecision DefaultDenyDecision = new(
+        DecisionAction.Reject,
+        "BWR-POL-DEFAULT-DENY",
+        "1.0.0",
+        "builtin:default-deny-v1",
+        0,
+        ["No approved policy matched event category and type"],
+        []);
+
+    private readonly FrozenDictionary<string, CompiledPolicy[]> byEventType;
 
     public DeterministicPolicyEvaluator(IEnumerable<LoadedPolicy> policies)
     {
-        this.policies = policies
+        CompiledPolicy[] ordered = policies
             .OrderBy(item => item.Policy.Metadata.Id, StringComparer.Ordinal)
+            .Select(Compile)
             .ToArray();
+
+        Dictionary<string, List<CompiledPolicy>> index = new(StringComparer.Ordinal);
+        foreach (CompiledPolicy compiled in ordered)
+        {
+            foreach (string eventType in compiled.Policy.Match.EventTypes)
+            {
+                if (!index.TryGetValue(eventType, out List<CompiledPolicy>? list))
+                {
+                    list = [];
+                    index[eventType] = list;
+                }
+
+                if (list.Count == 0 || !ReferenceEquals(list[^1], compiled))
+                {
+                    list.Add(compiled);
+                }
+            }
+        }
+
+        byEventType = index.ToFrozenDictionary(
+            pair => pair.Key,
+            pair => pair.Value.ToArray(),
+            StringComparer.Ordinal);
     }
 
     public PolicyDecision Evaluate(SecurityEventEnvelope candidate)
     {
         ArgumentNullException.ThrowIfNull(candidate);
 
-        // Plain loop over the id-ordered array: same first-match result without a closure
-        // and enumerator allocation per event.
-        LoadedPolicy? loaded = null;
-        foreach (LoadedPolicy item in policies)
+        CompiledPolicy? compiled = null;
+        if (!string.IsNullOrEmpty(candidate.EventType)
+            && byEventType.TryGetValue(candidate.EventType, out CompiledPolicy[]? candidates))
         {
-            if (Matches(item.Policy.Match, candidate))
+            foreach (CompiledPolicy item in candidates)
             {
-                loaded = item;
-                break;
+                if (Matches(item, candidate))
+                {
+                    compiled = item;
+                    break;
+                }
             }
         }
-        if (loaded is null)
+
+        if (compiled is null)
         {
-            return new PolicyDecision(
-                DecisionAction.Reject,
-                "BWR-POL-DEFAULT-DENY",
-                "1.0.0",
-                "builtin:default-deny-v1",
-                0,
-                ["No approved policy matched event category and type"],
-                []);
+            return DefaultDenyDecision;
         }
 
-        TelemetryPolicy policy = loaded.Policy;
-        List<string> missingRequired = policy.Requirements.RequiredFields
-            .Where(path => !EventFieldReader.HasValue(candidate, path))
-            .ToList();
-
-        bool hasAtLeastOne = policy.Requirements.AtLeastOne.Count == 0
-            || policy.Requirements.AtLeastOne.Any(path => EventFieldReader.HasValue(candidate, path));
-        if (!hasAtLeastOne)
+        TelemetryPolicy policy = compiled.Policy;
+        List<string>? missingRequired = null;
+        foreach (string path in compiled.RequiredFields)
         {
-            missingRequired.Add($"one-of({string.Join(",", policy.Requirements.AtLeastOne)})");
+            if (!EventFieldReader.HasValue(candidate, path))
+            {
+                missingRequired ??= [];
+                missingRequired.Add($"Missing required field: {path}");
+            }
         }
 
-        if (missingRequired.Count > 0)
+        if (compiled.AtLeastOne.Length > 0)
+        {
+            bool hasAny = false;
+            foreach (string path in compiled.AtLeastOne)
+            {
+                if (EventFieldReader.HasValue(candidate, path))
+                {
+                    hasAny = true;
+                    break;
+                }
+            }
+
+            if (!hasAny)
+            {
+                missingRequired ??= [];
+                missingRequired.Add(compiled.AtLeastOneLabel);
+            }
+        }
+
+        int recommendedPresent = 0;
+        List<string>? warnings = null;
+        for (int i = 0; i < compiled.RecommendedFields.Length; i++)
+        {
+            if (EventFieldReader.HasValue(candidate, compiled.RecommendedFields[i]))
+            {
+                recommendedPresent++;
+            }
+            else if (missingRequired is null)
+            {
+                warnings ??= [];
+                warnings.Add(compiled.MissingRecommendedWarnings[i]);
+            }
+        }
+
+        if (missingRequired is not null)
         {
             return new PolicyDecision(
                 DecisionAction.Quarantine,
                 policy.Metadata.Id,
                 policy.Metadata.Version,
-                loaded.Hash,
-                CalculateScore(candidate, policy, missingRequired.Count),
-                missingRequired.Select(path => $"Missing required field: {path}").ToArray(),
+                compiled.Loaded.Hash,
+                CalculateScore(candidate, missingRequired.Count, recommendedPresent),
+                missingRequired,
                 []);
         }
 
-        int score = CalculateScore(candidate, policy, 0);
-        List<string> reasons =
-        [
-            $"Approved semantic event type: {candidate.EventType}",
-            "All required investigation fields present"
-        ];
-        List<string> warnings = policy.Requirements.RecommendedFields
-            .Where(path => !EventFieldReader.HasValue(candidate, path))
-            .Select(path => $"Missing recommended field: {path}")
-            .ToList();
-
-        DecisionAction configuredAction = ParseAction(policy.Decision.Action);
+        int score = CalculateScore(candidate, 0, recommendedPresent);
         DecisionAction action = score < policy.Decision.MinimumValueScore
             ? DecisionAction.Reject
-            : configuredAction;
+            : compiled.ConfiguredAction;
 
-        if (score < policy.Decision.MinimumValueScore)
+        List<string> reasons = new(4)
         {
-            reasons.Add(
-                $"Value score {score} is below minimum {policy.Decision.MinimumValueScore}");
-        }
-        else
-        {
-            reasons.Add($"Value score {score} meets minimum {policy.Decision.MinimumValueScore}");
-        }
+            $"Approved semantic event type: {candidate.EventType}",
+            "All required investigation fields present",
+            score < policy.Decision.MinimumValueScore
+                ? $"Value score {score} is below minimum {policy.Decision.MinimumValueScore}"
+                : $"Value score {score} meets minimum {policy.Decision.MinimumValueScore}"
+        };
 
-        // Aggregate is accept with an allowance of zero: the event is counted in the
-        // window's durable summary and never stored itself.
-        bool aggregate = action == DecisionAction.Aggregate;
-        if (aggregate)
+        if (action == DecisionAction.Aggregate)
         {
             action = DecisionAction.Accept;
             reasons.Add("Aggregate: counted in a telemetry_aggregation_summary, not stored");
         }
 
-        SuppressionDirective? suppression =
-            action is DecisionAction.Accept or DecisionAction.RedactAndAccept
-            && policy.Suppression is { } rule
-                ? new SuppressionDirective(
-                    rule.KeyFields,
-                    rule.KeyFields.Select(path => EventFieldReader.GetSuppressionKeyValue(candidate, path)).ToArray(),
-                    rule.WindowSeconds,
-                    rule.AllowPerWindow)
-                : null;
+        SuppressionDirective? suppression = null;
+        if (action is DecisionAction.Accept or DecisionAction.RedactAndAccept && policy.Suppression is { } rule)
+        {
+            string[] values = new string[rule.KeyFields.Count];
+            for (int i = 0; i < rule.KeyFields.Count; i++)
+            {
+                values[i] = EventFieldReader.GetSuppressionKeyValue(candidate, rule.KeyFields[i]);
+            }
+
+            suppression = new SuppressionDirective(rule.KeyFields, values, rule.WindowSeconds, rule.AllowPerWindow);
+        }
 
         return new PolicyDecision(
             action,
             policy.Metadata.Id,
             policy.Metadata.Version,
-            loaded.Hash,
+            compiled.Loaded.Hash,
             score,
             reasons,
-            warnings,
+            (IReadOnlyList<string>?)warnings ?? [],
             suppression);
     }
 
-    private static bool Matches(PolicyMatch match, SecurityEventEnvelope candidate)
+    private static CompiledPolicy Compile(LoadedPolicy loaded)
     {
-        // Event types are mandatory (enforced by PolicyLoader); an empty list never matches,
-        // so unknown types stay default-deny even for hand-built policies.
-        // List<string>.Contains uses ordinal string equality without boxing an enumerator.
-        bool categoryMatch = match.EventCategories.Count == 0
-            || match.EventCategories.Contains(candidate.EventCategory);
-        bool typeMatch = match.EventTypes.Contains(candidate.EventType);
-        return categoryMatch && typeMatch
-            && (match.EventActions is null || match.EventActions.Contains(candidate.EventAction))
-            && (match.EventResults is null || match.EventResults.Contains(candidate.EventResult.ToString().ToLowerInvariant()))
-            && (match.EventSeverities is null || match.EventSeverities.Contains(candidate.EventSeverity.ToString().ToLowerInvariant()));
+        TelemetryPolicy policy = loaded.Policy;
+        PolicyMatch match = policy.Match;
+        string[] recommended = policy.Requirements.RecommendedFields.ToArray();
+        string[] missingWarnings = new string[recommended.Length];
+        for (int i = 0; i < recommended.Length; i++)
+        {
+            missingWarnings[i] = $"Missing recommended field: {recommended[i]}";
+        }
+
+        return new CompiledPolicy
+        {
+            Loaded = loaded,
+            Policy = policy,
+            Categories = match.EventCategories.Count == 0 ? null : match.EventCategories.ToFrozenSet(StringComparer.Ordinal),
+            Actions = match.EventActions is null ? null : match.EventActions.ToFrozenSet(StringComparer.Ordinal),
+            Results = match.EventResults is null ? null : match.EventResults.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+            Severities = match.EventSeverities is null ? null : match.EventSeverities.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+            RequiredFields = policy.Requirements.RequiredFields.ToArray(),
+            AtLeastOne = policy.Requirements.AtLeastOne.ToArray(),
+            RecommendedFields = recommended,
+            MissingRecommendedWarnings = missingWarnings,
+            AtLeastOneLabel = $"Missing required field: one-of({string.Join(",", policy.Requirements.AtLeastOne)})",
+            ConfiguredAction = ParseAction(policy.Decision.Action)
+        };
     }
 
-    private static int CalculateScore(
-        SecurityEventEnvelope candidate,
-        TelemetryPolicy policy,
-        int missingRequiredCount)
-    {
-        int score = 40;
-        score += Math.Max(0, 30 - (missingRequiredCount * 15));
-        score += candidate.Actor is not null ? 10 : 0;
-        score += candidate.Target is not null ? 5 : 0;
-        score += candidate.Source is not null ? 5 : 0;
-        score += !string.IsNullOrWhiteSpace(candidate.Request?.CorrelationId) ? 10 : 0;
+    private static bool Matches(CompiledPolicy compiled, SecurityEventEnvelope candidate) =>
+        (compiled.Categories is null || compiled.Categories.Contains(candidate.EventCategory))
+        && (compiled.Actions is null || compiled.Actions.Contains(candidate.EventAction))
+        && (compiled.Results is null || compiled.Results.Contains(ResultName(candidate.EventResult)))
+        && (compiled.Severities is null || compiled.Severities.Contains(SeverityName(candidate.EventSeverity)));
 
-        int recommendedPresent = policy.Requirements.RecommendedFields.Count(path =>
-            EventFieldReader.HasValue(candidate, path));
-        score += Math.Min(5, recommendedPresent);
+    private static string ResultName(EventResult result) => result switch
+    {
+        EventResult.Success => "success",
+        EventResult.Failure => "failure",
+        EventResult.Unknown => "unknown",
+        _ => result.ToString().ToLowerInvariant()
+    };
+
+    private static string SeverityName(EventSeverity severity) => severity switch
+    {
+        EventSeverity.Informational => "informational",
+        EventSeverity.Low => "low",
+        EventSeverity.Medium => "medium",
+        EventSeverity.High => "high",
+        EventSeverity.Critical => "critical",
+        _ => severity.ToString().ToLowerInvariant()
+    };
+
+    private static int CalculateScore(SecurityEventEnvelope candidate, int missingRequiredCount, int recommendedPresent)
+    {
+        int score = 40
+            + Math.Max(0, 30 - (missingRequiredCount * 15))
+            + (candidate.Actor is not null ? 10 : 0)
+            + (candidate.Target is not null ? 5 : 0)
+            + (candidate.Source is not null ? 5 : 0)
+            + (!string.IsNullOrWhiteSpace(candidate.Request?.CorrelationId) ? 10 : 0)
+            + Math.Min(5, recommendedPresent);
         return Math.Min(100, score);
     }
 

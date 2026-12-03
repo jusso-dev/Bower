@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.RegularExpressions;
 using Bower.Redaction.Privacy;
 
@@ -25,13 +27,15 @@ public sealed class CustomPatternDetector : ISensitiveDetector
 
     private const int MaximumWarmUpAttempts = 20;
 
-    private static readonly string Sentinel = CustomPatternTranslator.WholeWordSentinel.ToString();
-
     private readonly CustomDetectorDefinition definition;
+    private readonly string? requiredLiteral;
+    private readonly StringComparison literalComparison;
 
     public CustomPatternDetector(CustomDetectorDefinition definition)
     {
         this.definition = definition ?? throw new ArgumentNullException(nameof(definition));
+        requiredLiteral = ExtractRequiredLiteral(definition.Pattern);
+        literalComparison = definition.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     }
 
     public string Id => definition.Id;
@@ -39,6 +43,8 @@ public sealed class CustomPatternDetector : ISensitiveDetector
     public string Category => DetectorCategories.Custom;
 
     public CustomDetectorDefinition Definition => definition;
+
+    internal bool RequiresWholeWord => definition.WholeWord;
 
     public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches) =>
         Detect(text, matches, int.MaxValue);
@@ -55,45 +61,98 @@ public sealed class CustomPatternDetector : ISensitiveDetector
             return true;
         }
 
-        int found = 0;
-        if (definition.WholeWord)
+        if (requiredLiteral is not null && !text.Contains(requiredLiteral, literalComparison))
         {
-            // The text is wrapped in the sentinel, so every match is one boundary character,
-            // the redacted span, then one boundary character. The next search starts at the
-            // span's last character, so a non-word last character can be the leading
-            // boundary of an adjacent match.
-            string wrapped = string.Concat(Sentinel, text, Sentinel);
-            int start = 0;
-            while (start < wrapped.Length)
-            {
-                ValueMatch match = default;
-                bool success = false;
-                foreach (ValueMatch candidate in definition.Regex.EnumerateMatches(wrapped, start))
-                {
-                    match = candidate;
-                    success = true;
-                    break;
-                }
-
-                if (!success)
-                {
-                    break;
-                }
-
-                if (++found > limit)
-                {
-                    return false;
-                }
-
-                // Wrapped offsets: the span is [Index + 1, Index + Length - 1); text offsets are one less.
-                int end = match.Index + match.Length - 2;
-                Add(text, match.Index, end, matches);
-                start = end;
-            }
-
             return true;
         }
 
+        if (!definition.WholeWord)
+        {
+            return DetectUnwrapped(text, matches, limit);
+        }
+
+        int wrappedLength = text.Length + 2;
+        char[]? rented = wrappedLength <= 512 ? null : ArrayPool<char>.Shared.Rent(wrappedLength);
+        Span<char> buffer = rented is null ? stackalloc char[512] : rented;
+        try
+        {
+            buffer[0] = CustomPatternTranslator.WholeWordSentinel;
+            text.CopyTo(buffer[1..]);
+            buffer[text.Length + 1] = CustomPatternTranslator.WholeWordSentinel;
+            return DetectWholeWordPreWrapped(text, buffer[..wrappedLength], matches, limit);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <summary>Zero-allocation path sharing one sentinel-wrapped span across all whole-word custom detectors.</summary>
+    internal bool DetectPreWrapped(
+        ReadOnlySpan<char> text,
+        ReadOnlySpan<char> wrapped,
+        ICollection<DetectionMatch> matches,
+        int limit)
+    {
+        if (text.IsEmpty)
+        {
+            return true;
+        }
+
+        if (requiredLiteral is not null && !text.Contains(requiredLiteral, literalComparison))
+        {
+            return true;
+        }
+
+        return definition.WholeWord
+            ? DetectWholeWordPreWrapped(text, wrapped, matches, limit)
+            : DetectUnwrapped(text, matches, limit);
+    }
+
+    private bool DetectWholeWordPreWrapped(
+        ReadOnlySpan<char> text,
+        ReadOnlySpan<char> wrapped,
+        ICollection<DetectionMatch> matches,
+        int limit)
+    {
+        int found = 0;
+        int start = 0;
+        while (start < wrapped.Length)
+        {
+            ValueMatch match = default;
+            bool success = false;
+            foreach (ValueMatch candidate in definition.Regex.EnumerateMatches(wrapped, start))
+            {
+                match = candidate;
+                success = true;
+                break;
+            }
+
+            if (!success)
+            {
+                break;
+            }
+
+            if (++found > limit)
+            {
+                return false;
+            }
+
+            // Wrapped offsets: the span is [Index + 1, Index + Length - 1); text offsets are one less.
+            int end = match.Index + match.Length - 2;
+            Add(text, match.Index, end, matches);
+            start = end;
+        }
+
+        return true;
+    }
+
+    private bool DetectUnwrapped(ReadOnlySpan<char> text, ICollection<DetectionMatch> matches, int limit)
+    {
+        int found = 0;
         foreach (ValueMatch match in definition.Regex.EnumerateMatches(text))
         {
             if (++found > limit)
@@ -146,5 +205,136 @@ public sealed class CustomPatternDetector : ISensitiveDetector
         }
 
         matches.Add(new DetectionMatch(Id, DetectorCategories.Custom, start, end - start, Validated: true));
+    }
+
+    /// <summary>
+    /// Extracts a sound, mandatory literal substring (length >= 2) from a regex pattern with no
+    /// alternation, or null when no safe literal can be guaranteed. Every match of the regex is
+    /// mathematically guaranteed to contain the returned literal.
+    /// </summary>
+    private static string? ExtractRequiredLiteral(string pattern)
+    {
+        if (pattern.Contains('|', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        string? best = null;
+        int depth = 0;
+        bool inClass = false;
+        StringBuilder current = new();
+        for (int i = 0; i < pattern.Length; i++)
+        {
+            char c = pattern[i];
+            if (inClass)
+            {
+                if (c == '\\' && i + 1 < pattern.Length)
+                {
+                    i++;
+                }
+                else if (c == ']')
+                {
+                    inClass = false;
+                }
+
+                continue;
+            }
+
+            if (c == '[')
+            {
+                Flush();
+                inClass = true;
+                continue;
+            }
+
+            if (c == '(')
+            {
+                Flush();
+                depth++;
+                continue;
+            }
+
+            if (c == ')')
+            {
+                Flush();
+                if (depth > 0)
+                {
+                    depth--;
+                }
+
+                continue;
+            }
+
+            if (depth > 0)
+            {
+                continue;
+            }
+
+            if (c == '{')
+            {
+                Flush();
+                while (i < pattern.Length && pattern[i] != '}')
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            if (c is '^' or '$' or '.' or '*' or '+' or '?' or '}')
+            {
+                Flush();
+                continue;
+            }
+
+            char literal;
+            if (c == '\\')
+            {
+                if (i + 1 >= pattern.Length)
+                {
+                    Flush();
+                    break;
+                }
+
+                char next = pattern[i + 1];
+                if (char.IsAsciiLetter(next))
+                {
+                    Flush();
+                    i++;
+                    continue;
+                }
+
+                literal = next;
+                i++;
+            }
+            else
+            {
+                literal = c;
+            }
+
+            bool optional = i + 1 < pattern.Length && (
+                pattern[i + 1] is '?' or '*'
+                || (pattern[i + 1] == '{' && i + 2 < pattern.Length && pattern[i + 2] == '0'));
+            if (optional)
+            {
+                Flush();
+                continue;
+            }
+
+            current.Append(literal);
+        }
+
+        Flush();
+        return best is { Length: >= 2 } ? best : null;
+
+        void Flush()
+        {
+            if (current.Length > (best?.Length ?? 0))
+            {
+                best = current.ToString();
+            }
+
+            current.Clear();
+        }
     }
 }

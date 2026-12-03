@@ -92,6 +92,73 @@ public static class CanonicalIdentifierTokens
     }
 
     /// <summary>
+    /// Removes matches at or after <paramref name="from"/> that lie wholly inside a canonical
+    /// UUID or 32-hex GUID by expanding outward from each match at most 36 characters (O(1)
+    /// per match, zero heap allocations, no full-string scan).
+    /// </summary>
+    internal static void RemoveContainedLocal(ReadOnlySpan<char> text, List<DetectionMatch> matches, int from)
+    {
+        if (from >= matches.Count)
+        {
+            return;
+        }
+
+        int kept = from;
+        for (int index = from; index < matches.Count; index++)
+        {
+            DetectionMatch match = matches[index];
+            if (!IsMatchInsideCanonicalIdentifier(text, match.Start, match.End))
+            {
+                matches[kept++] = match;
+            }
+        }
+
+        if (kept < matches.Count)
+        {
+            matches.RemoveRange(kept, matches.Count - kept);
+        }
+    }
+
+    private static bool IsMatchInsideCanonicalIdentifier(ReadOnlySpan<char> text, int matchStart, int matchEnd)
+    {
+        if (matchEnd - matchStart > UuidLength)
+        {
+            return false;
+        }
+
+        // Every character inside a canonical UUID/GUID is a token character.
+        for (int i = matchStart; i < matchEnd; i++)
+        {
+            if (!IsTokenCharacter(text[i]))
+            {
+                return false;
+            }
+        }
+
+        int tokenStart = matchStart;
+        while (tokenStart > 0 && IsTokenCharacter(text[tokenStart - 1]))
+        {
+            tokenStart--;
+            if (matchEnd - tokenStart > UuidLength)
+            {
+                return false;
+            }
+        }
+
+        int tokenEnd = matchEnd;
+        while (tokenEnd < text.Length && IsTokenCharacter(text[tokenEnd]))
+        {
+            tokenEnd++;
+            if (tokenEnd - tokenStart > UuidLength)
+            {
+                return false;
+            }
+        }
+
+        return IsCanonicalIdentifier(text[tokenStart..tokenEnd]);
+    }
+
+    /// <summary>
     /// Removes matches at or after <paramref name="from"/> that lie wholly inside a token,
     /// keeping order. <paramref name="tokens"/> must come from <see cref="Find"/> (disjoint and
     /// in order), so each match costs one binary search, not a scan of every token.

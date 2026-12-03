@@ -9,6 +9,16 @@ public sealed partial class CryptographicMaterialDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Crypto;
     protected override Regex Pattern => PemRegex();
 
+    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    {
+        if (text.Length < 30 || !text.Contains("-----BEGIN ", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        base.Detect(text, path, matches);
+    }
+
     /// <summary>
     /// Labels the block by its exact <c>-----BEGIN &lt;label&gt;-----</c> header, so body text
     /// can never change the kind (every alternative of the pattern starts with a header).

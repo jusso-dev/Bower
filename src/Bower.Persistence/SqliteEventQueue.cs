@@ -400,6 +400,12 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             throw new QueueCapacityExceededException(allowedBytes, currentBytes, payloadBytes);
         }
 
+        // Compute next ledger sequence before INSERT so enqueue_sequence is written once,
+        // avoiding a redundant UPDATE and second index mutation on ix_queue_events_incarnation.
+        (long headSequence, string previousHash) = await QueueLedger.HeadAsync(connection, transaction, cancellationToken);
+        long nextSequence = headSequence + 1;
+        string receivedAt = candidate.ReceivedAt.ToUniversalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture);
+
         // Plain INSERT: duplicates were ruled out under the write lock, so any constraint
         // failure is an error instead of being silently ignored.
         await using SqliteCommand command = connection.CreateCommand();
@@ -408,28 +414,29 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             """
             INSERT INTO queue_events_v5 (
                 event_id, fingerprint, payload, payload_bytes, received_at, state,
-                delivery_attempts)
+                delivery_attempts, enqueue_sequence)
             VALUES (
                 $event_id, $fingerprint, $payload, $payload_bytes, $received_at,
-                $state, $delivery_attempts);
+                $state, $delivery_attempts, $enqueue_sequence);
             """;
         command.Parameters.AddWithValue("$event_id", candidate.EventId);
         command.Parameters.AddWithValue("$fingerprint", candidate.Fingerprint);
         command.Parameters.AddWithValue("$payload", candidate.Payload);
         command.Parameters.AddWithValue("$payload_bytes", payloadBytes);
-        command.Parameters.AddWithValue(
-            "$received_at",
-            candidate.ReceivedAt.ToUniversalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$received_at", receivedAt);
         command.Parameters.AddWithValue("$state", (int)QueueState.Queued);
         command.Parameters.AddWithValue("$delivery_attempts", candidate.DeliveryAttempts);
+        command.Parameters.AddWithValue("$enqueue_sequence", nextSequence);
 
         await command.ExecuteNonQueryAsync(cancellationToken);
-        await QueueLedger.AppendAsync(
+        await QueueLedger.AppendPreparedAsync(
             connection,
             transaction,
+            nextSequence,
+            previousHash,
             candidate.EventId,
             candidate.Payload,
-            (string)command.Parameters["$received_at"].Value!,
+            receivedAt,
             cancellationToken);
     }
 
@@ -677,7 +684,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
                 next_attempt_at = NULL,
                 last_failure_code = NULL
             WHERE event_id = $event_id AND state = $uploading
-              AND CAST(enqueue_sequence AS TEXT) || ':' || CAST(lease_generation AS TEXT) = $lease_token;
+              AND enqueue_sequence = $enqueue_sequence AND lease_generation = $lease_generation;
             """;
         command.Parameters.AddWithValue("$delivered", (int)QueueState.Delivered);
         command.Parameters.AddWithValue("$uploading", (int)QueueState.Uploading);
@@ -687,14 +694,23 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             clock.GetUtcNow().ToString(TimestampFormat, CultureInfo.InvariantCulture));
         SqliteParameter deliveredEventId = command.Parameters.Add("$event_id", SqliteType.Text);
 
-        SqliteParameter token = command.Parameters.Add("$lease_token", SqliteType.Text);
+        SqliteParameter sequenceParam = command.Parameters.Add("$enqueue_sequence", SqliteType.Integer);
+        SqliteParameter generationParam = command.Parameters.Add("$lease_generation", SqliteType.Integer);
         List<string> notLeased = [];
         foreach ((string eventId, string acknowledgement) in deliveries)
         {
+            if (leaseTokens is null
+                || !leaseTokens.TryGetValue(eventId, out string? claim)
+                || !TryParseLeaseToken(claim, out long seq, out int gen))
+            {
+                notLeased.Add(eventId);
+                continue;
+            }
+
             deliveredEventId.Value = eventId;
             deliveredAcknowledgement.Value = acknowledgement;
-            token.Value = leaseTokens is not null && leaseTokens.TryGetValue(eventId, out string? claim)
-                ? claim : DBNull.Value;
+            sequenceParam.Value = seq;
+            generationParam.Value = gen;
             if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
             {
                 notLeased.Add(eventId);
@@ -815,7 +831,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
                 last_failure_code = $failure_code,
                 lease_until = NULL
             WHERE event_id = $event_id AND state = $uploading
-              AND CAST(enqueue_sequence AS TEXT) || ':' || CAST(lease_generation AS TEXT) = $lease_token;
+              AND enqueue_sequence = $enqueue_sequence AND lease_generation = $lease_generation;
             """;
         retry.Parameters.AddWithValue("$retrying", (int)QueueState.Retrying);
         retry.Parameters.AddWithValue("$uploading", (int)QueueState.Uploading);
@@ -833,32 +849,42 @@ public sealed partial class SqliteEventStore : IDurableEventStore
                 lease_until = NULL,
                 next_attempt_at = NULL
             WHERE event_id = $event_id AND state = $uploading
-              AND CAST(enqueue_sequence AS TEXT) || ':' || CAST(lease_generation AS TEXT) = $lease_token;
+              AND enqueue_sequence = $enqueue_sequence AND lease_generation = $lease_generation;
             """;
         deadLetter.Parameters.AddWithValue("$dead_lettered", (int)QueueState.DeadLettered);
         deadLetter.Parameters.AddWithValue("$uploading", (int)QueueState.Uploading);
         SqliteParameter deadCode = deadLetter.Parameters.Add("$failure_code", SqliteType.Text);
         SqliteParameter deadEventId = deadLetter.Parameters.Add("$event_id", SqliteType.Text);
 
-        SqliteParameter retryToken = retry.Parameters.Add("$lease_token", SqliteType.Text);
-        SqliteParameter deadToken = deadLetter.Parameters.Add("$lease_token", SqliteType.Text);
+        SqliteParameter retrySeq = retry.Parameters.Add("$enqueue_sequence", SqliteType.Integer);
+        SqliteParameter retryGen = retry.Parameters.Add("$lease_generation", SqliteType.Integer);
+        SqliteParameter deadSeq = deadLetter.Parameters.Add("$enqueue_sequence", SqliteType.Integer);
+        SqliteParameter deadGen = deadLetter.Parameters.Add("$lease_generation", SqliteType.Integer);
         List<string> notLeased = [];
         foreach (FailureSettlement failure in failures)
         {
-            retryToken.Value = (object?)failure.LeaseToken ?? DBNull.Value;
-            deadToken.Value = (object?)failure.LeaseToken ?? DBNull.Value;
+            if (!TryParseLeaseToken(failure.LeaseToken, out long seq, out int gen))
+            {
+                notLeased.Add(failure.EventId);
+                continue;
+            }
+
             SqliteCommand command;
             if (failure.RetryAfter is DateTimeOffset retryAfter)
             {
                 retryAt.Value = retryAfter.ToUniversalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture);
                 retryCode.Value = failure.FailureCode;
                 retryEventId.Value = failure.EventId;
+                retrySeq.Value = seq;
+                retryGen.Value = gen;
                 command = retry;
             }
             else
             {
                 deadCode.Value = failure.FailureCode;
                 deadEventId.Value = failure.EventId;
+                deadSeq.Value = seq;
+                deadGen.Value = gen;
                 command = deadLetter;
             }
 
@@ -1236,32 +1262,66 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         await transaction.CommitAsync(cancellationToken);
     }
 
+    private long cachedPageSize;
+    private long cachedCeilingPages;
+
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         SqliteConnection connection = new(connectionString);
         await connection.OpenAsync(cancellationToken);
         // Connection-scoped settings must be applied on every pooled connection.
+        // Keep synchronous=FULL for power-loss durability, while bounding WAL auto-checkpoint
+        // well inside StorageReserveBytes instead of checkpointing + truncating on every commit.
+        long journalLimit = Math.Max(65_536L, StorageReserveBytes / 4);
+        long pageSize = Volatile.Read(ref cachedPageSize);
+        long ceiling = Volatile.Read(ref cachedCeilingPages);
         await using SqliteCommand pragmas = connection.CreateCommand();
+        if (pageSize > 0)
+        {
+            pragmas.CommandText =
+                $"""
+                PRAGMA busy_timeout = 5000;
+                PRAGMA synchronous = FULL;
+                PRAGMA foreign_keys = ON;
+                PRAGMA wal_autocheckpoint = 1;
+                PRAGMA journal_size_limit = {journalLimit};
+                PRAGMA cache_spill = OFF;
+                """;
+            await pragmas.ExecuteNonQueryAsync(cancellationToken);
+            pragmas.CommandText = $"PRAGMA max_page_count = {ceiling};";
+            long effectivePages = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+            if (effectivePages > ceiling)
+            {
+                await connection.DisposeAsync();
+                throw new QueueCapacityExceededException(MaximumStorageBytes, effectivePages * pageSize, 0);
+            }
+
+            return connection;
+        }
+
         pragmas.CommandText =
-            """
+            $"""
             PRAGMA busy_timeout = 5000;
             PRAGMA synchronous = FULL;
             PRAGMA foreign_keys = ON;
             PRAGMA wal_autocheckpoint = 1;
-            PRAGMA journal_size_limit = 0;
+            PRAGMA journal_size_limit = {journalLimit};
             PRAGMA cache_spill = OFF;
             """;
         await pragmas.ExecuteNonQueryAsync(cancellationToken);
         pragmas.CommandText = "PRAGMA page_size;";
-        long pageSize = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
-        long ceiling = SettlementCeilingPages(pageSize);
+        pageSize = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+        ceiling = SettlementCeilingPages(pageSize);
         pragmas.CommandText = $"PRAGMA max_page_count = {ceiling};";
-        long effectivePages = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
-        if (effectivePages > ceiling)
+        long effective = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+        if (effective > ceiling)
         {
             await connection.DisposeAsync();
-            throw new QueueCapacityExceededException(MaximumStorageBytes, effectivePages * pageSize, 0);
+            throw new QueueCapacityExceededException(MaximumStorageBytes, effective * pageSize, 0);
         }
+
+        Volatile.Write(ref cachedPageSize, pageSize);
+        Volatile.Write(ref cachedCeilingPages, ceiling);
         return connection;
     }
 
@@ -1372,6 +1432,23 @@ public sealed partial class SqliteEventStore : IDurableEventStore
 
             throw new QueueCapacityExceededException(limit * pageSize, used * pageSize, payloadBytes);
         }
+    }
+
+    private static bool TryParseLeaseToken(string? token, out long enqueueSequence, out int leaseGeneration)
+    {
+        enqueueSequence = 0;
+        leaseGeneration = 0;
+        if (string.IsNullOrEmpty(token))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> span = token.AsSpan();
+        int colon = span.IndexOf(':');
+        return colon > 0
+            && colon < span.Length - 1
+            && long.TryParse(span[..colon], NumberStyles.None, CultureInfo.InvariantCulture, out enqueueSequence)
+            && int.TryParse(span[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out leaseGeneration);
     }
 
     private void RecordRefusedPayloadBytes(int payloadBytes)

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections.Frozen;
 using Bower.Redaction.Privacy;
 
 namespace Bower.Redaction.Detectors;
@@ -10,85 +12,84 @@ namespace Bower.Redaction.Detectors;
 /// </summary>
 public sealed class FieldNameSecretDetector : IFieldNameDetector
 {
-    private static readonly HashSet<string> SecretNames = new(
-        [
-            "password",
-            "passwordhash",
-            "pwd",
-            "passwd",
-            "accesstoken",
-            "refreshtoken",
-            "bearertoken",
-            "apikeysecret",
-            "apikey",
-            "clientsecret",
-            "privatekey",
-            "connectionstring",
-            "authorization",
-            "authorizationheader",
-            "cookie",
-            "cookies",
-            "credential",
-            "credentials",
-            "secret",
-            "requestbody",
-            "responsebody",
-            "body",
-            "headers",
-            "payload",
-            "filecontents"
-        ],
-        StringComparer.Ordinal);
-
-    // Fragments that mark a value as secret wherever they appear in a normalised name.
-    private static readonly string[] SecretFragments =
-    [
+    private static readonly FrozenSet<string> SecretNames = new[]
+    {
         "password",
+        "passwordhash",
+        "pwd",
         "passwd",
-        "passphrase",
-        "secret",
-        "token",
+        "accesstoken",
+        "refreshtoken",
+        "bearertoken",
+        "apikeysecret",
         "apikey",
+        "clientsecret",
         "privatekey",
-        "cookie",
-        "credential",
         "connectionstring",
         "authorization",
-        "signature"
-    ];
+        "authorizationheader",
+        "cookie",
+        "cookies",
+        "credential",
+        "credentials",
+        "secret",
+        "requestbody",
+        "responsebody",
+        "body",
+        "headers",
+        "payload",
+        "filecontents"
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    // Fragments that mark a value as secret wherever they appear in a normalised name.
+    private static readonly SearchValues<string> SecretFragments = SearchValues.Create(
+        [
+            "password",
+            "passwd",
+            "passphrase",
+            "secret",
+            "token",
+            "apikey",
+            "privatekey",
+            "cookie",
+            "credential",
+            "connectionstring",
+            "authorization",
+            "signature"
+        ],
+        StringComparison.Ordinal);
 
     // Short markers that only count as a suffix, to avoid matching unrelated words.
     private static readonly string[] SecretSuffixes = ["pwd", "pass", "pin", "otp"];
 
     // Names that describe secret metadata rather than carrying the secret itself.
-    private static readonly HashSet<string> SafeNames = new(
-        [
-            "tokentype",
-            "tokenexpiry",
-            "tokenexpiresat",
-            "tokenexpiresin",
-            "tokenissuer",
-            "tokenaudience",
-            "tokenvalid",
-            "tokencount",
-            "passwordpolicy",
-            "passwordexpired",
-            "passwordexpiresat",
-            "passwordlastchanged",
-            "passwordchanged",
-            "passwordresetrequired",
-            "secretname",
-            "secretversion",
-            "credentialtype",
-            "credentialid",
-            "signaturealgorithm",
-            "signaturevalid",
-            "cookieconsent",
-            "bypass",
-            "compass",
-            "spin"
-        ],
-        StringComparer.Ordinal);
+    private static readonly FrozenSet<string> SafeNames = new[]
+    {
+        "tokentype",
+        "tokenexpiry",
+        "tokenexpiresat",
+        "tokenexpiresin",
+        "tokenissuer",
+        "tokenaudience",
+        "tokenvalid",
+        "tokencount",
+        "passwordpolicy",
+        "passwordexpired",
+        "passwordexpiresat",
+        "passwordlastchanged",
+        "passwordchanged",
+        "passwordresetrequired",
+        "secretname",
+        "secretversion",
+        "credentialtype",
+        "credentialid",
+        "signaturealgorithm",
+        "signaturevalid",
+        "cookieconsent",
+        "bypass",
+        "compass",
+        "spin"
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     public string Id => DetectorIds.FieldNameSecret;
 
@@ -111,17 +112,15 @@ public sealed class FieldNameSecretDetector : IFieldNameDetector
             return false;
         }
 
-        foreach (string fragment in SecretFragments)
+        ReadOnlySpan<char> span = normalizedFieldName.AsSpan();
+        if (span.ContainsAny(SecretFragments))
         {
-            if (normalizedFieldName.Contains(fragment, StringComparison.Ordinal))
-            {
-                return true;
-            }
+            return true;
         }
 
         foreach (string suffix in SecretSuffixes)
         {
-            if (normalizedFieldName.EndsWith(suffix, StringComparison.Ordinal))
+            if (span.EndsWith(suffix, StringComparison.Ordinal))
             {
                 return true;
             }

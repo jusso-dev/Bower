@@ -202,6 +202,14 @@ public sealed class SecurityEventProcessor(
     /// </summary>
     internal static string? ArchiveReplayOrigin(string candidateJson)
     {
+        // Fast path: 99.99% of events are not archive replays; skip a full JsonDocument.Parse
+        // when the property token is absent (or escaped forms are absent).
+        if (!candidateJson.Contains("bowerReplay", StringComparison.Ordinal)
+            && !candidateJson.Contains("\\u", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         if (Encoding.UTF8.GetByteCount(candidateJson) > RedactedEventIdentity.MaximumDocumentBytes)
         {
             return null;
@@ -519,20 +527,32 @@ public sealed class SecurityEventProcessor(
         ITelemetryPolicyEvaluator activeEvaluator,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<string> detected = redaction.PrivacyDetected ?? [];
-        IReadOnlyDictionary<string, string> actions =
-            redaction.PrivacyActions ?? new Dictionary<string, string>();
-
-        List<string> alertWorthy = detected
-            .Where(PrivacyEngine.IsSecurityEventWorthy)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(id => id, StringComparer.Ordinal)
-            .ToList();
-
-        if (alertWorthy.Count == 0)
+        IReadOnlyList<string>? detected = redaction.PrivacyDetected;
+        if (detected is null || detected.Count == 0)
         {
             return null;
         }
+
+        List<string>? alertWorthy = null;
+        foreach (string item in detected)
+        {
+            if (PrivacyEngine.IsSecurityEventWorthy(item))
+            {
+                alertWorthy ??= [];
+                if (!alertWorthy.Contains(item, StringComparer.Ordinal))
+                {
+                    alertWorthy.Add(item);
+                }
+            }
+        }
+
+        if (alertWorthy is null || alertWorthy.Count == 0)
+        {
+            return null;
+        }
+
+        alertWorthy.Sort(StringComparer.Ordinal);
+        IReadOnlyDictionary<string, string>? actions = redaction.PrivacyActions;
 
         Dictionary<string, string> alertActions = new(StringComparer.Ordinal);
         foreach (string id in alertWorthy)
@@ -544,11 +564,11 @@ public sealed class SecurityEventProcessor(
                 root = id[..colon];
             }
 
-            if (actions.TryGetValue(root, out string? label))
+            if (actions is not null && actions.TryGetValue(root, out string? label))
             {
                 alertActions[root] = label;
             }
-            else if (actions.TryGetValue(id, out string? fullLabel))
+            else if (actions is not null && actions.TryGetValue(id, out string? fullLabel))
             {
                 alertActions[id] = fullLabel;
             }

@@ -70,13 +70,20 @@ internal static class QueueLedger
         SqliteTransaction? transaction,
         CancellationToken cancellationToken)
     {
+        // Push ORDER BY ... DESC LIMIT 1 into each UNION ALL branch so SQLite seeks the
+        // PRIMARY KEY B-tree tail in O(log N) instead of scanning every ledger row.
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText =
             """
             SELECT sequence, chain_hash FROM (
-                SELECT sequence, chain_hash FROM queue_ledger
-                UNION ALL SELECT end_sequence, chain_hash FROM queue_ledger_segments
+                SELECT sequence, chain_hash FROM (
+                    SELECT sequence, chain_hash FROM queue_ledger ORDER BY sequence DESC LIMIT 1
+                )
+                UNION ALL
+                SELECT end_sequence AS sequence, chain_hash FROM (
+                    SELECT end_sequence, chain_hash FROM queue_ledger_segments ORDER BY end_sequence DESC LIMIT 1
+                )
             ) ORDER BY sequence DESC LIMIT 1;
             """;
         await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
@@ -115,6 +122,28 @@ internal static class QueueLedger
     {
         (long sequence, string previous) = await HeadAsync(connection, transaction, cancellationToken);
         long next = sequence + 1;
+        await AppendPreparedAsync(connection, transaction, next, previous, eventId, payload, receivedAt, cancellationToken);
+        if (assignIncarnation)
+        {
+            await using SqliteCommand update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE queue_events_v5 SET enqueue_sequence = $sequence WHERE event_id = $event_id;";
+            update.Parameters.AddWithValue("$sequence", next);
+            update.Parameters.AddWithValue("$event_id", eventId);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    internal static async Task AppendPreparedAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long nextSequence,
+        string previousHash,
+        string eventId,
+        string payload,
+        string receivedAt,
+        CancellationToken cancellationToken)
+    {
         string payloadHash = PayloadHash(payload);
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -123,17 +152,12 @@ internal static class QueueLedger
             INSERT INTO queue_ledger (sequence, event_id, payload_sha256, received_at, chain_hash)
             VALUES ($sequence, $event_id, $payload_sha256, $received_at, $chain_hash);
             """;
-        command.Parameters.AddWithValue("$sequence", next);
+        command.Parameters.AddWithValue("$sequence", nextSequence);
         command.Parameters.AddWithValue("$event_id", eventId);
         command.Parameters.AddWithValue("$payload_sha256", payloadHash);
         command.Parameters.AddWithValue("$received_at", receivedAt);
-        command.Parameters.AddWithValue("$chain_hash", Chain(previous, next, eventId, payloadHash, receivedAt));
+        command.Parameters.AddWithValue("$chain_hash", Chain(previousHash, nextSequence, eventId, payloadHash, receivedAt));
         await command.ExecuteNonQueryAsync(cancellationToken);
-        if (assignIncarnation)
-        {
-            command.CommandText = "UPDATE queue_events_v5 SET enqueue_sequence = $sequence WHERE event_id = $event_id;";
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
     }
 
     /// <summary>Adds ledger entries for events stored before the ledger existed.</summary>
