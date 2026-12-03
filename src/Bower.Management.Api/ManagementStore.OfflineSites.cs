@@ -15,20 +15,9 @@ public sealed partial class ManagementStore
         await AddColumnIfMissingAsync(connection, "collectors", "last_bundle_hash", "TEXT NULL", cancellationToken);
     }
 
-    public async Task<IReadOnlySet<string>> OfflineSiteCollectorsAsync(CancellationToken cancellationToken)
-    {
-        HashSet<string> ids = new(StringComparer.Ordinal);
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT id FROM collectors WHERE is_offline_site = 1;";
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            ids.Add(reader.GetString(0));
-        }
-
-        return ids;
-    }
+    public async Task<IReadOnlySet<string>> OfflineSiteCollectorsAsync(CancellationToken cancellationToken) =>
+        (await QueryListAsync("SELECT id FROM collectors WHERE is_offline_site = 1;", [], r => r.GetString(0), cancellationToken))
+            .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
     /// Records a verified metadata-only offline site status report from an air-gapped export

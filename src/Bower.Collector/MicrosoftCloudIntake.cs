@@ -27,17 +27,11 @@ internal sealed class CollectorMicrosoftCloudSink(PackRecordIntake intake) : IMi
             $"mscloud:{input.Id}:{input.Route.Pack}:{input.Route.Parser}",
             record,
             cancellationToken);
-        return outcome switch
-        {
-            PackRecordOutcome.Queued => MicrosoftCloudSubmitOutcome.Queued,
-            PackRecordOutcome.Duplicate => MicrosoftCloudSubmitOutcome.Duplicate,
-            PackRecordOutcome.Suppressed => MicrosoftCloudSubmitOutcome.Suppressed,
-            PackRecordOutcome.NotSelected => MicrosoftCloudSubmitOutcome.NotSelected,
-            PackRecordOutcome.Invalid => MicrosoftCloudSubmitOutcome.Invalid,
-            PackRecordOutcome.TooLarge => MicrosoftCloudSubmitOutcome.TooLarge,
-            PackRecordOutcome.Unavailable => MicrosoftCloudSubmitOutcome.Unavailable,
-            _ => MicrosoftCloudSubmitOutcome.Rejected
-        };
+        return PackRecordIntake.MapOutcome(
+            outcome,
+            MicrosoftCloudSubmitOutcome.Queued, MicrosoftCloudSubmitOutcome.Duplicate, MicrosoftCloudSubmitOutcome.Suppressed,
+            MicrosoftCloudSubmitOutcome.NotSelected, MicrosoftCloudSubmitOutcome.Invalid, MicrosoftCloudSubmitOutcome.TooLarge,
+            MicrosoftCloudSubmitOutcome.Unavailable, MicrosoftCloudSubmitOutcome.Rejected);
     }
 }
 
@@ -48,11 +42,7 @@ internal static class MicrosoftCloudRoutes
     {
         foreach (MicrosoftCloudInputOptions input in configuration.Inputs)
         {
-            if (PackRecordIntake.Parser(bundle, input.Route.Pack, input.Route.Parser) is null)
-            {
-                throw new InvalidOperationException(
-                    $"Microsoft cloud input {input.Id}: route pack {input.Route.Pack} parser {input.Route.Parser} is not an active parser of a loaded pack.");
-            }
+            PackRecordIntake.RequireParser(bundle, input.Route.Pack, input.Route.Parser, $"Microsoft cloud input {input.Id}: route");
 
             if (input.Credential is { } credential && !File.Exists(credential.CertificatePath))
             {

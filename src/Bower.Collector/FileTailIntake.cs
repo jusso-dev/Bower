@@ -23,17 +23,11 @@ internal sealed class CollectorFileTailSink(PackRecordIntake intake) : IFileTail
             $"file:{input.Id}:{input.Route.Pack}:{input.Route.Parser}",
             record,
             cancellationToken);
-        return outcome switch
-        {
-            PackRecordOutcome.Queued => FileTailSubmitOutcome.Queued,
-            PackRecordOutcome.Duplicate => FileTailSubmitOutcome.Duplicate,
-            PackRecordOutcome.Suppressed => FileTailSubmitOutcome.Suppressed,
-            PackRecordOutcome.NotSelected => FileTailSubmitOutcome.NotSelected,
-            PackRecordOutcome.Invalid => FileTailSubmitOutcome.Invalid,
-            PackRecordOutcome.TooLarge => FileTailSubmitOutcome.TooLarge,
-            PackRecordOutcome.Unavailable => FileTailSubmitOutcome.Unavailable,
-            _ => FileTailSubmitOutcome.Rejected
-        };
+        return PackRecordIntake.MapOutcome(
+            outcome,
+            FileTailSubmitOutcome.Queued, FileTailSubmitOutcome.Duplicate, FileTailSubmitOutcome.Suppressed,
+            FileTailSubmitOutcome.NotSelected, FileTailSubmitOutcome.Invalid, FileTailSubmitOutcome.TooLarge,
+            FileTailSubmitOutcome.Unavailable, FileTailSubmitOutcome.Rejected);
     }
 }
 
@@ -44,11 +38,7 @@ internal static class FileTailRoutes
     {
         foreach (FileTailInputOptions input in configuration.Inputs)
         {
-            if (PackRecordIntake.Parser(bundle, input.Route.Pack, input.Route.Parser) is null)
-            {
-                throw new InvalidOperationException(
-                    $"File tail input {input.Id}: route pack {input.Route.Pack} parser {input.Route.Parser} is not an active parser of a loaded pack.");
-            }
+            PackRecordIntake.RequireParser(bundle, input.Route.Pack, input.Route.Parser, $"File tail input {input.Id}: route");
         }
     }
 }

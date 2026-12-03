@@ -253,106 +253,53 @@ public sealed partial class ManagementStore
         return await GetPackInstallAsync(id, cancellationToken);
     }
 
-    internal async Task<List<PackInstallRequestRecord>> ListPackInstallsAsync(CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM pack_install_requests ORDER BY requested_at DESC LIMIT 200;";
-        List<PackInstallRequestRecord> items = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            items.Add(MapPackInstall(reader));
-        }
+    internal Task<List<PackInstallRequestRecord>> ListPackInstallsAsync(CancellationToken cancellationToken) =>
+        QueryListAsync("SELECT * FROM pack_install_requests ORDER BY requested_at DESC LIMIT 200;", [], MapPackInstall, cancellationToken);
 
-        return items;
-    }
+    internal Task<PackInstallRequestRecord?> GetPackInstallAsync(string id, CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync("SELECT * FROM pack_install_requests WHERE id = $id;", [("$id", id)], MapPackInstall, cancellationToken);
 
-    internal async Task<PackInstallRequestRecord?> GetPackInstallAsync(string id, CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        return await ReadPackInstallAsync(connection, null, id, cancellationToken);
-    }
-
-    private static async Task<PackInstallRequestRecord?> ReadPackInstallAsync(
+    private static Task<PackInstallRequestRecord?> ReadPackInstallAsync(
         SqliteConnection connection,
         SqliteTransaction? transaction,
         string id,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT * FROM pack_install_requests WHERE id = $id;";
-        command.Parameters.AddWithValue("$id", id);
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? MapPackInstall(reader) : null;
-    }
+        CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            connection, transaction, "SELECT * FROM pack_install_requests WHERE id = $id;", [("$id", id)], MapPackInstall, cancellationToken);
 
-    private static async Task<List<string>> ResolveEligiblePackTargetsAsync(
+    private static Task<List<string>> ResolveEligiblePackTargetsAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string? targetEnvironment,
         string? targetCollectorId,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.Transaction = transaction;
-        if (!string.IsNullOrWhiteSpace(targetCollectorId))
-        {
-            command.CommandText = """
-                SELECT id FROM collectors
-                WHERE id = $id AND status IN ('Approved', 'Active')
-                ORDER BY id;
-                """;
-            command.Parameters.AddWithValue("$id", targetCollectorId);
-        }
-        else
-        {
-            command.CommandText = """
-                SELECT id FROM collectors
-                WHERE environment = $env AND status IN ('Approved', 'Active')
-                ORDER BY id;
-                """;
-            command.Parameters.AddWithValue("$env", targetEnvironment ?? string.Empty);
-        }
+        CancellationToken cancellationToken) =>
+        !string.IsNullOrWhiteSpace(targetCollectorId)
+            ? QueryListAsync(
+                connection, transaction,
+                "SELECT id FROM collectors WHERE id = $id AND status IN ('Approved', 'Active') ORDER BY id;",
+                [("$id", targetCollectorId)], r => r.GetString(0), cancellationToken)
+            : QueryListAsync(
+                connection, transaction,
+                "SELECT id FROM collectors WHERE environment = $env AND status IN ('Approved', 'Active') ORDER BY id;",
+                [("$env", targetEnvironment ?? string.Empty)], r => r.GetString(0), cancellationToken);
 
-        List<string> ids = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            ids.Add(reader.GetString(0));
-        }
-
-        return ids;
-    }
-
-    private static PackInstallRequestRecord MapPackInstall(SqliteDataReader reader)
-    {
-        string diffJson = reader.GetString(reader.GetOrdinal("diff_json"));
-        PackPopulationDiff diff = JsonSerializer.Deserialize(diffJson, ManagementJsonContext.Default.PackPopulationDiff)!;
-        int envOrd = reader.GetOrdinal("target_environment");
-        int colOrd = reader.GetOrdinal("target_collector_id");
-        int reviewerOrd = reader.GetOrdinal("reviewer_name");
-        int reviewedAtOrd = reader.GetOrdinal("reviewed_at");
-        int reviewReasonOrd = reader.GetOrdinal("review_reason");
-
-        return new PackInstallRequestRecord(
-            reader.GetString(reader.GetOrdinal("id")),
-            reader.GetString(reader.GetOrdinal("pack_id")),
-            reader.GetString(reader.GetOrdinal("pack_version")),
-            reader.GetString(reader.GetOrdinal("pack_name")),
-            reader.GetString(reader.GetOrdinal("pack_hash")),
-            reader.GetString(reader.GetOrdinal("signed_by_key_id")),
-            reader.IsDBNull(envOrd) ? null : reader.GetString(envOrd),
-            reader.IsDBNull(colOrd) ? null : reader.GetString(colOrd),
-            reader.GetString(reader.GetOrdinal("status")),
-            diff,
-            reader.GetString(reader.GetOrdinal("reason")),
-            reader.GetString(reader.GetOrdinal("requested_by_object_id")),
-            reader.GetString(reader.GetOrdinal("requested_by_name")),
-            Parse(reader.GetString(reader.GetOrdinal("requested_at"))),
-            reader.IsDBNull(reviewerOrd) ? null : reader.GetString(reviewerOrd),
-            reader.IsDBNull(reviewedAtOrd) ? null : Parse(reader.GetString(reviewedAtOrd)),
-            reader.IsDBNull(reviewReasonOrd) ? null : reader.GetString(reviewReasonOrd));
-    }
+    private static PackInstallRequestRecord MapPackInstall(SqliteDataReader reader) =>
+        new(
+            reader.Str("id"),
+            reader.Str("pack_id"),
+            reader.Str("pack_version"),
+            reader.Str("pack_name"),
+            reader.Str("pack_hash"),
+            reader.Str("signed_by_key_id"),
+            reader.NullStr("target_environment"),
+            reader.NullStr("target_collector_id"),
+            reader.Str("status"),
+            JsonSerializer.Deserialize(reader.Str("diff_json"), ManagementJsonContext.Default.PackPopulationDiff)!,
+            reader.Str("reason"),
+            reader.Str("requested_by_object_id"),
+            reader.Str("requested_by_name"),
+            reader.Date("requested_at"),
+            reader.NullStr("reviewer_name"),
+            reader.NullDate("reviewed_at"),
+            reader.NullStr("review_reason"));
 }

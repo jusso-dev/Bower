@@ -182,29 +182,8 @@ public sealed partial class ManagementCommandProcessor(
     private static partial void LogTrustedKeysInvalid(ILogger logger, int count, string exceptionType);
 
     /// <summary>Null when the body exceeds <see cref="MaximumResponseBytes"/>.</summary>
-    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
-    {
-        if (content.Headers.ContentLength > MaximumResponseBytes)
-        {
-            return null;
-        }
-
-        await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
-        using MemoryStream buffer = new();
-        byte[] chunk = new byte[8 * 1024];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
-        {
-            if (buffer.Length + read > MaximumResponseBytes)
-            {
-                return null;
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        return buffer.ToArray();
-    }
+    private static Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken) =>
+        Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, MaximumResponseBytes, cancellationToken);
 
     [LoggerMessage(
         EventId = 1301,

@@ -48,17 +48,11 @@ internal sealed class CollectorSyslogSink(
             $"syslog:{listener.Id}:{route.Pack}:{route.Parser}",
             record,
             cancellationToken);
-        return outcome switch
-        {
-            PackRecordOutcome.Queued => SyslogSubmitOutcome.Queued,
-            PackRecordOutcome.Duplicate => SyslogSubmitOutcome.Duplicate,
-            PackRecordOutcome.Suppressed => SyslogSubmitOutcome.Suppressed,
-            PackRecordOutcome.NotSelected => SyslogSubmitOutcome.NotSelected,
-            PackRecordOutcome.Invalid => SyslogSubmitOutcome.Invalid,
-            PackRecordOutcome.TooLarge => SyslogSubmitOutcome.TooLarge,
-            PackRecordOutcome.Unavailable => SyslogSubmitOutcome.Unavailable,
-            _ => SyslogSubmitOutcome.Rejected
-        };
+        return PackRecordIntake.MapOutcome(
+            outcome,
+            SyslogSubmitOutcome.Queued, SyslogSubmitOutcome.Duplicate, SyslogSubmitOutcome.Suppressed,
+            SyslogSubmitOutcome.NotSelected, SyslogSubmitOutcome.Invalid, SyslogSubmitOutcome.TooLarge,
+            SyslogSubmitOutcome.Unavailable, SyslogSubmitOutcome.Rejected);
     }
 }
 
@@ -74,11 +68,7 @@ internal static class SyslogRoutes
         {
             foreach (SyslogRoute route in listener.Routes)
             {
-                if (Parser(bundle, route) is null)
-                {
-                    throw new InvalidOperationException(
-                        $"Syslog listener {listener.Id}: route pack {route.Pack} parser {route.Parser} is not an active parser of a loaded pack.");
-                }
+                PackRecordIntake.RequireParser(bundle, route.Pack, route.Parser, $"Syslog listener {listener.Id}: route");
             }
         }
     }

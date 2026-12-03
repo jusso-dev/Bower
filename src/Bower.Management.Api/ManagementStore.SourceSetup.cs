@@ -166,18 +166,10 @@ public sealed partial class ManagementStore
         string trimmed = RequireText(reason, nameof(reason));
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        SourceSetupRow? row = null;
-        await using (SqliteCommand select = connection.CreateCommand())
-        {
-            select.Transaction = transaction;
-            select.CommandText = $"SELECT {SourceSetupColumns} FROM source_setup_requests WHERE id = $id;";
-            select.Parameters.AddWithValue("$id", id);
-            await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
-            if (await reader.ReadAsync(cancellationToken))
-            {
-                row = ReadSourceSetup(reader);
-            }
-        }
+        SourceSetupRow? row = await QueryFirstOrDefaultAsync(
+            connection, transaction,
+            $"SELECT {SourceSetupColumns} FROM source_setup_requests WHERE id = $id;",
+            [("$id", id)], ReadSourceSetup, cancellationToken);
 
         if (row is null)
         {
@@ -236,42 +228,17 @@ public sealed partial class ManagementStore
     }
 
     /// <summary>The latest 200 requests, newest first.</summary>
-    internal async Task<IReadOnlyList<SourceSetupRow>> ListSourceSetupsAsync(CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            $"SELECT {SourceSetupColumns} FROM source_setup_requests ORDER BY requested_at DESC, rowid DESC LIMIT 200;";
-        List<SourceSetupRow> rows = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            rows.Add(ReadSourceSetup(reader));
-        }
-
-        return rows;
-    }
+    internal async Task<IReadOnlyList<SourceSetupRow>> ListSourceSetupsAsync(CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            $"SELECT {SourceSetupColumns} FROM source_setup_requests ORDER BY requested_at DESC, rowid DESC LIMIT 200;",
+            [], ReadSourceSetup, cancellationToken);
 
     /// <summary>Every pending or approved request of one type for one collector, for duplicate checks.</summary>
     internal async Task<IReadOnlyList<SourceSetupRow>> ListLiveSourceSetupsAsync(
-        string collectorId, string sourceType, CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            $"SELECT {SourceSetupColumns} FROM source_setup_requests "
-            + "WHERE collector_id = $collector AND source_type = $type AND status IN ('pending-review', 'approved');";
-        command.Parameters.AddWithValue("$collector", collectorId);
-        command.Parameters.AddWithValue("$type", sourceType);
-        List<SourceSetupRow> rows = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            rows.Add(ReadSourceSetup(reader));
-        }
-
-        return rows;
-    }
+        string collectorId, string sourceType, CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            $"SELECT {SourceSetupColumns} FROM source_setup_requests WHERE collector_id = $collector AND source_type = $type AND status IN ('pending-review', 'approved');",
+            [("$collector", collectorId), ("$type", sourceType)], ReadSourceSetup, cancellationToken);
 
     private static async Task<IReadOnlyList<SourceSetupRow>> PendingSourceSetupsAsync(
         SqliteConnection connection,
@@ -279,35 +246,17 @@ public sealed partial class ManagementStore
         string collectorId,
         string sourceType,
         string? exceptId,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText =
-            $"SELECT {SourceSetupColumns} FROM source_setup_requests "
-            + "WHERE collector_id = $collector AND source_type = $type AND status = 'pending-review' AND id <> $except;";
-        command.Parameters.AddWithValue("$collector", collectorId);
-        command.Parameters.AddWithValue("$type", sourceType);
-        command.Parameters.AddWithValue("$except", exceptId ?? string.Empty);
-        List<SourceSetupRow> rows = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            rows.Add(ReadSourceSetup(reader));
-        }
+        CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            connection, transaction,
+            $"SELECT {SourceSetupColumns} FROM source_setup_requests WHERE collector_id = $collector AND source_type = $type AND status = 'pending-review' AND id <> $except;",
+            [("$collector", collectorId), ("$type", sourceType), ("$except", exceptId ?? string.Empty)],
+            ReadSourceSetup, cancellationToken);
 
-        return rows;
-    }
-
-    internal async Task<SourceSetupRow?> GetSourceSetupAsync(string id, CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"SELECT {SourceSetupColumns} FROM source_setup_requests WHERE id = $id;";
-        command.Parameters.AddWithValue("$id", id);
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadSourceSetup(reader) : null;
-    }
+    internal Task<SourceSetupRow?> GetSourceSetupAsync(string id, CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            $"SELECT {SourceSetupColumns} FROM source_setup_requests WHERE id = $id;",
+            [("$id", id)], ReadSourceSetup, cancellationToken);
 
     private const string SourceSetupColumns =
         "id, source_type, collector_id, status, values_json, plan_json, content_hash, reason, "

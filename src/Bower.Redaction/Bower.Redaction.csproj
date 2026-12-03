@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="../Bower.PolicyEngine/YamlAliasGuard.cs" Link="Privacy/YamlAliasGuard.cs" />
     <ProjectReference Include="../Bower.Abstractions/Bower.Abstractions.csproj" />
     <PackageReference Include="YamlDotNet" />
     <!-- Compile-time YamlDotNet static context: reflection-free YAML for Native AOT. -->

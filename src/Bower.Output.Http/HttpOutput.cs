@@ -38,7 +38,6 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
     public const string NdjsonContentType = "application/x-ndjson; charset=utf-8";
     public const string ChannelHeader = "X-Splunk-Request-Channel";
 
-    private const string ServerAuthentication = "1.3.6.1.5.5.7.3.1";
     private static readonly TimeSpan MaximumRetryAfter = TimeSpan.FromHours(1);
     private static readonly DateTimeOffset MinimumEventTime = DateTimeOffset.UnixEpoch;
 
@@ -393,11 +392,8 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
     /// Retry-After as delta seconds or an HTTP date; past values are ignored and future ones
     /// capped at one hour.
     /// </summary>
-    public static DateTimeOffset? ReadRetryAfter(RetryConditionHeaderValue? header, DateTimeOffset now)
-    {
-        DateTimeOffset? at = header?.Delta is { } delta ? now.Add(delta) : header?.Date;
-        return at is null || at <= now ? null : at > now.Add(MaximumRetryAfter) ? now.Add(MaximumRetryAfter) : at;
-    }
+    public static DateTimeOffset? ReadRetryAfter(RetryConditionHeaderValue? header, DateTimeOffset now) =>
+        HttpGuardHelpers.ReadRetryAfter(header, now, MaximumRetryAfter);
 
     private async Task<(int Status, DeliveryFailure? Failure, bool Isolate, int? NearCapacity)> SendAsync(List<Record> batch, CancellationToken cancellationToken)
     {
@@ -462,36 +458,8 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         return compressed.ToArray();
     }
 
-    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
-    {
-        if (content.Headers.ContentLength > MaximumResponseBytes)
-        {
-            return null;
-        }
-
-        await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
-        using MemoryStream copy = new();
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
-        try
-        {
-            int read;
-            while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
-            {
-                if (copy.Length + read > MaximumResponseBytes)
-                {
-                    return null;
-                }
-
-                copy.Write(buffer, 0, read);
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-
-        return copy.ToArray();
-    }
+    private static Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken) =>
+        HttpGuardHelpers.ReadBoundedAsync(content, MaximumResponseBytes, cancellationToken);
 
     /// <summary>
     /// One JSON object within 64 levels, nothing after it, with at most one top-level
@@ -607,70 +575,15 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         return handler;
     }
 
-    /// <summary>
-    /// Accepts what the platform accepts. Otherwise only a chain error may be retried, and
-    /// only against the configured roots: a name mismatch or a missing certificate is final.
-    /// </summary>
     private static bool Validate(
         X509Certificate? certificate,
         X509Chain? presented,
         SslPolicyErrors errors,
-        X509Certificate2Collection roots)
-    {
-        if (errors == SslPolicyErrors.None)
-        {
-            return true;
-        }
+        X509Certificate2Collection roots) =>
+        HttpGuardHelpers.ValidateCustomRootCertificate(certificate, presented, errors, roots);
 
-        if (errors != SslPolicyErrors.RemoteCertificateChainErrors || certificate is null)
-        {
-            return false;
-        }
-
-        using X509Certificate2 leaf = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
-        using X509Chain chain = new();
-        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        chain.ChainPolicy.CustomTrustStore.AddRange(roots);
-        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        chain.ChainPolicy.ApplicationPolicy.Add(new Oid(ServerAuthentication));
-        if (presented is not null)
-        {
-            foreach (X509ChainElement element in presented.ChainElements)
-            {
-                chain.ChainPolicy.ExtraStore.Add(element.Certificate);
-            }
-        }
-
-        return chain.Build(leaf);
-    }
-
-    private static X509Certificate2Collection ReadCaBundle(string path)
-    {
-        X509Certificate2Collection roots = [];
-        try
-        {
-            roots.ImportFromPemFile(path);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or CryptographicException)
-        {
-            roots.Clear();
-        }
-
-        if (roots.Count == 0)
-        {
-            throw new InvalidOperationException("BOWER_HTTP_CA_BUNDLE must name a readable PEM file of CA certificates.");
-        }
-
-        // Custom root trust anchors only at self-signed roots; an intermediate here would
-        // be trusted elsewhere but not by this one.
-        if (roots.Any(root => !root.SubjectName.RawData.AsSpan().SequenceEqual(root.IssuerName.RawData)))
-        {
-            throw new InvalidOperationException(
-                "BOWER_HTTP_CA_BUNDLE must hold only self-signed root CA certificates, not intermediates.");
-        }
-
-        return roots;
-    }
+    private static X509Certificate2Collection ReadCaBundle(string path) =>
+        HttpGuardHelpers.ReadCaBundle(path, "BOWER_HTTP_CA_BUNDLE", requireSelfSignedRoots: true);
 
     [GeneratedRegex(@"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})\z",
         RegexOptions.CultureInvariant)]

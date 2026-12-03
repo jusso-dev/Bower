@@ -181,36 +181,29 @@ public sealed partial class ManagementStore
             actorObjectId, actorName, now, null, null, null, null);
     }
 
-    public async Task<List<ProducerScopeRecord>> ListProducerScopesAsync(
+    public Task<List<ProducerScopeRecord>> ListProducerScopesAsync(
         string? environment,
         string? status,
         CancellationToken cancellationToken)
     {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
         List<string> clauses = [];
+        List<(string, object?)> parameters = [];
         if (!string.IsNullOrWhiteSpace(environment))
         {
             clauses.Add("environment = $env");
-            command.Parameters.AddWithValue("$env", environment.Trim());
+            parameters.Add(("$env", environment.Trim()));
         }
 
         if (!string.IsNullOrWhiteSpace(status))
         {
             clauses.Add("status = $status");
-            command.Parameters.AddWithValue("$status", status.Trim());
+            parameters.Add(("$status", status.Trim()));
         }
 
         string where = clauses.Count == 0 ? string.Empty : "WHERE " + string.Join(" AND ", clauses);
-        command.CommandText = $"SELECT * FROM producer_scope_requests {where} ORDER BY created_at DESC LIMIT 500;";
-        List<ProducerScopeRecord> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(ReadProducerScope(reader));
-        }
-
-        return records;
+        return QueryListAsync(
+            $"SELECT * FROM producer_scope_requests {where} ORDER BY created_at DESC LIMIT 500;",
+            parameters, ReadProducerScope, cancellationToken);
     }
 
     public async Task<ProducerScopeRecord?> ReviewProducerScopeAsync(
@@ -399,56 +392,45 @@ public sealed partial class ManagementStore
         ArgumentNullException.ThrowIfNull(signer);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
 
-        (string? status, string? boundPrincipal, string? environment) =
-            await ReadCollectorIdentityAsync(connection, collectorId, cancellationToken);
-        if (status is null)
+        string? environment = await RequireActiveCollectorEnvironmentAsync(
+            connection, collectorId, principalObjectId, cancellationToken);
+        if (environment is null)
         {
             return null;
         }
 
-        if (!string.Equals(boundPrincipal, principalObjectId, StringComparison.Ordinal))
-        {
-            throw new CollectorIdentityConflictException(collectorId);
-        }
+        List<ProducerScopeRecord> approved = await QueryListAsync(
+            connection, null,
+            """
+            SELECT * FROM producer_scope_requests
+            WHERE status = 'Approved'
+              AND environment = $env
+              AND (collector_id IS NULL OR collector_id = $collector)
+            ORDER BY producer ASC, application_name ASC, application_environment ASC, id ASC
+            LIMIT 1024;
+            """,
+            [("$env", environment), ("$collector", collectorId)],
+            ReadProducerScope,
+            cancellationToken);
 
-        if (status != nameof(CollectorStatus.Active))
-        {
-            throw new CollectorStateException(collectorId, status);
-        }
-
-        List<ProducerScopeWireItem> scopes = [];
+        List<ProducerScopeWireItem> scopes = new(approved.Count);
         JsonArray canonicalScopes = [];
-        await using (SqliteCommand cmd = connection.CreateCommand())
+        foreach (ProducerScopeRecord record in approved)
         {
-            cmd.CommandText = """
-                SELECT * FROM producer_scope_requests
-                WHERE status = 'Approved'
-                  AND environment = $env
-                  AND (collector_id IS NULL OR collector_id = $collector)
-                ORDER BY producer ASC, application_name ASC, application_environment ASC, id ASC
-                LIMIT 1024;
-                """;
-            cmd.Parameters.AddWithValue("$env", environment!);
-            cmd.Parameters.AddWithValue("$collector", collectorId);
-            await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                ProducerScopeRecord record = ReadProducerScope(reader);
-                ProducerScopeWireSource? source = record.SourceHostname is not null
-                    || record.SourceIpAddress is not null
-                    || record.SourcePort is not null
-                    ? new ProducerScopeWireSource(record.SourceHostname, record.SourceIpAddress, record.SourcePort)
-                    : null;
-                scopes.Add(new ProducerScopeWireItem(
-                    record.Producer,
-                    new ProducerScopeWireApplication(
-                        record.ApplicationName,
-                        record.ApplicationEnvironment,
-                        record.TenantId,
-                        record.Instance),
-                    source));
-                canonicalScopes.Add((JsonNode)BuildScopeJsonObject(record));
-            }
+            ProducerScopeWireSource? source = record.SourceHostname is not null
+                || record.SourceIpAddress is not null
+                || record.SourcePort is not null
+                ? new ProducerScopeWireSource(record.SourceHostname, record.SourceIpAddress, record.SourcePort)
+                : null;
+            scopes.Add(new ProducerScopeWireItem(
+                record.Producer,
+                new ProducerScopeWireApplication(
+                    record.ApplicationName,
+                    record.ApplicationEnvironment,
+                    record.TenantId,
+                    record.Instance),
+                source));
+            canonicalScopes.Add((JsonNode)BuildScopeJsonObject(record));
         }
 
         string scopesHash = "sha256:" + Sha256Hex.Of(CanonicalJson.Bytes(canonicalScopes));
@@ -590,31 +572,16 @@ public sealed partial class ManagementStore
             reason, "Pending", configHash, actorObjectId, actorName, now, null, null, null, null);
     }
 
-    public async Task<List<CollectorEndpointConfigRecord>> ListEndpointConfigsAsync(
+    public Task<List<CollectorEndpointConfigRecord>> ListEndpointConfigsAsync(
         string? environment,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand cmd = connection.CreateCommand();
-        if (!string.IsNullOrWhiteSpace(environment))
-        {
-            cmd.CommandText = "SELECT * FROM collector_endpoint_configs WHERE environment = $env ORDER BY created_at DESC LIMIT 250;";
-            cmd.Parameters.AddWithValue("$env", environment.Trim());
-        }
-        else
-        {
-            cmd.CommandText = "SELECT * FROM collector_endpoint_configs ORDER BY created_at DESC LIMIT 250;";
-        }
-
-        List<CollectorEndpointConfigRecord> records = [];
-        await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(ReadEndpointConfig(reader));
-        }
-
-        return records;
-    }
+        CancellationToken cancellationToken) =>
+        !string.IsNullOrWhiteSpace(environment)
+            ? QueryListAsync(
+                "SELECT * FROM collector_endpoint_configs WHERE environment = $env ORDER BY created_at DESC LIMIT 250;",
+                [("$env", environment.Trim())], ReadEndpointConfig, cancellationToken)
+            : QueryListAsync(
+                "SELECT * FROM collector_endpoint_configs ORDER BY created_at DESC LIMIT 250;",
+                [], ReadEndpointConfig, cancellationToken);
 
     public async Task<CollectorEndpointConfigRecord?> ReviewEndpointConfigAsync(
         string id,
@@ -716,43 +683,27 @@ public sealed partial class ManagementStore
         ArgumentNullException.ThrowIfNull(signer);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
 
-        (string? status, string? boundPrincipal, string? environment) =
-            await ReadCollectorIdentityAsync(connection, collectorId, cancellationToken);
-        if (status is null)
+        string? environment = await RequireActiveCollectorEnvironmentAsync(
+            connection, collectorId, principalObjectId, cancellationToken);
+        if (environment is null)
         {
             return null;
         }
 
-        if (!string.Equals(boundPrincipal, principalObjectId, StringComparison.Ordinal))
-        {
-            throw new CollectorIdentityConflictException(collectorId);
-        }
-
-        if (status != nameof(CollectorStatus.Active))
-        {
-            throw new CollectorStateException(collectorId, status);
-        }
-
         // Prefer collector-specific approved config, falling back to environment default.
-        CollectorEndpointConfigRecord? active = null;
-        await using (SqliteCommand cmd = connection.CreateCommand())
-        {
-            cmd.CommandText = """
-                SELECT * FROM collector_endpoint_configs
-                WHERE status = 'Approved'
-                  AND environment = $env
-                  AND (collector_id = $collector OR collector_id IS NULL)
-                ORDER BY CASE WHEN collector_id = $collector THEN 0 ELSE 1 END, reviewed_at DESC
-                LIMIT 1;
-                """;
-            cmd.Parameters.AddWithValue("$env", environment!);
-            cmd.Parameters.AddWithValue("$collector", collectorId);
-            await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-            if (await reader.ReadAsync(cancellationToken))
-            {
-                active = ReadEndpointConfig(reader);
-            }
-        }
+        CollectorEndpointConfigRecord? active = await QueryFirstOrDefaultAsync(
+            connection, null,
+            """
+            SELECT * FROM collector_endpoint_configs
+            WHERE status = 'Approved'
+              AND environment = $env
+              AND (collector_id = $collector OR collector_id IS NULL)
+            ORDER BY CASE WHEN collector_id = $collector THEN 0 ELSE 1 END, reviewed_at DESC
+            LIMIT 1;
+            """,
+            [("$env", environment), ("$collector", collectorId)],
+            ReadEndpointConfig,
+            cancellationToken);
 
         if (active is null)
         {
@@ -955,31 +906,16 @@ public sealed partial class ManagementStore
         return new AgentHeartbeatResponse(agentId, nextStatus, desiredCollectorUrl, paused);
     }
 
-    public async Task<List<AgentEndpointRecord>> ListAgentsAsync(
+    public Task<List<AgentEndpointRecord>> ListAgentsAsync(
         string? environment,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand cmd = connection.CreateCommand();
-        if (!string.IsNullOrWhiteSpace(environment))
-        {
-            cmd.CommandText = "SELECT * FROM agent_endpoints WHERE environment = $env ORDER BY last_seen_at DESC LIMIT 500;";
-            cmd.Parameters.AddWithValue("$env", environment.Trim());
-        }
-        else
-        {
-            cmd.CommandText = "SELECT * FROM agent_endpoints ORDER BY last_seen_at DESC LIMIT 500;";
-        }
-
-        List<AgentEndpointRecord> records = [];
-        await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(ReadAgentEndpoint(reader));
-        }
-
-        return records;
-    }
+        CancellationToken cancellationToken) =>
+        !string.IsNullOrWhiteSpace(environment)
+            ? QueryListAsync(
+                "SELECT * FROM agent_endpoints WHERE environment = $env ORDER BY last_seen_at DESC LIMIT 500;",
+                [("$env", environment.Trim())], ReadAgentEndpoint, cancellationToken)
+            : QueryListAsync(
+                "SELECT * FROM agent_endpoints ORDER BY last_seen_at DESC LIMIT 500;",
+                [], ReadAgentEndpoint, cancellationToken);
 
     public async Task<AgentEndpointRecord?> DecideAgentAsync(
         string agentId,
@@ -1070,7 +1006,7 @@ public sealed partial class ManagementStore
     // 4. Fleet / Environment Bulk Actions
     // =========================================================================
 
-    public async Task<FleetBulkActionResult> BulkIssueCommandAsync(
+    public Task<FleetBulkActionResult> BulkIssueCommandAsync(
         FleetBulkCommandRequest request,
         ManagementCommandSigner signer,
         string actorObjectId,
@@ -1092,56 +1028,28 @@ public sealed partial class ManagementStore
             throw new ArgumentException("Command lifetime must be 1–60 minutes.", nameof(request));
         }
 
-        IReadOnlyList<string> targetIds = await ResolveBulkTargetsAsync(
-            request.Environment, request.CollectorIds, request.MaxCollectors, cancellationToken);
-
-        List<FleetBulkItemResult> results = new(targetIds.Count);
-        int succeeded = 0;
-        foreach (string collectorId in targetIds)
-        {
-            try
+        return RunBulkCollectorActionAsync(
+            request.Environment, request.CollectorIds, request.MaxCollectors,
+            $"command:{request.Command}", $"fleet.bulk-command:{request.Command}",
+            async collectorId =>
             {
-                CollectorCommandRecord? issued = await IssueCommandAsync(
-                    collectorId, request.Command, reason, lifetime, signer,
-                    actorObjectId, actorName, now, cancellationToken);
-                if (issued is null)
+                try
                 {
-                    results.Add(new FleetBulkItemResult(collectorId, "skipped", "not-found"));
+                    CollectorCommandRecord? issued = await IssueCommandAsync(
+                        collectorId, request.Command, reason, lifetime, signer,
+                        actorObjectId, actorName, now, cancellationToken);
+                    return issued is null
+                        ? (false, new FleetBulkItemResult(collectorId, "skipped", "not-found"))
+                        : (true, new FleetBulkItemResult(collectorId, "issued", issued.Id));
                 }
-                else
-                {
-                    succeeded++;
-                    results.Add(new FleetBulkItemResult(collectorId, "issued", issued.Id));
-                }
-            }
-            catch (CollectorStateException)
-            {
-                results.Add(new FleetBulkItemResult(collectorId, "skipped", "not-active"));
-            }
-            catch (CollectorCommandCapabilityException)
-            {
-                results.Add(new FleetBulkItemResult(collectorId, "skipped", "unsupported-capability"));
-            }
-            catch (CollectorCommandLimitException)
-            {
-                results.Add(new FleetBulkItemResult(collectorId, "skipped", "command-limit-reached"));
-            }
-        }
-
-        await WriteBulkAuditAsync(
-            $"fleet.bulk-command:{request.Command}",
-            request.Environment ?? "explicit-list",
+                catch (CollectorStateException) { return (false, new FleetBulkItemResult(collectorId, "skipped", "not-active")); }
+                catch (CollectorCommandCapabilityException) { return (false, new FleetBulkItemResult(collectorId, "skipped", "unsupported-capability")); }
+                catch (CollectorCommandLimitException) { return (false, new FleetBulkItemResult(collectorId, "skipped", "command-limit-reached")); }
+            },
             actorObjectId, actorName, now, cancellationToken);
-
-        return new FleetBulkActionResult(
-            $"command:{request.Command}",
-            targetIds.Count,
-            succeeded,
-            targetIds.Count - succeeded,
-            results);
     }
 
-    public async Task<FleetBulkActionResult> BulkAssignPolicyAsync(
+    public Task<FleetBulkActionResult> BulkAssignPolicyAsync(
         FleetBulkPolicyRequest request,
         string actorObjectId,
         string actorName,
@@ -1151,41 +1059,21 @@ public sealed partial class ManagementStore
         ArgumentNullException.ThrowIfNull(request);
         string policyHash = RequireBoundedText(request.PolicyHash, 256, nameof(request.PolicyHash));
         string reason = RequireBoundedText(request.Reason, 500, nameof(request.Reason));
-
-        IReadOnlyList<string> targetIds = await ResolveBulkTargetsAsync(
-            request.Environment, request.CollectorIds, request.MaxCollectors, cancellationToken);
-
-        List<FleetBulkItemResult> results = new(targetIds.Count);
-        int succeeded = 0;
-        foreach (string collectorId in targetIds)
-        {
-            CollectorRecord? updated = await SetDesiredPolicyAsync(
-                collectorId, policyHash, reason, actorObjectId, actorName, now, cancellationToken);
-            if (updated is not null)
+        return RunBulkCollectorActionAsync(
+            request.Environment, request.CollectorIds, request.MaxCollectors,
+            "assign-policy", "fleet.bulk-policy-assign",
+            async collectorId =>
             {
-                succeeded++;
-                results.Add(new FleetBulkItemResult(collectorId, "assigned", policyHash));
-            }
-            else
-            {
-                results.Add(new FleetBulkItemResult(collectorId, "skipped", "not-found"));
-            }
-        }
-
-        await WriteBulkAuditAsync(
-            "fleet.bulk-policy-assign",
-            request.Environment ?? "explicit-list",
+                CollectorRecord? updated = await SetDesiredPolicyAsync(
+                    collectorId, policyHash, reason, actorObjectId, actorName, now, cancellationToken);
+                return updated is not null
+                    ? (true, new FleetBulkItemResult(collectorId, "assigned", policyHash))
+                    : (false, new FleetBulkItemResult(collectorId, "skipped", "not-found"));
+            },
             actorObjectId, actorName, now, cancellationToken);
-
-        return new FleetBulkActionResult(
-            "assign-policy",
-            targetIds.Count,
-            succeeded,
-            targetIds.Count - succeeded,
-            results);
     }
 
-    public async Task<FleetBulkActionResult> BulkAssignPrivacyProfileAsync(
+    public Task<FleetBulkActionResult> BulkAssignPrivacyProfileAsync(
         FleetBulkPrivacyProfileRequest request,
         string actorObjectId,
         string actorName,
@@ -1195,45 +1083,54 @@ public sealed partial class ManagementStore
         ArgumentNullException.ThrowIfNull(request);
         string versionId = RequireBoundedText(request.VersionId, 128, nameof(request.VersionId));
         string reason = RequireBoundedText(request.Reason, 500, nameof(request.Reason));
+        return RunBulkCollectorActionAsync(
+            request.Environment, request.CollectorIds, request.MaxCollectors,
+            "assign-privacy-profile", "fleet.bulk-privacy-profile-assign",
+            async collectorId =>
+            {
+                try
+                {
+                    CollectorRecord? updated = await AssignPrivacyProfileAsync(
+                        collectorId, versionId, reason, actorObjectId, actorName, now, cancellationToken);
+                    return updated is not null
+                        ? (true, new FleetBulkItemResult(collectorId, "assigned", versionId))
+                        : (false, new FleetBulkItemResult(collectorId, "skipped", "not-found"));
+                }
+                catch (CollectorStateException)
+                {
+                    return (false, new FleetBulkItemResult(collectorId, "skipped", "invalid-state"));
+                }
+            },
+            actorObjectId, actorName, now, cancellationToken);
+    }
 
+    private async Task<FleetBulkActionResult> RunBulkCollectorActionAsync(
+        string? environment,
+        IReadOnlyList<string>? collectorIds,
+        int? maxCollectors,
+        string actionName,
+        string auditAction,
+        Func<string, Task<(bool Succeeded, FleetBulkItemResult Item)>> perCollector,
+        string actorObjectId,
+        string actorName,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         IReadOnlyList<string> targetIds = await ResolveBulkTargetsAsync(
-            request.Environment, request.CollectorIds, request.MaxCollectors, cancellationToken);
-
+            environment, collectorIds, maxCollectors, cancellationToken);
         List<FleetBulkItemResult> results = new(targetIds.Count);
         int succeeded = 0;
         foreach (string collectorId in targetIds)
         {
-            try
-            {
-                CollectorRecord? updated = await AssignPrivacyProfileAsync(
-                    collectorId, versionId, reason, actorObjectId, actorName, now, cancellationToken);
-                if (updated is not null)
-                {
-                    succeeded++;
-                    results.Add(new FleetBulkItemResult(collectorId, "assigned", versionId));
-                }
-                else
-                {
-                    results.Add(new FleetBulkItemResult(collectorId, "skipped", "not-found"));
-                }
-            }
-            catch (CollectorStateException)
-            {
-                results.Add(new FleetBulkItemResult(collectorId, "skipped", "invalid-state"));
-            }
+            (bool ok, FleetBulkItemResult item) = await perCollector(collectorId);
+            if (ok) succeeded++;
+            results.Add(item);
         }
 
-        await WriteBulkAuditAsync(
-            "fleet.bulk-privacy-profile-assign",
-            request.Environment ?? "explicit-list",
-            actorObjectId, actorName, now, cancellationToken);
-
-        return new FleetBulkActionResult(
-            "assign-privacy-profile",
-            targetIds.Count,
-            succeeded,
-            targetIds.Count - succeeded,
-            results);
+        await InTransactionAsync((conn, tx) => InsertAuditAsync(
+            conn, tx, auditAction, environment ?? "explicit-list", actorObjectId, actorName,
+            now, cancellationToken, "fleet"), cancellationToken);
+        return new FleetBulkActionResult(actionName, targetIds.Count, succeeded, targetIds.Count - succeeded, results);
     }
 
     // =========================================================================
@@ -1262,54 +1159,42 @@ public sealed partial class ManagementStore
             throw new ArgumentException("Specify either environment or collectorIds.");
         }
 
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand cmd = connection.CreateCommand();
-        cmd.CommandText = """
-            SELECT id FROM collectors
-            WHERE environment = $env AND status != 'Revoked'
-            ORDER BY id ASC
-            LIMIT $limit;
-            """;
-        cmd.Parameters.AddWithValue("$env", environment.Trim());
-        cmd.Parameters.AddWithValue("$limit", cap);
-        List<string> ids = [];
-        await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            ids.Add(reader.GetString(0));
-        }
-
-        return ids;
+        return await QueryListAsync(
+            "SELECT id FROM collectors WHERE environment = $env AND status != 'Revoked' ORDER BY id ASC LIMIT $limit;",
+            [("$env", environment.Trim()), ("$limit", cap)],
+            r => r.GetString(0),
+            cancellationToken);
     }
 
-    private async Task WriteBulkAuditAsync(
-        string action,
-        string targetId,
-        string actorObjectId,
-        string actorName,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        await InsertAuditAsync(
-            connection, transaction, action, targetId, actorObjectId, actorName,
-            now, cancellationToken, "fleet");
-        await transaction.CommitAsync(cancellationToken);
-    }
-
-    private static async Task<(string? Status, string? Principal, string? Environment)> ReadCollectorIdentityAsync(
+    private static async Task<string?> RequireActiveCollectorEnvironmentAsync(
         SqliteConnection connection,
         string collectorId,
+        string principalObjectId,
         CancellationToken cancellationToken)
     {
-        await using SqliteCommand cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT status, principal_object_id, environment FROM collectors WHERE id = $id;";
-        cmd.Parameters.AddWithValue("$id", collectorId);
-        await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? (reader.GetString(0), reader.GetString(1), reader.GetString(2))
-            : (null, null, null);
+        (string Status, string Principal, string Environment)? identity =
+            await QueryFirstOrDefaultAsync<(string, string, string)?>(
+                connection, null,
+                "SELECT status, principal_object_id, environment FROM collectors WHERE id = $id;",
+                [("$id", collectorId)],
+                r => (r.GetString(0), r.GetString(1), r.GetString(2)),
+                cancellationToken);
+        if (identity is not { } row)
+        {
+            return null;
+        }
+
+        if (!string.Equals(row.Principal, principalObjectId, StringComparison.Ordinal))
+        {
+            throw new CollectorIdentityConflictException(collectorId);
+        }
+
+        if (row.Status != nameof(CollectorStatus.Active))
+        {
+            throw new CollectorStateException(collectorId, row.Status);
+        }
+
+        return row.Environment;
     }
 
     private static string ValidateCollectorTargetUrl(string? url)
@@ -1383,112 +1268,85 @@ public sealed partial class ManagementStore
         return item;
     }
 
-    private static async Task<ProducerScopeRecord?> ReadProducerScopeByIdAsync(
-        SqliteConnection connection,
-        SqliteTransaction? transaction,
-        string id,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand cmd = connection.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = "SELECT * FROM producer_scope_requests WHERE id = $id;";
-        cmd.Parameters.AddWithValue("$id", id);
-        await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadProducerScope(reader) : null;
-    }
+    private static Task<ProducerScopeRecord?> ReadProducerScopeByIdAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, string id, CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            connection, transaction, "SELECT * FROM producer_scope_requests WHERE id = $id;", [("$id", id)], ReadProducerScope, cancellationToken);
 
     private static ProducerScopeRecord ReadProducerScope(SqliteDataReader reader) =>
         new(
-            reader.GetString(reader.GetOrdinal("id")),
-            ReadOptionalString(reader, "collector_id"),
-            reader.GetString(reader.GetOrdinal("environment")),
-            reader.GetString(reader.GetOrdinal("producer")),
-            reader.GetString(reader.GetOrdinal("application_name")),
-            reader.GetString(reader.GetOrdinal("application_environment")),
-            ReadOptionalString(reader, "tenant_id"),
-            ReadOptionalString(reader, "instance"),
-            ReadOptionalString(reader, "source_hostname"),
-            ReadOptionalString(reader, "source_ip"),
-            reader.IsDBNull(reader.GetOrdinal("source_port")) ? null : reader.GetInt32(reader.GetOrdinal("source_port")),
-            ReadOptionalString(reader, "pack_id"),
-            reader.GetString(reader.GetOrdinal("reason")),
-            reader.GetString(reader.GetOrdinal("status")),
-            reader.GetString(reader.GetOrdinal("author_object_id")),
-            reader.GetString(reader.GetOrdinal("author_name")),
-            Parse(reader.GetString(reader.GetOrdinal("created_at"))),
-            ReadOptionalString(reader, "reviewer_object_id"),
-            ReadOptionalString(reader, "reviewer_name"),
-            ParseOptional(reader, "reviewed_at"),
-            ReadOptionalString(reader, "review_reason"));
+            reader.Str("id"),
+            reader.NullStr("collector_id"),
+            reader.Str("environment"),
+            reader.Str("producer"),
+            reader.Str("application_name"),
+            reader.Str("application_environment"),
+            reader.NullStr("tenant_id"),
+            reader.NullStr("instance"),
+            reader.NullStr("source_hostname"),
+            reader.NullStr("source_ip"),
+            reader.NullInt("source_port"),
+            reader.NullStr("pack_id"),
+            reader.Str("reason"),
+            reader.Str("status"),
+            reader.Str("author_object_id"),
+            reader.Str("author_name"),
+            reader.Date("created_at"),
+            reader.NullStr("reviewer_object_id"),
+            reader.NullStr("reviewer_name"),
+            reader.NullDate("reviewed_at"),
+            reader.NullStr("review_reason"));
 
-    private static async Task<CollectorEndpointConfigRecord?> ReadEndpointConfigByIdAsync(
-        SqliteConnection connection,
-        SqliteTransaction? transaction,
-        string id,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand cmd = connection.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = "SELECT * FROM collector_endpoint_configs WHERE id = $id;";
-        cmd.Parameters.AddWithValue("$id", id);
-        await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadEndpointConfig(reader) : null;
-    }
+    private static Task<CollectorEndpointConfigRecord?> ReadEndpointConfigByIdAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, string id, CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            connection, transaction, "SELECT * FROM collector_endpoint_configs WHERE id = $id;", [("$id", id)], ReadEndpointConfig, cancellationToken);
 
     private static CollectorEndpointConfigRecord ReadEndpointConfig(SqliteDataReader reader) =>
         new(
-            reader.GetString(reader.GetOrdinal("id")),
-            ReadOptionalString(reader, "collector_id"),
-            reader.GetString(reader.GetOrdinal("environment")),
-            reader.GetString(reader.GetOrdinal("output_mode")),
-            ReadOptionalString(reader, "ama_syslog_facility"),
-            reader.IsDBNull(reader.GetOrdinal("ama_syslog_max_bytes")) ? null : reader.GetInt32(reader.GetOrdinal("ama_syslog_max_bytes")),
-            ReadOptionalString(reader, "ama_spool_path"),
-            reader.IsDBNull(reader.GetOrdinal("ingest_rate_per_minute")) ? null : reader.GetInt32(reader.GetOrdinal("ingest_rate_per_minute")),
-            reader.GetInt64(reader.GetOrdinal("intake_paused")) != 0,
-            reader.IsDBNull(reader.GetOrdinal("heartbeat_interval_seconds")) ? null : reader.GetInt32(reader.GetOrdinal("heartbeat_interval_seconds")),
-            reader.GetString(reader.GetOrdinal("reason")),
-            reader.GetString(reader.GetOrdinal("status")),
-            reader.GetString(reader.GetOrdinal("config_hash")),
-            reader.GetString(reader.GetOrdinal("author_object_id")),
-            reader.GetString(reader.GetOrdinal("author_name")),
-            Parse(reader.GetString(reader.GetOrdinal("created_at"))),
-            ReadOptionalString(reader, "reviewer_object_id"),
-            ReadOptionalString(reader, "reviewer_name"),
-            ParseOptional(reader, "reviewed_at"),
-            ReadOptionalString(reader, "review_reason"));
+            reader.Str("id"),
+            reader.NullStr("collector_id"),
+            reader.Str("environment"),
+            reader.Str("output_mode"),
+            reader.NullStr("ama_syslog_facility"),
+            reader.NullInt("ama_syslog_max_bytes"),
+            reader.NullStr("ama_spool_path"),
+            reader.NullInt("ingest_rate_per_minute"),
+            reader.Bool("intake_paused"),
+            reader.NullInt("heartbeat_interval_seconds"),
+            reader.Str("reason"),
+            reader.Str("status"),
+            reader.Str("config_hash"),
+            reader.Str("author_object_id"),
+            reader.Str("author_name"),
+            reader.Date("created_at"),
+            reader.NullStr("reviewer_object_id"),
+            reader.NullStr("reviewer_name"),
+            reader.NullDate("reviewed_at"),
+            reader.NullStr("review_reason"));
 
-    private static async Task<AgentEndpointRecord?> ReadAgentByIdAsync(
-        SqliteConnection connection,
-        SqliteTransaction? transaction,
-        string id,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand cmd = connection.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = "SELECT * FROM agent_endpoints WHERE id = $id;";
-        cmd.Parameters.AddWithValue("$id", id);
-        await using SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadAgentEndpoint(reader) : null;
-    }
+    private static Task<AgentEndpointRecord?> ReadAgentByIdAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, string id, CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            connection, transaction, "SELECT * FROM agent_endpoints WHERE id = $id;", [("$id", id)], ReadAgentEndpoint, cancellationToken);
 
     private static AgentEndpointRecord ReadAgentEndpoint(SqliteDataReader reader) =>
         new(
-            reader.GetString(reader.GetOrdinal("id")),
-            reader.GetString(reader.GetOrdinal("agent_type")),
-            reader.GetString(reader.GetOrdinal("hostname")),
-            reader.GetString(reader.GetOrdinal("environment")),
-            reader.GetString(reader.GetOrdinal("version")),
-            reader.GetString(reader.GetOrdinal("collector_url")),
-            ReadOptionalString(reader, "desired_collector_url"),
-            reader.GetString(reader.GetOrdinal("status")),
-            reader.GetInt64(reader.GetOrdinal("desired_paused")) != 0,
-            reader.GetString(reader.GetOrdinal("principal_object_id")),
-            Parse(reader.GetString(reader.GetOrdinal("first_seen_at"))),
-            Parse(reader.GetString(reader.GetOrdinal("last_seen_at"))),
-            reader.GetInt64(reader.GetOrdinal("events_forwarded")),
-            reader.GetInt64(reader.GetOrdinal("events_dropped")),
-            ReadOptionalString(reader, "last_error_code"));
+            reader.Str("id"),
+            reader.Str("agent_type"),
+            reader.Str("hostname"),
+            reader.Str("environment"),
+            reader.Str("version"),
+            reader.Str("collector_url"),
+            reader.NullStr("desired_collector_url"),
+            reader.Str("status"),
+            reader.Bool("desired_paused"),
+            reader.Str("principal_object_id"),
+            reader.Date("first_seen_at"),
+            reader.Date("last_seen_at"),
+            reader.Long("events_forwarded"),
+            reader.Long("events_dropped"),
+            reader.NullStr("last_error_code"));
 }
 
 public sealed class SelfApprovalException(string message) : Exception(message);

@@ -188,7 +188,7 @@ public sealed class AmaSpoolOutput : IOutputAdapter
         }
 
         // The rename is durable only once the ready directory itself is on disk.
-        DirectorySync.Flush(options.ReadyDirectory);
+        DirectorySync.Flush(options.ReadyDirectory, "AMA ready directory");
     }
 
     /// <summary>Highest sequence among this output's files with the given extension.</summary>

@@ -202,29 +202,10 @@ public sealed partial class ManagedPrivacyProfileJob(
         lifetime.StopApplication();
     }
 
-    private static async Task<byte[]> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
-    {
-        if (content.Headers.ContentLength > ManagedPrivacyProfileCache.MaximumDocumentBytes)
-        {
-            throw new ManagedPrivacyProfileException("Managed privacy profile document is too large.");
-        }
-
-        await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
-        using MemoryStream buffer = new();
-        byte[] chunk = new byte[16 * 1024];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
-        {
-            if (buffer.Length + read > ManagedPrivacyProfileCache.MaximumDocumentBytes)
-            {
-                throw new ManagedPrivacyProfileException("Managed privacy profile document is too large.");
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        return buffer.ToArray();
-    }
+    private static async Task<byte[]> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken) =>
+        await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+            content, ManagedPrivacyProfileCache.MaximumDocumentBytes, cancellationToken)
+        ?? throw new ManagedPrivacyProfileException("Managed privacy profile document is too large.");
 
     [LoggerMessage(
         EventId = 1201,

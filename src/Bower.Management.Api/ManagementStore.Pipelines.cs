@@ -130,26 +130,14 @@ public sealed partial class ManagementStore
         return flows;
     }
 
-    public async Task RecordPipelineTapAuditAsync(
+    public Task RecordPipelineTapAuditAsync(
         string collectorId,
         string actorObjectId,
         string actorName,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        await InsertAuditAsync(
-            connection,
-            transaction,
-            "pipeline.tap-sampled",
-            collectorId,
-            actorObjectId,
-            actorName,
-            now,
-            cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-    }
+        CancellationToken cancellationToken) =>
+        InTransactionAsync((conn, tx) => InsertAuditAsync(
+            conn, tx, "pipeline.tap-sampled", collectorId, actorObjectId, actorName, now, cancellationToken), cancellationToken);
 
     private static CollectorPipelineFlow BuildPipelineFlow(
         CollectorRecord collector,

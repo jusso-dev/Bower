@@ -61,6 +61,36 @@ internal sealed class PackRecordIntake(
             : null;
     }
 
+    public static void RequireParser(PolicyBundle bundle, string pack, int parser, string subject)
+    {
+        if (Parser(bundle, pack, parser) is null)
+        {
+            throw new InvalidOperationException(
+                $"{subject} pack {pack} parser {parser} is not an active parser of a loaded pack.");
+        }
+    }
+
+    public static TOutcome MapOutcome<TOutcome>(
+        PackRecordOutcome outcome,
+        TOutcome queued,
+        TOutcome duplicate,
+        TOutcome suppressed,
+        TOutcome notSelected,
+        TOutcome invalid,
+        TOutcome tooLarge,
+        TOutcome unavailable,
+        TOutcome rejected) => outcome switch
+    {
+        PackRecordOutcome.Queued => queued,
+        PackRecordOutcome.Duplicate => duplicate,
+        PackRecordOutcome.Suppressed => suppressed,
+        PackRecordOutcome.NotSelected => notSelected,
+        PackRecordOutcome.Invalid => invalid,
+        PackRecordOutcome.TooLarge => tooLarge,
+        PackRecordOutcome.Unavailable => unavailable,
+        _ => rejected
+    };
+
     public async ValueTask<PackRecordOutcome> SubmitAsync(
         string pack,
         int parserIndex,

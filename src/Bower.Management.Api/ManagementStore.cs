@@ -475,23 +475,9 @@ public sealed partial class ManagementStore(string databasePath)
         CancellationToken cancellationToken)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = status is null
-            ? "SELECT * FROM collectors ORDER BY last_seen_at DESC;"
-            : "SELECT * FROM collectors WHERE status = $status ORDER BY last_seen_at DESC;";
-        if (status is not null)
-        {
-            command.Parameters.AddWithValue("$status", status.Value.ToString());
-        }
-
-        List<CollectorRow> rows = [];
-        await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
-        {
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                rows.Add(ReadCollectorRow(reader));
-            }
-        }
+        List<CollectorRow> rows = status is null
+            ? await QueryListAsync(connection, null, "SELECT * FROM collectors ORDER BY last_seen_at DESC;", [], ReadCollectorRow, cancellationToken)
+            : await QueryListAsync(connection, null, "SELECT * FROM collectors WHERE status = $status ORDER BY last_seen_at DESC;", [("$status", status.Value.ToString())], ReadCollectorRow, cancellationToken);
 
         if (rows.Count == 0)
         {
@@ -525,18 +511,8 @@ public sealed partial class ManagementStore(string databasePath)
         CancellationToken cancellationToken)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM collectors WHERE id = $id;";
-        command.Parameters.AddWithValue("$id", id);
-        CollectorRow? row = null;
-        await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
-        {
-            if (await reader.ReadAsync(cancellationToken))
-            {
-                row = ReadCollectorRow(reader);
-            }
-        }
-
+        CollectorRow? row = await QueryFirstOrDefaultAsync(
+            connection, null, "SELECT * FROM collectors WHERE id = $id;", [("$id", id)], ReadCollectorRow, cancellationToken);
         if (row is null)
         {
             return null;
@@ -552,54 +528,25 @@ public sealed partial class ManagementStore(string databasePath)
     }
 
     public async Task<IReadOnlyList<ApprovalRecord>> ListApprovalsAsync(
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT * FROM approvals ORDER BY occurred_at DESC LIMIT 250;";
-        List<ApprovalRecord> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(new ApprovalRecord(
-                reader.GetString(reader.GetOrdinal("id")),
-                reader.GetString(reader.GetOrdinal("collector_id")),
-                reader.GetString(reader.GetOrdinal("action")),
-                reader.GetString(reader.GetOrdinal("reason")),
-                reader.GetString(reader.GetOrdinal("actor_object_id")),
-                reader.GetString(reader.GetOrdinal("actor_name")),
-                Parse(reader.GetString(reader.GetOrdinal("occurred_at")))));
-        }
-
-        return records;
-    }
+        CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            "SELECT * FROM approvals ORDER BY occurred_at DESC LIMIT 250;",
+            [],
+            r => new ApprovalRecord(
+                r.Str("id"), r.Str("collector_id"), r.Str("action"), r.Str("reason"),
+                r.Str("actor_object_id"), r.Str("actor_name"), r.Date("occurred_at")),
+            cancellationToken);
 
     public async Task<IReadOnlyList<AuditRecord>> ListAuditAsync(
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT * FROM management_audit ORDER BY occurred_at DESC LIMIT 500;";
-        List<AuditRecord> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(new AuditRecord(
-                reader.GetString(reader.GetOrdinal("id")),
-                reader.GetString(reader.GetOrdinal("action")),
-                reader.GetString(reader.GetOrdinal("target_type")),
-                reader.GetString(reader.GetOrdinal("target_id")),
-                reader.GetString(reader.GetOrdinal("actor_object_id")),
-                reader.GetString(reader.GetOrdinal("actor_name")),
-                Parse(reader.GetString(reader.GetOrdinal("occurred_at"))),
-                ReadOptionalString(reader, "initiated_by_object_id"),
-                ReadOptionalString(reader, "initiated_by_name")));
-        }
-
-        return records;
-    }
+        CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            "SELECT * FROM management_audit ORDER BY occurred_at DESC LIMIT 500;",
+            [],
+            r => new AuditRecord(
+                r.Str("id"), r.Str("action"), r.Str("target_type"), r.Str("target_id"),
+                r.Str("actor_object_id"), r.Str("actor_name"), r.Date("occurred_at"),
+                r.NullStr("initiated_by_object_id"), r.NullStr("initiated_by_name")),
+            cancellationToken);
 
     public async Task<OverviewRecord> OverviewAsync(
         DateTimeOffset staleBefore,
@@ -723,33 +670,18 @@ public sealed partial class ManagementStore(string databasePath)
         DateTimeOffset? FailingSince,
         string? ReportedEnvironment);
 
-    private static CollectorRow ReadCollectorRow(SqliteDataReader reader) =>
+    private static CollectorRow ReadCollectorRow(SqliteDataReader r) =>
         new(
-            reader.GetString(reader.GetOrdinal("id")),
-            reader.GetString(reader.GetOrdinal("machine_name")),
-            reader.GetString(reader.GetOrdinal("environment")),
-            reader.GetString(reader.GetOrdinal("version")),
-            Enum.Parse<CollectorStatus>(reader.GetString(reader.GetOrdinal("status"))),
-            reader.GetString(reader.GetOrdinal("principal_object_id")),
-            Parse(reader.GetString(reader.GetOrdinal("first_seen_at"))),
-            Parse(reader.GetString(reader.GetOrdinal("last_seen_at"))),
-            reader.GetString(reader.GetOrdinal("configuration_hash")),
-            reader.GetString(reader.GetOrdinal("policy_hash")),
-            reader.GetInt64(reader.GetOrdinal("queue_depth")),
-            reader.GetString(reader.GetOrdinal("delivery_status")),
-            ReadOptionalString(reader, "desired_policy_hash"),
-            reader.IsDBNull(reader.GetOrdinal("ledger_sequence")) ? null : reader.GetInt64(reader.GetOrdinal("ledger_sequence")),
-            reader.GetInt64(reader.GetOrdinal("dead_lettered")),
-            ReadOptionalString(reader, "desired_privacy_profile_version_id"),
-            ReadOptionalString(reader, "reported_privacy_profile_hash"),
-            reader.GetInt32(reader.GetOrdinal("heartbeat_schema_version")),
-            reader.IsDBNull(reader.GetOrdinal("heartbeat_interval_seconds")) ? null : reader.GetInt32(reader.GetOrdinal("heartbeat_interval_seconds")),
-            reader.IsDBNull(reader.GetOrdinal("oldest_undelivered_age_seconds")) ? null : reader.GetInt64(reader.GetOrdinal("oldest_undelivered_age_seconds")),
-            ParseOptional(reader, "last_successful_delivery_at"),
-            ReadCanary(reader),
-            ReadOptionalString(reader, "command_capabilities"),
-            ParseOptional(reader, "delivery_failing_since"),
-            ReadOptionalString(reader, "reported_environment"));
+            r.Str("id"), r.Str("machine_name"), r.Str("environment"), r.Str("version"),
+            Enum.Parse<CollectorStatus>(r.Str("status")), r.Str("principal_object_id"),
+            r.Date("first_seen_at"), r.Date("last_seen_at"), r.Str("configuration_hash"),
+            r.Str("policy_hash"), r.Long("queue_depth"), r.Str("delivery_status"),
+            r.NullStr("desired_policy_hash"), r.NullLong("ledger_sequence"), r.Long("dead_lettered"),
+            r.NullStr("desired_privacy_profile_version_id"), r.NullStr("reported_privacy_profile_hash"),
+            r.Int("heartbeat_schema_version"), r.NullInt("heartbeat_interval_seconds"),
+            r.NullLong("oldest_undelivered_age_seconds"), r.NullDate("last_successful_delivery_at"),
+            ReadCanary(r), r.NullStr("command_capabilities"), r.NullDate("delivery_failing_since"),
+            r.NullStr("reported_environment"));
 
     private static CollectorRecord ToCollectorRecord(
         CollectorRow row,
@@ -766,166 +698,69 @@ public sealed partial class ManagementStore(string databasePath)
             row.FailingSince)
         { ReportedEnvironment = row.ReportedEnvironment };
 
-    private static async Task<Dictionary<string, List<SourceReport>>> ReadAllSourcesAsync(
+    private static SourceReport MapSource(SqliteDataReader r) =>
+        new(r.Str("source_id"), r.Str("type"), r.Str("status"), r.NullLong("lag_seconds"), r.NullDate("last_event_at"));
+
+    private static OutputReport MapOutput(SqliteDataReader r) =>
+        new(r.Str("output_id"), r.Str("type"), r.Str("status"), r.NullDate("last_acknowledged_at"), r.NullStr("last_error_code"));
+
+    private static BackgroundJobStatus MapJob(SqliteDataReader r) =>
+        new(r.Str("job_id"), r.Str("schedule"), r.NullDate("last_run_at"), r.NullStr("last_state"), r.NullDate("next_run_at"));
+
+    private static async Task<Dictionary<string, List<T>>> QueryGroupedByCollectorAsync<T>(
         SqliteConnection connection,
+        string sql,
+        Func<SqliteDataReader, T> map,
         CancellationToken cancellationToken)
     {
-        Dictionary<string, List<SourceReport>> map = new(StringComparer.Ordinal);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM collector_sources ORDER BY collector_id, source_id;";
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        Dictionary<string, List<T>> grouped = new(StringComparer.Ordinal);
+        foreach ((string collectorId, T item) in await QueryListAsync(
+            connection, null, sql, [], r => (r.Str("collector_id"), map(r)), cancellationToken))
         {
-            string collectorId = reader.GetString(reader.GetOrdinal("collector_id"));
-            if (!map.TryGetValue(collectorId, out List<SourceReport>? list))
+            if (!grouped.TryGetValue(collectorId, out List<T>? list))
             {
-                list = [];
-                map[collectorId] = list;
+                grouped[collectorId] = list = [];
             }
 
-            list.Add(new SourceReport(
-                reader.GetString(reader.GetOrdinal("source_id")),
-                reader.GetString(reader.GetOrdinal("type")),
-                reader.GetString(reader.GetOrdinal("status")),
-                reader.IsDBNull(reader.GetOrdinal("lag_seconds")) ? null : reader.GetInt64(reader.GetOrdinal("lag_seconds")),
-                reader.IsDBNull(reader.GetOrdinal("last_event_at")) ? null : Parse(reader.GetString(reader.GetOrdinal("last_event_at")))));
+            list.Add(item);
         }
 
-        return map;
+        return grouped;
     }
 
-    private static async Task<Dictionary<string, List<OutputReport>>> ReadAllOutputsAsync(
-        SqliteConnection connection,
-        CancellationToken cancellationToken)
-    {
-        Dictionary<string, List<OutputReport>> map = new(StringComparer.Ordinal);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM collector_outputs ORDER BY collector_id, output_id;";
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            string collectorId = reader.GetString(reader.GetOrdinal("collector_id"));
-            if (!map.TryGetValue(collectorId, out List<OutputReport>? list))
-            {
-                list = [];
-                map[collectorId] = list;
-            }
+    private static Task<Dictionary<string, List<SourceReport>>> ReadAllSourcesAsync(
+        SqliteConnection connection, CancellationToken cancellationToken) =>
+        QueryGroupedByCollectorAsync(connection, "SELECT * FROM collector_sources ORDER BY collector_id, source_id;", MapSource, cancellationToken);
 
-            list.Add(new OutputReport(
-                reader.GetString(reader.GetOrdinal("output_id")),
-                reader.GetString(reader.GetOrdinal("type")),
-                reader.GetString(reader.GetOrdinal("status")),
-                reader.IsDBNull(reader.GetOrdinal("last_acknowledged_at")) ? null : Parse(reader.GetString(reader.GetOrdinal("last_acknowledged_at"))),
-                reader.IsDBNull(reader.GetOrdinal("last_error_code")) ? null : reader.GetString(reader.GetOrdinal("last_error_code"))));
-        }
+    private static Task<Dictionary<string, List<OutputReport>>> ReadAllOutputsAsync(
+        SqliteConnection connection, CancellationToken cancellationToken) =>
+        QueryGroupedByCollectorAsync(connection, "SELECT * FROM collector_outputs ORDER BY collector_id, output_id;", MapOutput, cancellationToken);
 
-        return map;
-    }
-
-    private static async Task<Dictionary<string, List<BackgroundJobStatus>>> ReadAllJobsAsync(
-        SqliteConnection connection,
-        CancellationToken cancellationToken)
-    {
-        Dictionary<string, List<BackgroundJobStatus>> map = new(StringComparer.Ordinal);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM collector_jobs ORDER BY collector_id, job_id;";
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            string collectorId = reader.GetString(reader.GetOrdinal("collector_id"));
-            if (!map.TryGetValue(collectorId, out List<BackgroundJobStatus>? list))
-            {
-                list = [];
-                map[collectorId] = list;
-            }
-
-            list.Add(new BackgroundJobStatus(
-                reader.GetString(reader.GetOrdinal("job_id")),
-                reader.GetString(reader.GetOrdinal("schedule")),
-                ParseOptional(reader, "last_run_at"),
-                reader.IsDBNull(reader.GetOrdinal("last_state")) ? null : reader.GetString(reader.GetOrdinal("last_state")),
-                ParseOptional(reader, "next_run_at")));
-        }
-
-        return map;
-    }
+    private static Task<Dictionary<string, List<BackgroundJobStatus>>> ReadAllJobsAsync(
+        SqliteConnection connection, CancellationToken cancellationToken) =>
+        QueryGroupedByCollectorAsync(connection, "SELECT * FROM collector_jobs ORDER BY collector_id, job_id;", MapJob, cancellationToken);
 
     private static async Task<Dictionary<string, DesiredPrivacyProfile>> ReadAllDesiredPrivacyProfilesAsync(
-        SqliteConnection connection,
-        CancellationToken cancellationToken)
-    {
-        Dictionary<string, DesiredPrivacyProfile> map = new(StringComparer.Ordinal);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT id, profile_id, version, content_hash FROM privacy_profile_versions;";
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            string versionId = reader.GetString(0);
-            map[versionId] = new DesiredPrivacyProfile(versionId, reader.GetString(1), reader.GetString(2), reader.GetString(3));
-        }
-
-        return map;
-    }
+        SqliteConnection connection, CancellationToken cancellationToken) =>
+        (await QueryListAsync(
+            connection, null, "SELECT id, profile_id, version, content_hash FROM privacy_profile_versions;", [],
+            r => new DesiredPrivacyProfile(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)),
+            cancellationToken)).ToDictionary(p => p.VersionId, StringComparer.Ordinal);
 
     private static async Task<IReadOnlyList<SourceReport>> ReadSourcesAsync(
-        SqliteConnection connection,
-        string collectorId,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT * FROM collector_sources WHERE collector_id = $id ORDER BY source_id;";
-        command.Parameters.AddWithValue("$id", collectorId);
-        List<SourceReport> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(new SourceReport(
-                reader.GetString(reader.GetOrdinal("source_id")),
-                reader.GetString(reader.GetOrdinal("type")),
-                reader.GetString(reader.GetOrdinal("status")),
-                reader.IsDBNull(reader.GetOrdinal("lag_seconds"))
-                    ? null
-                    : reader.GetInt64(reader.GetOrdinal("lag_seconds")),
-                reader.IsDBNull(reader.GetOrdinal("last_event_at"))
-                    ? null
-                    : Parse(reader.GetString(reader.GetOrdinal("last_event_at")))));
-        }
-
-        return records;
-    }
+        SqliteConnection connection, string collectorId, CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            connection, null, "SELECT * FROM collector_sources WHERE collector_id = $id ORDER BY source_id;",
+            [("$id", collectorId)], MapSource, cancellationToken);
 
     private static async Task<IReadOnlyList<BackgroundJobStatus>> ReadJobsAsync(
-        SqliteConnection connection,
-        string collectorId,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT * FROM collector_jobs WHERE collector_id = $id ORDER BY job_id;";
-        command.Parameters.AddWithValue("$id", collectorId);
-        List<BackgroundJobStatus> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(new BackgroundJobStatus(
-                reader.GetString(reader.GetOrdinal("job_id")),
-                reader.GetString(reader.GetOrdinal("schedule")),
-                ParseOptional(reader, "last_run_at"),
-                reader.IsDBNull(reader.GetOrdinal("last_state"))
-                    ? null
-                    : reader.GetString(reader.GetOrdinal("last_state")),
-                ParseOptional(reader, "next_run_at")));
-        }
+        SqliteConnection connection, string collectorId, CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            connection, null, "SELECT * FROM collector_jobs WHERE collector_id = $id ORDER BY job_id;",
+            [("$id", collectorId)], MapJob, cancellationToken);
 
-        return records;
-    }
-
-    private static DateTimeOffset? ParseOptional(SqliteDataReader reader, string column)
-    {
-        int ordinal = reader.GetOrdinal(column);
-        return reader.IsDBNull(ordinal) ? null : Parse(reader.GetString(ordinal));
-    }
+    private static DateTimeOffset? ParseOptional(SqliteDataReader reader, string column) =>
+        reader.NullDate(column);
 
     private static async Task ReplaceJobsAsync(
         SqliteConnection connection,
@@ -1208,27 +1043,19 @@ public sealed partial class ManagementStore(string databasePath)
         LedgerReport ledger,
         CancellationToken cancellationToken)
     {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT ledger_sequence, ledger_hash FROM collectors WHERE id = $id;";
-        command.Parameters.AddWithValue("$id", collectorId);
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken) || reader.IsDBNull(0))
-        {
-            return false;
-        }
-
-        long witnessed = reader.GetInt64(0);
-        string witnessedHash = reader.GetString(1);
-        return ledger.Sequence < witnessed
-            || (ledger.Sequence == witnessed && !string.Equals(ledger.Hash, witnessedHash, StringComparison.Ordinal));
+        (long Sequence, string Hash)? witnessed = await QueryFirstOrDefaultAsync<(long, string)?>(
+            connection, transaction,
+            "SELECT ledger_sequence, ledger_hash FROM collectors WHERE id = $id AND ledger_sequence IS NOT NULL;",
+            [("$id", collectorId)],
+            r => (r.GetInt64(0), r.GetString(1)),
+            cancellationToken);
+        return witnessed is { } w
+            && (ledger.Sequence < w.Sequence
+                || (ledger.Sequence == w.Sequence && !string.Equals(ledger.Hash, w.Hash, StringComparison.Ordinal)));
     }
 
-    private static string? ReadOptionalString(SqliteDataReader reader, string column)
-    {
-        int ordinal = reader.GetOrdinal(column);
-        return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
-    }
+    private static string? ReadOptionalString(SqliteDataReader reader, string column) =>
+        reader.NullStr(column);
 
     private static async Task AddColumnIfMissingAsync(
         SqliteConnection connection,
@@ -1249,29 +1076,16 @@ public sealed partial class ManagementStore(string databasePath)
     }
 
     /// <summary>Records an operator action that is not a collector state change.</summary>
-    public async Task RecordAuditAsync(
+    public Task RecordAuditAsync(
         string action,
         string targetType,
         string targetId,
         string actorObjectId,
         string actorName,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        await InsertAuditAsync(
-            connection,
-            transaction,
-            action,
-            targetId,
-            actorObjectId,
-            actorName,
-            now,
-            cancellationToken,
-            targetType);
-        await transaction.CommitAsync(cancellationToken);
-    }
+        CancellationToken cancellationToken) =>
+        InTransactionAsync((conn, tx) => InsertAuditAsync(
+            conn, tx, action, targetId, actorObjectId, actorName, now, cancellationToken, targetType), cancellationToken);
 
     public const string SystemActorId = "bower.background-jobs";
     public const string SystemActorName = "Bower background jobs";
@@ -1279,30 +1093,10 @@ public sealed partial class ManagementStore(string databasePath)
     private static async Task<IReadOnlyList<OutputReport>> ReadOutputsAsync(
         SqliteConnection connection,
         string collectorId,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT * FROM collector_outputs WHERE collector_id = $id ORDER BY output_id;";
-        command.Parameters.AddWithValue("$id", collectorId);
-        List<OutputReport> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(new OutputReport(
-                reader.GetString(reader.GetOrdinal("output_id")),
-                reader.GetString(reader.GetOrdinal("type")),
-                reader.GetString(reader.GetOrdinal("status")),
-                reader.IsDBNull(reader.GetOrdinal("last_acknowledged_at"))
-                    ? null
-                    : Parse(reader.GetString(reader.GetOrdinal("last_acknowledged_at"))),
-                reader.IsDBNull(reader.GetOrdinal("last_error_code"))
-                    ? null
-                    : reader.GetString(reader.GetOrdinal("last_error_code"))));
-        }
-
-        return records;
-    }
+        CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            connection, null, "SELECT * FROM collector_outputs WHERE collector_id = $id ORDER BY output_id;",
+            [("$id", collectorId)], MapOutput, cancellationToken);
 
     private static async Task ReplaceReportsAsync(
         SqliteConnection connection,
@@ -1524,6 +1318,133 @@ public sealed partial class ManagementStore(string databasePath)
 
     private static DateTimeOffset Parse(string value) =>
         DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+    private async Task<T> InTransactionAsync<T>(
+        Func<SqliteConnection, SqliteTransaction, Task<T>> action,
+        CancellationToken cancellationToken)
+    {
+        await using SqliteConnection connection = await OpenAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        T result = await action(connection, transaction);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
+    private async Task InTransactionAsync(
+        Func<SqliteConnection, SqliteTransaction, Task> action,
+        CancellationToken cancellationToken)
+    {
+        await using SqliteConnection connection = await OpenAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        await action(connection, transaction);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private async Task<List<T>> QueryListAsync<T>(
+        string sql,
+        IReadOnlyList<(string Name, object? Value)> parameters,
+        Func<SqliteDataReader, T> map,
+        CancellationToken cancellationToken)
+    {
+        await using SqliteConnection connection = await OpenAsync(cancellationToken);
+        return await QueryListAsync(connection, null, sql, parameters, map, cancellationToken);
+    }
+
+    private static async Task<List<T>> QueryListAsync<T>(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        string sql,
+        IReadOnlyList<(string Name, object? Value)> parameters,
+        Func<SqliteDataReader, T> map,
+        CancellationToken cancellationToken)
+    {
+        await using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach ((string name, object? value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
+        List<T> items = [];
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            items.Add(map(reader));
+        }
+
+        return items;
+    }
+
+    private async Task<T?> QueryFirstOrDefaultAsync<T>(
+        string sql,
+        IReadOnlyList<(string Name, object? Value)> parameters,
+        Func<SqliteDataReader, T> map,
+        CancellationToken cancellationToken)
+    {
+        await using SqliteConnection connection = await OpenAsync(cancellationToken);
+        return await QueryFirstOrDefaultAsync(connection, null, sql, parameters, map, cancellationToken);
+    }
+
+    private static async Task<T?> QueryFirstOrDefaultAsync<T>(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        string sql,
+        IReadOnlyList<(string Name, object? Value)> parameters,
+        Func<SqliteDataReader, T> map,
+        CancellationToken cancellationToken)
+    {
+        await using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach ((string name, object? value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? map(reader) : default;
+    }
+}
+
+internal static class SqliteDataReaderExtensions
+{
+    public static string Str(this SqliteDataReader r, string col) => r.GetString(r.GetOrdinal(col));
+
+    public static string? NullStr(this SqliteDataReader r, string col)
+    {
+        int i = r.GetOrdinal(col);
+        return r.IsDBNull(i) ? null : r.GetString(i);
+    }
+
+    public static int Int(this SqliteDataReader r, string col) => r.GetInt32(r.GetOrdinal(col));
+
+    public static int? NullInt(this SqliteDataReader r, string col)
+    {
+        int i = r.GetOrdinal(col);
+        return r.IsDBNull(i) ? null : r.GetInt32(i);
+    }
+
+    public static long Long(this SqliteDataReader r, string col) => r.GetInt64(r.GetOrdinal(col));
+
+    public static long? NullLong(this SqliteDataReader r, string col)
+    {
+        int i = r.GetOrdinal(col);
+        return r.IsDBNull(i) ? null : r.GetInt64(i);
+    }
+
+    public static bool Bool(this SqliteDataReader r, string col) => r.GetInt64(r.GetOrdinal(col)) != 0;
+
+    public static DateTimeOffset Date(this SqliteDataReader r, string col) =>
+        DateTimeOffset.Parse(r.GetString(r.GetOrdinal(col)), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+    public static DateTimeOffset? NullDate(this SqliteDataReader r, string col)
+    {
+        int i = r.GetOrdinal(col);
+        return r.IsDBNull(i)
+            ? null
+            : DateTimeOffset.Parse(r.GetString(i), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+    }
 }
 
 /// <summary>A recorded heartbeat: the collector record, commands to deliver and acknowledged result ids.</summary>

@@ -107,22 +107,20 @@ public sealed partial class ManagementStore
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        string? status;
-        string? capabilities;
-        await using (SqliteCommand select = connection.CreateCommand())
+        (string Status, string? Capabilities)? collector =
+            await QueryFirstOrDefaultAsync<(string, string?)?>(
+                connection, transaction,
+                "SELECT status, command_capabilities FROM collectors WHERE id = $id;",
+                [("$id", collectorId)],
+                r => (r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1)),
+                cancellationToken);
+        if (collector is not { } row)
         {
-            select.Transaction = transaction;
-            select.CommandText = "SELECT status, command_capabilities FROM collectors WHERE id = $id;";
-            select.Parameters.AddWithValue("$id", collectorId);
-            await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken))
-            {
-                return null;
-            }
-
-            status = reader.GetString(0);
-            capabilities = reader.IsDBNull(1) ? null : reader.GetString(1);
+            return null;
         }
+
+        string status = row.Status;
+        string? capabilities = row.Capabilities;
 
         if (status != nameof(CollectorStatus.Active))
         {
@@ -195,36 +193,22 @@ public sealed partial class ManagementStore
     /// collector's state (offline, suspended, revoked or heartbeating v1, none of which run
     /// the v2 exchange). Run by the <c>collector-staleness</c> job; idempotent.
     /// </summary>
-    public async Task<int> ExpireOverdueCommandsAsync(DateTimeOffset now, CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        List<(string Id, string CollectorId)> expired = [];
-        await using (SqliteCommand select = connection.CreateCommand())
+    public Task<int> ExpireOverdueCommandsAsync(DateTimeOffset now, CancellationToken cancellationToken) =>
+        InTransactionAsync(async (connection, transaction) =>
         {
-            select.Transaction = transaction;
-            select.CommandText =
-                """
-                SELECT id, collector_id FROM collector_commands
-                WHERE status IN ('pending', 'delivered') AND expires_at <= $now
-                ORDER BY issued_at, id;
-                """;
-            select.Parameters.AddWithValue("$now", Format(now));
-            await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+            List<(string Id, string CollectorId)> expired = await QueryListAsync(
+                connection, transaction,
+                "SELECT id, collector_id FROM collector_commands WHERE status IN ('pending', 'delivered') AND expires_at <= $now ORDER BY issued_at, id;",
+                [("$now", Format(now))],
+                r => (r.GetString(0), r.GetString(1)),
+                cancellationToken);
+            foreach ((string commandId, string collectorId) in expired)
             {
-                expired.Add((reader.GetString(0), reader.GetString(1)));
+                await ExpireAsync(connection, transaction, collectorId, commandId, now, cancellationToken);
             }
-        }
 
-        foreach ((string commandId, string collectorId) in expired)
-        {
-            await ExpireAsync(connection, transaction, collectorId, commandId, now, cancellationToken);
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-        return expired.Count;
-    }
+            return expired.Count;
+        }, cancellationToken);
 
     /// <summary>
     /// The 50 most recent commands for a collector, newest first. No signatures. An overdue
@@ -233,38 +217,31 @@ public sealed partial class ManagementStore
     public async Task<IReadOnlyList<CollectorCommandRecord>> ListCommandsAsync(
         string collectorId,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT * FROM collector_commands WHERE collector_id = $id ORDER BY issued_at DESC, id LIMIT 50;";
-        command.Parameters.AddWithValue("$id", collectorId);
-        List<CollectorCommandRecord> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            string status = reader.GetString(reader.GetOrdinal("status"));
-            DateTimeOffset expiresAt = Parse(reader.GetString(reader.GetOrdinal("expires_at")));
-            records.Add(new CollectorCommandRecord(
-                reader.GetString(reader.GetOrdinal("id")),
-                reader.GetString(reader.GetOrdinal("collector_id")),
-                reader.GetString(reader.GetOrdinal("command")),
-                status is CollectorCommandStatus.Pending or CollectorCommandStatus.Delivered && expiresAt <= now
-                    ? CollectorCommandStatus.Expired
-                    : status,
-                reader.GetString(reader.GetOrdinal("reason")),
-                reader.GetString(reader.GetOrdinal("actor_object_id")),
-                reader.GetString(reader.GetOrdinal("actor_name")),
-                Parse(reader.GetString(reader.GetOrdinal("issued_at"))),
-                expiresAt,
-                ParseOptional(reader, "delivered_at"),
-                ParseOptional(reader, "completed_at"),
-                ReadOptionalString(reader, "result_code")));
-        }
-
-        return records;
-    }
+        CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            "SELECT * FROM collector_commands WHERE collector_id = $id ORDER BY issued_at DESC, id LIMIT 50;",
+            [("$id", collectorId)],
+            reader =>
+            {
+                string status = reader.Str("status");
+                DateTimeOffset expiresAt = reader.Date("expires_at");
+                return new CollectorCommandRecord(
+                    reader.Str("id"),
+                    reader.Str("collector_id"),
+                    reader.Str("command"),
+                    status is CollectorCommandStatus.Pending or CollectorCommandStatus.Delivered && expiresAt <= now
+                        ? CollectorCommandStatus.Expired
+                        : status,
+                    reader.Str("reason"),
+                    reader.Str("actor_object_id"),
+                    reader.Str("actor_name"),
+                    reader.Date("issued_at"),
+                    expiresAt,
+                    reader.NullDate("delivered_at"),
+                    reader.NullDate("completed_at"),
+                    reader.NullStr("result_code"));
+            },
+            cancellationToken);
 
     /// <summary>
     /// Inside the heartbeat transaction: record reported results (audited, acknowledged),
@@ -336,24 +313,12 @@ public sealed partial class ManagementStore
             }
         }
 
-        List<string> expired = [];
-        await using (SqliteCommand select = connection.CreateCommand())
-        {
-            select.Transaction = transaction;
-            select.CommandText =
-                """
-                SELECT id FROM collector_commands
-                WHERE collector_id = $id AND status IN ('pending', 'delivered') AND expires_at <= $now
-                ORDER BY issued_at, id;
-                """;
-            select.Parameters.AddWithValue("$id", collectorId);
-            select.Parameters.AddWithValue("$now", Format(now));
-            await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                expired.Add(reader.GetString(0));
-            }
-        }
+        List<string> expired = await QueryListAsync(
+            connection, transaction,
+            "SELECT id FROM collector_commands WHERE collector_id = $id AND status IN ('pending', 'delivered') AND expires_at <= $now ORDER BY issued_at, id;",
+            [("$id", collectorId), ("$now", Format(now))],
+            r => r.GetString(0),
+            cancellationToken);
 
         foreach (string commandId in expired)
         {

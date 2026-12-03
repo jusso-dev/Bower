@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Security;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Bower.Abstractions;
 
 namespace Bower.Collector;
 
@@ -15,8 +15,6 @@ namespace Bower.Collector;
 /// </summary>
 public static class ManagementHttp
 {
-    private const string ServerAuthentication = "1.3.6.1.5.5.7.3.1";
-
     public static SocketsHttpHandler CreateHandler(CollectorSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -45,63 +43,15 @@ public static class ManagementHttp
         return handler;
     }
 
-    /// <summary>
-    /// Accepts what the platform accepts. Otherwise only a chain error may be retried, and
-    /// only against the configured roots: a name mismatch or a missing certificate is final.
-    /// </summary>
     internal static bool Validate(
         X509Certificate? certificate,
         X509Chain? presented,
         SslPolicyErrors errors,
-        X509Certificate2Collection roots)
-    {
-        if (errors == SslPolicyErrors.None)
-        {
-            return true;
-        }
+        X509Certificate2Collection roots) =>
+        HttpGuardHelpers.ValidateCustomRootCertificate(certificate, presented, errors, roots);
 
-        if (errors != SslPolicyErrors.RemoteCertificateChainErrors || certificate is null)
-        {
-            return false;
-        }
-
-        using X509Certificate2 leaf = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
-        using X509Chain chain = new();
-        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        chain.ChainPolicy.CustomTrustStore.AddRange(roots);
-        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        chain.ChainPolicy.ApplicationPolicy.Add(new Oid(ServerAuthentication));
-        if (presented is not null)
-        {
-            foreach (X509ChainElement element in presented.ChainElements)
-            {
-                chain.ChainPolicy.ExtraStore.Add(element.Certificate);
-            }
-        }
-
-        return chain.Build(leaf);
-    }
-
-    public static X509Certificate2Collection ReadCaBundle(string path)
-    {
-        X509Certificate2Collection roots = [];
-        try
-        {
-            roots.ImportFromPemFile(path);
-        }
-        catch (Exception exception) when (exception is IOException
-            or UnauthorizedAccessException
-            or CryptographicException)
-        {
-            throw new InvalidOperationException(
-                "BOWER_MANAGEMENT_CA_BUNDLE must name a readable PEM file of CA certificates.");
-        }
-
-        return roots.Count > 0
-            ? roots
-            : throw new InvalidOperationException(
-                "BOWER_MANAGEMENT_CA_BUNDLE must name a readable PEM file of CA certificates.");
-    }
+    public static X509Certificate2Collection ReadCaBundle(string path) =>
+        HttpGuardHelpers.ReadCaBundle(path, "BOWER_MANAGEMENT_CA_BUNDLE");
 
     private static string ReadPassword(string path)
     {

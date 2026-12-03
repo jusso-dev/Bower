@@ -201,22 +201,6 @@ public sealed class RelayHttp : IDisposable
         }
     }
 
-    private static X509Certificate2Collection ReadCaBundle(string path)
-    {
-        X509Certificate2Collection collection = [];
-        try
-        {
-            collection.ImportFromPemFile(path);
-        }
-        catch (Exception exception) when (exception is IOException
-            or UnauthorizedAccessException
-            or System.Security.Cryptography.CryptographicException)
-        {
-            collection.Clear();
-        }
-
-        return collection.Count > 0
-            ? collection
-            : throw new InvalidOperationException("BOWER_RELAY_CA_BUNDLE must name a readable PEM file of CA certificates.");
-    }
+    private static X509Certificate2Collection ReadCaBundle(string path) =>
+        Bower.Abstractions.HttpGuardHelpers.ReadCaBundle(path, "BOWER_RELAY_CA_BUNDLE");
 }

@@ -268,43 +268,11 @@ public sealed class RelayOutput(HttpClient client, string collectorId, TimeProvi
         }
     }
 
-    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
-    {
-        if (content.Headers.ContentLength > RelayProtocol.MaximumResponseBytes)
-        {
-            return null;
-        }
+    private static Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken) =>
+        HttpGuardHelpers.ReadBoundedAsync(content, RelayProtocol.MaximumResponseBytes, cancellationToken);
 
-        await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
-        using MemoryStream copy = new();
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
-        try
-        {
-            int read;
-            while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
-            {
-                if (copy.Length + read > RelayProtocol.MaximumResponseBytes)
-                {
-                    return null;
-                }
-
-                copy.Write(buffer, 0, read);
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-
-        return copy.ToArray();
-    }
-
-    private DateTimeOffset? ReadRetryAfter(RetryConditionHeaderValue? header)
-    {
-        DateTimeOffset now = time.GetUtcNow();
-        DateTimeOffset? at = header?.Delta is { } delta ? now.Add(delta) : header?.Date;
-        return at is null || at <= now ? null : at > now.Add(MaximumRetryAfter) ? now.Add(MaximumRetryAfter) : at;
-    }
+    private DateTimeOffset? ReadRetryAfter(RetryConditionHeaderValue? header) =>
+        HttpGuardHelpers.ReadRetryAfter(header, time.GetUtcNow(), MaximumRetryAfter);
 
     private sealed record BatchOutcome(
         IReadOnlyList<string> Acknowledged,

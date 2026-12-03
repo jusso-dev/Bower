@@ -52,38 +52,31 @@ public sealed partial class ManagementStore
             """,
             cancellationToken);
 
-    public async Task<(SetupDestination? Destination, SetupProbeChoice? Probe)> GetSetupStateAsync(
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM setup_state WHERE id = 1;";
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return (null, null);
-        }
-
-        SetupDestination? destination = ReadOptionalString(reader, "workspace_id") is { } workspaceId
-            ? new SetupDestination(
-                workspaceId,
-                ReadOptionalString(reader, "workspace_resource_id"),
-                ReadOptionalString(reader, "dcr_resource_id"),
-                reader.GetString(reader.GetOrdinal("table_name")),
-                reader.GetString(reader.GetOrdinal("destination_by")),
-                Parse(reader.GetString(reader.GetOrdinal("destination_at"))))
-            : null;
-        SetupProbeChoice? probe = ReadOptionalString(reader, "probe_profile") is { } profile
-            ? new SetupProbeChoice(
-                profile,
-                reader.GetString(reader.GetOrdinal("probe_by")),
-                Parse(reader.GetString(reader.GetOrdinal("probe_at"))))
-            : null;
-        return (destination, probe);
-    }
+    public Task<(SetupDestination? Destination, SetupProbeChoice? Probe)> GetSetupStateAsync(
+        CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            "SELECT * FROM setup_state WHERE id = 1;",
+            [],
+            reader =>
+            {
+                SetupDestination? destination = reader.NullStr("workspace_id") is { } workspaceId
+                    ? new SetupDestination(
+                        workspaceId,
+                        reader.NullStr("workspace_resource_id"),
+                        reader.NullStr("dcr_resource_id"),
+                        reader.Str("table_name"),
+                        reader.Str("destination_by"),
+                        reader.Date("destination_at"))
+                    : null;
+                SetupProbeChoice? probe = reader.NullStr("probe_profile") is { } profile
+                    ? new SetupProbeChoice(profile, reader.Str("probe_by"), reader.Date("probe_at"))
+                    : null;
+                return (destination, probe);
+            },
+            cancellationToken);
 
     /// <summary>Saves validated destination identifiers. Callers validate formats first.</summary>
-    public async Task SetSetupDestinationAsync(
+    public Task SetSetupDestinationAsync(
         string workspaceId,
         string? workspaceResourceId,
         string? dcrResourceId,
@@ -91,65 +84,55 @@ public sealed partial class ManagementStore
         string actorObjectId,
         string actorName,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        await CommandAsync(
-            connection,
-            transaction,
-            """
-            INSERT INTO setup_state (id, workspace_id, workspace_resource_id, dcr_resource_id, table_name, destination_by, destination_at)
-            VALUES (1, $workspace, $workspace_resource, $dcr, $table, $by, $at)
-            ON CONFLICT(id) DO UPDATE SET
-                workspace_id = excluded.workspace_id,
-                workspace_resource_id = excluded.workspace_resource_id,
-                dcr_resource_id = excluded.dcr_resource_id,
-                table_name = excluded.table_name,
-                destination_by = excluded.destination_by,
-                destination_at = excluded.destination_at;
-            """,
-            [
-                ("$workspace", workspaceId),
-                ("$workspace_resource", workspaceResourceId),
-                ("$dcr", dcrResourceId),
-                ("$table", table),
-                ("$by", actorName),
-                ("$at", Format(now))
-            ],
-            cancellationToken);
-        await InsertAuditAsync(
-            connection, transaction, "setup.destination-set", "destination",
-            actorObjectId, actorName, now, cancellationToken, "setup");
-        await transaction.CommitAsync(cancellationToken);
-    }
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(async (connection, transaction) =>
+        {
+            await CommandAsync(
+                connection, transaction,
+                """
+                INSERT INTO setup_state (id, workspace_id, workspace_resource_id, dcr_resource_id, table_name, destination_by, destination_at)
+                VALUES (1, $workspace, $workspace_resource, $dcr, $table, $by, $at)
+                ON CONFLICT(id) DO UPDATE SET
+                    workspace_id = excluded.workspace_id,
+                    workspace_resource_id = excluded.workspace_resource_id,
+                    dcr_resource_id = excluded.dcr_resource_id,
+                    table_name = excluded.table_name,
+                    destination_by = excluded.destination_by,
+                    destination_at = excluded.destination_at;
+                """,
+                [
+                    ("$workspace", workspaceId), ("$workspace_resource", workspaceResourceId),
+                    ("$dcr", dcrResourceId), ("$table", table), ("$by", actorName), ("$at", Format(now))
+                ],
+                cancellationToken);
+            await InsertAuditAsync(
+                connection, transaction, "setup.destination-set", "destination",
+                actorObjectId, actorName, now, cancellationToken, "setup");
+        }, cancellationToken);
 
-    public async Task SetSetupProbeProfileAsync(
+    public Task SetSetupProbeProfileAsync(
         string profile,
         string actorObjectId,
         string actorName,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        await CommandAsync(
-            connection,
-            transaction,
-            """
-            INSERT INTO setup_state (id, probe_profile, probe_by, probe_at) VALUES (1, $profile, $by, $at)
-            ON CONFLICT(id) DO UPDATE SET
-                probe_profile = excluded.probe_profile,
-                probe_by = excluded.probe_by,
-                probe_at = excluded.probe_at;
-            """,
-            [("$profile", profile), ("$by", actorName), ("$at", Format(now))],
-            cancellationToken);
-        await InsertAuditAsync(
-            connection, transaction, "setup.probe-profile-set", "probe-profile",
-            actorObjectId, actorName, now, cancellationToken, "setup");
-        await transaction.CommitAsync(cancellationToken);
-    }
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(async (connection, transaction) =>
+        {
+            await CommandAsync(
+                connection, transaction,
+                """
+                INSERT INTO setup_state (id, probe_profile, probe_by, probe_at) VALUES (1, $profile, $by, $at)
+                ON CONFLICT(id) DO UPDATE SET
+                    probe_profile = excluded.probe_profile,
+                    probe_by = excluded.probe_by,
+                    probe_at = excluded.probe_at;
+                """,
+                [("$profile", profile), ("$by", actorName), ("$at", Format(now))],
+                cancellationToken);
+            await InsertAuditAsync(
+                connection, transaction, "setup.probe-profile-set", "probe-profile",
+                actorObjectId, actorName, now, cancellationToken, "setup");
+        }, cancellationToken);
 
     /// <summary>
     /// Records a new running canary. At most one runs at a time (unique partial index). Insertion
@@ -274,18 +257,8 @@ public sealed partial class ManagementStore
     /// <summary>Marks runs a previous process left running as interrupted. Call at start-up.</summary>
     public async Task<int> InterruptSetupCanaryRunsAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        List<string> running = [];
-        await using (SqliteConnection connection = await OpenAsync(cancellationToken))
-        await using (SqliteCommand command = connection.CreateCommand())
-        {
-            command.CommandText = "SELECT id FROM setup_canary_runs WHERE state = 'running';";
-            await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                running.Add(reader.GetString(0));
-            }
-        }
-
+        List<string> running = await QueryListAsync(
+            "SELECT id FROM setup_canary_runs WHERE state = 'running';", [], r => r.GetString(0), cancellationToken);
         SetupCanaryResult interrupted = new(null, SetupOutcomes.Interrupted, false, null, null, false, null);
         foreach (string id in running)
         {
@@ -304,54 +277,45 @@ public sealed partial class ManagementStore
             $"WHERE state = '{SetupCanaryRunStates.Completed}' AND mode = '{Bower.Evidence.EvidenceModes.Verified}'",
             cancellationToken);
 
-    private async Task<SetupCanaryRun?> ReadSetupCanaryRunAsync(string filter, CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
+    private Task<SetupCanaryRun?> ReadSetupCanaryRunAsync(string filter, CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
             $"""
             SELECT id, profile, workspace_id, table_name, state, mode, outcome, collector_accepted, event_id,
                    latency_seconds, signed, bundle IS NOT NULL AS has_bundle, requested_by_name, requested_at, completed_at
             FROM setup_canary_runs {filter} ORDER BY rowid DESC LIMIT 1;
-            """;
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        string? outcome = ReadOptionalString(reader, "outcome");
-        (string Message, string Fix)? text = outcome is null ? null : SetupOutcomes.Describe(outcome);
-        int latency = reader.GetOrdinal("latency_seconds");
-        return new SetupCanaryRun(
-            reader.GetString(reader.GetOrdinal("id")),
-            reader.GetString(reader.GetOrdinal("profile")),
-            reader.GetString(reader.GetOrdinal("state")),
-            ReadOptionalString(reader, "mode"),
-            outcome,
-            text?.Message,
-            text?.Fix,
-            reader.GetInt64(reader.GetOrdinal("collector_accepted")) == 1,
-            ReadOptionalString(reader, "event_id"),
-            reader.GetString(reader.GetOrdinal("workspace_id")),
-            reader.GetString(reader.GetOrdinal("table_name")),
-            reader.IsDBNull(latency) ? null : reader.GetDouble(latency),
-            reader.GetInt64(reader.GetOrdinal("signed")) == 1,
-            reader.GetInt64(reader.GetOrdinal("has_bundle")) == 1,
-            reader.GetString(reader.GetOrdinal("requested_by_name")),
-            Parse(reader.GetString(reader.GetOrdinal("requested_at"))),
-            ParseOptional(reader, "completed_at"));
-    }
+            """,
+            [],
+            reader =>
+            {
+                string? outcome = reader.NullStr("outcome");
+                (string Message, string Fix)? text = outcome is null ? null : SetupOutcomes.Describe(outcome);
+                int latency = reader.GetOrdinal("latency_seconds");
+                return new SetupCanaryRun(
+                    reader.Str("id"),
+                    reader.Str("profile"),
+                    reader.Str("state"),
+                    reader.NullStr("mode"),
+                    outcome,
+                    text?.Message,
+                    text?.Fix,
+                    reader.Bool("collector_accepted"),
+                    reader.NullStr("event_id"),
+                    reader.Str("workspace_id"),
+                    reader.Str("table_name"),
+                    reader.IsDBNull(latency) ? null : reader.GetDouble(latency),
+                    reader.Bool("signed"),
+                    reader.Bool("has_bundle"),
+                    reader.Str("requested_by_name"),
+                    reader.Date("requested_at"),
+                    reader.NullDate("completed_at"));
+            },
+            cancellationToken);
 
     /// <summary>The signed bundle JSON of a finished run, or null.</summary>
-    public async Task<string?> GetSetupCanaryBundleAsync(string id, CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT bundle FROM setup_canary_runs WHERE id = $id;";
-        command.Parameters.AddWithValue("$id", id);
-        return await command.ExecuteScalarAsync(cancellationToken) as string;
-    }
+    public Task<string?> GetSetupCanaryBundleAsync(string id, CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            "SELECT bundle FROM setup_canary_runs WHERE id = $id;",
+            [("$id", id)], r => r.IsDBNull(0) ? null : r.GetString(0), cancellationToken);
 }
 
 public sealed class SetupCanaryBusyException()

@@ -140,24 +140,18 @@ public sealed partial class ManagementStore
             cancellationToken);
     }
 
-    private static async Task<(string? ObservedSince, long Events)> ReadRedactionTotalAsync(
+    private static Task<(string? ObservedSince, long Events)> ReadRedactionTotalAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string collectorId,
         string type,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText =
-            "SELECT observed_since, events FROM collector_redaction_totals WHERE collector_id = $collector AND type = $type;";
-        command.Parameters.AddWithValue("$collector", collectorId);
-        command.Parameters.AddWithValue("$type", type);
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? (reader.GetString(0), reader.GetInt64(1))
-            : (null, 0);
-    }
+        CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            connection, transaction,
+            "SELECT observed_since, events FROM collector_redaction_totals WHERE collector_id = $collector AND type = $type;",
+            [("$collector", collectorId), ("$type", type)],
+            r => ((string?)r.GetString(0), r.GetInt64(1)),
+            cancellationToken);
 
     /// <summary>The plain-English home view at <paramref name="now"/>.</summary>
     public async Task<HomeRecord> HomeAsync(DateTimeOffset now, CancellationToken cancellationToken)
@@ -168,32 +162,16 @@ public sealed partial class ManagementStore
         DateTimeOffset since = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero).AddDays(-(HomeStatus.WeekDays - 1));
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        List<RedactionReportCount> counts = [];
-        await using (SqliteCommand command = connection.CreateCommand())
-        {
-            command.CommandText =
-                """
-                SELECT type, SUM(events) FROM collector_redaction_days
-                WHERE day >= $since GROUP BY type ORDER BY type;
-                """;
-            command.Parameters.AddWithValue("$since", Day(since));
-            await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                counts.Add(new RedactionReportCount(reader.GetString(0), reader.GetInt64(1)));
-            }
-        }
-
-        HashSet<string> reporting = new(StringComparer.Ordinal);
-        await using (SqliteCommand command = connection.CreateCommand())
-        {
-            command.CommandText = "SELECT id FROM collectors WHERE redactions_observed_since IS NOT NULL;";
-            await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                reporting.Add(reader.GetString(0));
-            }
-        }
+        List<RedactionReportCount> counts = await QueryListAsync(
+            connection, null,
+            "SELECT type, SUM(events) FROM collector_redaction_days WHERE day >= $since GROUP BY type ORDER BY type;",
+            [("$since", Day(since))],
+            r => new RedactionReportCount(r.GetString(0), r.GetInt64(1)),
+            cancellationToken);
+        HashSet<string> reporting = (await QueryListAsync(
+            connection, null,
+            "SELECT id FROM collectors WHERE redactions_observed_since IS NOT NULL;",
+            [], r => r.GetString(0), cancellationToken)).ToHashSet(StringComparer.Ordinal);
 
         HomeRecord home = HomeStatus.Evaluate(collectors, latest, verified, counts, reporting, since, now);
         List<AlertMuteRecord> activeMutes = await ListActiveMutesAsync(now, cancellationToken);

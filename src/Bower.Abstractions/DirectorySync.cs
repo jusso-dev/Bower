@@ -1,13 +1,13 @@
 using System.Runtime.InteropServices;
 
-namespace Bower.Output.AmaSpool;
+namespace Bower.Abstractions;
 
 /// <summary>
 /// Flushes a directory's entries to disk (<c>fsync</c> on the directory), so a file renamed
 /// into it survives a power loss. .NET has no managed API for this: file handles refuse
 /// directories. Linux and macOS only; elsewhere (Windows journals renames) it is a no-op.
 /// </summary>
-internal static partial class DirectorySync
+public static partial class DirectorySync
 {
     private const int ReadOnly = 0;
     private const int LinuxCloseOnExec = 0x80000;
@@ -16,7 +16,7 @@ internal static partial class DirectorySync
     private const int LinuxNotSupported = 95;
     private const int MacNotSupported = 45;
 
-    public static void Flush(string directory)
+    public static void Flush(string directory, string label = "directory")
     {
         int flags;
         int notSupported;
@@ -39,7 +39,7 @@ internal static partial class DirectorySync
         if (descriptor < 0)
         {
             throw new IOException(
-                $"The AMA ready directory could not be opened for fsync (errno {Marshal.GetLastPInvokeError()}).");
+                $"The {label} could not be opened for fsync (errno {Marshal.GetLastPInvokeError()}).");
         }
 
         try
@@ -51,7 +51,7 @@ internal static partial class DirectorySync
                 // is nothing more to make durable there, and retrying would never succeed.
                 if (error != InvalidArgument && error != notSupported)
                 {
-                    throw new IOException($"The AMA ready directory could not be synced to disk (errno {error}).");
+                    throw new IOException($"The {label} could not be synced to disk (errno {error}).");
                 }
             }
         }

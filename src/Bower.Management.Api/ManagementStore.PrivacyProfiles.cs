@@ -111,21 +111,10 @@ public sealed partial class ManagementStore
     }
 
     public async Task<IReadOnlyList<PrivacyProfileVersionSummary>> ListPrivacyProfileVersionsAsync(
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            $"SELECT {VersionColumns} FROM privacy_profile_versions v ORDER BY v.created_at DESC, v.rowid DESC LIMIT 500;";
-        List<PrivacyProfileVersionSummary> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(ReadSummary(reader));
-        }
-
-        return records;
-    }
+        CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            $"SELECT {VersionColumns} FROM privacy_profile_versions v ORDER BY v.created_at DESC, v.rowid DESC LIMIT 500;",
+            [], ReadSummary, cancellationToken);
 
     public async Task<PrivacyProfileVersionDetail?> GetPrivacyProfileVersionAsync(
         string id,
@@ -327,11 +316,8 @@ public sealed partial class ManagementStore
     }
 
     public async Task<IReadOnlyList<PrivacyProfileAssignment>> ListPrivacyProfileAssignmentsAsync(
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
+        CancellationToken cancellationToken) =>
+        await QueryListAsync(
             """
             SELECT a.id, a.collector_id, a.version_id, v.profile_id, v.version, a.action, a.reason,
                    a.actor_name, a.occurred_at
@@ -339,12 +325,9 @@ public sealed partial class ManagementStore
             LEFT JOIN privacy_profile_versions v ON v.id = a.version_id
             ORDER BY a.id DESC
             LIMIT 250;
-            """;
-        List<PrivacyProfileAssignment> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(new PrivacyProfileAssignment(
+            """,
+            [],
+            reader => new PrivacyProfileAssignment(
                 reader.GetInt64(0),
                 reader.GetString(1),
                 reader.IsDBNull(2) ? null : reader.GetString(2),
@@ -353,11 +336,8 @@ public sealed partial class ManagementStore
                 reader.GetString(5),
                 reader.GetString(6),
                 reader.IsDBNull(7) ? null : reader.GetString(7),
-                Parse(reader.GetString(8))));
-        }
-
-        return records;
-    }
+                Parse(reader.GetString(8))),
+            cancellationToken);
 
     /// <summary>
     /// The collector's latest assignment history row (assigned or cleared), bound to its
@@ -474,36 +454,32 @@ public sealed partial class ManagementStore
         bool Assigned,
         string? VersionId);
 
-    private static async Task<DesiredPrivacyProfile?> ReadDesiredPrivacyProfileAsync(
+    private static Task<DesiredPrivacyProfile?> ReadDesiredPrivacyProfileAsync(
         SqliteConnection connection,
         string versionId,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT profile_id, version, content_hash FROM privacy_profile_versions WHERE id = $id;";
-        command.Parameters.AddWithValue("$id", versionId);
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? new DesiredPrivacyProfile(versionId, reader.GetString(0), reader.GetString(1), reader.GetString(2))
-            : null;
-    }
+        CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            connection, null,
+            "SELECT profile_id, version, content_hash FROM privacy_profile_versions WHERE id = $id;",
+            [("$id", versionId)],
+            r => new DesiredPrivacyProfile(versionId, r.GetString(0), r.GetString(1), r.GetString(2)),
+            cancellationToken);
 
     private static PrivacyProfileVersionSummary ReadSummary(SqliteDataReader reader) =>
         new(
-            reader.GetString(reader.GetOrdinal("id")),
-            reader.GetString(reader.GetOrdinal("profile_id")),
-            reader.GetString(reader.GetOrdinal("version")),
-            ReadOptionalString(reader, "description"),
-            reader.GetString(reader.GetOrdinal("content_hash")),
-            reader.GetString(reader.GetOrdinal("change_summary")),
-            Enum.Parse<PrivacyProfileVersionStatus>(reader.GetString(reader.GetOrdinal("status"))),
-            ReadOptionalString(reader, "author_name"),
-            Parse(reader.GetString(reader.GetOrdinal("created_at"))),
-            ReadOptionalString(reader, "reviewer_name"),
-            ParseOptional(reader, "reviewed_at"),
-            ReadOptionalString(reader, "review_reason"),
-            reader.GetInt32(reader.GetOrdinal("assigned_collectors")));
+            reader.Str("id"),
+            reader.Str("profile_id"),
+            reader.Str("version"),
+            reader.NullStr("description"),
+            reader.Str("content_hash"),
+            reader.Str("change_summary"),
+            Enum.Parse<PrivacyProfileVersionStatus>(reader.Str("status")),
+            reader.NullStr("author_name"),
+            reader.Date("created_at"),
+            reader.NullStr("reviewer_name"),
+            reader.NullDate("reviewed_at"),
+            reader.NullStr("review_reason"),
+            reader.Int("assigned_collectors"));
 
     private static async Task<IReadOnlyList<(string Id, string Status, ProfileSemanticVersion Parsed)>> ReadVersionsOfAsync(
         SqliteConnection connection,

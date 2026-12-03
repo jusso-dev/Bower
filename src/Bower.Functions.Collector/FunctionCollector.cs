@@ -276,30 +276,8 @@ public sealed partial class FunctionCollector(
         && (media.CharSet is null || string.Equals(media.CharSet.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Reads at most <paramref name="limit"/> bytes; null when the body is larger.</summary>
-    private static async Task<byte[]?> ReadBoundedAsync(Stream body, int limit, CancellationToken cancellationToken)
-    {
-        byte[] chunk = ArrayPool<byte>.Shared.Rent(81920);
-        try
-        {
-            using MemoryStream buffer = new();
-            int read;
-            while ((read = await body.ReadAsync(chunk.AsMemory(0, chunk.Length), cancellationToken)) > 0)
-            {
-                if (buffer.Length + read > limit)
-                {
-                    return null;
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
-
-            return buffer.ToArray();
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(chunk, clearArray: true);
-        }
-    }
+    private static Task<byte[]?> ReadBoundedAsync(Stream body, int limit, CancellationToken cancellationToken) =>
+        HttpGuardHelpers.ReadBoundedAsync(body, limit, cancellationToken, bufferSize: 81920);
 
     [LoggerMessage(EventId = 2000, Level = LogLevel.Warning,
         Message = "Delivery not acknowledged ({FailureCode}, {Count} record(s)); caller told to retry or rejected. Nothing retained.")]

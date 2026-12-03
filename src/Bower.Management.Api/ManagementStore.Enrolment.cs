@@ -507,22 +507,12 @@ public sealed partial class ManagementStore
             cancellationToken);
         if (firstUse)
         {
-            List<string> retired = [];
-            await using (SqliteCommand others = connection.CreateCommand())
-            {
-                others.Transaction = transaction;
-                others.CommandText = """
-                    SELECT id FROM collector_credentials
-                    WHERE collector_id = $collector AND status = 'active' AND id <> $id;
-                    """;
-                others.Parameters.AddWithValue("$collector", collectorId);
-                others.Parameters.AddWithValue("$id", assertion.CredentialId);
-                await using SqliteDataReader reader = await others.ExecuteReaderAsync(cancellationToken);
-                while (await reader.ReadAsync(cancellationToken))
-                {
-                    retired.Add(reader.GetString(0));
-                }
-            }
+            List<string> retired = await QueryListAsync(
+                connection, transaction,
+                "SELECT id FROM collector_credentials WHERE collector_id = $collector AND status = 'active' AND id <> $id;",
+                [("$collector", collectorId), ("$id", assertion.CredentialId)],
+                r => r.GetString(0),
+                cancellationToken);
 
             foreach (string id in retired)
             {
@@ -611,26 +601,12 @@ public sealed partial class ManagementStore
     public async Task<IReadOnlyList<CollectorCredentialRecord>> ListCredentialsAsync(
         string? collectorId,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT * FROM collector_credentials
-            WHERE $collector IS NULL OR collector_id = $collector
-            ORDER BY issued_at DESC, id
-            LIMIT {MaximumListedEnrolmentRecords};
-            """;
-        command.Parameters.AddWithValue("$collector", (object?)collectorId ?? DBNull.Value);
-        List<CollectorCredentialRecord> records = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            records.Add(ReadCredential(reader, now));
-        }
-
-        return records;
-    }
+        CancellationToken cancellationToken) =>
+        await QueryListAsync(
+            $"SELECT * FROM collector_credentials WHERE $collector IS NULL OR collector_id = $collector ORDER BY issued_at DESC, id LIMIT {MaximumListedEnrolmentRecords};",
+            [("$collector", collectorId)],
+            reader => ReadCredential(reader, now),
+            cancellationToken);
 
     /// <summary>
     /// Revokes an active credential: the collector's next request (its next heartbeat) is
@@ -682,18 +658,15 @@ public sealed partial class ManagementStore
             .Single(record => record.Id == credentialId);
     }
 
-    private async Task<EnrolmentTokenRecord?> GetEnrolmentTokenAsync(
+    private Task<EnrolmentTokenRecord?> GetEnrolmentTokenAsync(
         string id,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM enrolment_tokens WHERE id = $id;";
-        command.Parameters.AddWithValue("$id", id);
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadEnrolmentToken(reader, now) : null;
-    }
+        CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            "SELECT * FROM enrolment_tokens WHERE id = $id;",
+            [("$id", id)],
+            reader => ReadEnrolmentToken(reader, now),
+            cancellationToken);
 
     private static async Task InsertCredentialAsync(
         SqliteConnection connection,
@@ -758,70 +731,63 @@ public sealed partial class ManagementStore
             Parse(reader.GetString(0)), expiresAt);
     }
 
-    private static async Task<TokenRow?> ReadTokenRowAsync(
+    private static Task<TokenRow?> ReadTokenRowAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string id,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand select = connection.CreateCommand();
-        select.Transaction = transaction;
-        select.CommandText = "SELECT * FROM enrolment_tokens WHERE id = $id;";
-        select.Parameters.AddWithValue("$id", id);
-        await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        return new TokenRow(
-            reader.GetString(reader.GetOrdinal("token_hash")),
-            reader.GetString(reader.GetOrdinal("environment")),
-            ReadOptionalString(reader, "collector_id"),
-            Parse(reader.GetString(reader.GetOrdinal("expires_at"))),
-            ParseOptional(reader, "used_at"),
-            ReadOptionalString(reader, "used_by_collector_id"),
-            ReadOptionalString(reader, "used_credential_id"),
-            ParseOptional(reader, "revoked_at"));
-    }
+        CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            connection, transaction,
+            "SELECT * FROM enrolment_tokens WHERE id = $id;",
+            [("$id", id)],
+            reader => new TokenRow(
+                reader.Str("token_hash"),
+                reader.Str("environment"),
+                reader.NullStr("collector_id"),
+                reader.Date("expires_at"),
+                reader.NullDate("used_at"),
+                reader.NullStr("used_by_collector_id"),
+                reader.NullStr("used_credential_id"),
+                reader.NullDate("revoked_at")),
+            cancellationToken);
 
     private static EnrolmentTokenRecord ReadEnrolmentToken(SqliteDataReader reader, DateTimeOffset now)
     {
-        DateTimeOffset expiresAt = Parse(reader.GetString(reader.GetOrdinal("expires_at")));
-        DateTimeOffset? usedAt = ParseOptional(reader, "used_at");
-        DateTimeOffset? revokedAt = ParseOptional(reader, "revoked_at");
+        DateTimeOffset expiresAt = reader.Date("expires_at");
+        DateTimeOffset? usedAt = reader.NullDate("used_at");
+        DateTimeOffset? revokedAt = reader.NullDate("revoked_at");
         string status = revokedAt is not null ? EnrolmentTokenStatus.Revoked
             : usedAt is not null ? EnrolmentTokenStatus.Used
             : expiresAt <= now ? EnrolmentTokenStatus.Expired
             : EnrolmentTokenStatus.Active;
         return new EnrolmentTokenRecord(
-            reader.GetString(reader.GetOrdinal("id")),
-            reader.GetString(reader.GetOrdinal("environment")),
-            ReadOptionalString(reader, "collector_id"),
+            reader.Str("id"),
+            reader.Str("environment"),
+            reader.NullStr("collector_id"),
             status,
-            reader.GetString(reader.GetOrdinal("reason")),
-            reader.GetString(reader.GetOrdinal("created_by_object_id")),
-            reader.GetString(reader.GetOrdinal("created_by_name")),
-            Parse(reader.GetString(reader.GetOrdinal("created_at"))),
+            reader.Str("reason"),
+            reader.Str("created_by_object_id"),
+            reader.Str("created_by_name"),
+            reader.Date("created_at"),
             expiresAt,
             usedAt,
-            ReadOptionalString(reader, "used_by_collector_id"),
+            reader.NullStr("used_by_collector_id"),
             revokedAt);
     }
 
     private static CollectorCredentialRecord ReadCredential(SqliteDataReader reader, DateTimeOffset now)
     {
-        DateTimeOffset expiresAt = Parse(reader.GetString(reader.GetOrdinal("expires_at")));
-        string status = reader.GetString(reader.GetOrdinal("status"));
+        DateTimeOffset expiresAt = reader.Date("expires_at");
+        string status = reader.Str("status");
         return new CollectorCredentialRecord(
-            reader.GetString(reader.GetOrdinal("id")),
-            reader.GetString(reader.GetOrdinal("collector_id")),
+            reader.Str("id"),
+            reader.Str("collector_id"),
             status == CollectorCredentialStatus.Active && expiresAt <= now ? CollectorCredentialStatus.Expired : status,
-            reader.GetString(reader.GetOrdinal("origin")),
-            Parse(reader.GetString(reader.GetOrdinal("issued_at"))),
+            reader.Str("origin"),
+            reader.Date("issued_at"),
             expiresAt,
-            ParseOptional(reader, "last_used_at"),
-            ParseOptional(reader, "ended_at"));
+            reader.NullDate("last_used_at"),
+            reader.NullDate("ended_at"));
     }
 
     private sealed record TokenRow(

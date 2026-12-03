@@ -596,7 +596,7 @@ public sealed class QueueArchive
         File.Move(temporary, segmentPath, overwrite: false);
         RestrictPermissions(segmentPath);
         // Make the published names durable before retention can rely on them.
-        DirectorySync.Flush(directory);
+        DirectorySync.Flush(directory, "archive directory");
 
         ArchiveManifest manifest = new(
             "bower.security/v1",
@@ -619,7 +619,7 @@ public sealed class QueueArchive
         // Never replace a completed manifest: a collision means two writers share the archive.
         File.Move(manifestTemporary, manifestPath, overwrite: false);
         RestrictPermissions(manifestPath);
-        DirectorySync.Flush(directory);
+        DirectorySync.Flush(directory, "archive directory");
         return manifest;
     }
 

@@ -70,17 +70,11 @@ internal sealed class CollectorWindowsEventSink(PackRecordIntake intake, SqliteE
             $"windows-eventlog:{subscription.Id}:{subscription.Pack}:{subscription.Parser}",
             record,
             cancellationToken);
-        return outcome switch
-        {
-            PackRecordOutcome.Queued => WindowsEventSubmitOutcome.Queued,
-            PackRecordOutcome.Duplicate => WindowsEventSubmitOutcome.Duplicate,
-            PackRecordOutcome.Suppressed => WindowsEventSubmitOutcome.Suppressed,
-            PackRecordOutcome.NotSelected => WindowsEventSubmitOutcome.NotSelected,
-            PackRecordOutcome.Invalid => WindowsEventSubmitOutcome.Invalid,
-            PackRecordOutcome.TooLarge => WindowsEventSubmitOutcome.TooLarge,
-            PackRecordOutcome.Unavailable => WindowsEventSubmitOutcome.Unavailable,
-            _ => WindowsEventSubmitOutcome.Rejected
-        };
+        return PackRecordIntake.MapOutcome(
+            outcome,
+            WindowsEventSubmitOutcome.Queued, WindowsEventSubmitOutcome.Duplicate, WindowsEventSubmitOutcome.Suppressed,
+            WindowsEventSubmitOutcome.NotSelected, WindowsEventSubmitOutcome.Invalid, WindowsEventSubmitOutcome.TooLarge,
+            WindowsEventSubmitOutcome.Unavailable, WindowsEventSubmitOutcome.Rejected);
     }
 }
 
@@ -91,11 +85,7 @@ internal static class WindowsEventLogRoutes
     {
         foreach (WindowsEventSubscriptionOptions subscription in configuration.Subscriptions)
         {
-            if (PackRecordIntake.Parser(bundle, subscription.Pack, subscription.Parser) is null)
-            {
-                throw new InvalidOperationException(
-                    $"Windows Event Log subscription {subscription.Id}: pack {subscription.Pack} parser {subscription.Parser} is not an active parser of a loaded pack.");
-            }
+            PackRecordIntake.RequireParser(bundle, subscription.Pack, subscription.Parser, $"Windows Event Log subscription {subscription.Id}:");
         }
     }
 

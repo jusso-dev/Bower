@@ -170,27 +170,14 @@ public sealed partial class ManagementStore
         return existing with { UnmutedAt = existing.UnmutedAt ?? now, UnmutedByName = existing.UnmutedByName ?? actorName };
     }
 
-    internal async Task<List<AlertMuteRecord>> ListActiveMutesAsync(
+    internal Task<List<AlertMuteRecord>> ListActiveMutesAsync(
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT * FROM alert_mutes
-            WHERE unmuted_at IS NULL AND expires_at > $now
-            ORDER BY muted_at DESC;
-            """;
-        command.Parameters.AddWithValue("$now", Format(now));
-        List<AlertMuteRecord> mutes = [];
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            mutes.Add(MapAlertMute(reader));
-        }
-
-        return mutes;
-    }
+        CancellationToken cancellationToken) =>
+        QueryListAsync(
+            "SELECT * FROM alert_mutes WHERE unmuted_at IS NULL AND expires_at > $now ORDER BY muted_at DESC;",
+            [("$now", Format(now))],
+            MapAlertMute,
+            cancellationToken);
 
     internal async Task<bool> ShouldSendAlertNotificationAsync(
         string dedupKey,
@@ -198,137 +185,82 @@ public sealed partial class ManagementStore
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT last_sent_at, resolved_at FROM alert_notification_state
-            WHERE dedup_key = $key;
-            """;
-        command.Parameters.AddWithValue("$key", dedupKey);
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return true;
-        }
-
-        // If the condition previously cleared and returned, notify again immediately.
-        if (!reader.IsDBNull(1))
-        {
-            return true;
-        }
-
-        DateTimeOffset lastSent = Parse(reader.GetString(0));
-        return now - lastSent >= dedupWindow;
+        (DateTimeOffset LastSent, bool Resolved)? state = await QueryFirstOrDefaultAsync<(DateTimeOffset, bool)?>(
+            "SELECT last_sent_at, resolved_at FROM alert_notification_state WHERE dedup_key = $key;",
+            [("$key", dedupKey)],
+            r => (Parse(r.GetString(0)), !r.IsDBNull(1)),
+            cancellationToken);
+        return state is not { } row || row.Resolved || now - row.LastSent >= dedupWindow;
     }
 
-    internal async Task RecordAlertNotificationSentAsync(
+    internal Task RecordAlertNotificationSentAsync(
         string dedupKey,
         string conditionId,
         string severity,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        await CommandAsync(
-            connection,
-            transaction,
-            """
-            INSERT INTO alert_notification_state (dedup_key, condition_id, severity, last_sent_at, resolved_at, send_count)
-            VALUES ($key, $condition, $severity, $now, NULL, 1)
-            ON CONFLICT(dedup_key) DO UPDATE SET
-                severity = excluded.severity,
-                last_sent_at = excluded.last_sent_at,
-                resolved_at = NULL,
-                send_count = alert_notification_state.send_count + 1;
-            """,
-            [
-                ("$key", dedupKey),
-                ("$condition", conditionId),
-                ("$severity", severity),
-                ("$now", Format(now))
-            ],
-            cancellationToken);
-
-        await InsertAuditAsync(
-            connection,
-            transaction,
-            "alert.notification-sent",
-            dedupKey,
-            "system",
-            "Bower Alert Notifier",
-            now,
-            cancellationToken,
-            "alert-notification");
-
-        await transaction.CommitAsync(cancellationToken);
-    }
-
-    internal async Task ResolveClearedAlertNotificationsAsync(
-        IReadOnlySet<string> activeDedupKeys,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        List<string> openKeys = [];
-        await using (SqliteCommand select = connection.CreateCommand())
-        {
-            select.Transaction = transaction;
-            select.CommandText = "SELECT dedup_key FROM alert_notification_state WHERE resolved_at IS NULL;";
-            await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                string key = reader.GetString(0);
-                if (!activeDedupKeys.Contains(key))
-                {
-                    openKeys.Add(key);
-                }
-            }
-        }
-
-        foreach (string key in openKeys)
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(async (connection, transaction) =>
         {
             await CommandAsync(
                 connection,
                 transaction,
-                "UPDATE alert_notification_state SET resolved_at = $now WHERE dedup_key = $key;",
-                [("$now", Format(now)), ("$key", key)],
+                """
+                INSERT INTO alert_notification_state (dedup_key, condition_id, severity, last_sent_at, resolved_at, send_count)
+                VALUES ($key, $condition, $severity, $now, NULL, 1)
+                ON CONFLICT(dedup_key) DO UPDATE SET
+                    severity = excluded.severity,
+                    last_sent_at = excluded.last_sent_at,
+                    resolved_at = NULL,
+                    send_count = alert_notification_state.send_count + 1;
+                """,
+                [("$key", dedupKey), ("$condition", conditionId), ("$severity", severity), ("$now", Format(now))],
                 cancellationToken);
-        }
+            await InsertAuditAsync(
+                connection, transaction, "alert.notification-sent", dedupKey, "system",
+                "Bower Alert Notifier", now, cancellationToken, "alert-notification");
+        }, cancellationToken);
 
-        await transaction.CommitAsync(cancellationToken);
-    }
+    internal Task ResolveClearedAlertNotificationsAsync(
+        IReadOnlySet<string> activeDedupKeys,
+        DateTimeOffset now,
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(async (connection, transaction) =>
+        {
+            List<string> openKeys = await QueryListAsync(
+                connection, transaction,
+                "SELECT dedup_key FROM alert_notification_state WHERE resolved_at IS NULL;",
+                [], r => r.GetString(0), cancellationToken);
+            foreach (string key in openKeys)
+            {
+                if (!activeDedupKeys.Contains(key))
+                {
+                    await CommandAsync(
+                        connection, transaction,
+                        "UPDATE alert_notification_state SET resolved_at = $now WHERE dedup_key = $key;",
+                        [("$now", Format(now)), ("$key", key)],
+                        cancellationToken);
+                }
+            }
+        }, cancellationToken);
 
-    private static async Task<AlertMuteRecord?> ReadAlertMuteAsync(
+    private static Task<AlertMuteRecord?> ReadAlertMuteAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string id,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT * FROM alert_mutes WHERE id = $id;";
-        command.Parameters.AddWithValue("$id", id);
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? MapAlertMute(reader) : null;
-    }
+        CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync(
+            connection, transaction, "SELECT * FROM alert_mutes WHERE id = $id;", [("$id", id)], MapAlertMute, cancellationToken);
 
-    private static AlertMuteRecord MapAlertMute(SqliteDataReader reader)
-    {
-        int colOrd = reader.GetOrdinal("collector_id");
-        int unmutedAtOrd = reader.GetOrdinal("unmuted_at");
-        int unmutedByOrd = reader.GetOrdinal("unmuted_by_name");
-        return new AlertMuteRecord(
-            reader.GetString(reader.GetOrdinal("id")),
-            reader.GetString(reader.GetOrdinal("condition_id")),
-            reader.IsDBNull(colOrd) ? null : reader.GetString(colOrd),
-            reader.GetString(reader.GetOrdinal("reason")),
-            reader.GetString(reader.GetOrdinal("muted_by_object_id")),
-            reader.GetString(reader.GetOrdinal("muted_by_name")),
-            Parse(reader.GetString(reader.GetOrdinal("muted_at"))),
-            Parse(reader.GetString(reader.GetOrdinal("expires_at"))),
-            reader.IsDBNull(unmutedAtOrd) ? null : Parse(reader.GetString(unmutedAtOrd)),
-            reader.IsDBNull(unmutedByOrd) ? null : reader.GetString(unmutedByOrd));
-    }
+    private static AlertMuteRecord MapAlertMute(SqliteDataReader reader) =>
+        new(
+            reader.Str("id"),
+            reader.Str("condition_id"),
+            reader.NullStr("collector_id"),
+            reader.Str("reason"),
+            reader.Str("muted_by_object_id"),
+            reader.Str("muted_by_name"),
+            reader.Date("muted_at"),
+            reader.Date("expires_at"),
+            reader.NullDate("unmuted_at"),
+            reader.NullStr("unmuted_by_name"));
 }
