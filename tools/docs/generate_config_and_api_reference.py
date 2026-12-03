@@ -23,7 +23,19 @@ API_TARGET = ROOT / "docs/reference/api.md"
 
 ENV_PATTERN = re.compile(r"\b(BOWER_[A-Z0-9_]+)\b")
 ROUTE_PATTERN = re.compile(
-    r'\b(app|api|relay|group)\.Map(Get|Post|Put|Delete|Patch)\(\s*"([^"]+)"',
+    r'\b(app|api|relay|group)\.Map(Get|Post|Put|Delete|Patch)(\()\s*"([^"]+)"',
+    re.S,
+)
+REVIEW_PAIR_PATTERN = re.compile(
+    r'\bMapReviewPair\(\s*api\s*,\s*"([^"]+)"',
+    re.S,
+)
+SIGNED_DEPLOYMENT_PATTERN = re.compile(
+    r'\bMapSignedDeployment\(\s*api\s*,\s*"([^"]+)"',
+    re.S,
+)
+AGENT_ACTION_PATTERN = re.compile(
+    r'\bMapAgentAction\(\s*api\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)',
     re.S,
 )
 
@@ -101,30 +113,140 @@ def render_configuration() -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _skip_cs_token(text: str, i: int) -> int:
+    """Advance past a C# comment, char literal, or string literal starting at i."""
+    n = len(text)
+    if text.startswith("//", i):
+        nl = text.find("\n", i + 2)
+        return n if nl == -1 else nl + 1
+    if text.startswith("/*", i):
+        end = text.find("*/", i + 2)
+        return n if end == -1 else end + 2
+    if text[i] == "'":
+        i += 1
+        while i < n:
+            if text[i] == "\\":
+                i += 2
+                continue
+            if text[i] == "'":
+                return i + 1
+            i += 1
+        return n
+    verbatim = (
+        text.startswith('@"', i)
+        or text.startswith('$@"', i)
+        or text.startswith('@$"', i)
+    )
+    if verbatim:
+        i = text.index('"', i) + 1
+        while i < n:
+            if text[i] == '"':
+                if i + 1 < n and text[i + 1] == '"':
+                    i += 2
+                    continue
+                return i + 1
+            i += 1
+        return n
+    if text[i] == '"':
+        # Handle raw string literals ("""...""") as well as regular strings.
+        quotes = 0
+        while i + quotes < n and text[i + quotes] == '"':
+            quotes += 1
+        if quotes >= 3:
+            end = text.find('"' * quotes, i + quotes)
+            return n if end == -1 else end + quotes
+        i += 1
+        while i < n:
+            if text[i] == "\\":
+                i += 2
+                continue
+            if text[i] == '"':
+                return i + 1
+            i += 1
+        return n
+    return i
+
+
+def _scan_fluent_suffix(text: str, open_paren: int) -> str:
+    """Return the fluent builder chain after Map<Verb>(...) up to its terminating ';'."""
+    n = len(text)
+    i = open_paren
+    depth = 0
+    while i < n:
+        nxt = _skip_cs_token(text, i)
+        if nxt != i:
+            i = nxt
+            continue
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                i += 1
+                break
+        i += 1
+
+    start = i
+    chain_depth = 0
+    while i < n:
+        nxt = _skip_cs_token(text, i)
+        if nxt != i:
+            i = nxt
+            continue
+        ch = text[i]
+        if ch in "({[":
+            chain_depth += 1
+        elif ch in ")}]":
+            if chain_depth == 0:
+                break
+            chain_depth -= 1
+        elif ch == ";" and chain_depth == 0:
+            break
+        i += 1
+    return text[start:i]
+
+
+def _prefix_api(raw_path: str, default_prefix: str) -> str:
+    if default_prefix and not raw_path.startswith(default_prefix):
+        return f"{default_prefix}{raw_path}"
+    return raw_path
+
+
 def _extract_routes(file_path: Path, default_prefix: str) -> list[tuple[str, str, str]]:
     text = file_path.read_text(encoding="utf-8")
     routes: list[tuple[str, str, str]] = []
     for match in ROUTE_PATTERN.finditer(text):
         receiver = match.group(1)
         method = match.group(2).upper()
-        raw_path = match.group(3)
-        if receiver == "api" and not raw_path.startswith("/api"):
-            full_path = f"{default_prefix}{raw_path}"
-        else:
-            full_path = raw_path
-        # Look ahead briefly for RequireAuthorization("Role")
-        tail = text[match.end():match.end() + 900]
-        auth_match = re.search(r'RequireAuthorization\("([^"]+)"\)', tail)
-        allow_anon = "AllowAnonymous()" in tail[:300]
-        if allow_anon:
+        raw_path = match.group(4)
+        full_path = _prefix_api(raw_path, default_prefix) if receiver == "api" else raw_path
+        suffix = _scan_fluent_suffix(text, match.start(3))
+        auth_match = re.search(r'RequireAuthorization\("([^"]+)"\)', suffix)
+        if "AllowAnonymous()" in suffix:
             access = "Anonymous"
         elif auth_match:
             access = f"Role: `{auth_match.group(1)}`"
-        elif "IngestAuthenticationFilter" in tail[:500]:
+        elif "IngestAuthenticationFilter" in suffix:
             access = "Ingest bearer token"
         else:
             access = "Host policy"
         routes.append((method, full_path, access))
+
+    for match in REVIEW_PAIR_PATTERN.finditer(text):
+        prefix = _prefix_api(match.group(1), default_prefix)
+        routes.append(("POST", f"{prefix}/{{id}}/approve", "Role: `Approve`"))
+        routes.append(("POST", f"{prefix}/{{id}}/reject", "Role: `Approve`"))
+
+    for match in SIGNED_DEPLOYMENT_PATTERN.finditer(text):
+        full_path = _prefix_api(match.group(1), default_prefix)
+        routes.append(("GET", full_path, "Role: `Collector`"))
+
+    for match in AGENT_ACTION_PATTERN.finditer(text):
+        action, policy = match.group(1), match.group(2)
+        full_path = _prefix_api(f"/agents/{{id}}/{action}", default_prefix)
+        routes.append(("POST", full_path, f"Role: `{policy}`"))
+
     return routes
 
 
