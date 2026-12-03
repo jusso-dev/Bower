@@ -198,6 +198,23 @@ public sealed class RelayUnitTests
     }
 
     [Fact]
+    public async Task Intake_RejectsInvalidUtf8AsMalformed()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (RelayIntake intake, SqliteEventStore store) = await IntakeAsync(directory, ct);
+        (string payload, string fingerprint) = Arranged("event-a", "edge-01");
+        // A raw 0xFF byte inside the relay event id string (the JSON reader accepts it).
+        byte[] batch = Batch("edge-01", ("event-a~", fingerprint, payload));
+        batch[Array.IndexOf(batch, (byte)'~')] = 0xFF;
+
+        RelayIntakeOutcome outcome = await intake.AcceptAsync("edge-01", batch, ct);
+
+        Assert.Equal(400, outcome.StatusCode);
+        Assert.Empty(await store.LeaseAsync(10, TimeSpan.FromMinutes(1), ct));
+    }
+
+    [Fact]
     public async Task Intake_StoresPayloadBytesUnchangedAndIsIdempotent()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;

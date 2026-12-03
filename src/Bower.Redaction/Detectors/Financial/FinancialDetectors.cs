@@ -1,66 +1,64 @@
 using System.Text.RegularExpressions;
+using Bower.Redaction.Detectors;
 using Bower.Redaction.Privacy;
 using Bower.Redaction.Validation;
 
 namespace Bower.Redaction.Detectors.Financial;
 
-public sealed partial class CreditCardDetector : ISensitiveDetector
+/// <summary>
+/// Payment card number: 13 to 19 digits, Luhn and a known network prefix required. Groups may
+/// be joined by spaces, hyphens or zero-width characters in any layout, or by dots, slashes,
+/// underscores or middle dots (or split across array elements) in an exact printed layout, so
+/// URL path segments and dotted forms are found while decimals and versions are not.
+/// </summary>
+public sealed class CreditCardDetector : ISensitiveDetector
 {
+    // Printed layouts: 16 and 19 digits in fours, Amex 4-6-5, Diners 4-6-4 and 4-4-6,
+    // 13-digit Visa 4-4-5.
+    private static readonly int[][] GroupedLayouts =
+    [
+        [4, 4, 4, 4],
+        [4, 4, 4, 4, 3],
+        [4, 6, 5],
+        [4, 6, 4],
+        [4, 4, 6],
+        [4, 4, 5]
+    ];
+
     public string Id => DetectorIds.CreditCard;
     public string Category => DetectorCategories.Financial;
 
-    public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches) =>
+        DigitGroupScanner.Detect(text, 13, 19, IsCard, matches, Id, Category);
+
+    private static bool IsCard(ReadOnlySpan<char> digits, ReadOnlySpan<int> layout, bool grouped, out string? subKind)
     {
-        if (text.Length < 13 || !HasCardDigitRun(text))
+        subKind = null;
+        if (grouped && !MatchesGroupedLayout(layout))
         {
-            return;
+            return false;
         }
 
-        Span<char> digits = stackalloc char[19];
-        foreach (ValueMatch match in CardRegex().EnumerateMatches(text))
+        if (!ChecksumAlgorithms.Luhn(digits))
         {
-            ReadOnlySpan<char> slice = text.Slice(match.Index, match.Length);
-            int count = 0;
-            for (int i = 0; i < slice.Length; i++)
-            {
-                char c = slice[i];
-                if (char.IsAsciiDigit(c))
-                {
-                    if (count == 19)
-                    {
-                        count = 20;
-                        break;
-                    }
-
-                    digits[count++] = c;
-                }
-            }
-
-            if (count is < 13 or > 19)
-            {
-                continue;
-            }
-
-            ReadOnlySpan<char> card = digits[..count];
-            if (!ChecksumAlgorithms.Luhn(card))
-            {
-                continue;
-            }
-
-            string? network = ClassifyNetwork(card);
-            if (network is null)
-            {
-                continue;
-            }
-
-            matches.Add(new DetectionMatch(
-                Id,
-                Category,
-                match.Index,
-                match.Length,
-                Validated: true,
-                SubKind: network));
+            return false;
         }
+
+        subKind = ClassifyNetwork(digits);
+        return subKind is not null;
+    }
+
+    private static bool MatchesGroupedLayout(ReadOnlySpan<int> layout)
+    {
+        foreach (int[] candidate in GroupedLayouts)
+        {
+            if (layout.SequenceEqual(candidate))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string? ClassifyNetwork(ReadOnlySpan<char> digits)
@@ -107,38 +105,13 @@ public sealed partial class CreditCardDetector : ISensitiveDetector
         if (digits.Length is 14 or 16 &&
             (digits.StartsWith("36", StringComparison.Ordinal) ||
              digits.StartsWith("38", StringComparison.Ordinal) ||
-             digits.StartsWith("300", StringComparison.Ordinal)))
+             (digits.StartsWith("30", StringComparison.Ordinal) && digits[2] is >= '0' and <= '5')))
         {
             return "Diners";
         }
 
         return null;
     }
-
-    private static bool HasCardDigitRun(ReadOnlySpan<char> text)
-    {
-        int digits = 0;
-        for (int i = 0; i < text.Length; i++)
-        {
-            char c = text[i];
-            if (char.IsAsciiDigit(c))
-            {
-                if (++digits >= 13)
-                {
-                    return true;
-                }
-            }
-            else if (c is not (' ' or '-'))
-            {
-                digits = 0;
-            }
-        }
-
-        return false;
-    }
-
-    [GeneratedRegex(@"\b(?:\d[ -]*?){13,19}\b", RegexOptions.CultureInvariant)]
-    private static partial Regex CardRegex();
 }
 
 public sealed partial class BsbAccountDetector : RegexDetectorBase
@@ -147,42 +120,11 @@ public sealed partial class BsbAccountDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Financial;
     protected override Regex Pattern => BsbRegex();
 
-    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
-    {
-        if (text.Length < 11 || !HasBsbCandidate(text))
-        {
-            return;
-        }
-
-        base.Detect(text, path, matches);
-    }
-
-    private static bool HasBsbCandidate(ReadOnlySpan<char> text)
-    {
-        for (int i = 0; i <= text.Length - 11; i++)
-        {
-            if (!char.IsAsciiDigit(text[i]) || (i > 0 && (char.IsLetterOrDigit(text[i - 1]) || text[i - 1] == '_')))
-            {
-                continue;
-            }
-
-            int p = i;
-            if (!char.IsAsciiDigit(text[p + 1]) || !char.IsAsciiDigit(text[p + 2])) continue;
-            p += 3;
-            if (p < text.Length && (text[p] == '-' || char.IsWhiteSpace(text[p]))) p++;
-            if (p + 3 >= text.Length || !char.IsAsciiDigit(text[p]) || !char.IsAsciiDigit(text[p + 1]) || !char.IsAsciiDigit(text[p + 2])) continue;
-            char sep = text[p + 3];
-            if (sep is '/' or ':' or 'a' or 'A' || char.IsWhiteSpace(sep))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
+    // BSB (3-3 digits, any common separator) then the account number, separated by a slash,
+    // colon or spaces, or by an "account", "acct" or "acc" label. Digit lookarounds instead of
+    // \b so a run such as "BSB062000 ACCOUNT12345678" is still found.
     [GeneratedRegex(
-        @"\b(\d{3}[-\s]?\d{3})(?:[/\s:]+|[\s]*account[\s#:]*)(\d{4,10})\b",
+        @"(?<![\d.,])(\d{3}[\s\-.,_/\u00B7\u200B-\u200D\u2060\uFEFF]?\d{3})(?:[/\s:]+|\s*(?:account|acct|acc)(?:\s*(?:no\.?|number))?[\s#:.]*)(\d{4,10})(?![\d]|[.,]\d)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BsbRegex();
 }

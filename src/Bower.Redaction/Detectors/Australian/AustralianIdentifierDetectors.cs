@@ -1,152 +1,31 @@
 using System.Text.RegularExpressions;
+using Bower.Redaction.Detectors;
 using Bower.Redaction.Privacy;
 using Bower.Redaction.Validation;
 
 namespace Bower.Redaction.Detectors.Australian;
 
-public sealed partial class TfnDetector : RegexDetectorBase
+/// <summary>
+/// Tax File Number: 8 or 9 digits in the 3-3-3 (or 3-3-2) layout, checksum required. Written
+/// with any separator <see cref="DigitGroupScanner"/> accepts, so dots, zero-width joiners,
+/// fullwidth digits, an adjacent letter or a JSON exponent do not hide it.
+/// </summary>
+public sealed class TfnDetector : ISensitiveDetector
 {
-    public override string Id => DetectorIds.Tfn;
-    public override string Category => DetectorCategories.Australian;
-    protected override Regex Pattern => TfnRegex();
-    protected override bool RequiresValidation => true;
+    private static readonly int[] NineDigits = [3, 3, 3];
+    private static readonly int[] EightDigits = [3, 3, 2];
 
-    protected override bool Validate(ReadOnlySpan<char> matched)
+    public string Id => DetectorIds.Tfn;
+    public string Category => DetectorCategories.Australian;
+
+    public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches) =>
+        DigitGroupScanner.Detect(text, 8, 9, IsTfn, matches, Id, Category);
+
+    private static bool IsTfn(ReadOnlySpan<char> digits, ReadOnlySpan<int> layout, bool grouped, out string? subKind)
     {
-        string digits = ChecksumAlgorithms.DigitsOnly(matched);
-        return ChecksumAlgorithms.IsValidTfn(digits);
-    }
-
-    // 8–9 digits with optional spaces/hyphens; context labels increase confidence but checksum is required.
-    [GeneratedRegex(
-        @"\b(?:TFN|Tax\s*File\s*Number)?[:\s#-]*(\d{3}[\s-]?\d{3}[\s-]?\d{2,3})\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex TfnRegex();
-
-    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
-    {
-        if (text.Length < 8 || !HasTfnCandidate(text))
-        {
-            return;
-        }
-
-        Span<char> digits = stackalloc char[9];
-        foreach (ValueMatch match in TfnRegex().EnumerateMatches(text))
-        {
-            ReadOnlySpan<char> span = text.Slice(match.Index, match.Length);
-            int digitOffset = 0;
-            while (digitOffset < span.Length && !char.IsAsciiDigit(span[digitOffset]))
-            {
-                digitOffset++;
-            }
-
-            int digitCount = 0;
-            ReadOnlySpan<char> group = span[digitOffset..];
-            for (int i = 0; i < group.Length; i++)
-            {
-                char c = group[i];
-                if (char.IsAsciiDigit(c))
-                {
-                    if (digitCount == 9)
-                    {
-                        digitCount = 10;
-                        break;
-                    }
-
-                    digits[digitCount++] = c;
-                }
-            }
-
-            if (digitCount is not (8 or 9) || !ChecksumAlgorithms.IsValidTfn(digits[..digitCount]))
-            {
-                continue;
-            }
-
-            matches.Add(new DetectionMatch(
-                Id,
-                Category,
-                match.Index + digitOffset,
-                group.Length,
-                Validated: true));
-        }
-    }
-
-    internal static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
-
-    private static bool HasTfnCandidate(ReadOnlySpan<char> text)
-    {
-        int pos = 0;
-        while (pos <= text.Length - 8)
-        {
-            int rel = text[pos..].IndexOfAnyInRange('0', '9');
-            if (rel < 0)
-            {
-                return false;
-            }
-
-            int i = pos + rel;
-            if (i > text.Length - 8)
-            {
-                return false;
-            }
-
-            if (i == 0 || !char.IsAsciiDigit(text[i - 1]))
-            {
-                int p = i;
-                if (MatchDigits(text, ref p, 3))
-                {
-                    SkipOptionalSep(text, ref p, allowHyphen: true);
-                    if (MatchDigits(text, ref p, 3))
-                    {
-                        SkipOptionalSep(text, ref p, allowHyphen: true);
-                        if (MatchDigits(text, ref p, 2))
-                        {
-                            if (p < text.Length && char.IsAsciiDigit(text[p])) p++;
-                            if (p == text.Length || !IsWordChar(text[p]))
-                            {
-                                return true;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Skip past the contiguous digit run starting at i.
-            pos = i + 1;
-            while (pos < text.Length && char.IsAsciiDigit(text[pos]))
-            {
-                pos++;
-            }
-        }
-
-        return false;
-    }
-
-    internal static bool MatchDigits(ReadOnlySpan<char> text, ref int pos, int count)
-    {
-        if (pos + count > text.Length)
-        {
-            return false;
-        }
-
-        for (int k = 0; k < count; k++)
-        {
-            if (!char.IsAsciiDigit(text[pos + k]))
-            {
-                return false;
-            }
-        }
-
-        pos += count;
-        return true;
-    }
-
-    internal static void SkipOptionalSep(ReadOnlySpan<char> text, ref int pos, bool allowHyphen)
-    {
-        if (pos < text.Length && (char.IsWhiteSpace(text[pos]) || (allowHyphen && text[pos] == '-')))
-        {
-            pos++;
-        }
+        subKind = null;
+        return DigitGroupScanner.FitsLayout(layout, digits.Length == 9 ? NineDigits : EightDigits, grouped)
+            && ChecksumAlgorithms.IsValidTfn(digits);
     }
 }
 
@@ -156,165 +35,64 @@ public sealed partial class CrnDetector : RegexDetectorBase
     public override string Category => DetectorCategories.Australian;
     protected override Regex Pattern => CrnRegex();
 
+    // Services Australia publishes no CRN check-character algorithm, so a CRN is a pattern
+    // match only and must not claim checksum validation. Groups take the same separators as
+    // the checksum identifiers (dot, slash, underscore, middle dot, zero-width characters).
     [GeneratedRegex(
-        @"\b(?:CRN|Customer\s*Reference\s*Number|Centrelink)?[:\s#-]*(\d{3}[\s-]?\d{3}[\s-]?\d{3}[A-Za-z])\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        @"(?<![\p{Nd}A-Za-z])\d{3}[\s\-./_\u00B7\u200B-\u200D\u2060\uFEFF]?\d{3}[\s\-./_\u00B7\u200B-\u200D\u2060\uFEFF]?\d{3}[A-Za-z](?![A-Za-z0-9])",
+        RegexOptions.CultureInvariant)]
     private static partial Regex CrnRegex();
 
     public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
     {
-        if (text.Length < 10 || !HasDigitFollowedByAsciiLetter(text))
+        if (text.Length < 10)
         {
             return;
         }
 
         foreach (ValueMatch match in CrnRegex().EnumerateMatches(text))
         {
-            ReadOnlySpan<char> span = text.Slice(match.Index, match.Length);
-            int digitOffset = 0;
-            while (digitOffset < span.Length && !char.IsAsciiDigit(span[digitOffset]))
-            {
-                digitOffset++;
-            }
-
-            // Services Australia publishes no CRN check-character algorithm, so a CRN is a
-            // pattern match only and must not claim checksum validation.
-            matches.Add(new DetectionMatch(Id, Category, match.Index + digitOffset, span.Length - digitOffset, Validated: false));
+            matches.Add(new DetectionMatch(Id, Category, match.Index, match.Length, Validated: false));
         }
-    }
-
-    private static bool HasDigitFollowedByAsciiLetter(ReadOnlySpan<char> text)
-    {
-        for (int i = 8; i < text.Length - 1; i++)
-        {
-            if (char.IsAsciiDigit(text[i]) && char.IsAsciiLetter(text[i + 1]))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }
 
-public sealed partial class MedicareDetector : RegexDetectorBase
+/// <summary>Medicare card number: 10 digits in the 4-5-1 layout, checksum required.</summary>
+public sealed class MedicareDetector : ISensitiveDetector
 {
-    public override string Id => DetectorIds.Medicare;
-    public override string Category => DetectorCategories.Australian;
-    protected override Regex Pattern => MedicareRegex();
-    protected override bool RequiresValidation => true;
+    private static readonly int[] Layout = [4, 5, 1];
 
-    [GeneratedRegex(@"\b(\d{4}[\s-]?\d{5}[\s-]?\d)\b", RegexOptions.CultureInvariant)]
-    private static partial Regex MedicareRegex();
+    public string Id => DetectorIds.Medicare;
+    public string Category => DetectorCategories.Australian;
 
-    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches) =>
+        DigitGroupScanner.Detect(text, 10, 10, IsMedicare, matches, Id, Category);
+
+    private static bool IsMedicare(ReadOnlySpan<char> digits, ReadOnlySpan<int> layout, bool grouped, out string? subKind)
     {
-        if (text.Length < 10 || !HasMedicareCandidate(text))
-        {
-            return;
-        }
-
-        Span<char> digits = stackalloc char[10];
-        foreach (ValueMatch match in MedicareRegex().EnumerateMatches(text))
-        {
-            ReadOnlySpan<char> span = text.Slice(match.Index, match.Length);
-            int count = ExtractAsciiDigits(span, digits);
-            if (count != 10 || !ChecksumAlgorithms.IsValidMedicare(digits))
-            {
-                continue;
-            }
-
-            matches.Add(new DetectionMatch(Id, Category, match.Index, match.Length, Validated: true));
-        }
-    }
-
-    internal static int ExtractAsciiDigits(ReadOnlySpan<char> span, Span<char> destination)
-    {
-        int count = 0;
-        for (int i = 0; i < span.Length; i++)
-        {
-            char c = span[i];
-            if (char.IsAsciiDigit(c))
-            {
-                if (count == destination.Length)
-                {
-                    return -1;
-                }
-
-                destination[count++] = c;
-            }
-        }
-
-        return count;
-    }
-
-    private static bool HasMedicareCandidate(ReadOnlySpan<char> text)
-    {
-        int pos = 0;
-        while (pos <= text.Length - 10)
-        {
-            int rel = text[pos..].IndexOfAnyInRange('2', '6');
-            if (rel < 0)
-            {
-                return false;
-            }
-
-            int i = pos + rel;
-            if (i > text.Length - 10)
-            {
-                return false;
-            }
-
-            if (i == 0 || !TfnDetector.IsWordChar(text[i - 1]))
-            {
-                int p = i + 1;
-                if (TfnDetector.MatchDigits(text, ref p, 3))
-                {
-                    TfnDetector.SkipOptionalSep(text, ref p, allowHyphen: true);
-                    if (TfnDetector.MatchDigits(text, ref p, 5))
-                    {
-                        TfnDetector.SkipOptionalSep(text, ref p, allowHyphen: true);
-                        if (TfnDetector.MatchDigits(text, ref p, 1)
-                            && (p == text.Length || !TfnDetector.IsWordChar(text[p])))
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-
-            pos = i + 1;
-        }
-
-        return false;
+        subKind = null;
+        return DigitGroupScanner.FitsLayout(layout, Layout, grouped) && ChecksumAlgorithms.IsValidMedicare(digits);
     }
 }
 
-public sealed partial class IhiDetector : RegexDetectorBase
+/// <summary>
+/// Individual Healthcare Identifier: 16 digits starting 800360, Luhn required, written whole
+/// or in the 4-4-4-4 display layout.
+/// </summary>
+public sealed class IhiDetector : ISensitiveDetector
 {
-    public override string Id => DetectorIds.Ihi;
-    public override string Category => DetectorCategories.Australian;
-    protected override Regex Pattern => IhiRegex();
+    private static readonly int[] Layout = [4, 4, 4, 4];
 
-    [GeneratedRegex(@"\b(800360\d{10})\b", RegexOptions.CultureInvariant)]
-    private static partial Regex IhiRegex();
+    public string Id => DetectorIds.Ihi;
+    public string Category => DetectorCategories.Australian;
 
-    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches) =>
+        DigitGroupScanner.Detect(text, 16, 16, IsIhi, matches, Id, Category);
+
+    private static bool IsIhi(ReadOnlySpan<char> digits, ReadOnlySpan<int> layout, bool grouped, out string? subKind)
     {
-        if (text.Length < 16 || !text.Contains("800360", StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        foreach (ValueMatch match in IhiRegex().EnumerateMatches(text))
-        {
-            if (!ChecksumAlgorithms.IsValidIhi(text.Slice(match.Index, match.Length)))
-            {
-                continue;
-            }
-
-            matches.Add(new DetectionMatch(Id, Category, match.Index, match.Length, Validated: true));
-        }
+        subKind = null;
+        return DigitGroupScanner.FitsLayout(layout, Layout, grouped) && ChecksumAlgorithms.IsValidIhi(digits);
     }
 }
 
@@ -349,157 +127,39 @@ public sealed partial class PassportDetector : RegexDetectorBase
     }
 }
 
-public sealed partial class AbnDetector : RegexDetectorBase
+/// <summary>Australian Business Number: 11 digits in the 2-3-3-3 layout, checksum required.</summary>
+public sealed class AbnDetector : ISensitiveDetector
 {
-    public override string Id => DetectorIds.Abn;
-    public override string Category => DetectorCategories.Australian;
-    protected override Regex Pattern => AbnRegex();
+    private static readonly int[] Layout = [2, 3, 3, 3];
 
-    [GeneratedRegex(@"\b(\d{2}[\s]?\d{3}[\s]?\d{3}[\s]?\d{3})\b", RegexOptions.CultureInvariant)]
-    private static partial Regex AbnRegex();
+    public string Id => DetectorIds.Abn;
+    public string Category => DetectorCategories.Australian;
 
-    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches) =>
+        DigitGroupScanner.Detect(text, 11, 11, IsAbn, matches, Id, Category);
+
+    private static bool IsAbn(ReadOnlySpan<char> digits, ReadOnlySpan<int> layout, bool grouped, out string? subKind)
     {
-        if (text.Length < 11 || !HasAbnCandidate(text))
-        {
-            return;
-        }
-
-        Span<char> digits = stackalloc char[11];
-        foreach (ValueMatch match in AbnRegex().EnumerateMatches(text))
-        {
-            int count = MedicareDetector.ExtractAsciiDigits(text.Slice(match.Index, match.Length), digits);
-            if (count != 11 || !ChecksumAlgorithms.IsValidAbn(digits))
-            {
-                continue;
-            }
-
-            matches.Add(new DetectionMatch(Id, Category, match.Index, match.Length, Validated: true));
-        }
-    }
-
-    private static bool HasAbnCandidate(ReadOnlySpan<char> text)
-    {
-        int pos = 0;
-        while (pos <= text.Length - 11)
-        {
-            int rel = text[pos..].IndexOfAnyInRange('0', '9');
-            if (rel < 0)
-            {
-                return false;
-            }
-
-            int i = pos + rel;
-            if (i > text.Length - 11)
-            {
-                return false;
-            }
-
-            if (i == 0 || !TfnDetector.IsWordChar(text[i - 1]))
-            {
-                int p = i;
-                if (TfnDetector.MatchDigits(text, ref p, 2))
-                {
-                    TfnDetector.SkipOptionalSep(text, ref p, allowHyphen: false);
-                    if (TfnDetector.MatchDigits(text, ref p, 3))
-                    {
-                        TfnDetector.SkipOptionalSep(text, ref p, allowHyphen: false);
-                        if (TfnDetector.MatchDigits(text, ref p, 3))
-                        {
-                            TfnDetector.SkipOptionalSep(text, ref p, allowHyphen: false);
-                            if (TfnDetector.MatchDigits(text, ref p, 3)
-                                && (p == text.Length || !TfnDetector.IsWordChar(text[p])))
-                            {
-                                return true;
-                            }
-                        }
-                    }
-                }
-            }
-
-            pos = i + 1;
-            while (pos < text.Length && char.IsAsciiDigit(text[pos]))
-            {
-                pos++;
-            }
-        }
-
-        return false;
+        subKind = null;
+        return DigitGroupScanner.FitsLayout(layout, Layout, grouped) && ChecksumAlgorithms.IsValidAbn(digits);
     }
 }
 
-public sealed partial class AcnDetector : RegexDetectorBase
+/// <summary>Australian Company Number: 9 digits in the 3-3-3 layout, checksum required.</summary>
+public sealed class AcnDetector : ISensitiveDetector
 {
-    public override string Id => DetectorIds.Acn;
-    public override string Category => DetectorCategories.Australian;
-    protected override Regex Pattern => AcnRegex();
+    private static readonly int[] Layout = [3, 3, 3];
 
-    [GeneratedRegex(@"\b(\d{3}[\s]?\d{3}[\s]?\d{3})\b", RegexOptions.CultureInvariant)]
-    private static partial Regex AcnRegex();
+    public string Id => DetectorIds.Acn;
+    public string Category => DetectorCategories.Australian;
 
-    public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
+    public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches) =>
+        DigitGroupScanner.Detect(text, 9, 9, IsAcn, matches, Id, Category);
+
+    private static bool IsAcn(ReadOnlySpan<char> digits, ReadOnlySpan<int> layout, bool grouped, out string? subKind)
     {
-        if (text.Length < 9 || !HasAcnCandidate(text))
-        {
-            return;
-        }
-
-        Span<char> digits = stackalloc char[9];
-        foreach (ValueMatch match in AcnRegex().EnumerateMatches(text))
-        {
-            int count = MedicareDetector.ExtractAsciiDigits(text.Slice(match.Index, match.Length), digits);
-            if (count != 9 || !ChecksumAlgorithms.IsValidAcn(digits))
-            {
-                continue;
-            }
-
-            matches.Add(new DetectionMatch(Id, Category, match.Index, match.Length, Validated: true));
-        }
-    }
-
-    private static bool HasAcnCandidate(ReadOnlySpan<char> text)
-    {
-        int pos = 0;
-        while (pos <= text.Length - 9)
-        {
-            int rel = text[pos..].IndexOfAnyInRange('0', '9');
-            if (rel < 0)
-            {
-                return false;
-            }
-
-            int i = pos + rel;
-            if (i > text.Length - 9)
-            {
-                return false;
-            }
-
-            if (i == 0 || !TfnDetector.IsWordChar(text[i - 1]))
-            {
-                int p = i;
-                if (TfnDetector.MatchDigits(text, ref p, 3))
-                {
-                    TfnDetector.SkipOptionalSep(text, ref p, allowHyphen: false);
-                    if (TfnDetector.MatchDigits(text, ref p, 3))
-                    {
-                        TfnDetector.SkipOptionalSep(text, ref p, allowHyphen: false);
-                        if (TfnDetector.MatchDigits(text, ref p, 3)
-                            && (p == text.Length || !TfnDetector.IsWordChar(text[p])))
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-
-            pos = i + 1;
-            while (pos < text.Length && char.IsAsciiDigit(text[pos]))
-            {
-                pos++;
-            }
-        }
-
-        return false;
+        subKind = null;
+        return DigitGroupScanner.FitsLayout(layout, Layout, grouped) && ChecksumAlgorithms.IsValidAcn(digits);
     }
 }
 
@@ -562,7 +222,7 @@ public sealed partial class DvaDetector : RegexDetectorBase
                 p++;
             }
 
-            if (TfnDetector.MatchDigits(text, ref p, 4))
+            if (MatchFourAsciiDigits(text, p))
             {
                 return true;
             }
@@ -572,6 +232,13 @@ public sealed partial class DvaDetector : RegexDetectorBase
 
         return false;
     }
+
+    private static bool MatchFourAsciiDigits(ReadOnlySpan<char> text, int pos) =>
+        pos + 4 <= text.Length
+        && char.IsAsciiDigit(text[pos])
+        && char.IsAsciiDigit(text[pos + 1])
+        && char.IsAsciiDigit(text[pos + 2])
+        && char.IsAsciiDigit(text[pos + 3]);
 }
 
 /// <summary>

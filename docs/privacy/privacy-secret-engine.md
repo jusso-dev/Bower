@@ -190,10 +190,10 @@ so such an alert is not queued).
 
 | Id | Validation |
 | --- | --- |
-| `au.tfn` | ATO 8/9-digit checksum |
+| `au.tfn` | ATO 8/9-digit checksum (3-3-3 or 3-3-2 groups) |
 | `au.crn` | Pattern only (9 digits + letter); Services Australia publishes no check-character algorithm, so findings report `Validated: false` |
-| `au.medicare` | Medicare checksum + issue digit |
-| `au.ihi` | `800360` + Luhn |
+| `au.medicare` | Medicare checksum + issue digit (4-5-1 groups) |
+| `au.ihi` | `800360` + Luhn, whole or in the 4-4-4-4 display layout |
 | `au.passport` | Format + contextual label |
 | `au.driver-licence` | State-heuristic formats (context gated) |
 | `au.abn` | ABN mod-89 |
@@ -204,6 +204,35 @@ so such an alert is not queued).
 
 `fin.credit-card` (Luhn + network), `fin.bsb-account`, `fin.iban` (mod-97),
 `fin.swift-bic`, `fin.payid`.
+
+### Separators and boundaries for structured numbers
+
+`au.tfn`, `au.medicare`, `au.ihi`, `au.abn`, `au.acn` and `fin.credit-card` share one
+linear digit-group scanner (`DigitGroupScanner`). It accepts how producers actually write
+these numbers, and the checksum stays the false-positive control:
+
+- Groups joined by spaces, tabs, no-break spaces, hyphens or zero-width characters
+  (U+200B to U+200D, U+2060, U+FEFF), in the identifier's layout or with groups written
+  together.
+- Groups joined by one dot, slash, underscore or middle dot, but only in the identifier's
+  exact layout (3-3-3 for a TFN, 4-4-4-4 and the other printed card layouts). Decimals such as
+  `123456.782` are therefore not read as a TFN. A grouped match that continues with the same
+  separator into another number (`10.123.456.78`, `v2.123.456.782`) is part of that longer
+  number and is skipped. A card number written as URL path segments (`/v1/4532/0151/1283/0366/`)
+  is found.
+- Any Unicode decimal digit (fullwidth `１２３`), folded to ASCII before the checksum.
+- Digits next to a letter: a JSON number in exponent form (`123456782e0`), an id prefix or
+  suffix (`A123456009B`). A single digit run inside a hexadecimal token of at least 16
+  characters with at least four hex letters (a hash or trace id) is skipped.
+
+A card number split across consecutive short digit-only string elements of one array
+(`["4532", "0151", "1283", "0366"]`) is matched in a printed card layout, and every element
+of the match takes the card action. Numeric arrays and other identifiers are not correlated
+across elements: status codes and three-digit groups would pass the shorter checksums by
+chance.
+
+`au.crn` and `fin.bsb-account` stay pattern detectors with the same separator set; the BSB
+account label also accepts `acct` and `acc`.
 
 `fin.iban` conservatively checks the IBAN-shaped value and its mod-97 checksum. It
 does not require a fixed country-code list, so checksum-valid non-IBAN strings can
@@ -314,6 +343,17 @@ AWS, Azure, Entra, GCP, JWT, OAuth, provider API keys (OpenAI, Anthropic,
 GitHub, GitLab, Slack, Stripe, Twilio, Cloudflare, Atlassian, Datadog,
 PagerDuty, Okta, MongoDB, Snowflake), Kubernetes, Docker, database connection
 strings, environment variable assignments, PEM/PKCS8/SSH/PGP/X.509.
+
+- `secret.jwt` matches any three base64url segments (at least eight characters each) whose
+  header or claims segment decodes to JSON structure (`{"` or `[`), not only headers that
+  start with `eyJ`.
+- `secret.oauth` matches `access_token`, `refresh_token` and `id_token` with an underscore,
+  hyphen, space or nothing between the words, in any case, with `:` or `=` and an optional
+  `Bearer` scheme (`Access-Token: Bearer ...`).
+- `secret.env-var` matches credential assignments (`password`, `passwd`, `secret`, `token`,
+  `api_key`, `private_key`, `client_secret`, `access_key`, `auth_token`, with `_`, `-` or
+  nothing between words) in any case, with `:` or `=`.
+- GitHub tokens match `ghp`, `gho`, `ghu`, `ghs` and `ghr` followed by `_`, `.` or `-`.
 
 `crypto.material` sub-kinds come from the exact `-----BEGIN <label>-----` header
 (body text never changes them) and appear in metadata as

@@ -109,17 +109,17 @@ public sealed partial class PrivacyEngine : IEventRedactor
     private static (DetectorGate Flags, byte MinLength, byte MinDigits, byte MinRunDigits) ResolvePreconditions(ISensitiveDetector detector) =>
         detector switch
         {
-            TfnDetector => (DetectorGate.None, 8, 8, 8),
-            CrnDetector => (DetectorGate.NeedsDigitLetter, 10, 9, 9),
-            MedicareDetector => (DetectorGate.None, 10, 10, 10),
-            IhiDetector => (DetectorGate.None, 16, 16, 16),
+            TfnDetector => (DetectorGate.None, 8, 8, 0),
+            CrnDetector => (DetectorGate.NeedsDigitLetter, 10, 9, 0),
+            MedicareDetector => (DetectorGate.None, 10, 10, 0),
+            IhiDetector => (DetectorGate.None, 16, 16, 0),
             PassportDetector => (DetectorGate.None, 16, 7, 7),
             DriverLicenceDetector => (DetectorGate.None, 10, 6, 6),
-            AbnDetector => (DetectorGate.None, 11, 11, 11),
-            AcnDetector => (DetectorGate.None, 9, 9, 9),
+            AbnDetector => (DetectorGate.None, 11, 11, 0),
+            AcnDetector => (DetectorGate.None, 9, 9, 0),
             DvaDetector => (DetectorGate.None, 6, 4, 4),
-            CreditCardDetector => (DetectorGate.None, 13, 13, 13),
-            BsbAccountDetector => (DetectorGate.None, 11, 10, 6),
+            CreditCardDetector => (DetectorGate.None, 13, 13, 0),
+            BsbAccountDetector => (DetectorGate.None, 11, 10, 0),
             IbanDetector => (DetectorGate.NeedsIbanPrefix, 15, 2, 2),
             SwiftBicDetector => (DetectorGate.NeedsUpper, 8, 0, 0),
             PayIdDetector => (DetectorGate.None, 7, 0, 0),
@@ -136,13 +136,13 @@ public sealed partial class PrivacyEngine : IEventRedactor
             AzureSecretDetector => (DetectorGate.NeedsEq, 16, 0, 0),
             EntraTokenDetector => (DetectorGate.None, 22, 0, 0),
             GcpSecretDetector => (DetectorGate.None, 6, 0, 0),
-            JwtDetector => (DetectorGate.NeedsDot, 35, 0, 0),
-            OAuthTokenDetector => (DetectorGate.None, 16, 0, 0),
+            JwtDetector => (DetectorGate.NeedsDot, 26, 0, 0),
+            OAuthTokenDetector => (DetectorGate.None, 9, 0, 0),
             ApiKeyDetector => (DetectorGate.None, 16, 0, 0),
             KubernetesSecretDetector => (DetectorGate.None, 10, 0, 0),
             DockerCredentialDetector => (DetectorGate.None, 10, 0, 0),
             DatabaseCredentialDetector => (DetectorGate.None, 12, 0, 0),
-            EnvironmentVariableSecretDetector => (DetectorGate.None, 11, 0, 0),
+            EnvironmentVariableSecretDetector => (DetectorGate.None, 7, 0, 0),
             CryptographicMaterialDetector => (DetectorGate.None, 18, 0, 0),
             SecurityMarkingDetector => (DetectorGate.None, 6, 0, 0),
             _ => (DetectorGate.None, 0, 0, 0)
@@ -164,7 +164,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
             if (span.ContainsAnyInRange('A', 'Z')) wide |= DetectorGate.NeedsUpper;
             if (span.Contains('=')) wide |= DetectorGate.NeedsEq;
             flags = wide;
-            bool hasDigit = span.ContainsAnyInRange('0', '9');
+            bool hasDigit = span.ContainsAnyInRange('0', '9') || span.ContainsAnyExceptInRange('\0', '\u007F');
             digitCount = hasDigit ? 16 : 0;
             maxRunDigits = hasDigit ? 16 : 0;
             return;
@@ -180,7 +180,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
         for (int i = 0; i < span.Length; i++)
         {
             char c = span[i];
-            if ((uint)(c - '0') <= 9u)
+            if ((uint)(c - '0') <= 9u || (c > '\u007F' && char.IsDigit(c)))
             {
                 if (digits < 16)
                 {
@@ -598,6 +598,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
 
     private void WalkArray(JsonArray array, string path, List<AppliedFinding> findings, CustomScanBudget budget, Generated generated)
     {
+        RedactSplitIdentifiers(array, path, findings);
         for (int index = 0; index < array.Count; index++)
         {
             string itemPath = $"{path}[{index}]";
@@ -621,10 +622,136 @@ public sealed partial class PrivacyEngine : IEventRedactor
         }
     }
 
+    /// <summary>Longest array element taking part in split-identifier correlation.</summary>
+    internal const int MaximumSplitElementLength = 8;
+
+    /// <summary>
+    /// A card number split across consecutive string elements (["4111", "1111", "1111", "1111"])
+    /// is the same card number. Runs of short digit-only strings are joined with
+    /// <see cref="DigitGroupScanner.ElementSeparator"/> and scanned by the card detector, which
+    /// then demands an exact printed layout (4-4-4-4 and the like) plus Luhn and a network
+    /// prefix; every element of a match takes the card action. Only cards: numeric arrays (status
+    /// codes, ports) and three-digit groups would pass the shorter identifier checksums by chance.
+    /// Each element joins one run and each run is scanned once, so the work is linear.
+    /// </summary>
+    private void RedactSplitIdentifiers(JsonArray array, string path, List<AppliedFinding> findings)
+    {
+        int index = 0;
+        while (index < array.Count)
+        {
+            if (!IsSplitElement(array[index], out _))
+            {
+                index++;
+                continue;
+            }
+
+            int first = index;
+            StringBuilder joined = new();
+            List<int> starts = [];
+            while (index < array.Count && IsSplitElement(array[index], out string? element))
+            {
+                if (joined.Length > 0)
+                {
+                    joined.Append(DigitGroupScanner.ElementSeparator);
+                }
+
+                starts.Add(joined.Length);
+                joined.Append(element);
+                index++;
+            }
+
+            if (index - first > 1)
+            {
+                RedactSplitRun(array, path, findings, first, joined.ToString(), starts);
+            }
+        }
+    }
+
+    private void RedactSplitRun(JsonArray array, string path, List<AppliedFinding> findings, int first, string joined, List<int> starts)
+    {
+        List<DetectionMatch> matches = [];
+        foreach (ISensitiveDetector detector in detectors)
+        {
+            if (detector is CreditCardDetector && policy.IsDetectorEnabled(detector.Id))
+            {
+                detector.Detect(joined, path, matches);
+            }
+        }
+
+        foreach (DetectionMatch match in matches)
+        {
+            int startElement = starts.BinarySearch(match.Start);
+            if (startElement < 0)
+            {
+                continue;
+            }
+
+            int endElement = startElement;
+            while (endElement + 1 < starts.Count && starts[endElement + 1] < match.End)
+            {
+                endElement++;
+            }
+
+            if (endElement == startElement)
+            {
+                // Within one element: the per-element scan handles it.
+                continue;
+            }
+
+            PrivacyAction action = policy.ResolveAction(match.DetectorId);
+            for (int element = startElement; element <= endElement; element++)
+            {
+                string itemPath = $"{path}[{first + element}]";
+                findings.Add(new AppliedFinding(match.DetectorId, match.Category, itemPath, action, match.Validated, match.SubKind));
+                if (action is PrivacyAction.Allow or PrivacyAction.AlertOnly
+                    || array[first + element] is not JsonValue value
+                    || !TryGetScannableText(value, out string? text))
+                {
+                    continue;
+                }
+
+                array[first + element] = applicator.ApplyToValue(text, action) ?? string.Empty;
+            }
+        }
+    }
+
+    private static bool IsSplitElement(JsonNode? node, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? digits)
+    {
+        digits = null;
+        if (node is not JsonValue value || value.GetValueKind() != JsonValueKind.String
+            || value.GetValue<string>() is not { } text
+            || !IsSplitElementText(text))
+        {
+            return false;
+        }
+
+        digits = text;
+        return true;
+    }
+
+    private static bool IsSplitElementText(string text)
+    {
+        if (text.Length is 0 or > MaximumSplitElementLength)
+        {
+            return false;
+        }
+
+        foreach (char character in text)
+        {
+            if (!char.IsDigit(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// Strings are scanned as-is; numbers are scanned by their exact JSON text so card
-    /// numbers, TFNs and account numbers sent as numbers cannot bypass detectors.
-    /// A redacted number becomes a string.
+    /// numbers, TFNs and account numbers sent as numbers cannot bypass detectors. Structured
+    /// number detectors read digits next to a letter, so the exponent form (123456782e0) is
+    /// found too. A redacted number becomes a string.
     /// </summary>
     private static bool TryGetScannableText(
         JsonValue value,
@@ -1210,6 +1337,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
             seenKeys.Push(new HashSet<string>(StringComparer.Ordinal));
             string currentProp = string.Empty;
             int arrayDepth = 0;
+            int consecutiveSplitElements = 0;
 
             ArrayBufferWriter<byte> outputBuffer = new(written);
             using Utf8JsonWriter writer = new(outputBuffer);
@@ -1220,6 +1348,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
                 switch (reader.TokenType)
                 {
                     case JsonTokenType.PropertyName:
+                        consecutiveSplitElements = 0;
                         currentProp = reader.GetString()!;
                         if (!seenKeys.Peek().Add(currentProp))
                         {
@@ -1250,21 +1379,25 @@ public sealed partial class PrivacyEngine : IEventRedactor
                         break;
 
                     case JsonTokenType.StartObject:
+                        consecutiveSplitElements = 0;
                         seenKeys.Push(new HashSet<string>(StringComparer.Ordinal));
                         writer.WriteStartObject();
                         break;
 
                     case JsonTokenType.EndObject:
+                        consecutiveSplitElements = 0;
                         seenKeys.Pop();
                         writer.WriteEndObject();
                         break;
 
                     case JsonTokenType.StartArray:
+                        consecutiveSplitElements = 0;
                         arrayDepth++;
                         writer.WriteStartArray();
                         break;
 
                     case JsonTokenType.EndArray:
+                        consecutiveSplitElements = 0;
                         arrayDepth--;
                         writer.WriteEndArray();
                         break;
@@ -1276,6 +1409,20 @@ public sealed partial class PrivacyEngine : IEventRedactor
                                 || text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
                             {
                                 return false;
+                            }
+
+                            if (arrayDepth > 0 && IsSplitElementText(text))
+                            {
+                                if (++consecutiveSplitElements >= 2)
+                                {
+                                    // Delegate consecutive short digit-only array elements to the full
+                                    // JsonNode path so split-array payment card correlation runs.
+                                    return false;
+                                }
+                            }
+                            else
+                            {
+                                consecutiveSplitElements = 0;
                             }
 
                             if (seenKeys.Count == 1 && arrayDepth == 0 && generatedId is not null
@@ -1297,6 +1444,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
 
                     case JsonTokenType.Number:
                         {
+                            consecutiveSplitElements = 0;
                             string raw = Encoding.UTF8.GetString(reader.ValueSpan);
                             if (HasAnyDetectorMatch(raw, currentProp, budget, probe))
                             {
@@ -1308,14 +1456,17 @@ public sealed partial class PrivacyEngine : IEventRedactor
                         }
 
                     case JsonTokenType.True:
+                        consecutiveSplitElements = 0;
                         writer.WriteBooleanValue(true);
                         break;
 
                     case JsonTokenType.False:
+                        consecutiveSplitElements = 0;
                         writer.WriteBooleanValue(false);
                         break;
 
                     case JsonTokenType.Null:
+                        consecutiveSplitElements = 0;
                         writer.WriteNullValue();
                         break;
                 }

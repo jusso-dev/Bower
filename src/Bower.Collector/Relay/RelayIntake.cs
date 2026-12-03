@@ -33,6 +33,12 @@ public sealed class RelayIntake(
             return RelayIntakeOutcome.Error(StatusCodes.Status413PayloadTooLarge, "Relay batch is too large.");
         }
 
+        // The JSON reader accepts invalid UTF-8 inside strings and fails later, on transcoding.
+        if (!System.Text.Unicode.Utf8.IsValid(body.Span))
+        {
+            return Malformed();
+        }
+
         JsonDocument document;
         try
         {
