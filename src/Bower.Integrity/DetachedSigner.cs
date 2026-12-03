@@ -38,6 +38,11 @@ public static class DetachedSigner
             return false;
         }
 
+        if (string.IsNullOrWhiteSpace(signature.Value))
+        {
+            return false;
+        }
+
         byte[] value;
         try
         {

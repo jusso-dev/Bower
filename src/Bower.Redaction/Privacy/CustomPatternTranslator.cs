@@ -408,7 +408,7 @@ public static class CustomPatternTranslator
             }
 
             position++;
-            return new Piece($"(?:{inner.Text})", inner.Complexity, inner.Nullable, Quantifiable: true);
+            return new Piece($"(?:{inner.Text})", Math.Max(1, inner.Complexity), inner.Nullable, Quantifiable: true);
         }
 
         private Piece ParseEscape()

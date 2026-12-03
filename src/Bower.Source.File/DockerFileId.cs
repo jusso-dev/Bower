@@ -25,7 +25,7 @@ internal static partial class DockerFileId
     [StructLayout(LayoutKind.Explicit, Size = 144)]
     private struct DarwinStat
     {
-        [FieldOffset(0)] public int Device;
+        [FieldOffset(0)] public uint Device;
         [FieldOffset(8)] public ulong Inode;
     }
 

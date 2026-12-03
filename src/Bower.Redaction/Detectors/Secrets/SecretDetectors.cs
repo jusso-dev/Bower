@@ -11,13 +11,13 @@ public sealed partial class AwsSecretDetector : RegexDetectorBase
 
     protected override string? SubKind(ReadOnlySpan<char> matched)
     {
-        if (matched.StartsWith("AKIA", StringComparison.Ordinal) ||
-            matched.StartsWith("ASIA", StringComparison.Ordinal))
+        if (matched.StartsWith("AKIA", StringComparison.OrdinalIgnoreCase) ||
+            matched.StartsWith("ASIA", StringComparison.OrdinalIgnoreCase))
         {
             return "access-key-id";
         }
 
-        if (matched.Contains("ASIA", StringComparison.Ordinal) ||
+        if (matched.Contains("ASIA", StringComparison.OrdinalIgnoreCase) ||
             matched.Contains("session", StringComparison.OrdinalIgnoreCase))
         {
             return "session-token";
@@ -246,7 +246,7 @@ public sealed partial class DockerCredentialDetector : RegexDetectorBase
     protected override Regex Pattern => DockerRegex();
 
     [GeneratedRegex(
-        @"\b(?:docker\s+login|auths\s*\{|""auth""\s*:\s*""[A-Za-z0-9+/=]{20,}"")\b|registry[^\n]{0,40}password\s*[:=]\s*\S+",
+        @"(?:\bdocker\s+login\b|\bauths\s*\{|""auth""\s*:\s*""[A-Za-z0-9+/=]{20,}"")|registry[^\n]{0,40}password\s*[:=]\s*\S+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DockerRegex();
 }

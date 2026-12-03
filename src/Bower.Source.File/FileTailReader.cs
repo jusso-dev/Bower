@@ -332,7 +332,7 @@ public static class FileTailReader
         long length = file.Length;
         if (cursor.Offset > length)
         {
-            return Empty(cursor);
+            return Empty(cursor) with { Gap = gap };
         }
 
         stream.Seek(cursor.Offset, SeekOrigin.Begin);

@@ -230,7 +230,12 @@ public static class DockerJsonLogReader
         while (records.Count < options.MaximumRecordsPerBatch && position < budgetEnd)
         {
             long entryStart = position;
-            byte[]? entry = ReadEntry(stream, options.MaximumLineBytes * 2 + 4_096, out bool complete, out bool tooLong);
+            byte[]? entry = ReadEntry(
+                stream,
+                options.MaximumLineBytes * 2 + 4_096,
+                Math.Max(1_048_576, Math.Max(options.MaximumBytesPerBatch, (options.MaximumLineBytes * 2) + 4_096)),
+                out bool complete,
+                out bool tooLong);
             if (!complete)
             {
                 break; // Writer has not finished this line; read it next time.
@@ -330,14 +335,16 @@ public static class DockerJsonLogReader
             rotationGap);
     }
 
-    /// <summary>Reads bytes up to and including '\n'. Incomplete means no newline before EOF.</summary>
-    private static byte[]? ReadEntry(FileStream stream, int maximumBytes, out bool complete, out bool tooLong)
+    /// <summary>Reads bytes up to and including '\n', bounded by <paramref name="scanBudget"/>.</summary>
+    private static byte[]? ReadEntry(FileStream stream, int maximumBytes, int scanBudget, out bool complete, out bool tooLong)
     {
         using MemoryStream buffer = new();
         tooLong = false;
+        long scanned = 0;
         int value;
-        while ((value = stream.ReadByte()) >= 0)
+        while (scanned < scanBudget && (value = stream.ReadByte()) >= 0)
         {
+            scanned++;
             if (value == '\n')
             {
                 complete = true;

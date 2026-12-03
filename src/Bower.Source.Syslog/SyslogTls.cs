@@ -24,6 +24,7 @@ internal sealed class SyslogTlsSource : IDisposable
     private long reloads;
     private long reloadFailures;
     private int alive;
+    private int disposed;
 
     /// <summary>Loads the initial material; any failure stops listener start-up.</summary>
     public SyslogTlsSource(SyslogListenerOptions options)
@@ -49,6 +50,7 @@ internal sealed class SyslogTlsSource : IDisposable
     {
         while (true)
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
             SyslogTlsMaterial material = Volatile.Read(ref current);
             if (material.TryAcquire())
             {
@@ -102,7 +104,13 @@ internal sealed class SyslogTlsSource : IDisposable
         Interlocked.Increment(ref reloads);
     }
 
-    public void Dispose() => Volatile.Read(ref current).Release();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            Volatile.Read(ref current).Release();
+        }
+    }
 
     private void Failed(string key)
     {
@@ -183,7 +191,7 @@ internal sealed class SyslogTlsMaterial
         do
         {
             seen = Volatile.Read(ref references);
-            if (seen == 0)
+            if (seen <= 0)
             {
                 return false;
             }

@@ -236,7 +236,7 @@ public sealed class FileTailHandle : IDisposable
     {
         int available = (int)Math.Min(length, MaximumIdentityBytes);
         byte[] prefix = new byte[available];
-        int read = RandomAccess.Read(stream.SafeFileHandle, prefix, 0);
+        int read = ReadFully(stream.SafeFileHandle, prefix, 0);
         if (read < MinimumIdentityBytes)
         {
             return null;

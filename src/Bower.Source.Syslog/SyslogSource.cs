@@ -439,7 +439,22 @@ public sealed class SyslogSource : IAsyncDisposable
                 continue;
             }
 
-            IPAddress sender = NormaliseSender(((IPEndPoint)socket.RemoteEndPoint!).Address);
+            IPAddress sender;
+            try
+            {
+                if (socket.RemoteEndPoint is not IPEndPoint remote)
+                {
+                    socket.Dispose();
+                    continue;
+                }
+
+                sender = NormaliseSender(remote.Address);
+            }
+            catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+            {
+                socket.Dispose();
+                continue;
+            }
             if (!listener.Options.Allows(sender))
             {
                 Interlocked.Increment(ref listener.Counters.SendersDenied);
@@ -647,30 +662,35 @@ public sealed class SyslogSource : IAsyncDisposable
         }
         finally
         {
-            if (stream is null)
+            try
             {
-                socket.Dispose();
-            }
-            else
-            {
-                await stream.DisposeAsync();
-            }
-
-            pending ??= reading.Value;
-            if (pending is not null)
-            {
-                try
+                if (stream is null)
                 {
-                    await pending;
+                    socket.Dispose();
                 }
-                catch (Exception exception) when (exception is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
+                else
                 {
-                    // The read ended with the stream it was reading.
+                    await stream.DisposeAsync();
+                }
+
+                pending ??= reading.Value;
+                if (pending is not null)
+                {
+                    try
+                    {
+                        await pending;
+                    }
+                    catch (Exception exception) when (exception is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
+                    {
+                        // The read ended with the stream it was reading.
+                    }
                 }
             }
-
-            session?.Dispose();
-            Interlocked.Decrement(ref listener.Counters.ActiveConnections);
+            finally
+            {
+                session?.Dispose();
+                Interlocked.Decrement(ref listener.Counters.ActiveConnections);
+            }
         }
     }
 

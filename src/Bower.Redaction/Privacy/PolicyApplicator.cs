@@ -36,7 +36,7 @@ public sealed class PolicyApplicator
             PrivacyAction.Replace => policy.ReplacementText,
             PrivacyAction.Mask => Mask(span, match.DetectorId),
             PrivacyAction.Sha256 => Sha256(span),
-            PrivacyAction.Hmac => hmacHasher!.Hash(span, policy.HmacKeyId),
+            PrivacyAction.Hmac => string.IsNullOrWhiteSpace(span) ? span : hmacHasher!.Hash(span, policy.HmacKeyId),
             PrivacyAction.Encrypt => Encrypt(span) ?? string.Empty,
             _ => policy.ReplacementText
         };
@@ -52,7 +52,7 @@ public sealed class PolicyApplicator
             PrivacyAction.Replace => policy.ReplacementText,
             PrivacyAction.Mask => Mask(value, string.Empty),
             PrivacyAction.Sha256 => Sha256(value),
-            PrivacyAction.Hmac => value.Length == 0 ? value : hmacHasher!.Hash(value, policy.HmacKeyId),
+            PrivacyAction.Hmac => string.IsNullOrWhiteSpace(value) ? value : hmacHasher!.Hash(value, policy.HmacKeyId),
             PrivacyAction.Encrypt => Encrypt(value),
             PrivacyAction.Truncate => Truncate(value, maxLength ?? policy.MaximumFieldLength),
             _ => policy.ReplacementText

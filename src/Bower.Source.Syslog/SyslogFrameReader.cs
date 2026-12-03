@@ -17,8 +17,8 @@ public readonly record struct SyslogFrameResult(ReadOnlyMemory<byte> Frame, stri
 /// </summary>
 public sealed class SyslogFrameReader
 {
-    // MSG-LEN digits and the separating SP fit in this headroom for any allowed maximum.
-    private const int Headroom = 8;
+    // MSG-LEN digits (up to 10 for Int32) and the separating SP fit in this headroom.
+    private const int Headroom = 11;
     private readonly Stream stream;
     private readonly int maximum;
     private readonly byte[] buffer;
@@ -29,6 +29,7 @@ public sealed class SyslogFrameReader
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumMessageBytes, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumMessageBytes, Array.MaxLength - Headroom);
         this.stream = stream;
         maximum = maximumMessageBytes;
         buffer = new byte[maximumMessageBytes + Headroom];
@@ -112,11 +113,13 @@ public sealed class SyslogFrameReader
             }
 
             digits++;
-            length = (length * 10) + (value - '0');
-            if (length > maximum)
+            int digit = value - '0';
+            if (digit > maximum || length > (maximum - digit) / 10)
             {
                 return SyslogFrameResult.Failed(SyslogFailures.FrameTooLarge);
             }
+
+            length = (length * 10) + digit;
         }
 
         int total = digits + 1 + length;

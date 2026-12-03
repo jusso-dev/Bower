@@ -139,6 +139,11 @@ public sealed class EfSourceCursorStore : ISourceCursorStore
                 return false;
             }
 
+            if (expectedVersion == long.MaxValue)
+            {
+                throw new InvalidOperationException("Cursor version overflow.");
+            }
+
             // The version predicate is the optimistic concurrency token.
             write.CommandText = """
                 UPDATE "source_cursors" SET "Value" = $value, "Version" = $version, "UpdatedAt" = $updatedAt

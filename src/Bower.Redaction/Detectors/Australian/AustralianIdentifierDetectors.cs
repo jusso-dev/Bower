@@ -280,7 +280,7 @@ public sealed partial class DvaDetector : RegexDetectorBase
                 ? match.Groups[1]
                 : match.Groups[0];
 
-            if (!contextual && match.Value.Length < 6)
+            if (!contextual && g.Length < 6)
             {
                 continue;
             }

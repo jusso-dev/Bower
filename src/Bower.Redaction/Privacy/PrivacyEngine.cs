@@ -164,9 +164,15 @@ public sealed partial class PrivacyEngine : IEventRedactor
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
 
+            string redacted = rootObject.ToJsonString();
+            if (Encoding.UTF8.GetByteCount(redacted) > MaximumPayloadBytes)
+            {
+                return PrivacyScanResult.Fail("redacted-payload-too-large", RedactionFailureOrigin.InvalidInput);
+            }
+
             return new PrivacyScanResult(
                 true,
-                rootObject.ToJsonString(),
+                redacted,
                 findings,
                 metadata,
                 removed,
@@ -590,11 +596,22 @@ public sealed partial class PrivacyEngine : IEventRedactor
     private string ApplySelected(string text, string path, List<DetectionMatch> matches, List<AppliedFinding> findings)
     {
 
+        // Reject zero-length spans before overlap resolution: a zero-length match cannot
+        // redact sensitive text and would shift indices if interleaved with non-empty spans.
+        List<DetectionMatch> nonEmpty = matches.Count == 1
+            ? (matches[0].Length > 0 ? matches : [])
+            : matches.Where(m => m.Length > 0).ToList();
+
+        if (nonEmpty.Count == 0)
+        {
+            return text;
+        }
+
         // Resolve overlaps: redacting matches always beat Allow matches, then prefer longer
         // validated matches, then earlier start.
-        List<DetectionMatch> ordered = matches.Count == 1
-            ? matches
-            : matches
+        List<DetectionMatch> ordered = nonEmpty.Count == 1
+            ? nonEmpty
+            : nonEmpty
                 .OrderBy(m => IsNonRedacting(policy.ResolveAction(m.DetectorId)) ? 1 : 0)
                 .ThenByDescending(m => m.Length)
                 .ThenBy(m => m.Start)
@@ -602,11 +619,13 @@ public sealed partial class PrivacyEngine : IEventRedactor
 
         List<DetectionMatch> selected = SelectNonOverlapping(ordered);
 
-        // Apply right-to-left so indices remain valid.
-        selected.Sort((a, b) => b.Start.CompareTo(a.Start));
-        return selected.Exists(match => match.Length == 0)
-            ? ApplySequentially(text, path, selected, findings)
-            : ApplyInOnePass(text, path, selected, findings);
+        // Apply right-to-left so indices remain valid (strictly non-empty disjoint spans).
+        selected.Sort((a, b) =>
+        {
+            int byStart = b.Start.CompareTo(a.Start);
+            return byStart != 0 ? byStart : b.End.CompareTo(a.End);
+        });
+        return ApplyInOnePass(text, path, selected, findings);
     }
 
     /// <summary>
@@ -721,40 +740,6 @@ public sealed partial class PrivacyEngine : IEventRedactor
 
         builder.Append(text, position, text.Length - position);
         return builder.ToString();
-    }
-
-    /// <summary>Original per-match splice, kept for zero-length matches from custom detectors.</summary>
-    private string ApplySequentially(
-        string text,
-        string path,
-        List<DetectionMatch> selected,
-        List<AppliedFinding> findings)
-    {
-        string result = text;
-        foreach (DetectionMatch match in selected)
-        {
-            PrivacyAction action = policy.ResolveAction(match.DetectorId);
-            findings.Add(new AppliedFinding(
-                match.DetectorId,
-                match.Category,
-                path,
-                action,
-                match.Validated,
-                match.SubKind));
-
-            if (action is PrivacyAction.Allow or PrivacyAction.AlertOnly)
-            {
-                continue;
-            }
-
-            string replacement = applicator.Apply(result, match, action);
-            result = string.Concat(
-                result.AsSpan(0, match.Start),
-                replacement,
-                result.AsSpan(match.End));
-        }
-
-        return result;
     }
 
     private static PrivacyMetadata BuildMetadata(List<AppliedFinding> findings)

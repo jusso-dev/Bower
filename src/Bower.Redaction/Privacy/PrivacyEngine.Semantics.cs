@@ -54,7 +54,14 @@ public sealed partial class PrivacyEngine
     // Lexical handling preserves path spelling.
     private static string SafeUrl(string text, string path)
     {
-        string name = NormalizeFieldName(path[(path.LastIndexOf('.') + 1)..]);
+        ReadOnlySpan<char> segment = path.AsSpan(path.LastIndexOf('.') + 1);
+        int bracket = segment.IndexOf('[');
+        if (bracket >= 0)
+        {
+            segment = segment[..bracket];
+        }
+
+        string name = NormalizeFieldName(segment.ToString());
         bool absolute = text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
             || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
         if (!absolute && name is not ("path" or "url" or "uri" or "href" or "endpoint"

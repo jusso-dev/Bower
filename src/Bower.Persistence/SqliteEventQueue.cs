@@ -396,7 +396,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         long allowedBytes = candidate.UsesStorageReserve ? maximumBytes + HealthRecordReserveBytes : maximumBytes;
         if (payloadBytes > allowedBytes - currentBytes)
         {
-            if (!candidate.UsesStorageReserve && payloadBytes <= maximumBytes) Volatile.Write(ref refusedPayloadBytes, payloadBytes);
+            if (!candidate.UsesStorageReserve && payloadBytes <= maximumBytes) RecordRefusedPayloadBytes(payloadBytes);
             throw new QueueCapacityExceededException(allowedBytes, currentBytes, payloadBytes);
         }
 
@@ -1362,7 +1362,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         {
             if (!reserve)
             {
-                if (needed <= limit && payloadBytes <= maximumBytes) Volatile.Write(ref refusedPayloadBytes, payloadBytes);
+                if (needed <= limit && payloadBytes <= maximumBytes) RecordRefusedPayloadBytes(payloadBytes);
                 long recorded = Interlocked.Read(ref refusedIntakePages);
                 while (needed > recorded && Interlocked.CompareExchange(ref refusedIntakePages, needed, recorded) != recorded)
                 {
@@ -1371,6 +1371,15 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             }
 
             throw new QueueCapacityExceededException(limit * pageSize, used * pageSize, payloadBytes);
+        }
+    }
+
+    private void RecordRefusedPayloadBytes(int payloadBytes)
+    {
+        int recorded = Volatile.Read(ref refusedPayloadBytes);
+        while (payloadBytes > recorded && Interlocked.CompareExchange(ref refusedPayloadBytes, payloadBytes, recorded) != recorded)
+        {
+            recorded = Volatile.Read(ref refusedPayloadBytes);
         }
     }
 

@@ -103,7 +103,8 @@ public sealed partial class PolicyBundleHolder : IPolicyRuntimeProvider, IDispos
             }
 
             if (string.Equals(candidate.Hash, active.Bundle.Hash, StringComparison.Ordinal)
-                && string.Equals(candidate.PrivacyProfileHash, active.Bundle.PrivacyProfileHash, StringComparison.Ordinal))
+                && string.Equals(candidate.PrivacyProfileHash, active.Bundle.PrivacyProfileHash, StringComparison.Ordinal)
+                && string.Equals(candidate.PrivacyHmacKeyFingerprint, active.Bundle.PrivacyHmacKeyFingerprint, StringComparison.Ordinal))
             {
                 ConfigReloadStatus unchanged = new(
                     "unchanged",

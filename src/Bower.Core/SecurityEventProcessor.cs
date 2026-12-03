@@ -653,6 +653,12 @@ public sealed class SecurityEventProcessor(
         {
             enqueue = await queue.EnqueueAsync(queued, cancellationToken);
         }
+        catch (EventIdentityConflictException) when (!IsWithinAcceptedWindow(source.TimeGenerated, now))
+        {
+            // Retrying a quarantined event whose source timestamp was out of window generates
+            // the same deterministic alertEventId with a newer `now` timestamp; treat as already alerted.
+            return arrangedAlert.EventId;
+        }
         catch (QueueCapacityExceededException exception)
         {
             // The source outcome is already recorded (and the source event may be queued).
@@ -685,8 +691,21 @@ public sealed class SecurityEventProcessor(
         return EventSeverity.Medium;
     }
 
-    private static string TruncateId(string value) =>
-        value.Length <= 128 ? value : value[..128];
+    private static string TruncateId(string value)
+    {
+        if (value.Length <= 128)
+        {
+            return value;
+        }
+
+        int cut = 128;
+        if (char.IsHighSurrogate(value[cut - 1]))
+        {
+            cut--;
+        }
+
+        return value[..cut];
+    }
 
     private static string CreateAlertEventId(string? sourceEventId, string detectorFingerprint)
     {
@@ -711,9 +730,11 @@ public sealed class SecurityEventProcessor(
             failures.Add("Unsupported schemaVersion");
         }
 
-        if (string.IsNullOrWhiteSpace(candidate.EventId) || candidate.EventId.Length > 128)
+        if (string.IsNullOrWhiteSpace(candidate.EventId)
+            || candidate.EventId.Length > 128
+            || candidate.EventId.Any(char.IsControl))
         {
-            failures.Add("eventId is required and must not exceed 128 characters");
+            failures.Add("eventId is required, must not exceed 128 characters, and must not contain control characters");
         }
 
         if (string.IsNullOrWhiteSpace(candidate.EventType)

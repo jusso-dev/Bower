@@ -34,7 +34,7 @@ public sealed partial class PhoneInternationalDetector : RegexDetectorBase
     protected override Regex Pattern => PhoneIntlRegex();
 
     [GeneratedRegex(
-        @"\b\+[1-9]\d{6,14}\b",
+        @"(?<!\w)\+[1-9]\d{6,14}\b",
         RegexOptions.CultureInvariant)]
     private static partial Regex PhoneIntlRegex();
 }
@@ -88,7 +88,7 @@ public sealed partial class GpsCoordinateDetector : RegexDetectorBase
     protected override Regex Pattern => GpsRegex();
 
     [GeneratedRegex(
-        @"\b-?\d{1,2}\.\d{4,},\s*-?\d{1,3}\.\d{4,}\b",
+        @"(?<![\w\-])-?\d{1,2}\.\d{4,},\s*-?\d{1,3}\.\d{4,}\b",
         RegexOptions.CultureInvariant)]
     private static partial Regex GpsRegex();
 }
