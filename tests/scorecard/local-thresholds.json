@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0",
+  "scope": "Local offline stress and chaos harness: real SQLite v5 queue, hash-chained ledger, Privacy & Secret Protection Engine, PolicyEngine and AzureLogsIngestionOutput against an in-process chaos sink. Does not prove live Sentinel queryability.",
+  "acknowledgedLoss": 0,
+  "duplicateDeliveredEvents": 0,
+  "redactionLeaksWire": 0,
+  "redactionLeaksOnDisk": 0,
+  "deniedEventsDelivered": 0,
+  "identityConflictsRejected": true,
+  "ledgerIntegrityIntact": true,
+  "outageDrainSucceeded": true,
+  "poisonIsolationSucceeded": true,
+  "crashRecoverySucceeded": true,
+  "maxDeliveryP95Milliseconds": 5000,
+  "minSustainedAdmittedEps": 100,
+  "sentinelVerification": "simulated-local-sink"
+}

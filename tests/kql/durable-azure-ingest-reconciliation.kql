@@ -1,0 +1,30 @@
+// Claim: Replay-safe reconciliation for Azure Functions durable Service Bus ingest (#137, #136).
+// Parameters:
+//   runId         - Synthetic run correlation prefix
+//   windowStart   - Inclusive UTC start of the run window
+//   windowEnd     - Inclusive UTC end of the run window
+//   expectedCount - Distinct acknowledged events from the Azure Functions durable ingest run
+let runId = "REPLACE_RUN_ID";
+let windowStart = datetime(2026-12-05T00:00:00Z);
+let windowEnd = datetime(2026-12-05T01:00:00Z);
+let expectedCount = long(0);
+let rawRows =
+    BowerSecurity_CL
+    | where TimeGenerated between (windowStart .. windowEnd)
+    | where RequestCorrelationId startswith strcat(runId, ":")
+    | where SourceAdapter startswith "azure-function:"
+    | where EventType != "sensitive_data_detected";
+let deduped =
+    rawRows
+    | summarize arg_max(TimeGenerated, *), Copies = count(), FirstIngested = min(ingestion_time())
+        by CollectorId, EventId;
+deduped
+| summarize
+    DistinctEvents = count(),
+    TotalRawRows = sum(Copies),
+    AtLeastOnceReplays = countif(Copies > 1),
+    P95LatencySeconds = percentile(datetime_diff('millisecond', FirstIngested, TimeGenerated) / 1000.0, 95)
+| extend
+    ExpectedEvents = expectedCount,
+    MissingEvents = iff(expectedCount > DistinctEvents, expectedCount - DistinctEvents, long(0)),
+    Passed = (DistinctEvents == expectedCount)
