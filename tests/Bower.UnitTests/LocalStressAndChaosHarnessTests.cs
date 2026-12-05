@@ -239,7 +239,7 @@ public sealed class LocalStressAndChaosHarnessTests
             string id = $"chaos-ok-{i:D3}";
             healthyIds.Add(id);
             ProcessingResult res = await processor.ProcessAsync(
-                BuildSyntheticEvent(id, "authentication_failure", "authentication", includeSecrets: false),
+                BuildSyntheticEvent(id, "authentication_failure", "authentication", includeSecrets: false, timeGenerated: start.AddMinutes(-1)),
                 identity,
                 Cancellation);
             Assert.True(res.Queued);
@@ -251,7 +251,7 @@ public sealed class LocalStressAndChaosHarnessTests
             Cancellation);
 
         ChaosIngestionSink sink = new();
-        AzureLogsIngestionOutput output = CreateOutput(sink);
+        AzureLogsIngestionOutput output = CreateOutput(sink, clock);
         QueueDeliveryWorker worker = new(
             store,
             output,
@@ -365,7 +365,7 @@ public sealed class LocalStressAndChaosHarnessTests
         }
     }
 
-    private static AzureLogsIngestionOutput CreateOutput(HttpMessageHandler handler) =>
+    private static AzureLogsIngestionOutput CreateOutput(HttpMessageHandler handler, TimeProvider? timeProvider = null) =>
         new(
             new AzureLogsIngestionOptions
             {
@@ -380,7 +380,8 @@ public sealed class LocalStressAndChaosHarnessTests
             {
                 Transport = new HttpClientTransport(new HttpClient(handler)),
                 Retry = { MaxRetries = 0 }
-            });
+            },
+            timeProvider);
 
     private static string BuildSyntheticEvent(
         string eventId,
