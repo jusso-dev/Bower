@@ -19,7 +19,7 @@ export function DurableIngestDlqPanel() {
   const [reasonFilter, setReasonFilter] = useState("");
   const [justification, setJustification] = useState("");
   const [replaying, setReplaying] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ heading: string; detail: string } | null>(null);
   const [replayError, setReplayError] = useState<string | null>(null);
 
   const canReplay = Boolean(
@@ -67,9 +67,17 @@ export function DurableIngestDlqPanel() {
       });
       setSelected([]);
       setJustification("");
-      setFeedback(
-        `Replayed ${result.replayed} dead-letter message(s) (${result.skipped} skipped) and recorded the action in the audit log.`
-      );
+      if (result.outcomeAuditRecorded === false) {
+        setFeedback({
+          heading: "Replay attempt audited (outcome audit pending).",
+          detail: `Replayed ${result.replayed} dead-letter message(s) (${result.skipped} skipped). The pre-dispatch attempt was logged, but writing the outcome audit row failed — check audit storage health.`
+        });
+      } else {
+        setFeedback({
+          heading: "Replay audited.",
+          detail: `Replayed ${result.replayed} dead-letter message(s) (${result.skipped} skipped) and recorded the action in the audit log.`
+        });
+      }
       await dlq.revalidate();
     } catch (caught) {
       setReplayError(caught instanceof ApiError ? caught.message : "Could not replay dead-letter messages.");
@@ -136,7 +144,7 @@ export function DurableIngestDlqPanel() {
 
       {feedback && (
         <div className="alert" role="status">
-          <strong>Replay audited.</strong> <span>{feedback}</span>
+          <strong>{feedback.heading}</strong> <span>{feedback.detail}</span>
         </div>
       )}
       {replayError && (

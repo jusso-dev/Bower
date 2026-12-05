@@ -32,9 +32,12 @@ Service Bus ingest when `BOWER_SERVICEBUS_NAMESPACE` is configured (default in
   - Answer 202 (or 200 on idempotent duplicate) only after Service Bus confirms enqueue;
     enqueue failure returns 503/429 with `Retry-After`.
   - `ServiceBusDeliveryProcessor` uses `ConcurrencyScope.Output` (`AzureLogsIngestionOutput`),
-    dead-letters malformed (`payload-invalid-json`) and non-retryable 4xx immediately with
-    the Bower reason code, honours `Retry-After` / bounded backoff on retryable errors, and
-    dead-letters with `delivery-attempts-exhausted:<code>` at `ServiceBusMaxDeliveryCount`.
+    renews outstanding message locks concurrently during delivery/backoff, dead-letters
+    malformed (`payload-invalid-json`) and non-retryable 4xx immediately with the Bower reason
+    code, schedules deferred retries for long `Retry-After` (> 30 s) or `destination-azure-paused`
+    pauses without consuming ordinary delivery attempts (capped at 24 deferred rounds, after which
+    counted attempts resume), and dead-letters short retryable errors with
+    `delivery-attempts-exhausted:<code>` at `ServiceBusMaxDeliveryCount`.
   - Dead-letter inspection returns metadata only (never payloads). Replay resubmits with a
     fresh replay `MessageId` and completes the DLQ message only after active-queue send succeeds.
 - Direct mode (no Service Bus configured): `RequestEventBuffer` lives for one request only;

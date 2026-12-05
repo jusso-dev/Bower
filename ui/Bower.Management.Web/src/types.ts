@@ -950,4 +950,5 @@ export interface DurableIngestReplayResponse {
   skipped: number;
   replayedSequenceNumbers: number[];
   auditedAtUtc: string;
+  outcomeAuditRecorded?: boolean;
 }

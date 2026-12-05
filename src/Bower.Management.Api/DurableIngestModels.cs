@@ -40,7 +40,8 @@ public sealed record DurableIngestReplayResponse(
     int Replayed,
     int Skipped,
     IReadOnlyList<long> ReplayedSequenceNumbers,
-    DateTimeOffset AuditedAtUtc);
+    DateTimeOffset AuditedAtUtc,
+    bool OutcomeAuditRecorded = true);
 
 /// <summary>Wire DTO returned by the Azure Functions collector's <c>GET /v1/dead-letters</c>.</summary>
 public sealed record FunctionDeadLetterWireSnapshot(

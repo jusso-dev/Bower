@@ -1,5 +1,9 @@
 using System.Globalization;
 using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using Bower.Abstractions;
+using Bower.Redaction;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Bower.Management.Api;
@@ -14,6 +18,7 @@ internal static class DurableIngestEndpoints
     private const int MaximumBatchSize = 200;
     private const int MinimumJustificationLength = 3;
     private const int MaximumJustificationLength = 500;
+    private static readonly JsonEventRedactor JustificationRedactor = new();
 
     public static void Map(RouteGroupBuilder api)
     {
@@ -89,9 +94,11 @@ internal static class DurableIngestEndpoints
                     string actorId = ManagementApplication.ObjectId(user);
                     string actorName = ManagementApplication.DisplayName(user);
                     string targetHost = client.CollectorHost ?? "durable-ingest";
+                    string redactedJustification = RedactJustification(justification);
 
-                    // Persist the operator replay attempt BEFORE dispatching to the collector so a
-                    // failure or client disconnect after dispatch can never leave an unaudited replay.
+                    // Persist the operator replay attempt (with redacted justification) BEFORE
+                    // dispatching to the collector so a failure or client disconnect after dispatch
+                    // can never leave an unaudited replay.
                     string attemptSummary = BuildAttemptAuditTarget(targetHost, request);
                     try
                     {
@@ -102,7 +109,8 @@ internal static class DurableIngestEndpoints
                             actorId,
                             actorName,
                             now,
-                            cancellationToken);
+                            cancellationToken,
+                            justification: redactedJustification);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
@@ -120,24 +128,26 @@ internal static class DurableIngestEndpoints
                     {
                         DurableIngestReplayResponse result = await client.ReplayDeadLettersAsync(request, now, cancellationToken);
                         string targetSummary = BuildAuditTarget(targetHost, result.Replayed, result.Skipped, request.Reason);
-                        await TryRecordOutcomeAuditAsync(
+                        bool outcomeAuditRecorded = await TryRecordOutcomeAuditAsync(
                             store,
                             "durable-ingest.dlq.replay",
                             targetSummary,
                             actorId,
                             actorName,
-                            clock.GetUtcNow());
-                        return Results.Ok(result);
+                            clock.GetUtcNow(),
+                            redactedJustification);
+                        return Results.Ok(result with { OutcomeAuditRecorded = outcomeAuditRecorded });
                     }
                     catch (DurableIngestUnavailableException exception)
                     {
-                        await TryRecordOutcomeAuditAsync(
+                        _ = await TryRecordOutcomeAuditAsync(
                             store,
                             "durable-ingest.dlq.replay-failed",
                             targetHost,
                             actorId,
                             actorName,
-                            clock.GetUtcNow());
+                            clock.GetUtcNow(),
+                            redactedJustification);
                         return Results.Json(
                             new ErrorResponse(exception.Message),
                             ManagementJsonContext.Default.ErrorResponse,
@@ -148,13 +158,14 @@ internal static class DurableIngestEndpoints
             .RequireAuthorization("Operate");
     }
 
-    private static async Task TryRecordOutcomeAuditAsync(
+    private static async Task<bool> TryRecordOutcomeAuditAsync(
         ManagementStore store,
         string action,
         string target,
         string actorId,
         string actorName,
-        DateTimeOffset recordedAt)
+        DateTimeOffset recordedAt,
+        string redactedJustification)
     {
         try
         {
@@ -165,12 +176,63 @@ internal static class DurableIngestEndpoints
                 actorId,
                 actorName,
                 recordedAt,
-                CancellationToken.None);
+                CancellationToken.None,
+                justification: redactedJustification);
+            return true;
         }
         catch (Exception)
         {
-            // Pre-dispatch durable-ingest.dlq.replay-attempt is already persisted; never lose the response.
+            // Pre-dispatch durable-ingest.dlq.replay-attempt is already persisted; signal the gap
+            // via OutcomeAuditRecorded=false without rolling back or hiding the completed replay.
+            return false;
         }
+    }
+
+    internal static string RedactJustification(string rawJustification)
+    {
+        StringBuilder cleaned = new(Math.Min(rawJustification.Length, MaximumJustificationLength));
+        foreach (char ch in rawJustification)
+        {
+            if (cleaned.Length >= MaximumJustificationLength)
+            {
+                break;
+            }
+
+            cleaned.Append(char.IsControl(ch) ? ' ' : ch);
+        }
+
+        string bounded = cleaned.ToString().Trim();
+        using MemoryStream stream = new();
+        using (Utf8JsonWriter writer = new(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("justification", bounded);
+            writer.WriteEndObject();
+        }
+
+        string wrapped = Encoding.UTF8.GetString(stream.ToArray());
+        RedactionResult redacted = JustificationRedactor.Redact(wrapped);
+        if (!redacted.Succeeded || string.IsNullOrEmpty(redacted.RedactedJson))
+        {
+            return "[REDACTED]";
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(redacted.RedactedJson);
+            if (doc.RootElement.TryGetProperty("justification", out JsonElement prop)
+                && prop.ValueKind == JsonValueKind.String
+                && prop.GetString() is { Length: > 0 } safe)
+            {
+                return safe.Length > MaximumJustificationLength ? safe[..MaximumJustificationLength] : safe;
+            }
+        }
+        catch (JsonException)
+        {
+            // Fall closed to redacted placeholder if the redacted envelope cannot be parsed.
+        }
+
+        return "[REDACTED]";
     }
 
     private static string BuildAttemptAuditTarget(string host, DurableIngestReplayRequest request)

@@ -78,20 +78,21 @@ public sealed class DurableIngestManagementTests
             Assert.Equal(1, replayed.Replayed);
             Assert.Equal([101L], replayed.ReplayedSequenceNumbers);
             Assert.Equal(clock.GetUtcNow(), replayed.AuditedAtUtc);
+            Assert.True(replayed.OutcomeAuditRecorded);
         }
 
-        // 5. Collector outage during replay returns 503 and still audits the failed attempt.
+        // 5. Collector outage during replay returns 503 and still audits the failed attempt with redacted justification.
         fakeClient.FailReplay = true;
         using (HttpRequestMessage failedReplay = Request(HttpMethod.Post, "/api/durable-ingest/dead-letters/replay", "op-1", "Operator One", BowerRoles.Operator))
         {
             failedReplay.Content = JsonContent.Create(
-                new DurableIngestReplayRequest([102], null, 10, "Retry after fix"),
+                new DurableIngestReplayRequest([102], null, 10, "Retry after fix AKIAIOSFODNN7EXAMPLE"),
                 ManagementJsonContext.Default.DurableIngestReplayRequest);
             HttpResponseMessage resp = await client.SendAsync(failedReplay, ct);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
         }
 
-        // 6. Verify pre-dispatch attempt AND post-dispatch replay/replay-failed entries exist in the management audit log.
+        // 6. Verify pre-dispatch attempt (with stored, redacted justification) AND post-dispatch outcome entries exist in /api/audit.
         using (HttpRequestMessage auditReq = Request(HttpMethod.Get, "/api/audit", "v1", "Viewer One", BowerRoles.Viewer))
         {
             HttpResponseMessage auditResp = await client.SendAsync(auditReq, ct);
@@ -101,9 +102,18 @@ public sealed class DurableIngestManagementTests
                 entry.Action == "durable-ingest.dlq.replay-attempt"
                 && entry.ActorObjectId == "op-1"));
             Assert.Contains(audit, entry =>
+                entry.Action == "durable-ingest.dlq.replay-attempt"
+                && entry.Justification == "DCR outage recovered; safe to replay");
+            AuditRecord redactedEntry = Assert.Single(audit, entry =>
+                entry.Action == "durable-ingest.dlq.replay-attempt"
+                && entry.Justification is not null
+                && entry.Justification.Contains("Retry after fix", StringComparison.Ordinal));
+            Assert.DoesNotContain("AKIAIOSFODNN7EXAMPLE", redactedEntry.Justification!, StringComparison.Ordinal);
+            Assert.Contains(audit, entry =>
                 entry.Action == "durable-ingest.dlq.replay"
                 && entry.ActorObjectId == "op-1"
-                && entry.TargetId.Contains("replayed=1", StringComparison.Ordinal));
+                && entry.TargetId.Contains("replayed=1", StringComparison.Ordinal)
+                && entry.Justification == "DCR outage recovered; safe to replay");
             Assert.Contains(audit, entry =>
                 entry.Action == "durable-ingest.dlq.replay-failed"
                 && entry.ActorObjectId == "op-1");

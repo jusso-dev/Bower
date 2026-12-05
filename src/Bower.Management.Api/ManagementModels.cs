@@ -212,7 +212,8 @@ public sealed record AuditRecord(
     string ActorName,
     DateTimeOffset OccurredAt,
     string? InitiatedByObjectId = null,
-    string? InitiatedByName = null);
+    string? InitiatedByName = null,
+    string? Justification = null);
 
 /// <summary>
 /// Fleet posture at query time. A collector is eligible when it is Active and its last

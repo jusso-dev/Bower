@@ -312,7 +312,7 @@ public sealed partial class FunctionCollector(
             if (durableQueue is not null)
             {
                 (CollectorResponse? failure, bool mainDuplicate) = await EnqueueDurablyAsync(
-                    buffer.Events, result, producer, cancellationToken);
+                    buffer.Events, result, producer, candidateJson, cancellationToken);
                 if (failure is not null)
                 {
                     return failure;
@@ -373,6 +373,7 @@ public sealed partial class FunctionCollector(
         IReadOnlyList<QueuedEvent> events,
         ProcessingResult result,
         string producer,
+        string candidateJson,
         CancellationToken cancellationToken)
     {
         // 1. Pre-check encoded message size against the Service Bus tier limit BEFORE touching
@@ -400,10 +401,13 @@ public sealed partial class FunctionCollector(
         {
             foreach (QueuedEvent item in events)
             {
+                bool isMain = string.Equals(item.EventId, result.EventId, StringComparison.Ordinal);
                 EventIdentityCheckOutcome outcome;
                 try
                 {
-                    string contentHash = ReplayContent.ComputeHash(item.Payload);
+                    string contentHash = isMain
+                        ? ReplayContent.ComputeRotationSafeHash(item.Payload, candidateJson, item.EventId)
+                        : ReplayContent.ComputeHash(item.Payload);
                     outcome = await identityStore.CheckAndRecordAsync(
                         item.EventId, item.Fingerprint, contentHash, now, cancellationToken);
                 }
@@ -422,7 +426,6 @@ public sealed partial class FunctionCollector(
                     return (Retry(503, DefaultRetryAfter, "Identity conflict check is temporarily unavailable; retry later."), false);
                 }
 
-                bool isMain = string.Equals(item.EventId, result.EventId, StringComparison.Ordinal);
                 if (outcome == EventIdentityCheckOutcome.Conflict)
                 {
                     identityConflicts.Record(producer, !settings.DevelopmentAuthentication);
@@ -471,7 +474,8 @@ public sealed partial class FunctionCollector(
         }
 
         // 3. Enqueue durably to Service Bus with a bounded timeout if any event is not yet
-        //    confirmed enqueued. Then mark enqueue completion in the identity store.
+        //    confirmed enqueued. Then mark enqueue completion in the identity store (including any
+        //    partially confirmed batches on multi-batch failure so retries send only outstanding items).
         if (toEnqueue.Count > 0)
         {
             DurableEnqueueResult enqueue;
@@ -494,6 +498,11 @@ public sealed partial class FunctionCollector(
 
             if (!enqueue.Succeeded)
             {
+                if (identityStore is not null && enqueue.ConfirmedEventIds is { Count: > 0 })
+                {
+                    await MarkConfirmedEnqueuedAsync(enqueue.ConfirmedEventIds, cancellationToken);
+                }
+
                 string code = enqueue.FailureCode ?? "servicebus-unavailable";
                 LogEnqueueFailed(logger, code, toEnqueue.Count);
                 return enqueue.FailureKind switch
@@ -506,28 +515,48 @@ public sealed partial class FunctionCollector(
 
             if (identityStore is not null)
             {
-                DateTimeOffset enqueuedAt = clock.GetUtcNow();
-                foreach (QueuedEvent item in toEnqueue)
-                {
-                    try
-                    {
-                        await identityStore.MarkEnqueuedAsync(item.EventId, enqueuedAt, cancellationToken);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception)
-                    {
-                        // Service Bus already confirmed durable enqueue (and deduplicates within its window);
-                        // log metadata only and do not fail an already-enqueued event.
-                        LogQueueOperationFailed(logger, "identity-store-mark-enqueued-failed");
-                    }
-                }
+                await MarkConfirmedEnqueuedAsync([.. toEnqueue.Select(item => item.EventId)], cancellationToken);
             }
         }
 
         return (null, mainDuplicate);
+    }
+
+    private async Task MarkConfirmedEnqueuedAsync(
+        IReadOnlyList<string> eventIds,
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset enqueuedAt = clock.GetUtcNow();
+        foreach (string eventId in eventIds)
+        {
+            bool marked = false;
+            for (int attempt = 0; attempt < 2 && !marked; attempt++)
+            {
+                try
+                {
+                    await identityStore!.MarkEnqueuedAsync(eventId, enqueuedAt, cancellationToken);
+                    marked = true;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    if (attempt == 0)
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(100), clock, cancellationToken);
+                    }
+                }
+            }
+
+            if (!marked)
+            {
+                // Service Bus already confirmed durable enqueue (and deduplicates within its window);
+                // ServiceBusDeliveryProcessor also reconciles Enqueued=true when delivering the message.
+                LogQueueOperationFailed(logger, "identity-store-mark-enqueued-failed");
+            }
+        }
     }
 
     private CollectorResponse OversizedMessageError()

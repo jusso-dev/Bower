@@ -73,7 +73,8 @@ public static class FunctionCollectorServices
             provider.GetRequiredService<IOutputAdapter>(),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<ServiceBusDeliveryProcessor>>(),
-            broker: resolvedQueue));
+            broker: resolvedQueue,
+            identityStore: resolvedIdentityStore));
 
         services.AddSingleton(provider => new FunctionCollector(
             settings,

@@ -127,7 +127,7 @@ public sealed record FunctionSettings
         string? endpoint = Blank(read("BOWER_DCE_ENDPOINT"));
         string? identityTableEndpoint = Blank(read("BOWER_IDENTITY_TABLE_ENDPOINT"));
         string? triggerNamespace = Blank(read("BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace"));
-        string? serviceBusNamespace = Blank(read("BOWER_SERVICEBUS_NAMESPACE")) ?? triggerNamespace;
+        string? serviceBusNamespace = Blank(read("BOWER_SERVICEBUS_NAMESPACE"));
         string? explicitQueueName = Blank(read("BOWER_SERVICEBUS_QUEUE_NAME"));
         string? site = Blank(read("WEBSITE_SITE_NAME"));
         FunctionSettings settings = new()

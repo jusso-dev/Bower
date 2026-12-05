@@ -139,4 +139,51 @@ describe("DurableIngestDlqPanel", () => {
       justification: "Transient 503 resolved"
     });
   });
+
+  it("signals when outcome audit recording fails while preserving replay counts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({
+            objectId: "op-1",
+            displayName: "Operator",
+            roles: ["Bower.Operator"],
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          return respond(sampleDlq);
+        }
+        if (path === "/api/durable-ingest/dead-letters/replay" && init?.method === "POST") {
+          return respond({
+            replayed: 1,
+            skipped: 0,
+            replayedSequenceNumbers: [42],
+            auditedAtUtc: "2026-12-05T10:15:00Z",
+            outcomeAuditRecorded: false
+          });
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    const checkbox = await screen.findByLabelText("Select dead letter #42");
+    fireEvent.click(checkbox);
+    fireEvent.change(screen.getByLabelText("Audit justification"), {
+      target: { value: "Transient 503 resolved" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Replay selected \(1\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/outcome audit pending/i)).toBeTruthy();
+    });
+  });
 });

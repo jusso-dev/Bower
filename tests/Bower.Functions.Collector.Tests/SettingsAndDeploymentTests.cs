@@ -281,6 +281,17 @@ public sealed class SettingsAndDeploymentTests
     }
 
     [Fact]
+    public void Trigger_namespace_alone_keeps_direct_intake_mode_without_explicit_servicebus_namespace()
+    {
+        Dictionary<string, string?> values = Environment();
+        values["BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace"] = "bower-sb-test.servicebus.windows.net";
+
+        FunctionSettings parsed = Read(values);
+        Assert.False(parsed.DurableQueueEnabled);
+        Assert.Null(parsed.ServiceBusNamespace);
+    }
+
+    [Fact]
     public void Ingest_app_manifest_exposes_only_the_application_only_producer_role()
     {
         using JsonDocument ingest = JsonDocument.Parse(File.ReadAllText(

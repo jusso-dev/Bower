@@ -38,7 +38,8 @@ public sealed partial class ServiceBusDeliveryProcessor(
     ILogger<ServiceBusDeliveryProcessor> logger,
     Func<TimeSpan, CancellationToken, Task>? delayAsync = null,
     IDurableIngestBroker? broker = null,
-    TimeSpan? lockRenewalInterval = null)
+    TimeSpan? lockRenewalInterval = null,
+    IEventIdentityStore? identityStore = null)
 {
     public const string InvalidJsonReason = "payload-invalid-json";
     public const string DeliveryTimeoutReason = "delivery-timeout";
@@ -52,6 +53,7 @@ public sealed partial class ServiceBusDeliveryProcessor(
     public static readonly TimeSpan DefaultDeferredRetryDelay = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan MaximumDeferredRetryDelay = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan DefaultLockRenewalInterval = TimeSpan.FromSeconds(25);
+    public static readonly TimeSpan LockRenewalCallTimeout = TimeSpan.FromSeconds(10);
 
     private readonly Func<TimeSpan, CancellationToken, Task> delay =
         delayAsync ?? ((wait, token) => Task.Delay(wait, clock, token));
@@ -148,6 +150,24 @@ public sealed partial class ServiceBusDeliveryProcessor(
             {
                 if (acknowledged.Contains(queued.EventId))
                 {
+                    // Reconcile durable identity confirmation in case intake's post-enqueue
+                    // Table update failed transiently, preserving post-window deduplication.
+                    if (identityStore is not null)
+                    {
+                        try
+                        {
+                            await identityStore.MarkEnqueuedAsync(queued.EventId, now, cancellationToken);
+                        }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (Exception)
+                        {
+                            // Best-effort reconciliation; delivery already succeeded so complete the message.
+                        }
+                    }
+
                     activeLocks.TryRemove(message.SequenceNumber, out _);
                     await message.CompleteAsync(cancellationToken);
                     completed++;
@@ -274,32 +294,50 @@ public sealed partial class ServiceBusDeliveryProcessor(
         using PeriodicTimer timer = new(renewalInterval);
         while (await timer.WaitForNextTickAsync(cancellationToken))
         {
-            foreach (KeyValuePair<long, DeliveryQueueMessage> entry in activeLocks)
+            KeyValuePair<long, DeliveryQueueMessage>[] snapshot = [.. activeLocks];
+            if (snapshot.Length == 0)
             {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                Func<CancellationToken, Task>? renew = entry.Value.RenewLockAsync;
-                if (renew is null || !activeLocks.ContainsKey(entry.Key))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    await renew(cancellationToken);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception)
-                {
-                    // Best-effort lock renewal: never log exception text; settlement will handle any lost lock.
-                }
+                continue;
             }
+
+            // Renew every outstanding message lock concurrently with a bounded per-call timeout
+            // so one slow renewal never delays or expires later messages in the same batch.
+            Task[] renewals = new Task[snapshot.Length];
+            for (int index = 0; index < snapshot.Length; index++)
+            {
+                KeyValuePair<long, DeliveryQueueMessage> entry = snapshot[index];
+                renewals[index] = RenewOneLockAsync(activeLocks, entry.Key, entry.Value, cancellationToken);
+            }
+
+            await Task.WhenAll(renewals);
+        }
+    }
+
+    private static async Task RenewOneLockAsync(
+        ConcurrentDictionary<long, DeliveryQueueMessage> activeLocks,
+        long sequenceNumber,
+        DeliveryQueueMessage message,
+        CancellationToken cancellationToken)
+    {
+        Func<CancellationToken, Task>? renew = message.RenewLockAsync;
+        if (renew is null || !activeLocks.ContainsKey(sequenceNumber) || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        using CancellationTokenSource callTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        callTimeout.CancelAfter(LockRenewalCallTimeout);
+        try
+        {
+            await renew(callTimeout.Token);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Batch processing finished.
+        }
+        catch (Exception)
+        {
+            // Best-effort per-message lock renewal: never log exception text; settlement handles any lost lock.
         }
     }
 

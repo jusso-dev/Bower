@@ -165,6 +165,85 @@ public sealed class DurableQueueIngestTests
         // Redacted bodies differ because of HMAC key rotation, yet Service Bus MessageId and content hash stay compatible!
         Assert.NotEqual(e1.Payload, e2.Payload);
         Assert.Equal(ServiceBusEnvelopeCodec.BuildMessageId(e1), ServiceBusEnvelopeCodec.BuildMessageId(e2));
+
+        // Same eventId with a DIFFERENT pseudonymized value (bob.private vs alice.private) MUST still return 409 Conflict!
+        string conflictingPayload = Harness.Event("hmac-ev-1", username: "bob.private", secret: false);
+        CollectorResponse conflict = await h2.PostAsync(conflictingPayload, h2.Entra.Token());
+        Assert.Equal(409, conflict.StatusCode);
+        Assert.Contains("event-identity-conflict", conflict.Body, StringComparison.Ordinal);
+        Assert.Single(broker2.Batches);
+    }
+
+    [Fact]
+    public async Task Partial_multi_batch_enqueue_persists_confirmed_event_so_retry_sends_only_outstanding_alert()
+    {
+        int calls = 0;
+        FakeDurableBroker broker = new(onEnqueue: events =>
+        {
+            calls++;
+            if (calls == 1)
+            {
+                // Simulate batch 1 (main event) accepted by Service Bus, batch 2 (privacy alert) failing transiently.
+                return DurableEnqueueResult.Fail(
+                    EnqueueFailureKind.Transient,
+                    "servicebus-unavailable",
+                    TimeSpan.FromSeconds(5),
+                    confirmedEventIds: [events[0].EventId]);
+            }
+
+            return DurableEnqueueResult.Success;
+        });
+        InMemoryEventIdentityStore identities = new();
+        using Harness harness = new(DurableSettings(), durableQueue: broker, identityStore: identities);
+        string payload = Harness.Event("partial-1", secret: true);
+
+        CollectorResponse first = await harness.PostAsync(payload, harness.Entra.Token());
+        Assert.Equal(503, first.StatusCode);
+        Assert.Equal(2, broker.Batches[0].Count); // main + privacy alert attempted
+
+        CollectorResponse retry = await harness.PostAsync(payload, harness.Entra.Token());
+        // Main event was already confirmed on attempt 1 -> retry sends ONLY the outstanding privacy alert!
+        Assert.Equal(200, retry.StatusCode);
+        IReadOnlyList<QueuedEvent> retryBatch = broker.Batches[1];
+        QueuedEvent remaining = Assert.Single(retryBatch);
+        Assert.NotEqual("partial-1", remaining.EventId);
+    }
+
+    [Fact]
+    public async Task Delivery_reconciles_identity_confirmation_when_intake_mark_enqueued_fails()
+    {
+        FakeDurableBroker broker = new();
+        FlakyMarkIdentityStore identities = new(failMarkAttempts: 2);
+        using Harness harness = new(DurableSettings(), durableQueue: broker, identityStore: identities);
+        string payload = Harness.Event("reconcile-1", secret: false);
+
+        // Intake succeeds after Service Bus confirms enqueue even though MarkEnqueuedAsync failed both retries.
+        CollectorResponse first = await harness.PostAsync(payload, harness.Entra.Token());
+        Assert.Equal(202, first.StatusCode);
+        QueuedEvent enqueued = Assert.Single(Assert.Single(broker.Batches));
+
+        // Delivery processor delivers the message and reconciles Enqueued=true in the identity store.
+        ServiceBusDeliveryProcessor processor = new(
+            DurableSettings(),
+            new FakeOutput(events => new DeliveryResult([.. events.Select(e => e.EventId)], [], null)),
+            TimeProvider.System,
+            NullLogger<ServiceBusDeliveryProcessor>.Instance,
+            identityStore: identities);
+        (_, byte[] bytes) = ServiceBusEnvelopeCodec.Encode(enqueued);
+        TrackedMessage deliveryMsg = new()
+        {
+            SequenceNumber = 1,
+            MessageId = ServiceBusEnvelopeCodec.BuildMessageId(enqueued),
+            DeliveryCount = 1,
+            Body = BinaryData.FromBytes(bytes)
+        };
+        DeliveryBatchSummary summary = await processor.ProcessBatchAsync([deliveryMsg.ToMessage()], TestContext.Current.CancellationToken);
+        Assert.Equal(1, summary.Completed);
+
+        // Late retry after the Service Bus dedupe window now sees DuplicateEnqueued and skips Service Bus!
+        CollectorResponse lateRetry = await harness.PostAsync(payload, harness.Entra.Token());
+        Assert.Equal(200, lateRetry.StatusCode);
+        Assert.Single(broker.Batches);
     }
 
     [Fact]
@@ -555,6 +634,94 @@ public sealed class DurableQueueIngestTests
     }
 
     [Fact]
+    public async Task Dead_letter_replay_runner_abandons_failing_and_remaining_batch_messages_on_error()
+    {
+        List<long> completed = [];
+        List<long> abandoned = [];
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DeadLetterReplayRunner.ReplayAsync(
+                new DurableDeadLetterReplayRequest(SequenceNumbers: null, Reason: null, MaxCount: 10),
+                receiveBatchAsync: (_, _) => Task.FromResult<IReadOnlyList<long>>([1, 2, 3, 4, 5]),
+                getSequenceNumber: seq => seq,
+                getDeadLetterReason: _ => "destination-azure-http-503",
+                resubmitAsync: (seq, _) => seq == 2
+                    ? throw new InvalidOperationException("transient-send-failure")
+                    : Task.CompletedTask,
+                completeAsync: (seq, _) => { completed.Add(seq); return Task.CompletedTask; },
+                abandonAsync: (seq, _) => { abandoned.Add(seq); return Task.CompletedTask; },
+                TestContext.Current.CancellationToken));
+
+        Assert.Equal([1L], completed);
+        // Failing message (2) AND remaining batch items (3, 4, 5) are all released in finally.
+        Assert.Equal([2L, 3L, 4L, 5L], abandoned);
+    }
+
+    [Fact]
+    public void Replay_properties_reset_deferred_retry_counter_and_deferred_message_id_is_time_independent()
+    {
+        Dictionary<string, object> source = new(StringComparer.Ordinal)
+        {
+            [AzureServiceBusIngestBroker.PropertyEventId] = "ev-replay-1",
+            [AzureServiceBusIngestBroker.PropertyDeferredRetryAttempt] = 24
+        };
+        Dictionary<string, object> target = new(StringComparer.Ordinal);
+        DateTimeOffset replayedAt = new(2026, 12, 5, 11, 0, 0, TimeSpan.Zero);
+
+        AzureServiceBusIngestBroker.CopyReplayProperties(source, target, "op-oid-1", replayedAt, 99);
+
+        Assert.Equal("ev-replay-1", target[AzureServiceBusIngestBroker.PropertyEventId]);
+        Assert.False(target.ContainsKey(AzureServiceBusIngestBroker.PropertyDeferredRetryAttempt));
+        Assert.Equal("op-oid-1", target[AzureServiceBusIngestBroker.PropertyReplayedBy]);
+        Assert.Equal(99L, target[AzureServiceBusIngestBroker.PropertyOriginalSequenceNumber]);
+
+        // Deferred retry MessageId depends only on original message ID + attempt number, never wall-clock time.
+        string id1 = ServiceBusEnvelopeCodec.BuildDeferredRetryMessageId("sha256:v2:abc", 1);
+        string id2 = ServiceBusEnvelopeCodec.BuildDeferredRetryMessageId("sha256:v2:abc", 1);
+        string idAttempt2 = ServiceBusEnvelopeCodec.BuildDeferredRetryMessageId("sha256:v2:abc", 2);
+        Assert.Equal(id1, id2);
+        Assert.NotEqual(id1, idAttempt2);
+        Assert.True(id1.Length <= ServiceBusEnvelopeCodec.MaximumServiceBusMessageIdLength);
+    }
+
+    [Fact]
+    public async Task Slow_lock_renewal_on_one_message_does_not_block_other_messages_in_batch()
+    {
+        DateTimeOffset now = new(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        FixedClock clock = new(now);
+        int fastRenewals = 0;
+
+        SlowOrDeferredOutput output = new(async (events, ct) =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(140), ct);
+            return new DeliveryResult([.. events.Select(e => e.EventId)], [], null);
+        });
+
+        ServiceBusDeliveryProcessor processor = new(
+            DurableSettings(),
+            output,
+            clock,
+            NullLogger<ServiceBusDeliveryProcessor>.Instance,
+            lockRenewalInterval: TimeSpan.FromMilliseconds(25));
+
+        TrackedMessage stalledRenew = TrackedMessage.FromEvent("stalled-renew-1", sequenceNumber: 1, deliveryCount: 1);
+        TrackedMessage fastRenew = TrackedMessage.FromEvent("fast-renew-2", sequenceNumber: 2, deliveryCount: 1);
+
+        DeliveryQueueMessage m1 = stalledRenew.ToMessage() with
+        {
+            RenewLockAsync = ct => Task.Delay(TimeSpan.FromSeconds(5), ct)
+        };
+        DeliveryQueueMessage m2 = fastRenew.ToMessage() with
+        {
+            RenewLockAsync = _ => { Interlocked.Increment(ref fastRenewals); return Task.CompletedTask; }
+        };
+
+        DeliveryBatchSummary summary = await processor.ProcessBatchAsync([m1, m2], TestContext.Current.CancellationToken);
+        Assert.Equal(2, summary.Completed);
+        Assert.True(fastRenewals >= 1, $"Expected fast message lock to renew concurrently while first message stalled; observed {fastRenewals}.");
+    }
+
+    [Fact]
     public async Task Dead_letter_endpoints_enforce_viewer_and_operator_roles_and_hide_payloads()
     {
         FakeDurableBroker broker = new(
@@ -668,6 +835,26 @@ public sealed class DurableQueueIngestTests
 
         public Task MarkEnqueuedAsync(string eventId, DateTimeOffset enqueuedAtUtc, CancellationToken cancellationToken) =>
             Task.CompletedTask;
+    }
+
+    private sealed class FlakyMarkIdentityStore(int failMarkAttempts) : IEventIdentityStore
+    {
+        private readonly InMemoryEventIdentityStore inner = new();
+        private int remainingFailures = failMarkAttempts;
+
+        public Task<EventIdentityCheckOutcome> CheckAndRecordAsync(
+            string eventId, string fingerprint, string contentHash, DateTimeOffset now, CancellationToken cancellationToken) =>
+            inner.CheckAndRecordAsync(eventId, fingerprint, contentHash, now, cancellationToken);
+
+        public Task MarkEnqueuedAsync(string eventId, DateTimeOffset enqueuedAtUtc, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Decrement(ref remainingFailures) >= 0)
+            {
+                throw new EventIdentityStoreUnavailableException("transient-table-merge-failure");
+            }
+
+            return inner.MarkEnqueuedAsync(eventId, enqueuedAtUtc, cancellationToken);
+        }
     }
 
     private sealed class StalledReadStream : Stream
