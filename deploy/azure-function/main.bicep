@@ -106,6 +106,18 @@ param vnetSubnetResourceId string = ''
 @description('Subnet resource ID for Private Endpoints (required when enablePrivateEndpoints is true).')
 param privateEndpointSubnetResourceId string = ''
 
+@description('Optional Private DNS Zone resource ID for privatelink.azurewebsites.net when enablePrivateEndpoints is true.')
+param sitePrivateDnsZoneResourceId string = ''
+
+@description('Optional Private DNS Zone resource ID for privatelink.blob.core.windows.net when enablePrivateEndpoints is true.')
+param storageBlobPrivateDnsZoneResourceId string = ''
+
+@description('Optional Private DNS Zone resource ID for privatelink.table.core.windows.net when enablePrivateEndpoints and enableDurableQueue are true.')
+param storageTablePrivateDnsZoneResourceId string = ''
+
+@description('Optional Private DNS Zone resource ID for privatelink.servicebus.windows.net when enablePrivateEndpoints and enableDurableQueue are true.')
+param serviceBusPrivateDnsZoneResourceId string = ''
+
 @description('Maximum on-demand instances (Flex Consumption).')
 @minValue(1)
 @maxValue(1000)
@@ -491,6 +503,7 @@ module sitePrivateEndpoint 'modules/private-endpoint.bicep' = if (enablePrivateE
     subnetId: privateEndpointSubnetResourceId
     privateLinkServiceId: site.id
     groupIds: ['sites']
+    privateDnsZoneResourceId: sitePrivateDnsZoneResourceId
   }
 }
 
@@ -503,6 +516,7 @@ module storageBlobPrivateEndpoint 'modules/private-endpoint.bicep' = if (enableP
     subnetId: privateEndpointSubnetResourceId
     privateLinkServiceId: storage.id
     groupIds: ['blob']
+    privateDnsZoneResourceId: storageBlobPrivateDnsZoneResourceId
   }
 }
 
@@ -515,6 +529,7 @@ module storageTablePrivateEndpoint 'modules/private-endpoint.bicep' = if (enable
     subnetId: privateEndpointSubnetResourceId
     privateLinkServiceId: storage.id
     groupIds: ['table']
+    privateDnsZoneResourceId: storageTablePrivateDnsZoneResourceId
   }
 }
 
@@ -527,6 +542,7 @@ module serviceBusPrivateEndpoint 'modules/private-endpoint.bicep' = if (enablePr
     subnetId: privateEndpointSubnetResourceId
     privateLinkServiceId: serviceBus.id
     groupIds: ['namespace']
+    privateDnsZoneResourceId: serviceBusPrivateDnsZoneResourceId
   }
 }
 

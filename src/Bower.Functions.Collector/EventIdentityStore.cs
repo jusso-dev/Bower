@@ -11,11 +11,20 @@ namespace Bower.Functions.Collector;
 /// <summary>Result of checking an event identity against the durable identity record store.</summary>
 public enum EventIdentityCheckOutcome
 {
-    /// <summary>No prior record existed; the identity has been durably recorded.</summary>
+    /// <summary>No prior record existed; the identity has been durably recorded (enqueue pending).</summary>
     New,
 
-    /// <summary>An identical event (same fingerprint and normalized redacted content) already exists.</summary>
-    Duplicate,
+    /// <summary>
+    /// Identical event was previously recorded, but durable enqueue was not yet confirmed
+    /// (for example due to a crash or enqueue failure); caller must proceed with Service Bus enqueue.
+    /// </summary>
+    DuplicatePendingEnqueue,
+
+    /// <summary>
+    /// Identical event was already durably enqueued; caller should return 200 without re-sending
+    /// to Service Bus, preventing duplicate delivery even after the duplicate-detection window closes.
+    /// </summary>
+    DuplicateEnqueued,
 
     /// <summary>A different event already owns this <c>eventId</c>; caller must receive HTTP 409.</summary>
     Conflict
@@ -25,8 +34,9 @@ public enum EventIdentityCheckOutcome
 public sealed class EventIdentityStoreUnavailableException(string message) : Exception(message);
 
 /// <summary>
-/// Durable identity record store (<c>eventId</c> hash to canonical fingerprint and normalized
-/// redacted content hash). Stores hashes only — never event bodies, payloads or secrets.
+/// Durable identity record store (<c>eventId</c> hash to canonical fingerprint, key-rotation-safe
+/// normalized content hash, and enqueue completion flag). Stores hashes and state only — never
+/// event bodies, payloads or secrets.
 /// </summary>
 public interface IEventIdentityStore
 {
@@ -35,6 +45,11 @@ public interface IEventIdentityStore
         string fingerprint,
         string contentHash,
         DateTimeOffset now,
+        CancellationToken cancellationToken);
+
+    Task MarkEnqueuedAsync(
+        string eventId,
+        DateTimeOffset enqueuedAtUtc,
         CancellationToken cancellationToken);
 }
 
@@ -60,14 +75,21 @@ public sealed class InMemoryEventIdentityStore(int maximumEntries = 100_000) : I
         cancellationToken.ThrowIfCancellationRequested();
 
         string key = EventIdentityKeys.HashEventId(eventId);
-        StoredIdentity candidate = new(fingerprint, contentHash, now);
+        StoredIdentity candidate = new(fingerprint, contentHash, now, Enqueued: false);
         while (true)
         {
             if (records.TryGetValue(key, out StoredIdentity? existing))
             {
                 bool matches = string.Equals(existing.Fingerprint, fingerprint, StringComparison.Ordinal)
                     && string.Equals(existing.ContentHash, contentHash, StringComparison.Ordinal);
-                return Task.FromResult(matches ? EventIdentityCheckOutcome.Duplicate : EventIdentityCheckOutcome.Conflict);
+                if (!matches)
+                {
+                    return Task.FromResult(EventIdentityCheckOutcome.Conflict);
+                }
+
+                return Task.FromResult(existing.Enqueued
+                    ? EventIdentityCheckOutcome.DuplicateEnqueued
+                    : EventIdentityCheckOutcome.DuplicatePendingEnqueue);
             }
 
             if (records.Count >= maximumEntries)
@@ -82,13 +104,35 @@ public sealed class InMemoryEventIdentityStore(int maximumEntries = 100_000) : I
         }
     }
 
-    private sealed record StoredIdentity(string Fingerprint, string ContentHash, DateTimeOffset RecordedAtUtc);
+    public Task MarkEnqueuedAsync(
+        string eventId,
+        DateTimeOffset enqueuedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
+        cancellationToken.ThrowIfCancellationRequested();
+        string key = EventIdentityKeys.HashEventId(eventId);
+        records.AddOrUpdate(
+            key,
+            static (_, _) => throw new InvalidOperationException("Identity record missing."),
+            static (_, existing, timestamp) => existing with { Enqueued = true, EnqueuedAtUtc = timestamp },
+            enqueuedAtUtc);
+        return Task.CompletedTask;
+    }
+
+    private sealed record StoredIdentity(
+        string Fingerprint,
+        string ContentHash,
+        DateTimeOffset RecordedAtUtc,
+        bool Enqueued,
+        DateTimeOffset? EnqueuedAtUtc = null);
 }
 
 /// <summary>
 /// Azure Table Storage implementation of <see cref="IEventIdentityStore"/> using OAuth
 /// (<see cref="TokenCredential"/>, scope <c>https://storage.azure.com/.default</c>) and
 /// Table REST JSON (<c>odata=nometadata</c>). Works with <c>allowSharedKeyAccess: false</c>,
+/// bounds the full operation including response-body consumption with a linked deadline,
 /// adds no SDK dependency, and stores only SHA-256 hashes (never raw <c>eventId</c> or bodies).
 /// </summary>
 public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
@@ -101,13 +145,15 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
     private readonly string tableName;
     private readonly TokenCredential credential;
     private readonly HttpClient httpClient;
+    private readonly TimeSpan operationTimeout;
     private readonly bool ownsClient;
 
     public TableEventIdentityStore(
         Uri tableEndpoint,
         string tableName,
         TokenCredential credential,
-        HttpClient? httpClient = null)
+        HttpClient? httpClient = null,
+        TimeSpan? operationTimeout = null)
     {
         ArgumentNullException.ThrowIfNull(tableEndpoint);
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
@@ -121,11 +167,12 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         baseUri = new Uri(tableEndpoint.GetLeftPart(UriPartial.Authority).TrimEnd('/') + "/");
         this.tableName = tableName;
         this.credential = credential;
+        this.operationTimeout = operationTimeout ?? TimeSpan.FromSeconds(15);
         if (httpClient is null)
         {
             this.httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
             {
-                Timeout = TimeSpan.FromSeconds(15)
+                Timeout = Timeout.InfiniteTimeSpan
             };
             ownsClient = true;
         }
@@ -147,12 +194,16 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(fingerprint);
         ArgumentException.ThrowIfNullOrWhiteSpace(contentHash);
 
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(operationTimeout);
+        CancellationToken opToken = deadline.Token;
+
         (string partitionKey, string rowKey) = EventIdentityKeys.PartitionAndRow(eventId);
-        string token = await AcquireTokenAsync(cancellationToken);
+        string token = await AcquireTokenAsync(opToken, cancellationToken);
 
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            TableIdentityEntity entity = new(partitionKey, rowKey, fingerprint, contentHash, now.ToString("O"));
+            TableIdentityEntity entity = new(partitionKey, rowKey, fingerprint, contentHash, now.ToString("O"), Enqueued: false);
             string payload = JsonSerializer.Serialize(entity, FunctionJsonContext.Default.TableIdentityEntity);
 
             using HttpRequestMessage insert = CreateRequest(HttpMethod.Post, tableName, token);
@@ -162,7 +213,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             HttpResponseMessage insertResponse;
             try
             {
-                insertResponse = await httpClient.SendAsync(insert, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                insertResponse = await httpClient.SendAsync(insert, HttpCompletionOption.ResponseHeadersRead, opToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -170,7 +221,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             }
             catch (Exception)
             {
-                throw new EventIdentityStoreUnavailableException("Identity table insert failed.");
+                throw new EventIdentityStoreUnavailableException("Identity table insert failed or timed out.");
             }
 
             using (insertResponse)
@@ -192,7 +243,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             HttpResponseMessage lookupResponse;
             try
             {
-                lookupResponse = await httpClient.SendAsync(lookup, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                lookupResponse = await httpClient.SendAsync(lookup, HttpCompletionOption.ResponseHeadersRead, opToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -200,7 +251,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             }
             catch (Exception)
             {
-                throw new EventIdentityStoreUnavailableException("Identity table lookup failed.");
+                throw new EventIdentityStoreUnavailableException("Identity table lookup failed or timed out.");
             }
 
             using (lookupResponse)
@@ -216,11 +267,25 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
                     throw new EventIdentityStoreUnavailableException("Identity table lookup returned an unexpected status.");
                 }
 
-                byte[]? body = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-                    await lookupResponse.Content.ReadAsStreamAsync(cancellationToken),
-                    MaximumResponseBytes,
-                    cancellationToken,
-                    bufferSize: 4096);
+                byte[]? body;
+                try
+                {
+                    await using Stream stream = await lookupResponse.Content.ReadAsStreamAsync(opToken);
+                    body = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                        stream,
+                        MaximumResponseBytes,
+                        opToken,
+                        bufferSize: 4096);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    throw new EventIdentityStoreUnavailableException("Identity table response read failed or timed out.");
+                }
+
                 if (body is null)
                 {
                     throw new EventIdentityStoreUnavailableException("Identity table lookup exceeded the response bound.");
@@ -243,18 +308,66 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
 
                 bool matches = string.Equals(existing.Fingerprint, fingerprint, StringComparison.Ordinal)
                     && string.Equals(existing.ContentHash, contentHash, StringComparison.Ordinal);
-                return matches ? EventIdentityCheckOutcome.Duplicate : EventIdentityCheckOutcome.Conflict;
+                if (!matches)
+                {
+                    return EventIdentityCheckOutcome.Conflict;
+                }
+
+                return existing.Enqueued
+                    ? EventIdentityCheckOutcome.DuplicateEnqueued
+                    : EventIdentityCheckOutcome.DuplicatePendingEnqueue;
             }
         }
 
         throw new EventIdentityStoreUnavailableException("Identity table record could not be confirmed.");
     }
 
-    private async Task<string> AcquireTokenAsync(CancellationToken cancellationToken)
+    public async Task MarkEnqueuedAsync(
+        string eventId,
+        DateTimeOffset enqueuedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(operationTimeout);
+        CancellationToken opToken = deadline.Token;
+
+        (string partitionKey, string rowKey) = EventIdentityKeys.PartitionAndRow(eventId);
+        string token = await AcquireTokenAsync(opToken, cancellationToken);
+        string path = $"{tableName}(PartitionKey='{partitionKey}',RowKey='{rowKey}')";
+        TableIdentityMergeEntity patch = new(Enqueued: true, enqueuedAtUtc.ToString("O"));
+        string payload = JsonSerializer.Serialize(patch, FunctionJsonContext.Default.TableIdentityMergeEntity);
+
+        using HttpRequestMessage merge = CreateRequest(new HttpMethod("MERGE"), path, token);
+        merge.Headers.Add("If-Match", "*");
+        merge.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+        try
+        {
+            using HttpResponseMessage response = await httpClient.SendAsync(merge, HttpCompletionOption.ResponseHeadersRead, opToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new EventIdentityStoreUnavailableException("Identity table enqueue confirmation failed.");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (EventIdentityStoreUnavailableException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            throw new EventIdentityStoreUnavailableException("Identity table enqueue confirmation timed out.");
+        }
+    }
+
+    private async Task<string> AcquireTokenAsync(CancellationToken opToken, CancellationToken callerToken)
     {
         try
         {
-            AccessToken access = await credential.GetTokenAsync(StorageScope, cancellationToken);
+            AccessToken access = await credential.GetTokenAsync(StorageScope, opToken);
             if (string.IsNullOrWhiteSpace(access.Token))
             {
                 throw new EventIdentityStoreUnavailableException("Identity table token was empty.");
@@ -262,7 +375,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
 
             return access.Token;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
         {
             throw;
         }

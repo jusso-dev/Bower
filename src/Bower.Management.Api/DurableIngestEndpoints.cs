@@ -90,30 +90,54 @@ internal static class DurableIngestEndpoints
                     string actorName = ManagementApplication.DisplayName(user);
                     string targetHost = client.CollectorHost ?? "durable-ingest";
 
+                    // Persist the operator replay attempt BEFORE dispatching to the collector so a
+                    // failure or client disconnect after dispatch can never leave an unaudited replay.
+                    string attemptSummary = BuildAttemptAuditTarget(targetHost, request);
+                    try
+                    {
+                        await store.RecordAuditAsync(
+                            "durable-ingest.dlq.replay-attempt",
+                            "durable-ingest-dlq",
+                            attemptSummary,
+                            actorId,
+                            actorName,
+                            now,
+                            cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception)
+                    {
+                        return Results.Json(
+                            new ErrorResponse("Audit store unavailable; dead-letter replay refused before dispatch."),
+                            ManagementJsonContext.Default.ErrorResponse,
+                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                    }
+
                     try
                     {
                         DurableIngestReplayResponse result = await client.ReplayDeadLettersAsync(request, now, cancellationToken);
                         string targetSummary = BuildAuditTarget(targetHost, result.Replayed, result.Skipped, request.Reason);
-                        await store.RecordAuditAsync(
+                        await TryRecordOutcomeAuditAsync(
+                            store,
                             "durable-ingest.dlq.replay",
-                            "durable-ingest-dlq",
                             targetSummary,
                             actorId,
                             actorName,
-                            now,
-                            cancellationToken);
+                            clock.GetUtcNow());
                         return Results.Ok(result);
                     }
                     catch (DurableIngestUnavailableException exception)
                     {
-                        await store.RecordAuditAsync(
+                        await TryRecordOutcomeAuditAsync(
+                            store,
                             "durable-ingest.dlq.replay-failed",
-                            "durable-ingest-dlq",
                             targetHost,
                             actorId,
                             actorName,
-                            now,
-                            cancellationToken);
+                            clock.GetUtcNow());
                         return Results.Json(
                             new ErrorResponse(exception.Message),
                             ManagementJsonContext.Default.ErrorResponse,
@@ -122,6 +146,45 @@ internal static class DurableIngestEndpoints
                 })
             .WithMetadata(new RequestSizeLimitAttribute(ReplayBodyLimit))
             .RequireAuthorization("Operate");
+    }
+
+    private static async Task TryRecordOutcomeAuditAsync(
+        ManagementStore store,
+        string action,
+        string target,
+        string actorId,
+        string actorName,
+        DateTimeOffset recordedAt)
+    {
+        try
+        {
+            await store.RecordAuditAsync(
+                action,
+                "durable-ingest-dlq",
+                target,
+                actorId,
+                actorName,
+                recordedAt,
+                CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Pre-dispatch durable-ingest.dlq.replay-attempt is already persisted; never lose the response.
+        }
+    }
+
+    private static string BuildAttemptAuditTarget(string host, DurableIngestReplayRequest request)
+    {
+        string safeReason = string.IsNullOrWhiteSpace(request.Reason) ? "all" : request.Reason.Trim();
+        if (safeReason.Length > 64)
+        {
+            safeReason = safeReason[..64];
+        }
+
+        int targeted = request.SequenceNumbers?.Count ?? 0;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{host}:max={request.MaxCount}:targeted={targeted}:reason={safeReason}");
     }
 
     private static string BuildAuditTarget(string host, int replayed, int skipped, string? reason)

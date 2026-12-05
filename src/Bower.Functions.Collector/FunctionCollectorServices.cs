@@ -42,7 +42,8 @@ public static class FunctionCollectorServices
             ? ProducerAuthorization.FromJson(settings.ProducerScopesJson)
             : new ProducerAuthorization(settings.ProducerScopesFile);
 
-        TokenCredential resolvedCredential = credential ?? FunctionCredentialFactory.Create(settings);
+        TokenCredential outputCredential = credential ?? FunctionCredentialFactory.Create(settings);
+        TokenCredential hostCredential = credential ?? FunctionCredentialFactory.CreateHostIdentity(settings);
 
         services.AddSingleton(settings);
         services.AddSingleton(bundle);
@@ -53,15 +54,15 @@ public static class FunctionCollectorServices
         services.AddSingleton<FunctionEventIdentityConflicts>();
         services.AddSingleton(authenticator ?? CreateAuthenticator(settings));
         services.AddSingleton(operatorAuthenticator ?? CreateOperatorAuthenticator(settings));
-        services.AddSingleton(output ?? CreateOutput(settings, resolvedCredential));
+        services.AddSingleton(output ?? CreateOutput(settings, outputCredential));
 
-        IDurableIngestBroker? resolvedQueue = durableQueue ?? CreateDurableQueue(settings, resolvedCredential);
+        IDurableIngestBroker? resolvedQueue = durableQueue ?? CreateDurableQueue(settings, hostCredential);
         if (resolvedQueue is not null)
         {
             services.AddSingleton(resolvedQueue);
         }
 
-        IEventIdentityStore? resolvedIdentityStore = identityStore ?? CreateIdentityStore(settings, resolvedCredential);
+        IEventIdentityStore? resolvedIdentityStore = identityStore ?? CreateIdentityStore(settings, hostCredential);
         if (resolvedIdentityStore is not null)
         {
             services.AddSingleton(resolvedIdentityStore);
@@ -71,7 +72,8 @@ public static class FunctionCollectorServices
             settings,
             provider.GetRequiredService<IOutputAdapter>(),
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<ServiceBusDeliveryProcessor>>()));
+            provider.GetRequiredService<ILogger<ServiceBusDeliveryProcessor>>(),
+            broker: resolvedQueue));
 
         services.AddSingleton(provider => new FunctionCollector(
             settings,

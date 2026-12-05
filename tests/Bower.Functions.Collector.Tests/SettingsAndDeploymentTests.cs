@@ -158,6 +158,14 @@ public sealed class SettingsAndDeploymentTests
         Assert.Equal(TestEntra.ProducerClientId, selection.UserAssignedClientId);
         Assert.Equal("managed-identity:user-assigned", selection.Description);
         Assert.IsType<ManagedIdentityCredential>(FunctionCredentialFactory.Create(settings));
+
+        // Service Bus and Table Storage always use the Function App's system-assigned identity,
+        // matching the Bicep role assignments even when a user-assigned identity is set for DCR ingestion.
+        CredentialSelection hostSelection = FunctionCredentialFactory.SelectHostIdentity(settings);
+        Assert.Equal(FunctionCredentialMode.ManagedIdentity, hostSelection.Mode);
+        Assert.Null(hostSelection.UserAssignedClientId);
+        Assert.Equal("managed-identity:system-assigned", hostSelection.Description);
+        Assert.IsType<ManagedIdentityCredential>(FunctionCredentialFactory.CreateHostIdentity(settings));
     }
 
     [Fact]
@@ -224,6 +232,9 @@ public sealed class SettingsAndDeploymentTests
     [InlineData("BOWER_SERVICEBUS_NAMESPACE", "Endpoint=sb://x.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=secret")]
     [InlineData("BOWER_SERVICEBUS_NAMESPACE", "https://bower.servicebus.windows.net")]
     [InlineData("BOWER_SERVICEBUS_NAMESPACE", "not-a-fqdn")]
+    [InlineData("BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace", "")]
+    [InlineData("BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace", "other-sb.servicebus.windows.net")]
+    [InlineData("BOWER_SERVICEBUS_QUEUE_NAME", "")]
     [InlineData("BOWER_SERVICEBUS_QUEUE_NAME", "../escape")]
     [InlineData("BOWER_SERVICEBUS_TIER", "basic")]
     [InlineData("BOWER_SERVICEBUS_MAX_DELIVERY_COUNT", "0")]
@@ -237,6 +248,8 @@ public sealed class SettingsAndDeploymentTests
     {
         Dictionary<string, string?> values = Environment();
         values["BOWER_SERVICEBUS_NAMESPACE"] = "bower-sb-test.servicebus.windows.net";
+        values["BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace"] = "bower-sb-test.servicebus.windows.net";
+        values["BOWER_SERVICEBUS_QUEUE_NAME"] = "bower-events";
         values["BOWER_IDENTITY_TABLE_ENDPOINT"] = "https://bowerfntest.table.core.windows.net";
         values[name] = value;
 
@@ -244,7 +257,7 @@ public sealed class SettingsAndDeploymentTests
     }
 
     [Fact]
-    public void Durable_queue_requires_identity_table_endpoint_in_production()
+    public void Durable_queue_requires_identity_table_and_trigger_settings_in_production()
     {
         Dictionary<string, string?> values = Environment();
         values["BOWER_SERVICEBUS_NAMESPACE"] = "bower-sb-test.servicebus.windows.net";
@@ -252,9 +265,17 @@ public sealed class SettingsAndDeploymentTests
         Assert.Throws<InvalidOperationException>(() => Read(values));
 
         values["BOWER_IDENTITY_TABLE_ENDPOINT"] = "https://bowerfntest.table.core.windows.net";
+        // Missing trigger connection namespace and explicit queue name still fails closed in Production.
+        Assert.Throws<InvalidOperationException>(() => Read(values));
+
+        values["BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace"] = "bower-sb-test.servicebus.windows.net";
+        Assert.Throws<InvalidOperationException>(() => Read(values));
+
+        values["BOWER_SERVICEBUS_QUEUE_NAME"] = "bower-events";
         FunctionSettings parsed = Read(values);
         Assert.True(parsed.DurableQueueEnabled);
         Assert.Equal("bower-sb-test.servicebus.windows.net", parsed.ServiceBusNamespace);
+        Assert.Equal("bower-sb-test.servicebus.windows.net", parsed.ServiceBusTriggerNamespace);
         Assert.Equal("bower-events", parsed.ServiceBusQueueName);
         Assert.Equal(ServiceBusTier.Standard, parsed.ServiceBusTier);
     }

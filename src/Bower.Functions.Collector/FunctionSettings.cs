@@ -78,8 +78,18 @@ public sealed record FunctionSettings
     /// </summary>
     public string? ServiceBusNamespace { get; init; }
 
+    /// <summary>
+    /// Host trigger namespace (<c>BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace</c>). Must
+    /// be present and match <see cref="ServiceBusNamespace"/> outside Development so the Service
+    /// Bus delivery trigger binds to the exact same namespace as intake.
+    /// </summary>
+    public string? ServiceBusTriggerNamespace { get; init; }
+
     /// <summary>Target Service Bus queue name when durable queue mode is enabled.</summary>
     public string ServiceBusQueueName { get; init; } = DefaultServiceBusQueueName;
+
+    /// <summary>Whether <c>BOWER_SERVICEBUS_QUEUE_NAME</c> was explicitly set in host environment.</summary>
+    public bool ServiceBusQueueNameExplicit { get; init; } = true;
 
     /// <summary>Service Bus tier: determines the pre-enqueue encoded message size ceiling.</summary>
     public ServiceBusTier ServiceBusTier { get; init; } = ServiceBusTier.Standard;
@@ -116,8 +126,9 @@ public sealed record FunctionSettings
         read ??= System.Environment.GetEnvironmentVariable;
         string? endpoint = Blank(read("BOWER_DCE_ENDPOINT"));
         string? identityTableEndpoint = Blank(read("BOWER_IDENTITY_TABLE_ENDPOINT"));
-        string? serviceBusNamespace = Blank(read("BOWER_SERVICEBUS_NAMESPACE"))
-            ?? Blank(read("BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace"));
+        string? triggerNamespace = Blank(read("BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace"));
+        string? serviceBusNamespace = Blank(read("BOWER_SERVICEBUS_NAMESPACE")) ?? triggerNamespace;
+        string? explicitQueueName = Blank(read("BOWER_SERVICEBUS_QUEUE_NAME"));
         string? site = Blank(read("WEBSITE_SITE_NAME"));
         FunctionSettings settings = new()
         {
@@ -147,7 +158,9 @@ public sealed record FunctionSettings
             CollectorId = Blank(read("BOWER_COLLECTOR_ID")) ?? (site is null ? "azure-function" : $"azure-function:{site}"),
             DeliveryTimeout = TimeSpan.FromSeconds(ReadInt(read, "BOWER_DELIVERY_TIMEOUT_SECONDS", 30)),
             ServiceBusNamespace = serviceBusNamespace,
-            ServiceBusQueueName = Blank(read("BOWER_SERVICEBUS_QUEUE_NAME")) ?? DefaultServiceBusQueueName,
+            ServiceBusTriggerNamespace = triggerNamespace,
+            ServiceBusQueueName = explicitQueueName ?? DefaultServiceBusQueueName,
+            ServiceBusQueueNameExplicit = explicitQueueName is not null,
             ServiceBusTier = ParseServiceBusTier(read("BOWER_SERVICEBUS_TIER")),
             ServiceBusMaxDeliveryCount = ReadInt(read, "BOWER_SERVICEBUS_MAX_DELIVERY_COUNT", 10),
             EnqueueTimeout = TimeSpan.FromSeconds(ReadInt(read, "BOWER_ENQUEUE_TIMEOUT_SECONDS", 15)),
@@ -292,6 +305,28 @@ public sealed record FunctionSettings
             {
                 throw new InvalidOperationException(
                     "BOWER_IDENTITY_TABLE_ENDPOINT is required when durable Service Bus ingest is enabled outside Development.");
+            }
+
+            if (!IsDevelopment)
+            {
+                if (ServiceBusTriggerNamespace is not null
+                    && !string.Equals(ServiceBusTriggerNamespace, ServiceBusNamespace, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        "BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace must match BOWER_SERVICEBUS_NAMESPACE.");
+                }
+
+                if (ServiceBusTriggerNamespace is null)
+                {
+                    throw new InvalidOperationException(
+                        "BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace is required in durable Service Bus mode so the delivery trigger binds.");
+                }
+
+                if (!ServiceBusQueueNameExplicit)
+                {
+                    throw new InvalidOperationException(
+                        "BOWER_SERVICEBUS_QUEUE_NAME must be explicitly set in durable Service Bus mode so the delivery trigger binds.");
+                }
             }
         }
 

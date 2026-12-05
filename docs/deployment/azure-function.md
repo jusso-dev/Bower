@@ -308,26 +308,32 @@ DCR (Monitoring Metrics Publisher on this DCR only) → BowerSecurity_CL / Senti
 | Setting | Default | Notes |
 |---|---|---|
 | `BOWER_SERVICEBUS_NAMESPACE` | — | Service Bus FQDN (`<name>.servicebus.windows.net`). Enables durable mode; connection strings and SAS keys are refused. |
-| `BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace` | — | Managed-identity connection setting read by the Service Bus trigger extension. |
-| `BOWER_SERVICEBUS_QUEUE_NAME` | `bower-events` | Target Service Bus queue name. |
+| `BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace` | yes (Production durable) | Managed-identity connection setting read by the Service Bus trigger extension. Must match `BOWER_SERVICEBUS_NAMESPACE` outside Development. |
+| `BOWER_SERVICEBUS_QUEUE_NAME` | yes (Production durable) | Target Service Bus queue name (defaults to `bower-events` in local Development; must be set explicitly in Production so the `%BOWER_SERVICEBUS_QUEUE_NAME%` trigger binding always resolves). |
 | `BOWER_SERVICEBUS_TIER` | `standard` | `standard` (240 KiB pre-enqueue ceiling) or `premium` (960 KiB). Oversized events return permanent `413`. |
-| `BOWER_SERVICEBUS_MAX_DELIVERY_COUNT` | `10` | Attempts before retryable failures dead-letter with `delivery-attempts-exhausted:<code>`. |
+| `BOWER_SERVICEBUS_MAX_DELIVERY_COUNT` | `10` | Attempts before retryable failures dead-letter with `delivery-attempts-exhausted:<code>`. Long `Retry-After` destination pauses schedule deferred retries instead of burning delivery attempts. |
 | `BOWER_ENQUEUE_TIMEOUT_SECONDS` | `15` | Bounded intake enqueue timeout (5–120). |
 | `BOWER_IDENTITY_TABLE_ENDPOINT` | — | HTTPS Table Storage URL for hash-only 409 identity conflict records (required in Production durable mode; OAuth only). |
 | `BOWER_IDENTITY_TABLE_NAME` | `BowerEventIdentities` | Table name for identity records (no raw `eventId` or event payloads). |
 | `BOWER_OPERATOR_AUDIENCE` | `BOWER_ENTRA_AUDIENCE` | Entra audience for `/v1/dead-letters` (`Bower.Viewer`+) and `/v1/dead-letters/replay` (`Bower.Operator`+). |
+
+Service Bus and Table Storage always authenticate with the Function App's **system-assigned** managed identity (matching the Bicep role assignments), even when `BOWER_AZURE_CLIENT_ID` selects a user-assigned identity for DCR Logs Ingestion.
 
 ### Dead-letter queue visibility and audited replay
 
 - `GET /v1/status` reports `durableQueue: true`, `queueName`, `serviceBusTier`, `queueDepth`, `deadLetterCount`, `scheduledCount`, and bounded `eventIdentityConflicts` diagnostics.
 - `GET /v1/dead-letters` (Entra `Bower.Viewer`, `Bower.Operator`, or `Bower.Administrator`; `Bower.Producer` refused with 403) peeks metadata only (`sequenceNumber`, `messageId`, `eventId`, `eventType`, `reason`, `enqueuedAtUtc`, `deliveryCount`, `sizeBytes`) — never payloads.
 - `POST /v1/dead-letters/replay` (Entra `Bower.Operator` or `Bower.Administrator`) resubmits matching dead-letter messages with a fresh replay `MessageId` so Service Bus duplicate detection does not drop an intentional replay, and completes each DLQ message only after active-queue send succeeds.
-- In `Bower.Management.Api`, configure `BOWER_AZURE_INGEST_URL` and `BOWER_AZURE_INGEST_AUDIENCE` to surface DLQ counts, reason breakdowns, and role-gated replay in the Management Console (`Collectors` view); every replay attempt is recorded in the Management API audit log (`durable-ingest.dlq.replay`).
+- **Entra operator role setup for `Bower.Management.Api`**:
+  - Define `Bower.Viewer`, `Bower.Operator`, and `Bower.Administrator` as **application-assignable** app roles (`"allowedMemberTypes": ["Application"]` or `["User", "Application"]`) on the Entra app registration whose client ID is configured as `operatorAudience` (`BOWER_OPERATOR_AUDIENCE` on the Function App) and `BOWER_AZURE_INGEST_AUDIENCE` on `Bower.Management.Api`. Keep these roles separate from `Bower.Producer` so compromised producer workloads can never inspect or replay dead letters.
+  - Assign `Bower.Operator` (or `Bower.Viewer` for read-only visibility) to the `Bower.Management.Api` managed identity service principal on that enterprise application so client-credentials tokens (`api://<BOWER_AZURE_INGEST_AUDIENCE>/.default`) carry the required `roles` claim.
+- In `Bower.Management.Api`, configure `BOWER_AZURE_INGEST_URL` and `BOWER_AZURE_INGEST_AUDIENCE` to surface DLQ counts, reason breakdowns, and role-gated replay in the Management Console (`Collectors` view); every replay records a durable pre-dispatch attempt audit row (`durable-ingest.dlq.replay-attempt`) before contacting the Function App and a post-dispatch outcome (`durable-ingest.dlq.replay` or `durable-ingest.dlq.replay-failed`).
 
 ### Region pinning, Private Endpoints, and rough monthly cost bands
 
 - **Region pinning**: `deploy/azure-function/main.bicep` defaults to `australiaeast` and refuses regions outside `australiaeast` / `australiasoutheast` unless `allowNonAustralianRegions = true` is explicitly passed.
-- **Private Endpoints**: set `enablePrivateEndpoints = true`, `serviceBusSku = 'Premium'`, `vnetSubnetResourceId`, and `privateEndpointSubnetResourceId`. Public network access is disabled on the Function App, Storage Account, and Service Bus namespace, and Private Endpoints are created for `sites`, `blob`, `table`, and `namespace`. Service Bus Standard does not support Private Endpoints; Bicep fails closed if `enablePrivateEndpoints = true` is combined with `Standard`.
+- **Private Endpoints & Private DNS Zones**: set `enablePrivateEndpoints = true`, `serviceBusSku = 'Premium'`, `vnetSubnetResourceId`, and `privateEndpointSubnetResourceId`. Public network access is disabled on the Function App, Storage Account, and Service Bus namespace, and Private Endpoints are created for `sites`, `blob`, `table`, and `namespace`. Service Bus Standard does not support Private Endpoints; Bicep fails closed if `enablePrivateEndpoints = true` is combined with `Standard`.
+  - **Private DNS resolution is required** when public network access is disabled so the VNet-integrated Function App and callers resolve the private IPs instead of public DNS. Either bind existing VNet-linked Private DNS Zones directly via the optional Bicep parameters (`sitePrivateDnsZoneResourceId` for `privatelink.azurewebsites.net`, `storageBlobPrivateDnsZoneResourceId` for `privatelink.blob.core.windows.net`, `storageTablePrivateDnsZoneResourceId` for `privatelink.table.core.windows.net`, and `serviceBusPrivateDnsZoneResourceId` for `privatelink.servicebus.windows.net`) or manage equivalent Private DNS Zone Groups via Azure Policy / landing-zone automation.
 - **Rough monthly cost bands (Australia East, indicative AUD/USD order of magnitude, excluding Log Analytics ingestion)**:
   - **Low (~1–10 EPS, ~2.5–25M events/month)**: Flex Consumption + Service Bus Standard + ZRS Storage ≈ **$15–$50/month**.
   - **Medium (~50–250 EPS, ~130–650M events/month)**: Flex Consumption + Service Bus Standard ≈ **$100–$350/month** (or **+$700–$950/month** if Service Bus Premium 1 MU is chosen for Private Endpoints/VNet isolation).

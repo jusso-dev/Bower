@@ -91,12 +91,15 @@ public sealed class DurableIngestManagementTests
             Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
         }
 
-        // 6. Verify both replay and replay-failed entries exist in the management audit log.
+        // 6. Verify pre-dispatch attempt AND post-dispatch replay/replay-failed entries exist in the management audit log.
         using (HttpRequestMessage auditReq = Request(HttpMethod.Get, "/api/audit", "v1", "Viewer One", BowerRoles.Viewer))
         {
             HttpResponseMessage auditResp = await client.SendAsync(auditReq, ct);
             Assert.Equal(HttpStatusCode.OK, auditResp.StatusCode);
             List<AuditRecord> audit = (await auditResp.Content.ReadFromJsonAsync(ManagementJsonContext.Default.ListAuditRecord, ct))!;
+            Assert.Equal(2, audit.Count(entry =>
+                entry.Action == "durable-ingest.dlq.replay-attempt"
+                && entry.ActorObjectId == "op-1"));
             Assert.Contains(audit, entry =>
                 entry.Action == "durable-ingest.dlq.replay"
                 && entry.ActorObjectId == "op-1"
@@ -172,6 +175,7 @@ public sealed class DurableIngestManagementTests
             ],
             builder =>
             {
+                builder.Logging.ClearProviders();
                 builder.WebHost.UseTestServer();
                 builder.Services.AddSingleton(clock);
                 builder.Services.AddSingleton(durableClient);

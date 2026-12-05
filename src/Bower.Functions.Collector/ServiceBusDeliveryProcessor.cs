@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Bower.Abstractions;
 using Microsoft.Extensions.Logging;
 
@@ -13,17 +14,21 @@ public sealed record DeliveryQueueMessage(
     BinaryData Body,
     Func<CancellationToken, Task> CompleteAsync,
     Func<CancellationToken, Task> AbandonAsync,
-    Func<string, string, CancellationToken, Task> DeadLetterAsync);
+    Func<string, string, CancellationToken, Task> DeadLetterAsync,
+    Func<CancellationToken, Task>? RenewLockAsync = null,
+    int DeferredRetryCount = 0);
 
 /// <summary>Outcome counts for one Service Bus delivery batch.</summary>
-public sealed record DeliveryBatchSummary(int Completed, int Abandoned, int DeadLettered);
+public sealed record DeliveryBatchSummary(int Completed, int Abandoned, int DeadLettered, int Deferred = 0);
 
 /// <summary>
 /// Framework-free Service Bus delivery processor. Deserializes redacted envelopes, delivers
 /// them through the shared <see cref="IOutputAdapter"/> (<c>AzureLogsIngestionOutput</c>,
-/// preserving adaptive concurrency and <c>Retry-After</c>), completes acknowledged messages,
-/// dead-letters malformed or permanent 4xx rejections immediately with the Bower reason code,
-/// and backs off retryable failures before abandoning (or dead-lettering once
+/// preserving adaptive concurrency and <c>Retry-After</c>), renews message locks while delivery
+/// or backoff is in flight, completes acknowledged messages, dead-letters malformed or permanent
+/// 4xx rejections immediately with the Bower reason code, schedules deferred retries for long
+/// <c>Retry-After</c> destination pauses without burning delivery attempts, and backs off short
+/// retryable failures before abandoning (or dead-lettering once
 /// <see cref="FunctionSettings.ServiceBusMaxDeliveryCount"/> is reached).
 /// </summary>
 public sealed partial class ServiceBusDeliveryProcessor(
@@ -31,18 +36,27 @@ public sealed partial class ServiceBusDeliveryProcessor(
     IOutputAdapter output,
     TimeProvider clock,
     ILogger<ServiceBusDeliveryProcessor> logger,
-    Func<TimeSpan, CancellationToken, Task>? delayAsync = null)
+    Func<TimeSpan, CancellationToken, Task>? delayAsync = null,
+    IDurableIngestBroker? broker = null,
+    TimeSpan? lockRenewalInterval = null)
 {
     public const string InvalidJsonReason = "payload-invalid-json";
     public const string DeliveryTimeoutReason = "delivery-timeout";
     public const string DestinationExceptionReason = "destination-exception";
     public const string UnacknowledgedReason = "destination-unacknowledged";
+    public const string DestinationPausedCode = "destination-azure-paused";
+    public const int MaximumDeferredRetries = 24;
 
     public static readonly TimeSpan MinimumBackoff = TimeSpan.FromSeconds(1);
     public static readonly TimeSpan MaximumInFunctionBackoff = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan DefaultDeferredRetryDelay = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan MaximumDeferredRetryDelay = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan DefaultLockRenewalInterval = TimeSpan.FromSeconds(25);
 
     private readonly Func<TimeSpan, CancellationToken, Task> delay =
         delayAsync ?? ((wait, token) => Task.Delay(wait, clock, token));
+    private readonly TimeSpan renewalInterval =
+        lockRenewalInterval is { } interval && interval > TimeSpan.Zero ? interval : DefaultLockRenewalInterval;
 
     public async Task<DeliveryBatchSummary> ProcessBatchAsync(
         IReadOnlyList<DeliveryQueueMessage> messages,
@@ -51,12 +65,13 @@ public sealed partial class ServiceBusDeliveryProcessor(
         ArgumentNullException.ThrowIfNull(messages);
         if (messages.Count == 0)
         {
-            return new DeliveryBatchSummary(0, 0, 0);
+            return new DeliveryBatchSummary(0, 0, 0, 0);
         }
 
         int completed = 0;
         int abandoned = 0;
         int deadLettered = 0;
+        int deferred = 0;
         int maxBodyBytes = ServiceBusEnvelopeCodec.MaximumBodyBytes(settings.ServiceBusTier);
 
         List<(DeliveryQueueMessage Message, QueuedEvent Event)> valid = new(messages.Count);
@@ -76,93 +91,216 @@ public sealed partial class ServiceBusDeliveryProcessor(
 
         if (valid.Count == 0)
         {
-            return new DeliveryBatchSummary(completed, abandoned, deadLettered);
+            return new DeliveryBatchSummary(completed, abandoned, deadLettered, deferred);
         }
 
-        DeliveryResult delivery;
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(settings.DeliveryTimeout);
+        ConcurrentDictionary<long, DeliveryQueueMessage> activeLocks = new();
+        foreach ((DeliveryQueueMessage message, _) in valid)
+        {
+            if (message.RenewLockAsync is not null)
+            {
+                activeLocks[message.SequenceNumber] = message;
+            }
+        }
+
+        using CancellationTokenSource renewalCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task renewalTask = activeLocks.IsEmpty
+            ? Task.CompletedTask
+            : RunLockRenewalLoopAsync(activeLocks, renewalCts.Token);
+
         try
         {
-            delivery = await output.DeliverAsync([.. valid.Select(item => item.Event)], timeout.Token);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            LogBatchFailed(logger, DeliveryTimeoutReason, valid.Count);
-            delivery = new DeliveryResult(
-                [],
-                [.. valid.Select(item => new DeliveryFailure(item.Event.EventId, DeliveryTimeoutReason, IsRetryable: true, RetryAfter: null))],
-                null);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // Never log exception text: credential and transport errors can carry secrets.
-            LogBatchFailed(logger, DestinationExceptionReason, valid.Count);
-            delivery = new DeliveryResult(
-                [],
-                [.. valid.Select(item => new DeliveryFailure(item.Event.EventId, DestinationExceptionReason, IsRetryable: true, RetryAfter: null))],
-                null);
-        }
-
-        HashSet<string> acknowledged = new(delivery.AcknowledgedEventIds, StringComparer.Ordinal);
-        Dictionary<string, DeliveryFailure> failuresByEvent = new(StringComparer.Ordinal);
-        foreach (DeliveryFailure failure in delivery.Failures)
-        {
-            failuresByEvent.TryAdd(failure.EventId, failure);
-        }
-
-        List<(DeliveryQueueMessage Message, DeliveryFailure Failure)> retryable = [];
-        foreach ((DeliveryQueueMessage message, QueuedEvent queued) in valid)
-        {
-            if (acknowledged.Contains(queued.EventId))
+            DeliveryResult delivery;
+            using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(settings.DeliveryTimeout);
+            try
             {
-                await message.CompleteAsync(cancellationToken);
-                completed++;
-                continue;
+                delivery = await output.DeliverAsync([.. valid.Select(item => item.Event)], timeout.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogBatchFailed(logger, DeliveryTimeoutReason, valid.Count);
+                delivery = new DeliveryResult(
+                    [],
+                    [.. valid.Select(item => new DeliveryFailure(item.Event.EventId, DeliveryTimeoutReason, IsRetryable: true, RetryAfter: null))],
+                    null);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                // Never log exception text: credential and transport errors can carry secrets.
+                LogBatchFailed(logger, DestinationExceptionReason, valid.Count);
+                delivery = new DeliveryResult(
+                    [],
+                    [.. valid.Select(item => new DeliveryFailure(item.Event.EventId, DestinationExceptionReason, IsRetryable: true, RetryAfter: null))],
+                    null);
             }
 
-            DeliveryFailure failure = failuresByEvent.TryGetValue(queued.EventId, out DeliveryFailure? found)
-                ? found
-                : new DeliveryFailure(queued.EventId, UnacknowledgedReason, IsRetryable: true, RetryAfter: null);
-
-            if (!failure.IsRetryable)
+            HashSet<string> acknowledged = new(delivery.AcknowledgedEventIds, StringComparer.Ordinal);
+            Dictionary<string, DeliveryFailure> failuresByEvent = new(StringComparer.Ordinal);
+            foreach (DeliveryFailure failure in delivery.Failures)
             {
-                LogDeadLettered(logger, failure.Code, message.DeliveryCount);
-                await message.DeadLetterAsync(failure.Code, "Destination permanently rejected the event.", cancellationToken);
-                deadLettered++;
-                continue;
+                failuresByEvent.TryAdd(failure.EventId, failure);
             }
 
-            if (message.DeliveryCount >= settings.ServiceBusMaxDeliveryCount)
-            {
-                string exhaustedCode = $"delivery-attempts-exhausted:{failure.Code}";
-                LogDeadLettered(logger, exhaustedCode, message.DeliveryCount);
-                await message.DeadLetterAsync(exhaustedCode, "Retryable destination failures exhausted max delivery count.", cancellationToken);
-                deadLettered++;
-                continue;
-            }
-
-            retryable.Add((message, failure));
-        }
-
-        if (retryable.Count > 0)
-        {
             DateTimeOffset now = clock.GetUtcNow();
-            TimeSpan backoff = ComputeBatchBackoff(retryable, now);
-            LogAbandoned(logger, retryable[0].Failure.Code, retryable.Count, (int)Math.Ceiling(backoff.TotalSeconds));
-            if (backoff > TimeSpan.Zero)
+            List<(DeliveryQueueMessage Message, DeliveryFailure Failure)> retryable = [];
+            foreach ((DeliveryQueueMessage message, QueuedEvent queued) in valid)
             {
-                await delay(backoff, cancellationToken);
+                if (acknowledged.Contains(queued.EventId))
+                {
+                    activeLocks.TryRemove(message.SequenceNumber, out _);
+                    await message.CompleteAsync(cancellationToken);
+                    completed++;
+                    continue;
+                }
+
+                DeliveryFailure failure = failuresByEvent.TryGetValue(queued.EventId, out DeliveryFailure? found)
+                    ? found
+                    : new DeliveryFailure(queued.EventId, UnacknowledgedReason, IsRetryable: true, RetryAfter: null);
+
+                if (!failure.IsRetryable)
+                {
+                    activeLocks.TryRemove(message.SequenceNumber, out _);
+                    LogDeadLettered(logger, failure.Code, message.DeliveryCount);
+                    await message.DeadLetterAsync(failure.Code, "Destination permanently rejected the event.", cancellationToken);
+                    deadLettered++;
+                    continue;
+                }
+
+                if (ShouldDeferRetry(message, failure, now) && broker is not null)
+                {
+                    DateTimeOffset scheduledAt = ComputeDeferredEnqueueTime(failure, now);
+                    try
+                    {
+                        await broker.ScheduleRetryAsync(queued, scheduledAt, message.DeferredRetryCount + 1, cancellationToken);
+                        activeLocks.TryRemove(message.SequenceNumber, out _);
+                        await message.CompleteAsync(cancellationToken);
+                        deferred++;
+                        LogDeferred(logger, failure.Code, (int)Math.Ceiling((scheduledAt - now).TotalSeconds), message.DeferredRetryCount + 1);
+                        continue;
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception)
+                    {
+                        // Scheduling failed transiently; fall back to normal AbandonAsync so the event is never lost.
+                    }
+                }
+
+                if (message.DeliveryCount >= settings.ServiceBusMaxDeliveryCount)
+                {
+                    activeLocks.TryRemove(message.SequenceNumber, out _);
+                    string exhaustedCode = $"delivery-attempts-exhausted:{failure.Code}";
+                    LogDeadLettered(logger, exhaustedCode, message.DeliveryCount);
+                    await message.DeadLetterAsync(exhaustedCode, "Retryable destination failures exhausted max delivery count.", cancellationToken);
+                    deadLettered++;
+                    continue;
+                }
+
+                retryable.Add((message, failure));
             }
 
-            foreach ((DeliveryQueueMessage message, _) in retryable)
+            if (retryable.Count > 0)
             {
-                await message.AbandonAsync(cancellationToken);
-                abandoned++;
+                TimeSpan backoff = ComputeBatchBackoff(retryable, clock.GetUtcNow());
+                LogAbandoned(logger, retryable[0].Failure.Code, retryable.Count, (int)Math.Ceiling(backoff.TotalSeconds));
+                if (backoff > TimeSpan.Zero)
+                {
+                    await delay(backoff, cancellationToken);
+                }
+
+                foreach ((DeliveryQueueMessage message, _) in retryable)
+                {
+                    activeLocks.TryRemove(message.SequenceNumber, out _);
+                    await message.AbandonAsync(cancellationToken);
+                    abandoned++;
+                }
+            }
+
+            return new DeliveryBatchSummary(completed, abandoned, deadLettered, deferred);
+        }
+        finally
+        {
+            await renewalCts.CancelAsync();
+            try
+            {
+                await renewalTask;
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected when ProcessBatchAsync completes and stops lock renewal.
             }
         }
+    }
 
-        return new DeliveryBatchSummary(completed, abandoned, deadLettered);
+    private bool ShouldDeferRetry(DeliveryQueueMessage message, DeliveryFailure failure, DateTimeOffset now)
+    {
+        if (broker is null || message.DeferredRetryCount >= MaximumDeferredRetries)
+        {
+            return false;
+        }
+
+        if (string.Equals(failure.Code, DestinationPausedCode, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return failure.RetryAfter is { } retryAfter && (retryAfter - now) > MaximumInFunctionBackoff;
+    }
+
+    private static DateTimeOffset ComputeDeferredEnqueueTime(DeliveryFailure failure, DateTimeOffset now)
+    {
+        TimeSpan requested = failure.RetryAfter is { } retryAfter
+            ? retryAfter - now
+            : DefaultDeferredRetryDelay;
+        if (requested < MaximumInFunctionBackoff)
+        {
+            requested = DefaultDeferredRetryDelay;
+        }
+        else if (requested > MaximumDeferredRetryDelay)
+        {
+            requested = MaximumDeferredRetryDelay;
+        }
+
+        return now.Add(requested);
+    }
+
+    private async Task RunLockRenewalLoopAsync(
+        ConcurrentDictionary<long, DeliveryQueueMessage> activeLocks,
+        CancellationToken cancellationToken)
+    {
+        using PeriodicTimer timer = new(renewalInterval);
+        while (await timer.WaitForNextTickAsync(cancellationToken))
+        {
+            foreach (KeyValuePair<long, DeliveryQueueMessage> entry in activeLocks)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                Func<CancellationToken, Task>? renew = entry.Value.RenewLockAsync;
+                if (renew is null || !activeLocks.ContainsKey(entry.Key))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await renew(cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception)
+                {
+                    // Best-effort lock renewal: never log exception text; settlement will handle any lost lock.
+                }
+            }
+        }
     }
 
     public static TimeSpan ComputeBatchBackoff(
@@ -208,4 +346,8 @@ public sealed partial class ServiceBusDeliveryProcessor(
     [LoggerMessage(EventId = 2102, Level = LogLevel.Warning,
         Message = "Service Bus delivery retrying ({FailureCode}, {Count} message(s), backoff {BackoffSeconds}s).")]
     private static partial void LogAbandoned(ILogger logger, string failureCode, int count, int backoffSeconds);
+
+    [LoggerMessage(EventId = 2103, Level = LogLevel.Warning,
+        Message = "Service Bus delivery deferred ({FailureCode}, delay {DelaySeconds}s, deferred attempt {DeferredAttempt}).")]
+    private static partial void LogDeferred(ILogger logger, string failureCode, int delaySeconds, int deferredAttempt);
 }

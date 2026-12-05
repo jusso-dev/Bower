@@ -389,11 +389,15 @@ public sealed partial class FunctionCollector(
         }
 
         // 2. Check durable identity store BEFORE sending to Service Bus: Service Bus duplicate
-        //    detection drops same-MessageId duplicates silently and cannot report 409 conflicts.
+        //    detection drops same-MessageId duplicates silently and cannot report 409 conflicts,
+        //    and its detection window is finite (default 10m). Records track Enqueued state so:
+        //    - DuplicateEnqueued skips Service Bus completely (no post-window duplicate delivery).
+        //    - DuplicatePendingEnqueue retries Service Bus send (crash recovery without loss).
         bool mainDuplicate = false;
+        List<QueuedEvent> toEnqueue = new(events.Count);
+        DateTimeOffset now = clock.GetUtcNow();
         if (identityStore is not null)
         {
-            DateTimeOffset now = clock.GetUtcNow();
             foreach (QueuedEvent item in events)
             {
                 EventIdentityCheckOutcome outcome;
@@ -442,47 +446,88 @@ public sealed partial class FunctionCollector(
                     return (Json(409, conflict, FunctionJsonContext.Default.IngestResponse), false);
                 }
 
-                if (isMain && outcome == EventIdentityCheckOutcome.Duplicate)
+                if (outcome == EventIdentityCheckOutcome.DuplicateEnqueued)
                 {
-                    mainDuplicate = true;
+                    if (isMain)
+                    {
+                        mainDuplicate = true;
+                    }
+
+                    continue;
+                }
+
+                if (isMain && outcome == EventIdentityCheckOutcome.DuplicatePendingEnqueue)
+                {
+                    // Previously failed before enqueue confirmation; re-send and answer 202 when confirmed.
+                    mainDuplicate = false;
+                }
+
+                toEnqueue.Add(item);
+            }
+        }
+        else
+        {
+            toEnqueue.AddRange(events);
+        }
+
+        // 3. Enqueue durably to Service Bus with a bounded timeout if any event is not yet
+        //    confirmed enqueued. Then mark enqueue completion in the identity store.
+        if (toEnqueue.Count > 0)
+        {
+            DurableEnqueueResult enqueue;
+            using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(settings.EnqueueTimeout);
+            try
+            {
+                enqueue = await durableQueue.EnqueueAsync(toEnqueue, timeout.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogEnqueueFailed(logger, "servicebus-enqueue-timeout", toEnqueue.Count);
+                return (Retry(503, DefaultRetryAfter, "Durable queue did not confirm enqueue in time; retry later."), false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                LogEnqueueFailed(logger, "servicebus-enqueue-exception", toEnqueue.Count);
+                return (Retry(503, DefaultRetryAfter, "Durable queue is unavailable; retry later."), false);
+            }
+
+            if (!enqueue.Succeeded)
+            {
+                string code = enqueue.FailureCode ?? "servicebus-unavailable";
+                LogEnqueueFailed(logger, code, toEnqueue.Count);
+                return enqueue.FailureKind switch
+                {
+                    EnqueueFailureKind.MessageTooLarge => (OversizedMessageError(), false),
+                    EnqueueFailureKind.Throttled => (Retry(429, enqueue.RetryAfter ?? DefaultRetryAfter, "Durable queue is throttled; retry later."), false),
+                    _ => (Retry(503, enqueue.RetryAfter ?? DefaultRetryAfter, "Durable queue did not accept the event; retry later."), false)
+                };
+            }
+
+            if (identityStore is not null)
+            {
+                DateTimeOffset enqueuedAt = clock.GetUtcNow();
+                foreach (QueuedEvent item in toEnqueue)
+                {
+                    try
+                    {
+                        await identityStore.MarkEnqueuedAsync(item.EventId, enqueuedAt, cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception)
+                    {
+                        // Service Bus already confirmed durable enqueue (and deduplicates within its window);
+                        // log metadata only and do not fail an already-enqueued event.
+                        LogQueueOperationFailed(logger, "identity-store-mark-enqueued-failed");
+                    }
                 }
             }
         }
 
-        // 3. Enqueue durably to Service Bus with a bounded timeout. Even on Duplicate from the
-        //    identity table, still send so a crash between identity write and Service Bus send
-        //    recovers without loss; Service Bus duplicate detection drops already-sent copies.
-        DurableEnqueueResult enqueue;
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(settings.EnqueueTimeout);
-        try
-        {
-            enqueue = await durableQueue.EnqueueAsync(events, timeout.Token);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            LogEnqueueFailed(logger, "servicebus-enqueue-timeout", events.Count);
-            return (Retry(503, DefaultRetryAfter, "Durable queue did not confirm enqueue in time; retry later."), false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            LogEnqueueFailed(logger, "servicebus-enqueue-exception", events.Count);
-            return (Retry(503, DefaultRetryAfter, "Durable queue is unavailable; retry later."), false);
-        }
-
-        if (enqueue.Succeeded)
-        {
-            return (null, mainDuplicate);
-        }
-
-        string code = enqueue.FailureCode ?? "servicebus-unavailable";
-        LogEnqueueFailed(logger, code, events.Count);
-        return enqueue.FailureKind switch
-        {
-            EnqueueFailureKind.MessageTooLarge => (OversizedMessageError(), false),
-            EnqueueFailureKind.Throttled => (Retry(429, enqueue.RetryAfter ?? DefaultRetryAfter, "Durable queue is throttled; retry later."), false),
-            _ => (Retry(503, enqueue.RetryAfter ?? DefaultRetryAfter, "Durable queue did not accept the event; retry later."), false)
-        };
+        return (null, mainDuplicate);
     }
 
     private CollectorResponse OversizedMessageError()

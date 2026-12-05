@@ -64,6 +64,7 @@ public sealed class CollectorFunctions(
         for (int index = 0; index < messages.Length; index++)
         {
             ServiceBusReceivedMessage current = messages[index];
+            int deferredRetryCount = ReadDeferredRetryCount(current);
             batch[index] = new DeliveryQueueMessage(
                 current.SequenceNumber,
                 current.MessageId ?? string.Empty,
@@ -72,10 +73,27 @@ public sealed class CollectorFunctions(
                 token => messageActions.CompleteMessageAsync(current, token),
                 token => messageActions.AbandonMessageAsync(current, cancellationToken: token),
                 (reason, description, token) => messageActions.DeadLetterMessageAsync(
-                    current, deadLetterReason: reason, deadLetterErrorDescription: description, cancellationToken: token));
+                    current, deadLetterReason: reason, deadLetterErrorDescription: description, cancellationToken: token),
+                RenewLockAsync: token => messageActions.RenewMessageLockAsync(current, token),
+                DeferredRetryCount: deferredRetryCount);
         }
 
         _ = await deliveryProcessor.ProcessBatchAsync(batch, cancellationToken);
+    }
+
+    private static int ReadDeferredRetryCount(ServiceBusReceivedMessage message)
+    {
+        if (!message.ApplicationProperties.TryGetValue(AzureServiceBusIngestBroker.PropertyDeferredRetryAttempt, out object? raw))
+        {
+            return 0;
+        }
+
+        return raw switch
+        {
+            int count when count > 0 => count,
+            long count when count is > 0 and <= int.MaxValue => (int)count,
+            _ => 0
+        };
     }
 
     /// <summary>Anonymous liveness: status only, no configuration or delivery detail.</summary>

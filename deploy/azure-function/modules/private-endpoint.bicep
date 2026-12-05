@@ -20,6 +20,9 @@ param privateLinkServiceId string
 @description('Private Link group IDs (for example sites, blob, table or namespace).')
 param groupIds array
 
+@description('Optional Private DNS Zone resource ID (for example privatelink.azurewebsites.net, privatelink.blob.core.windows.net, privatelink.table.core.windows.net or privatelink.servicebus.windows.net) to attach a Private DNS Zone Group.')
+param privateDnsZoneResourceId string = ''
+
 resource privateEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   name: name
   location: location
@@ -33,6 +36,21 @@ resource privateEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = {
         properties: {
           privateLinkServiceId: privateLinkServiceId
           groupIds: groupIds
+        }
+      }
+    ]
+  }
+}
+
+resource privateDnsZoneGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = if (!empty(privateDnsZoneResourceId)) {
+  parent: privateEndpoint
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      {
+        name: 'default'
+        properties: {
+          privateDnsZoneId: privateDnsZoneResourceId
         }
       }
     ]

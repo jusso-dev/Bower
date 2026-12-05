@@ -89,6 +89,12 @@ public interface IDurableIngestBroker
         IReadOnlyList<QueuedEvent> events,
         CancellationToken cancellationToken);
 
+    Task ScheduleRetryAsync(
+        QueuedEvent item,
+        DateTimeOffset scheduledEnqueueTimeUtc,
+        int deferredRetryAttempt,
+        CancellationToken cancellationToken);
+
     Task<DurableQueueMetrics?> GetMetricsAsync(CancellationToken cancellationToken);
 
     Task<DurableDeadLetterSnapshot> PeekDeadLettersAsync(int maxCount, CancellationToken cancellationToken);
@@ -154,6 +160,22 @@ public static class ServiceBusEnvelopeCodec
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Create(CultureInfo.InvariantCulture, $"replay\u001f{originalMessageId}\u001f{sequenceNumber}")));
         return "replay:" + Convert.ToHexStringLower(hash);
+    }
+
+    /// <summary>
+    /// Deterministic <c>MessageId</c> for a scheduled deferred retry so Service Bus duplicate
+    /// detection does not drop a retry scheduled during a long <c>Retry-After</c> destination pause.
+    /// </summary>
+    public static string BuildDeferredRetryMessageId(
+        string originalMessageId,
+        int deferredRetryAttempt,
+        DateTimeOffset scheduledEnqueueTimeUtc)
+    {
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"defer\u001f{originalMessageId}\u001f{deferredRetryAttempt}\u001f{scheduledEnqueueTimeUtc.ToUnixTimeMilliseconds()}")));
+        return "defer:" + Convert.ToHexStringLower(hash);
     }
 
     public static (ServiceBusQueuedEnvelope Envelope, byte[] Bytes) Encode(QueuedEvent item)
@@ -235,6 +257,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
     public const string PropertyReplayedBy = "bower.replayedBy";
     public const string PropertyReplayedAtUtc = "bower.replayedAtUtc";
     public const string PropertyOriginalSequenceNumber = "bower.originalSequenceNumber";
+    public const string PropertyDeferredRetryAttempt = "bower.deferredRetryAttempt";
 
     private readonly ServiceBusClient client;
     private readonly ServiceBusSender sender;
@@ -309,18 +332,39 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
             messages.Add(message);
         }
 
+        List<ServiceBusMessageBatch> batches = [];
         try
         {
-            using ServiceBusMessageBatch batch = await sender.CreateMessageBatchAsync(cancellationToken);
+            ServiceBusMessageBatch current = await sender.CreateMessageBatchAsync(cancellationToken);
+            batches.Add(current);
             foreach (ServiceBusMessage message in messages)
             {
-                if (!batch.TryAddMessage(message))
+                if (current.TryAddMessage(message))
+                {
+                    continue;
+                }
+
+                if (current.Count == 0)
+                {
+                    return DurableEnqueueResult.Fail(EnqueueFailureKind.MessageTooLarge, "servicebus-message-size-limit-exceeded");
+                }
+
+                current = await sender.CreateMessageBatchAsync(cancellationToken);
+                batches.Add(current);
+                if (!current.TryAddMessage(message))
                 {
                     return DurableEnqueueResult.Fail(EnqueueFailureKind.MessageTooLarge, "servicebus-message-size-limit-exceeded");
                 }
             }
 
-            await sender.SendMessagesAsync(batch, cancellationToken);
+            foreach (ServiceBusMessageBatch batch in batches)
+            {
+                if (batch.Count > 0)
+                {
+                    await sender.SendMessagesAsync(batch, cancellationToken);
+                }
+            }
+
             return DurableEnqueueResult.Success;
         }
         catch (ServiceBusException exception) when (exception.Reason == ServiceBusFailureReason.MessageSizeExceeded)
@@ -344,6 +388,40 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         {
             return DurableEnqueueResult.Fail(EnqueueFailureKind.Transient, "servicebus-unavailable", TimeSpan.FromSeconds(10));
         }
+        finally
+        {
+            foreach (ServiceBusMessageBatch batch in batches)
+            {
+                batch.Dispose();
+            }
+        }
+    }
+
+    public async Task ScheduleRetryAsync(
+        QueuedEvent item,
+        DateTimeOffset scheduledEnqueueTimeUtc,
+        int deferredRetryAttempt,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        (ServiceBusQueuedEnvelope envelope, byte[] bytes) = ServiceBusEnvelopeCodec.Encode(item);
+        string baseMessageId = ServiceBusEnvelopeCodec.BuildMessageId(item);
+        ServiceBusMessage message = new(bytes)
+        {
+            MessageId = ServiceBusEnvelopeCodec.BuildDeferredRetryMessageId(
+                baseMessageId, deferredRetryAttempt, scheduledEnqueueTimeUtc),
+            ContentType = "application/json"
+        };
+        message.ApplicationProperties[PropertyEventId] = envelope.EventId;
+        message.ApplicationProperties[PropertyFingerprint] = envelope.Fingerprint;
+        message.ApplicationProperties[PropertyEnqueuedAtUtc] = envelope.EnqueuedAtUtc.ToString("O");
+        message.ApplicationProperties[PropertyDeferredRetryAttempt] = deferredRetryAttempt;
+        if (envelope.EventType is not null)
+        {
+            message.ApplicationProperties[PropertyEventType] = envelope.EventType;
+        }
+
+        _ = await sender.ScheduleMessageAsync(message, scheduledEnqueueTimeUtc, cancellationToken);
     }
 
     public async Task<DurableQueueMetrics?> GetMetricsAsync(CancellationToken cancellationToken)
@@ -423,48 +501,20 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(operatorId);
 
-        int boundedMax = Math.Clamp(request.MaxCount, 1, ServiceBusEnvelopeCodec.MaximumDeadLetterReplay);
-        HashSet<long>? targetSequences = request.SequenceNumbers is { Count: > 0 }
-            ? new HashSet<long>(request.SequenceNumbers)
-            : null;
-        string? reasonFilter = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
-
         await using ServiceBusReceiver receiver = client.CreateReceiver(QueueName, new ServiceBusReceiverOptions
         {
             SubQueue = SubQueue.DeadLetter,
             ReceiveMode = ServiceBusReceiveMode.PeekLock
         });
 
-        List<long> replayedSequences = [];
-        int skipped = 0;
-        int scanned = 0;
-        int scanCap = Math.Min(boundedMax * 4, ServiceBusEnvelopeCodec.MaximumDeadLetterReplay * 4);
         DateTimeOffset replayedAt = clock.GetUtcNow();
-
-        while (replayedSequences.Count < boundedMax && scanned < scanCap)
-        {
-            int fetch = Math.Min(32, scanCap - scanned);
-            IReadOnlyList<ServiceBusReceivedMessage> batch = await receiver.ReceiveMessagesAsync(
-                fetch, TimeSpan.FromSeconds(2), cancellationToken);
-            if (batch.Count == 0)
+        return await DeadLetterReplayRunner.ReplayAsync(
+            request,
+            receiveBatchAsync: (maxMessages, ct) => receiver.ReceiveMessagesAsync(maxMessages, TimeSpan.FromSeconds(2), ct),
+            getSequenceNumber: message => message.SequenceNumber,
+            getDeadLetterReason: message => message.DeadLetterReason,
+            resubmitAsync: async (message, ct) =>
             {
-                break;
-            }
-
-            foreach (ServiceBusReceivedMessage message in batch)
-            {
-                scanned++;
-                bool matchesSequence = targetSequences is null || targetSequences.Contains(message.SequenceNumber);
-                string messageReason = string.IsNullOrWhiteSpace(message.DeadLetterReason) ? "unknown" : message.DeadLetterReason;
-                bool matchesReason = reasonFilter is null || string.Equals(messageReason, reasonFilter, StringComparison.Ordinal);
-
-                if (!matchesSequence || !matchesReason || replayedSequences.Count >= boundedMax)
-                {
-                    skipped++;
-                    await receiver.AbandonMessageAsync(message, cancellationToken: cancellationToken);
-                    continue;
-                }
-
                 ServiceBusMessage resubmitted = new(message.Body)
                 {
                     MessageId = ServiceBusEnvelopeCodec.BuildReplayMessageId(message.MessageId ?? string.Empty, message.SequenceNumber),
@@ -478,15 +528,11 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
                 resubmitted.ApplicationProperties[PropertyReplayedBy] = operatorId;
                 resubmitted.ApplicationProperties[PropertyReplayedAtUtc] = replayedAt.ToString("O");
                 resubmitted.ApplicationProperties[PropertyOriginalSequenceNumber] = message.SequenceNumber;
-
-                // At-least-once replay: complete the dead-letter message ONLY after the active queue acknowledges send.
-                await sender.SendMessageAsync(resubmitted, cancellationToken);
-                await receiver.CompleteMessageAsync(message, cancellationToken);
-                replayedSequences.Add(message.SequenceNumber);
-            }
-        }
-
-        return new DurableDeadLetterReplayResult(replayedSequences.Count, skipped, replayedSequences);
+                await sender.SendMessageAsync(resubmitted, ct);
+            },
+            completeAsync: (message, ct) => receiver.CompleteMessageAsync(message, ct),
+            abandonAsync: (message, ct) => receiver.AbandonMessageAsync(message, cancellationToken: ct),
+            cancellationToken);
     }
 
     private static string? ReadSafeProperty(ServiceBusReceivedMessage message, string key, int maxLength)
@@ -504,5 +550,107 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
     {
         await sender.DisposeAsync();
         await client.DisposeAsync();
+    }
+}
+
+/// <summary>
+/// Framework-free dead-letter replay scanner shared by <see cref="AzureServiceBusIngestBroker"/>
+/// and unit tests. Holds PeekLock leases on unmatched dead-letter messages until the scan finishes
+/// (releasing them in <c>finally</c>) so Service Bus advances past unmatched prefixes instead of
+/// repeatedly re-delivering the same head messages, and uses a scan ceiling independent of
+/// <see cref="DurableDeadLetterReplayRequest.MaxCount"/> so targeted single-message replays can
+/// reach every message surfaced by <c>PeekDeadLettersAsync</c>.
+/// </summary>
+public static class DeadLetterReplayRunner
+{
+    public const int ReceiveBatchSize = 32;
+    public const int MinimumScanCap = ServiceBusEnvelopeCodec.MaximumDeadLetterPeek;
+    public const int MaximumScanCap = ServiceBusEnvelopeCodec.MaximumDeadLetterReplay * 4;
+
+    public static async Task<DurableDeadLetterReplayResult> ReplayAsync<TMessage>(
+        DurableDeadLetterReplayRequest request,
+        Func<int, CancellationToken, Task<IReadOnlyList<TMessage>>> receiveBatchAsync,
+        Func<TMessage, long> getSequenceNumber,
+        Func<TMessage, string?> getDeadLetterReason,
+        Func<TMessage, CancellationToken, Task> resubmitAsync,
+        Func<TMessage, CancellationToken, Task> completeAsync,
+        Func<TMessage, CancellationToken, Task> abandonAsync,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(receiveBatchAsync);
+        ArgumentNullException.ThrowIfNull(getSequenceNumber);
+        ArgumentNullException.ThrowIfNull(getDeadLetterReason);
+        ArgumentNullException.ThrowIfNull(resubmitAsync);
+        ArgumentNullException.ThrowIfNull(completeAsync);
+        ArgumentNullException.ThrowIfNull(abandonAsync);
+
+        int boundedMax = Math.Clamp(request.MaxCount, 1, ServiceBusEnvelopeCodec.MaximumDeadLetterReplay);
+        HashSet<long>? targetSequences = request.SequenceNumbers is { Count: > 0 }
+            ? new HashSet<long>(request.SequenceNumbers)
+            : null;
+        string? reasonFilter = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+
+        List<long> replayedSequences = [];
+        List<TMessage> heldUnmatched = [];
+        int skipped = 0;
+        int scanned = 0;
+        int scanCap = Math.Clamp(boundedMax * 4, MinimumScanCap, MaximumScanCap);
+
+        try
+        {
+            while (replayedSequences.Count < boundedMax && scanned < scanCap)
+            {
+                if (targetSequences is not null && replayedSequences.Count >= targetSequences.Count)
+                {
+                    break;
+                }
+
+                int fetch = Math.Min(ReceiveBatchSize, scanCap - scanned);
+                IReadOnlyList<TMessage> batch = await receiveBatchAsync(fetch, cancellationToken);
+                if (batch.Count == 0)
+                {
+                    break;
+                }
+
+                foreach (TMessage message in batch)
+                {
+                    scanned++;
+                    long sequenceNumber = getSequenceNumber(message);
+                    bool matchesSequence = targetSequences is null || targetSequences.Contains(sequenceNumber);
+                    string? rawReason = getDeadLetterReason(message);
+                    string messageReason = string.IsNullOrWhiteSpace(rawReason) ? "unknown" : rawReason;
+                    bool matchesReason = reasonFilter is null || string.Equals(messageReason, reasonFilter, StringComparison.Ordinal);
+
+                    if (!matchesSequence || !matchesReason || replayedSequences.Count >= boundedMax)
+                    {
+                        skipped++;
+                        heldUnmatched.Add(message);
+                        continue;
+                    }
+
+                    // At-least-once replay: complete the dead-letter message ONLY after active-queue send succeeds.
+                    await resubmitAsync(message, cancellationToken);
+                    await completeAsync(message, cancellationToken);
+                    replayedSequences.Add(sequenceNumber);
+                }
+            }
+        }
+        finally
+        {
+            foreach (TMessage unmatched in heldUnmatched)
+            {
+                try
+                {
+                    await abandonAsync(unmatched, CancellationToken.None);
+                }
+                catch
+                {
+                    // Best-effort release of remaining unmatched PeekLock leases.
+                }
+            }
+        }
+
+        return new DurableDeadLetterReplayResult(replayedSequences.Count, skipped, replayedSequences);
     }
 }

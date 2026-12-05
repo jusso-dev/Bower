@@ -74,7 +74,12 @@ internal sealed record TableIdentityEntity(
     [property: JsonPropertyName("RowKey")] string RowKey,
     [property: JsonPropertyName("Fingerprint")] string Fingerprint,
     [property: JsonPropertyName("ContentHash")] string ContentHash,
-    [property: JsonPropertyName("RecordedAtUtc")] string RecordedAtUtc);
+    [property: JsonPropertyName("RecordedAtUtc")] string RecordedAtUtc,
+    [property: JsonPropertyName("Enqueued")] bool Enqueued = false);
+
+internal sealed record TableIdentityMergeEntity(
+    [property: JsonPropertyName("Enqueued")] bool Enqueued,
+    [property: JsonPropertyName("EnqueuedAtUtc")] string EnqueuedAtUtc);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(ErrorResponse))]
@@ -82,6 +87,7 @@ internal sealed record TableIdentityEntity(
 [JsonSerializable(typeof(IngestResponse))]
 [JsonSerializable(typeof(StatusResponse))]
 [JsonSerializable(typeof(TableIdentityEntity))]
+[JsonSerializable(typeof(TableIdentityMergeEntity))]
 [JsonSerializable(typeof(ServiceBusQueuedEnvelope))]
 [JsonSerializable(typeof(DurableDeadLetterSnapshot))]
 [JsonSerializable(typeof(DurableDeadLetterReplayRequest))]
