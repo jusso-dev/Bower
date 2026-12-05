@@ -41,7 +41,7 @@ application**:
 |---|---|---|
 | `Bower.Viewer` | Bower Readers | Fleet, health, approvals, audit and privacy profile versions read |
 | `Bower.Operator` | Bower Operators | Operational response; validate, preview and submit privacy profile versions |
-| `Bower.Approver` | Bower Approvers | Collector enrollment decisions; approve or reject privacy profile versions authored by someone else |
+| `Bower.Approver` | Bower Approvers | Collector enrolment decisions; approve or reject privacy profile versions authored by someone else |
 | `Bower.Administrator` | Bower Administrators | Suspension, revocation and administration; assign and clear privacy profile versions on collectors |
 
 Collector commands (heartbeat v2): `Bower.Operator` and above may issue `fetch-bundle`
@@ -85,8 +85,8 @@ object id must differ from the author's, whatever roles either holds. See [manag
 privacy profiles](../privacy/managed-privacy-profiles.md).
 
 Users inherit a compact `roles` access-token claim through group assignment.
-Bower deliberately authorizes app roles rather than raw `groups` claims, so
-group overage does not weaken or complicate authorization.
+Bower deliberately authorises app roles rather than raw `groups` claims, so
+group overage does not weaken or complicate authorisation.
 
 Assign `Bower.Collector` directly to each collector managed identity or service
 principal. Do not assign it to interactive users in production.
@@ -134,7 +134,7 @@ page clears the token cache; sign in again using the existing Entra session.
 Allow sign-in popups for the approved console origin. Redirect authentication is
 not supported with the in-memory cache.
 
-## Collector enrollment flow
+## Collector enrolment flow
 
 ```text
 Collector service principal receives Bower.Collector

@@ -41,7 +41,7 @@ Policies (`BOWER_POLICY_DIRECTORY`), signed packs (`BOWER_PACKS` and
 (`BOWER_PRIVACY_PROFILE`) can be reloaded in place without stopping the collector,
 closing listener sockets, or interrupting queue delivery:
 
-- **Unix `SIGHUP`:** triggers a serialized atomic reload.
+- **Unix `SIGHUP`:** triggers a serialised atomic reload.
 - **`POST /v1/reload`:** authenticated operator endpoint (requires the shared
   `BOWER_INGEST_TOKEN` or a producer listed in `BOWER_TAP_PRODUCERS`, or loopback when
   ingest authentication is off). Returns metadata only (`outcome`, `trigger`, `policyHash`,

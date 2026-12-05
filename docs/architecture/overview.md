@@ -24,7 +24,7 @@ validation or policy decision.
 Version 2 fingerprints identify a stable source fact: collector/source adapter,
 application/environment/tenant/instance, source hostname and original source ID
 (or stable producer event ID). Timestamps and semantic similarity are not identity.
-An identical replay must also match normalized redacted source content; changed
+An identical replay must also match normalised redacted source content; changed
 content conflicts instead of receiving duplicate success.
 
 ## Queue transitions
@@ -50,7 +50,7 @@ adapter did not report) are settled in one more transaction with the same
 is settled, the events stay leased and are redelivered after the lease expires
 (at-least-once).
 
-Enqueue checks stable identity and normalized content before the capacity check,
+Enqueue checks stable identity and normalised content before the capacity check,
 inside the same `BEGIN IMMEDIATE` transaction. Exact replay succeeds even when
 the queue is full; identity reuse with different content is rejected. Invalid input (blank,
 NUL-containing or over-128-character event id, blank fingerprint, empty payload) is

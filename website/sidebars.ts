@@ -588,7 +588,7 @@ const sidebars: SidebarsConfig = {
     {
       "type": "doc",
       "id": "architecture/durable-azure-ingest-decision",
-      "label": "Durable Azure ingest (proposed)"
+      "label": "Durable Azure ingest"
     },
     {
       "type": "doc",

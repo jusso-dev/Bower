@@ -30,7 +30,7 @@ Before persistence, the collector removes change values except the reviewed
 `role_membership_changed` / `role` pair, and strip URL query, fragment and userinfo
 content. These structural guards run even when value detectors are disabled.
 See [SEC-01/SEC-05 migration](../security/producer-scopes.md) for exact scope,
-limitations, producer authorization and treatment of existing queued events.
+limitations, producer authorisation and treatment of existing queued events.
 
 ## Actions
 
@@ -317,7 +317,7 @@ and TCP/TLS syslog holds the frame while the connection remains open. Syslog has
 application-level acknowledgement, so senders must retain and replay after a lost
 connection. A persistent privacy collision requires operator remediation; retries
 alone do not repair it. These refusals do not create a privacy alert event, so monitor
-source silence, retry and drop counters, and the authorized bounded operator tap.
+source silence, retry and drop counters, and the authorised bounded operator tap.
 
 Proven invalid inputs, including duplicate object properties encountered during
 redaction and custom detector scan or match bounds, are quarantined with the bounded

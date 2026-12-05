@@ -36,13 +36,21 @@ on:
       - 'src/Bower.Management.Api/*.cs'
       - 'schemas/**'
       - '.github/workflows/docs.yml'
+  schedule:
+    # Weekly scheduled external-link audit (Monday 04:17 UTC).
+    - cron: '17 4 * * 1'
   workflow_dispatch:
+    inputs:
+      check_external_links:
+        description: 'Probe external HTTP(S) links in the built site'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: docs-${{ github.ref }}
+  group: docs-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -66,11 +74,12 @@ jobs:
           cache-dependency-path: |
             website/package-lock.json
             tools/docs/package-lock.json
-      - name: Validate generated pages and tools
+      - name: Validate generated pages, spelling and tools
         run: |
           .venv-docs/bin/python tools/docs/generate_glossary.py --check
           .venv-docs/bin/python tools/docs/generate_cli_reference.py --check
           .venv-docs/bin/python tools/docs/generate_config_and_api_reference.py --check
+          .venv-docs/bin/python tools/docs/check_spelling.py
           .venv-docs/bin/python -m unittest discover -s tools/docs/tests -p 'test_*.py'
       - name: Build the site
         working-directory: website
@@ -79,8 +88,11 @@ jobs:
           npm run typecheck
           # Fails on any broken link, anchor, Markdown link or image.
           npm run build
-      - name: Check links in the built site
+      - name: Check local links in the built site
         run: .venv-docs/bin/python tools/docs/check_links.py website/build
+      - name: Check external links in the built site (scheduled or manual)
+        if: github.event_name == 'schedule' || inputs.check_external_links == true
+        run: .venv-docs/bin/python tools/docs/check_external_links.py website/build
       - name: Browser and accessibility checks
         working-directory: tools/docs
         run: |
@@ -95,12 +107,13 @@ jobs:
           path: tools/docs/test-results/
           if-no-files-found: ignore
       - name: Upload Pages site
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: website/build
 
   bicep:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -124,7 +137,7 @@ jobs:
           done
 
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: build
     runs-on: ubuntu-latest
     permissions:

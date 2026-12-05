@@ -683,7 +683,7 @@ does not isolate sender-diskqueue loss. Its idle schedule passed exact native,
 queue and Sentinel reconciliation for 6,300 identities with no missing, extra or
 duplicate rows. Observed end-to-next-start gaps were 299.952, 1,804.015 and
 3,903.945 seconds: the nominal five-minute gap was about 48 ms short of 300 seconds.
-The planned tests, sanitized exports and session cleanup are complete. Native
+The planned tests, sanitised exports and session cleanup are complete. Native
 completeness failures remain open and no production-readiness claim is made.
 
 TCP/TLS transport acknowledgement is not acknowledgement of Bower's durable commit.
@@ -700,7 +700,7 @@ smaller loss when Bower closed an idle connection. At that earlier pilot snapsho
 the profile had passed one 81-minute run but had not yet been tested against idle
 gaps over an hour, reconnects, transport resets, sender or collector outages,
 crashes or log rollover. The 1 November campaign above adds scoped final results;
-it does not qualify another appliance's retention/replay behavior or log rollover.
+it does not qualify another appliance's retention/replay behaviour or log rollover.
 
 **Historical campaign status: incomplete.** The 31 October AWS campaign was interrupted. This draft records
 observations from the run, proposed changes to Bower and the sender, and a
@@ -750,7 +750,7 @@ appliance log buffer ─▶ sender queue (memory/disk) ─▶ sender socket buff
 |---|---|---|---|
 | Appliance input limits (rate limiting, local buffer overflow) | Sender | Partly | Size the appliance's limits and watch its own drop counters (section 9). The exact cause of the pilot's 768-event loss was not established. |
 | Sender queue on disk while the collector is down | Sender | Mostly | Disk-assisted queue with `saveOnShutdown`. Not proof against power loss unless the queue is synced to disk on every write. |
-| Sender socket buffer when the collector closes the connection and the sender does not notice | Sender | Not established | Qualify the sender's reconnect and replay behavior with the selected collector and TLS settings. |
+| Sender socket buffer when the collector closes the connection and the sender does not notice | Sender | Not established | Qualify the sender's reconnect and replay behaviour with the selected collector and TLS settings. |
 | Collector socket and frame buffer when the Bower process is **killed** (crash, OOM, `SIGKILL`, power loss) | Both | **No** | Plain syslog does not acknowledge durable acceptance. Measure the loss window for the actual sender and failure. |
 | Bytes in flight when a TCP connection is **reset** by a middlebox | Both | **No** | Plain syslog does not acknowledge durable acceptance. Measure the loss window for the actual network and sender. |
 | Network outage shorter than the sender's TCP retransmission limit (about 15 minutes on Linux) | — | Yes | TCP retransmits; Bower keeps the connection open (keepalive gives up after about 17 minutes). Measured: no loss over a 120-second blackhole. |
@@ -764,7 +764,7 @@ frames, two distinct but byte-identical messages from the same sender can theref
 share an ID and be treated as a duplicate. For frames without a timestamp, receive
 time is also included, so a retransmission may have a different ID. The protocol
 does not provide enough information to distinguish these cases reliably; qualify
-the actual sender's unique event identity and replay behavior before deployment.
+the actual sender's unique event identity and replay behaviour before deployment.
 
 The signed-pack parser can map a sender sequence into `eventId`, as the synthetic
 sequence fixture demonstrates. A production mapping needs a bounded unique
@@ -774,7 +774,7 @@ sender address are not automatically bound to the client certificate; shared
 relays, NAT or certificates therefore require additional identity controls. A
 timestamp-less retry with a later receive time can conflict even if its mapped ID
 is stable. Qualify the pack, retention period, sequence reset, replay, upgrade and
-rollback behavior in both runtimes; this fixture does not establish those properties
+rollback behaviour in both runtimes; this fixture does not establish those properties
 for a real firewall.
 
 Avoid the pilot's `RebindInterval="1"` profile unless it is separately qualified
@@ -1470,13 +1470,13 @@ implementation gives a hard end-to-end shutdown deadline.
 `peerResets` is best-effort: C# and Rust saw different error forms through
 TLS or the operating system. Rust did not count a reset before the first TLS byte.
 A scripted Rust regression covered a connection reset while reading an incomplete
-frame, but actual sender and platform behavior still needs validation. A zero
+frame, but actual sender and platform behaviour still needs validation. A zero
 counter does not prove no reset occurred.
 Revocation is rechecked before each sink attempt, but cannot undo a sink submission
 already in progress; revocation detection also depends on the TLS reload interval.
 
 Before rollout, test senders that open TCP before starting TLS, including their
-maximum handshake delay and reconnect behavior. `handshakeStartTimeoutSeconds`
+maximum handshake delay and reconnect behaviour. `handshakeStartTimeoutSeconds`
 closes a connection that sends no TLS byte within its configured 1–3600-second
 window even when established-session `idleTimeoutSeconds` is zero. Validate this
 with the actual sender, proxy and load balancer; the candidate is not qualified.
@@ -1485,4 +1485,4 @@ For compatibility with older collectors that reject unknown fields, leave
 `handshakeStartTimeoutSeconds` absent when using its 60-second default. A non-default
 value requires an updated collector that supports the field; verify every target
 collector version before adding it. Guided setup omits the field at its default;
-older collectors retain their existing pre-handshake behavior when it is absent.
+older collectors retain their existing pre-handshake behaviour when it is absent.

@@ -1,0 +1,18 @@
+# Bower documentation Australian English spelling allow-list.
+#
+# One word or phrase per line (case-insensitive match on word boundaries).
+# Blank lines and lines beginning with '#' are ignored.
+#
+# Keep this list narrow: add only official third-party product names, exact
+# upstream error messages, or protocol header/field names that appear in prose
+# outside code spans.
+
+# Google Cloud product name
+Security Command Center
+
+# AWS CloudTrail error code pair
+AccessDenied/Unauthorized
+
+# Exact API / protocol response messages quoted in docs
+Producer is not authorized for this event
+query string authorization is not enabled

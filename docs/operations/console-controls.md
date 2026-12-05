@@ -47,7 +47,7 @@ Entra enrolment, register a new collector ID and approve its environment.
 
 ## Collector output and AMA endpoint configuration
 
-Use **Controls → Endpoint & AMA Config** to standardize output delivery and intake
+Use **Controls → Endpoint & AMA Config** to standardise output delivery and intake
 guardrails across an environment or for a specific collector:
 
 - Operators (`Bower.Operator`+) propose a configuration (`POST /api/endpoint-configs`)
@@ -83,7 +83,7 @@ In addition to `fetch-bundle`, `run-canary`, `reload`, and `rotate-credential`,
 administrators (`Bower.Administrator`) can issue four signed runtime-control commands via
 heartbeat v2 ([fleet controls](fleet-and-queue-integrity.md#commands)):
 
-| Command | Collector behavior |
+| Command | Collector behaviour |
 |---|---|
 | `pause-intake` | Opens the collector intake gate. `/v1/events` and `/v1/packs/*` return HTTP 503 with `Retry-After: 60`; `/v1/status` reports `"intakePaused": true`. Queued events continue delivering. |
 | `resume-intake` | Closes the intake gate and resumes normal ingestion. |

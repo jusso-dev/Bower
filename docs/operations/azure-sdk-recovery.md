@@ -121,7 +121,7 @@ production loss is **not established**. If an affected deployment existed:
 3. Repair identity, exact-DCR permissions, endpoint and stream configuration.
    Pending destination failures resume automatically after the persisted deadline;
    no replay is needed for those rows. Verify a separately authorised canary by ID
-   and expected sanitized fields at the destination.
+   and expected sanitised fields at the destination.
 4. Inventory old dead letters with metadata-only commands and select exact reviewed
    IDs under explicit operational authority. Stop queue users for the offline
    maintenance window and preserve the consistent backup before replay. Use the

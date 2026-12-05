@@ -142,7 +142,7 @@ links within the selected path.
 - Maximum sample: 256 KiB, 200 non-empty lines, 32 KiB per line.
 - Maximum generated schema: 64 fields.
 - Samples are read into memory for the current request and are not persisted.
-- Credential-like fields such as passwords, tokens, cookies, authorization
+- Credential-like fields such as passwords, tokens, cookies, authorisation
   values, payloads and unrestricted bodies are excluded.
 - Generated and edited regular expressions run through .NET's non-backtracking
   engine, which runs in time linear in the bounded sample, so there is no match

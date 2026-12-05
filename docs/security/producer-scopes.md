@@ -35,7 +35,7 @@ complete tuple: application name, environment, tenant ID, instance, source
 hostname, IP address and port. All comparisons are exact and case-sensitive.
 Missing and null optional values mean **only absent/null**, never wildcard.
 An absent source is equivalent to a source with all three fields absent/null.
-Application version is not an authorization identity. Multiple entries grant
+Application version is not an authorisation identity. Multiple entries grant
 multiple complete tuples, never independent sets whose cross product is allowed.
 Source fields describe reported event origin, not authenticated network peer IP.
 For a producer reporting variable client IPs, enumerate approved tuples or place
@@ -45,8 +45,8 @@ wildcard that silently defeats isolation.
 The scopes file is loaded at startup, at most 1 MiB / 4096 entries. Unknown
 configuration fields, duplicate keys, wrong types and missing required identity
 fields fail startup without echoing values. Protect the file like other collector
-authorization configuration. Local scope file edits require restart; token removal retains
-its existing two-second reload behavior. Do not reuse producer IDs or credentials
+authorisation configuration. Local scope file edits require restart; token removal retains
+its existing two-second reload behaviour. Do not reuse producer IDs or credentials
 across trust domains. See `schemas/producer-scopes.schema.json` for the format.
 
 ## Managed producer scopes
@@ -82,12 +82,12 @@ the inline scope content when configured; it does not attest mounted file conten
 Scope changes require controlled restart.
 
 No event schema or database migration is required. Existing queued payloads are
-not rewritten: pre-upgrade events may still contain secrets or unauthorized
-attribution. Quarantine/reconcile those records through a separately authorized
+not rewritten: pre-upgrade events may still contain secrets or unauthorised
+attribution. Quarantine/reconcile those records through a separately authorised
 incident process before trusting or replaying them. Rolling back removes these
 enforcement controls; do not expose an old collector to isolated producers.
 
-## Semantic privacy behavior
+## Semantic privacy behaviour
 
 Before/after values in `change` are removed except for reviewed event/field
 pairs: `role_membership_changed` with `role`, and `aws_cloudtrail` or
@@ -109,6 +109,6 @@ segments or unrelated free text still require source-specific avoidance and valu
 detectors. These structural guards cannot be disabled by detector Allow settings.
 Metadata records only `field-name-secret` actions, never removed values.
 
-Tests exercise serialized accepted events, live SQLite/WAL, AMA spool files and
+Tests exercise serialised accepted events, live SQLite/WAL, AMA spool files and
 captured/decompressed Azure requests. Azure responses are
 simulated; these tests establish no Sentinel query or production delivery claim.

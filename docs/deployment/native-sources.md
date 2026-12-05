@@ -37,7 +37,7 @@ Configure Windows Event Forwarding and a WEC subscription separately; pointing
 Bower at `ForwardedEvents` does not configure forwarding. The original event's
 channel remains `Security`, which the signed Windows logon parser verifies.
 The included `windows-security-logon` pack selects failed network logons (4625,
-logon type 3, valid source address), normalizes the failure code and pseudonymizes
+logon type 3, valid source address), normalises the failure code and pseudonymises
 usernames. Build and sign the pack and configure its trusted public key normally.
 
 Bookmarks share the queue database and advance only after durable enqueue,

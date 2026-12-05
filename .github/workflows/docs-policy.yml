@@ -1,0 +1,29 @@
+name: Documentation policy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  docs-required:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require docs update or documentation waiver on user-facing changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          python3 tools/ci/check_docs_updated.py --base "$BASE" --head "$HEAD" --event-path "$EVENT_PATH"

@@ -1,0 +1,68 @@
+name: Console screenshots
+
+# Refreshes light and dark console screenshots from the synthetic preview dataset on
+# release or manual dispatch, uploading the captured PNGs as an inspectable artifact.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-screenshots-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refresh-screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Build console (development auth) and management API
+        run: |
+          npm ci --ignore-scripts --prefix ui/Bower.Management.Web
+          VITE_BOWER_AUTH_MODE=development npm run build --prefix ui/Bower.Management.Web
+          dotnet restore src/Bower.Management.Api/Bower.Management.Api.csproj --locked-mode
+          dotnet publish src/Bower.Management.Api/Bower.Management.Api.csproj -c Release --no-restore \
+            -p:PublishAot=false -p:EnableRequestDelegateGenerator=true -p:EnableConfigurationBindingGenerator=true \
+            -o out/management
+          cp -R ui/Bower.Management.Web/dist out/management/wwwroot
+      - name: Start management API with synthetic preview data
+        run: |
+          cd out/management
+          printf 'e2e-canary-token' > "$RUNNER_TEMP/canary.token"
+          ASPNETCORE_ENVIRONMENT=Development BOWER_AUTH_MODE=development \
+            BOWER_MANAGEMENT_RATE_PER_MINUTE=100000 \
+            BOWER_MANAGEMENT_DB_PATH="$RUNNER_TEMP/management.db" \
+            Bower__Setup__Canary__CollectorUrl=http://127.0.0.1:4399/ \
+            Bower__Setup__Canary__IngestTokenFile="$RUNNER_TEMP/canary.token" \
+            dotnet Bower.Management.Api.dll > "$RUNNER_TEMP/management.log" 2>&1 &
+          cd "$GITHUB_WORKSPACE"
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:4320/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:4320/ | grep -q '<div id="root">'
+          npm run seed:preview --prefix ui/Bower.Management.Web
+      - name: Capture light and dark documentation screenshots
+        working-directory: ui/Bower.Management.Web
+        env:
+          BOWER_UI_BASE_URL: http://127.0.0.1:4320
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test e2e/docs-gallery.spec.ts --project=readme-chromium
+      - name: Upload refreshed console screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-screenshots
+          path: website/static/img/console/
+          retention-days: 30

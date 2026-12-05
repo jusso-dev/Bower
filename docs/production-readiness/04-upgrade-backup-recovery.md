@@ -321,7 +321,7 @@ discretionary ACLs are refused rather than interpreted as safe.
 the real handle/ACL APIs, concurrent writers, replacement attempts, writable ancestors,
 file and directory reparse points, null DACLs and alternate streams. Linux uses descriptor
 relative opens and verifies owner/mode; installer compatibility and filesystem-specific
-ACL behavior still require the supported-host qualification. macOS checks do not cover
+ACL behaviour still require the supported-host qualification. macOS checks do not cover
 owners or all ancestors and are outside the first production rollout. Do not interpret
 a passing macOS startup check as a race-safe trust guarantee.
 
