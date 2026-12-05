@@ -256,12 +256,7 @@ internal static partial class DurableIngestEndpoints
 
     private static string BuildAttemptAuditTarget(string host, DurableIngestReplayRequest request)
     {
-        string safeReason = string.IsNullOrWhiteSpace(request.Reason) ? "all" : request.Reason.Trim();
-        if (safeReason.Length > 64)
-        {
-            safeReason = safeReason[..64];
-        }
-
+        string safeReason = RedactAuditReason(request.Reason);
         int targeted = request.SequenceNumbers?.Count ?? 0;
         return string.Create(
             CultureInfo.InvariantCulture,
@@ -270,14 +265,22 @@ internal static partial class DurableIngestEndpoints
 
     private static string BuildAuditTarget(string host, int replayed, int skipped, string? reason)
     {
-        string safeReason = string.IsNullOrWhiteSpace(reason) ? "all" : reason.Trim();
-        if (safeReason.Length > 64)
-        {
-            safeReason = safeReason[..64];
-        }
-
+        string safeReason = RedactAuditReason(reason);
         return string.Create(
             CultureInfo.InvariantCulture,
             $"{host}:replayed={replayed}:skipped={skipped}:reason={safeReason}");
+    }
+
+    private static string RedactAuditReason(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return "all";
+        }
+
+        // Scrub embedded credentials and secrets BEFORE truncating to 64 characters so
+        // truncation cannot split a bearer token or key past the scrubber's pattern.
+        string scrubbed = RedactJustification(reason.Trim());
+        return scrubbed.Length > 64 ? scrubbed[..64] : scrubbed;
     }
 }

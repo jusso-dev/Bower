@@ -278,6 +278,11 @@ public sealed class SettingsAndDeploymentTests
         Assert.Equal("bower-sb-test.servicebus.windows.net", parsed.ServiceBusTriggerNamespace);
         Assert.Equal("bower-events", parsed.ServiceBusQueueName);
         Assert.Equal(ServiceBusTier.Standard, parsed.ServiceBusTier);
+
+        // Exact BOWER_SERVICEBUS_CONNECTION takes precedence over __fullyQualifiedNamespace in
+        // the Functions host, so Production durable mode must reject it even when the child matches.
+        values["BOWER_SERVICEBUS_CONNECTION"] = "Endpoint=sb://other-sb.servicebus.windows.net/;SharedAccessKeyName=x;SharedAccessKey=y";
+        Assert.Throws<InvalidOperationException>(() => Read(values));
     }
 
     [Fact]

@@ -377,17 +377,26 @@ public sealed partial class FunctionCollector(
         string candidateJson,
         CancellationToken cancellationToken)
     {
-        // 1. Pre-check encoded message size against the Service Bus tier limit BEFORE touching
+        // 1. Resolve rotation-safe broker fingerprints when a comparison key is configured and
+        //    pre-check encoded message size against the Service Bus tier limit BEFORE touching
         //    identity records or Service Bus, so oversized events get permanent 413, never 503.
+        string? rawSourceHostname = identityHashKey is { Length: > 0 } ? TryReadRawSourceHostname(candidateJson) : null;
+        List<(QueuedEvent Effective, string ExactFingerprint)> prepared = new(events.Count);
         int maxBytes = durableQueue!.MaximumMessageBytes;
         foreach (QueuedEvent item in events)
         {
-            (_, byte[] encoded) = ServiceBusEnvelopeCodec.Encode(item);
+            string effectiveFingerprint = ComputeRotationSafeFingerprint(item, rawSourceHostname, identityHashKey);
+            QueuedEvent effectiveItem = string.Equals(effectiveFingerprint, item.Fingerprint, StringComparison.Ordinal)
+                ? item
+                : item with { Fingerprint = effectiveFingerprint };
+            (_, byte[] encoded) = ServiceBusEnvelopeCodec.Encode(effectiveItem);
             if (encoded.Length > maxBytes)
             {
                 LogEnqueueFailed(logger, "servicebus-message-size-limit-exceeded", events.Count);
                 return (OversizedMessageError(), false);
             }
+
+            prepared.Add((effectiveItem, item.Fingerprint));
         }
 
         // 2. Check durable identity store BEFORE sending to Service Bus: Service Bus duplicate
@@ -396,23 +405,42 @@ public sealed partial class FunctionCollector(
         //    - DuplicateEnqueued skips Service Bus completely (no post-window duplicate delivery).
         //    - DuplicatePendingEnqueue retries Service Bus send (crash recovery without loss).
         bool mainDuplicate = false;
-        List<QueuedEvent> toEnqueue = new(events.Count);
+        List<QueuedEvent> toEnqueue = new(prepared.Count);
         DateTimeOffset now = clock.GetUtcNow();
         if (identityStore is not null)
         {
-            foreach (QueuedEvent item in events)
+            foreach ((QueuedEvent item, string exactFingerprint) in prepared)
             {
                 bool isMain = string.Equals(item.EventId, result.EventId, StringComparison.Ordinal);
+                // Generated privacy alerts for out-of-window source events receive collector clock
+                // time on each retry; exclude only their collector-generated timeGenerated while
+                // keeping producer timeGenerated covered for main-event conflict detection.
+                bool excludeTimeGenerated = !isMain;
                 EventIdentityCheckOutcome outcome;
                 try
                 {
                     // Apply keyed rotation-safe hashing to BOTH the main event AND derived privacy alerts
-                    // (which copy redacted Request fields from the source event), falling back to exact
-                    // hashing when no separate BOWER_IDENTITY_HASH_KEY_FILE is configured.
-                    string contentHash = ReplayContent.ComputeRotationSafeHash(
-                        item.Payload, candidateJson, item.EventId, identityHashKey);
+                    // (which copy redacted Request/Source fields from the source event), falling back to
+                    // exact hashing when no separate BOWER_IDENTITY_HASH_KEY_FILE is configured. Always
+                    // pass exact hashes too so existing exact-mode records keep their comparison mode
+                    // if BOWER_IDENTITY_HASH_KEY_FILE is enabled later.
+                    string exactContentHash = ReplayContent.ComputeHash(item.Payload, excludeTimeGenerated);
+                    string contentHash = identityHashKey is { Length: > 0 }
+                        ? ReplayContent.ComputeRotationSafeHash(
+                            item.Payload,
+                            candidateJson,
+                            item.EventId,
+                            identityHashKey,
+                            excludeTimeGenerated)
+                        : exactContentHash;
                     outcome = await identityStore.CheckAndRecordAsync(
-                        item.EventId, item.Fingerprint, contentHash, now, cancellationToken);
+                        item.EventId,
+                        item.Fingerprint,
+                        contentHash,
+                        now,
+                        cancellationToken,
+                        exactFingerprint,
+                        exactContentHash);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -473,7 +501,7 @@ public sealed partial class FunctionCollector(
         }
         else
         {
-            toEnqueue.AddRange(events);
+            toEnqueue.AddRange(prepared.Select(entry => entry.Effective));
         }
 
         // 3. Enqueue durably to Service Bus with a bounded timeout if any event is not yet
@@ -503,7 +531,10 @@ public sealed partial class FunctionCollector(
             {
                 if (identityStore is not null && enqueue.ConfirmedEventIds is { Count: > 0 })
                 {
-                    await MarkConfirmedEnqueuedAsync(enqueue.ConfirmedEventIds, cancellationToken);
+                    HashSet<string> confirmedSet = new(enqueue.ConfirmedEventIds, StringComparer.Ordinal);
+                    await MarkConfirmedEnqueuedAsync(
+                        [.. toEnqueue.Where(item => confirmedSet.Contains(item.EventId))],
+                        cancellationToken);
                 }
 
                 string code = enqueue.FailureCode ?? "servicebus-unavailable";
@@ -518,7 +549,7 @@ public sealed partial class FunctionCollector(
 
             if (identityStore is not null)
             {
-                await MarkConfirmedEnqueuedAsync([.. toEnqueue.Select(item => item.EventId)], cancellationToken);
+                await MarkConfirmedEnqueuedAsync(toEnqueue, cancellationToken);
             }
         }
 
@@ -526,18 +557,18 @@ public sealed partial class FunctionCollector(
     }
 
     private async Task MarkConfirmedEnqueuedAsync(
-        IReadOnlyList<string> eventIds,
+        IReadOnlyList<QueuedEvent> confirmedItems,
         CancellationToken cancellationToken)
     {
         DateTimeOffset enqueuedAt = clock.GetUtcNow();
-        foreach (string eventId in eventIds)
+        foreach (QueuedEvent item in confirmedItems)
         {
             bool marked = false;
             for (int attempt = 0; attempt < 2 && !marked; attempt++)
             {
                 try
                 {
-                    await identityStore!.MarkEnqueuedAsync(eventId, enqueuedAt, cancellationToken);
+                    await identityStore!.MarkEnqueuedAsync(item.EventId, enqueuedAt, cancellationToken, item.Fingerprint);
                     marked = true;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -556,10 +587,74 @@ public sealed partial class FunctionCollector(
             if (!marked)
             {
                 // Service Bus already confirmed durable enqueue (and deduplicates within its window);
-                // ServiceBusDeliveryProcessor also reconciles Enqueued=true when delivering the message.
+                // ServiceBusDeliveryProcessor also reconciles Enqueued=true when receiving the message.
                 LogQueueOperationFailed(logger, "identity-store-mark-enqueued-failed");
             }
         }
+    }
+
+    private static string ComputeRotationSafeFingerprint(
+        QueuedEvent item,
+        string? rawSourceHostname,
+        ReadOnlySpan<byte> comparisonKey)
+    {
+        if (comparisonKey.IsEmpty
+            || string.IsNullOrEmpty(rawSourceHostname)
+            || !item.Payload.Contains("hmac-sha256:", StringComparison.Ordinal))
+        {
+            return item.Fingerprint;
+        }
+
+        try
+        {
+            SecurityEventEnvelope? envelope = JsonSerializer.Deserialize(item.Payload, BowerJson.Envelope);
+            if (envelope is null)
+            {
+                return item.Fingerprint;
+            }
+
+            return EventIdentity.CreateRotationSafe(envelope, rawSourceHostname, comparisonKey);
+        }
+        catch (JsonException)
+        {
+            return item.Fingerprint;
+        }
+    }
+
+    private static string? TryReadRawSourceHostname(string sourceJson)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(sourceJson, new JsonDocumentOptions { MaxDepth = 32 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (!property.Name.Equals("source", StringComparison.OrdinalIgnoreCase)
+                    || property.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                foreach (JsonProperty sourceProp in property.Value.EnumerateObject())
+                {
+                    if (sourceProp.Name.Equals("hostname", StringComparison.OrdinalIgnoreCase)
+                        && sourceProp.Value.ValueKind == JsonValueKind.String)
+                    {
+                        return sourceProp.Value.GetString();
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Malformed input is rejected before reaching durable enqueue.
+        }
+
+        return null;
     }
 
     private CollectorResponse OversizedMessageError()

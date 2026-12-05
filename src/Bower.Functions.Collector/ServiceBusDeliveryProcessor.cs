@@ -39,7 +39,8 @@ public sealed partial class ServiceBusDeliveryProcessor(
     Func<TimeSpan, CancellationToken, Task>? delayAsync = null,
     IDurableIngestBroker? broker = null,
     TimeSpan? lockRenewalInterval = null,
-    IEventIdentityStore? identityStore = null)
+    IEventIdentityStore? identityStore = null,
+    TimeSpan? lockRenewalCallTimeout = null)
 {
     public const string InvalidJsonReason = "payload-invalid-json";
     public const string DeliveryTimeoutReason = "delivery-timeout";
@@ -59,6 +60,8 @@ public sealed partial class ServiceBusDeliveryProcessor(
         delayAsync ?? ((wait, token) => Task.Delay(wait, clock, token));
     private readonly TimeSpan renewalInterval =
         lockRenewalInterval is { } interval && interval > TimeSpan.Zero ? interval : DefaultLockRenewalInterval;
+    private readonly TimeSpan renewalCallTimeout =
+        lockRenewalCallTimeout is { } callTimeout && callTimeout > TimeSpan.Zero ? callTimeout : LockRenewalCallTimeout;
 
     public async Task<DeliveryBatchSummary> ProcessBatchAsync(
         IReadOnlyList<DeliveryQueueMessage> messages,
@@ -83,8 +86,14 @@ public sealed partial class ServiceBusDeliveryProcessor(
                 || envelope is null)
             {
                 LogDeadLettered(logger, InvalidJsonReason, message.DeliveryCount);
-                await message.DeadLetterAsync(InvalidJsonReason, "Malformed or oversized queued event envelope.", cancellationToken);
-                deadLettered++;
+                if (await TrySettleAsync(
+                    () => message.DeadLetterAsync(InvalidJsonReason, "Malformed or oversized queued event envelope.", cancellationToken),
+                    "dead-letter",
+                    cancellationToken))
+                {
+                    deadLettered++;
+                }
+
                 continue;
             }
 
@@ -112,6 +121,29 @@ public sealed partial class ServiceBusDeliveryProcessor(
 
         try
         {
+            // Receiving a valid queued event from Service Bus proves broker acceptance (not
+            // destination delivery). Reconcile Enqueued=true immediately so post-window retries
+            // deduplicate even if intake's Table confirmation failed and delivery later defers.
+            if (identityStore is not null)
+            {
+                DateTimeOffset receivedAt = clock.GetUtcNow();
+                foreach ((_, QueuedEvent queued) in valid)
+                {
+                    try
+                    {
+                        await identityStore.MarkEnqueuedAsync(queued.EventId, receivedAt, cancellationToken, queued.Fingerprint);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception)
+                    {
+                        // Best-effort reconciliation; never block delivery if Table Storage is transiently unavailable.
+                    }
+                }
+            }
+
             DeliveryResult delivery;
             using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(settings.DeliveryTimeout);
@@ -150,27 +182,12 @@ public sealed partial class ServiceBusDeliveryProcessor(
             {
                 if (acknowledged.Contains(queued.EventId))
                 {
-                    // Reconcile durable identity confirmation in case intake's post-enqueue
-                    // Table update failed transiently, preserving post-window deduplication.
-                    if (identityStore is not null)
+                    activeLocks.TryRemove(message.SequenceNumber, out _);
+                    if (await TrySettleAsync(() => message.CompleteAsync(cancellationToken), "complete", cancellationToken))
                     {
-                        try
-                        {
-                            await identityStore.MarkEnqueuedAsync(queued.EventId, now, cancellationToken);
-                        }
-                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                        {
-                            throw;
-                        }
-                        catch (Exception)
-                        {
-                            // Best-effort reconciliation; delivery already succeeded so complete the message.
-                        }
+                        completed++;
                     }
 
-                    activeLocks.TryRemove(message.SequenceNumber, out _);
-                    await message.CompleteAsync(cancellationToken);
-                    completed++;
                     continue;
                 }
 
@@ -182,14 +199,21 @@ public sealed partial class ServiceBusDeliveryProcessor(
                 {
                     activeLocks.TryRemove(message.SequenceNumber, out _);
                     LogDeadLettered(logger, failure.Code, message.DeliveryCount);
-                    await message.DeadLetterAsync(failure.Code, "Destination permanently rejected the event.", cancellationToken);
-                    deadLettered++;
+                    if (await TrySettleAsync(
+                        () => message.DeadLetterAsync(failure.Code, "Destination permanently rejected the event.", cancellationToken),
+                        "dead-letter",
+                        cancellationToken))
+                    {
+                        deadLettered++;
+                    }
+
                     continue;
                 }
 
                 if (ShouldDeferRetry(message, failure, now) && broker is not null)
                 {
                     DateTimeOffset scheduledAt = ComputeDeferredEnqueueTime(failure, now);
+                    bool scheduled = false;
                     try
                     {
                         await broker.ScheduleRetryAsync(
@@ -198,11 +222,7 @@ public sealed partial class ServiceBusDeliveryProcessor(
                             scheduledAt,
                             message.DeferredRetryCount + 1,
                             cancellationToken);
-                        activeLocks.TryRemove(message.SequenceNumber, out _);
-                        await message.CompleteAsync(cancellationToken);
-                        deferred++;
-                        LogDeferred(logger, failure.Code, (int)Math.Ceiling((scheduledAt - now).TotalSeconds), message.DeferredRetryCount + 1);
-                        continue;
+                        scheduled = true;
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
@@ -212,6 +232,17 @@ public sealed partial class ServiceBusDeliveryProcessor(
                     {
                         // Scheduling failed transiently; fall back to normal AbandonAsync so the event is never lost.
                     }
+
+                    if (scheduled)
+                    {
+                        // Deferred copy is already accepted by Service Bus; settle the original
+                        // separately and never dead-letter it on a settlement/lock-lost error.
+                        deferred++;
+                        LogDeferred(logger, failure.Code, (int)Math.Ceiling((scheduledAt - now).TotalSeconds), message.DeferredRetryCount + 1);
+                        activeLocks.TryRemove(message.SequenceNumber, out _);
+                        await TrySettleAsync(() => message.CompleteAsync(cancellationToken), "complete-deferred", cancellationToken);
+                        continue;
+                    }
                 }
 
                 if (message.DeliveryCount >= settings.ServiceBusMaxDeliveryCount)
@@ -219,8 +250,14 @@ public sealed partial class ServiceBusDeliveryProcessor(
                     activeLocks.TryRemove(message.SequenceNumber, out _);
                     string exhaustedCode = $"delivery-attempts-exhausted:{failure.Code}";
                     LogDeadLettered(logger, exhaustedCode, message.DeliveryCount);
-                    await message.DeadLetterAsync(exhaustedCode, "Retryable destination failures exhausted max delivery count.", cancellationToken);
-                    deadLettered++;
+                    if (await TrySettleAsync(
+                        () => message.DeadLetterAsync(exhaustedCode, "Retryable destination failures exhausted max delivery count.", cancellationToken),
+                        "dead-letter",
+                        cancellationToken))
+                    {
+                        deadLettered++;
+                    }
+
                     continue;
                 }
 
@@ -239,8 +276,10 @@ public sealed partial class ServiceBusDeliveryProcessor(
                 foreach ((DeliveryQueueMessage message, _) in retryable)
                 {
                     activeLocks.TryRemove(message.SequenceNumber, out _);
-                    await message.AbandonAsync(cancellationToken);
-                    abandoned++;
+                    if (await TrySettleAsync(() => message.AbandonAsync(cancellationToken), "abandon", cancellationToken))
+                    {
+                        abandoned++;
+                    }
                 }
             }
 
@@ -318,7 +357,30 @@ public sealed partial class ServiceBusDeliveryProcessor(
         }
     }
 
-    private static async Task RenewOneLockAsync(
+    private async Task<bool> TrySettleAsync(
+        Func<Task> settle,
+        string action,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await settle();
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Message-local settlement error (e.g. lock lost): never log exception text or abort
+            // settling the remaining acknowledged messages in the batch.
+            LogSettlementFailed(logger, action);
+            return false;
+        }
+    }
+
+    private async Task RenewOneLockAsync(
         ConcurrentDictionary<long, DeliveryQueueMessage> activeLocks,
         long sequenceNumber,
         DeliveryQueueMessage message,
@@ -331,18 +393,47 @@ public sealed partial class ServiceBusDeliveryProcessor(
         }
 
         using CancellationTokenSource callTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        callTimeout.CancelAfter(LockRenewalCallTimeout);
+        callTimeout.CancelAfter(renewalCallTimeout);
+        Task renewal;
         try
         {
-            await renew(callTimeout.Token);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // Batch processing finished.
+            renewal = renew(callTimeout.Token);
         }
         catch (Exception)
         {
+            return;
+        }
+
+        try
+        {
+            // Enforce the upper bound even if the broker call ignores cancellationToken so a
+            // stalled renewal cannot block batch shutdown or delay later renewal ticks.
+            await renewal.WaitAsync(renewalCallTimeout, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            ObserveFaultedRenewal(renewal);
+        }
+        catch (Exception)
+        {
+            ObserveFaultedRenewal(renewal);
             // Best-effort per-message lock renewal: never log exception text; settlement handles any lost lock.
+        }
+    }
+
+    private static void ObserveFaultedRenewal(Task renewal)
+    {
+        if (!renewal.IsCompleted)
+        {
+            _ = renewal.ContinueWith(
+                static task => _ = task.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+        else if (renewal.IsFaulted)
+        {
+            _ = renewal.Exception;
         }
     }
 
@@ -393,4 +484,8 @@ public sealed partial class ServiceBusDeliveryProcessor(
     [LoggerMessage(EventId = 2103, Level = LogLevel.Warning,
         Message = "Service Bus delivery deferred ({FailureCode}, delay {DelaySeconds}s, deferred attempt {DeferredAttempt}).")]
     private static partial void LogDeferred(ILogger logger, string failureCode, int delaySeconds, int deferredAttempt);
+
+    [LoggerMessage(EventId = 2104, Level = LogLevel.Warning,
+        Message = "Service Bus message settlement failed ({Action}); remaining batch messages continue settling.")]
+    private static partial void LogSettlementFailed(ILogger logger, string action);
 }

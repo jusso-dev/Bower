@@ -188,7 +188,8 @@ internal sealed class Harness : IDisposable
         IEventRedactor? redactor = null,
         IDurableIngestBroker? durableQueue = null,
         IEventIdentityStore? identityStore = null,
-        IOperatorAuthenticator? operatorAuthenticator = null)
+        IOperatorAuthenticator? operatorAuthenticator = null,
+        TimeProvider? clock = null)
     {
         Entra = new TestEntra();
         Output = output ?? new FakeOutput();
@@ -202,6 +203,10 @@ internal sealed class Harness : IDisposable
             durableQueue,
             identityStore,
             operatorAuthenticator ?? Entra.OperatorAuthenticator());
+        if (clock is not null)
+        {
+            services.AddSingleton(clock);
+        }
         if (redactor is not null)
         {
             services.AddSingleton(provider => new FunctionCollector(

@@ -82,14 +82,15 @@ public sealed class DurableIngestManagementTests
         }
 
         // 5. Collector outage during replay returns 503 and still audits the failed attempt with redacted justification
-        //    (stripping both cloud access keys and embedded Authorization: Bearer credentials while keeping prose).
+        //    and redacted target reason (stripping cloud access keys and embedded Authorization: Bearer credentials
+        //    before truncation while preserving ordinary reasons).
         fakeClient.FailReplay = true;
         using (HttpRequestMessage failedReplay = Request(HttpMethod.Post, "/api/durable-ingest/dead-letters/replay", "op-1", "Operator One", BowerRoles.Operator))
         {
             failedReplay.Content = JsonContent.Create(
                 new DurableIngestReplayRequest(
                     [102],
-                    null,
+                    "destination-azure-http-503 Authorization: Bearer secret-reason-token-1234567890",
                     10,
                     "Retry after fix AKIAIOSFODNN7EXAMPLE Authorization: Bearer opaque-example-credential"),
                 ManagementJsonContext.Default.DurableIngestReplayRequest);
@@ -115,14 +116,18 @@ public sealed class DurableIngestManagementTests
                 && entry.Justification.Contains("Retry after fix", StringComparison.Ordinal));
             Assert.DoesNotContain("AKIAIOSFODNN7EXAMPLE", redactedEntry.Justification!, StringComparison.Ordinal);
             Assert.DoesNotContain("opaque-example-credential", redactedEntry.Justification!, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret-reason-token", redactedEntry.TargetId, StringComparison.Ordinal);
+            Assert.Contains("destination-azure-http-503", redactedEntry.TargetId, StringComparison.Ordinal);
             Assert.Contains(audit, entry =>
                 entry.Action == "durable-ingest.dlq.replay"
                 && entry.ActorObjectId == "op-1"
                 && entry.TargetId.Contains("replayed=1", StringComparison.Ordinal)
+                && entry.TargetId.Contains("reason=destination-azure-http-503", StringComparison.Ordinal)
                 && entry.Justification == "DCR outage recovered; safe to replay");
-            Assert.Contains(audit, entry =>
+            AuditRecord failedEntry = Assert.Single(audit, entry =>
                 entry.Action == "durable-ingest.dlq.replay-failed"
                 && entry.ActorObjectId == "op-1");
+            Assert.DoesNotContain("secret-reason-token", failedEntry.TargetId, StringComparison.Ordinal);
         }
     }
 

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bower.Abstractions;
+using Bower.Packs;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Bower.Functions.Collector.Tests;
@@ -185,16 +186,14 @@ public sealed class DurableQueueIngestTests
         Assert.Equal(ServiceBusEnvelopeCodec.BuildMessageId(e1), ServiceBusEnvelopeCodec.BuildMessageId(e2));
 
         // Same eventId with a DIFFERENT pseudonymized string value (bob.private vs alice.private) MUST return 409 Conflict!
-        JsonObject conflictStrObj = JsonNode.Parse(Harness.Event("hmac-ev-1", username: "bob.private", secret: true))!.AsObject();
-        conflictStrObj["request"] = new JsonObject { ["correlationId"] = "trace-rot-1" };
-        conflictStrObj["attributes"]!["attemptNumber"] = 7;
+        JsonObject conflictStrObj = JsonNode.Parse(payload)!.AsObject();
+        conflictStrObj["actor"]!["username"] = "bob.private";
         CollectorResponse conflictStr = await h2.PostAsync(conflictStrObj.ToJsonString(), h2.Entra.Token());
         Assert.Equal(409, conflictStr.StatusCode);
         Assert.Contains("event-identity-conflict", conflictStr.Body, StringComparison.Ordinal);
 
-        // Same eventId with a DIFFERENT pseudonymized numeric leaf (8 vs 7) MUST also return 409 Conflict!
-        JsonObject conflictNumObj = JsonNode.Parse(Harness.Event("hmac-ev-1", username: "alice.private", secret: true))!.AsObject();
-        conflictNumObj["request"] = new JsonObject { ["correlationId"] = "trace-rot-1" };
+        // Same eventId with ONLY the pseudonymized numeric leaf changed (8 vs 7, preserving timeGenerated) MUST return 409 Conflict!
+        JsonObject conflictNumObj = JsonNode.Parse(payload)!.AsObject();
         conflictNumObj["attributes"]!["attemptNumber"] = 8;
         CollectorResponse conflictNum = await h2.PostAsync(conflictNumObj.ToJsonString(), h2.Entra.Token());
         Assert.Equal(409, conflictNum.StatusCode);
@@ -405,6 +404,12 @@ public sealed class DurableQueueIngestTests
             string keyPk = rawPath[pkStart..pkEnd];
             string keyRk = rawPath[rkStart..rkEnd];
 
+            if (request.Method == HttpMethod.Delete)
+            {
+                rows.Remove((keyPk, keyRk));
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
             if (string.Equals(request.Method.Method, "MERGE", StringComparison.Ordinal))
             {
                 if (!rows.TryGetValue((keyPk, keyRk), out string? existing))
@@ -578,10 +583,12 @@ public sealed class DurableQueueIngestTests
         DateTimeOffset now = new(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
         FixedClock clock = new(now);
         FakeDurableBroker broker = new();
+        TaskCompletionSource twoRenewalsObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int slowOkRenewals = 0;
 
         SlowOrDeferredOutput output = new(async (events, ct) =>
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(140), ct);
+            await twoRenewalsObserved.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
             return new DeliveryResult(
                 AcknowledgedEventIds: ["slow-ok-1"],
                 Failures:
@@ -599,19 +606,31 @@ public sealed class DurableQueueIngestTests
             NullLogger<ServiceBusDeliveryProcessor>.Instance,
             delayAsync: (_, _) => Task.CompletedTask,
             broker: broker,
-            lockRenewalInterval: TimeSpan.FromMilliseconds(25));
+            lockRenewalInterval: TimeSpan.FromMilliseconds(15));
 
         TrackedMessage slowOk = TrackedMessage.FromEvent("slow-ok-1", sequenceNumber: 1, deliveryCount: 1);
         TrackedMessage long429 = TrackedMessage.FromEvent("long-429-1", sequenceNumber: 2, deliveryCount: 5);
         TrackedMessage paused = TrackedMessage.FromEvent("paused-1", sequenceNumber: 3, deliveryCount: 5);
+        DeliveryQueueMessage slowOkMsg = slowOk.ToMessage() with
+        {
+            RenewLockAsync = _ =>
+            {
+                if (Interlocked.Increment(ref slowOkRenewals) >= 2)
+                {
+                    twoRenewalsObserved.TrySetResult();
+                }
+
+                return Task.CompletedTask;
+            }
+        };
         DeliveryQueueMessage pausedReplayed = paused.ToMessage() with { MessageId = "replay:dlq-paused-1" };
 
         DeliveryBatchSummary summary = await processor.ProcessBatchAsync(
-            [slowOk.ToMessage(), long429.ToMessage(), pausedReplayed],
+            [slowOkMsg, long429.ToMessage(), pausedReplayed],
             TestContext.Current.CancellationToken);
 
         Assert.Equal(new DeliveryBatchSummary(Completed: 1, Abandoned: 0, DeadLettered: 0, Deferred: 2), summary);
-        Assert.True(slowOk.Renewals >= 2, $"Expected >= 2 lock renewals during slow delivery, observed {slowOk.Renewals}.");
+        Assert.True(slowOkRenewals >= 2, $"Expected >= 2 lock renewals during slow delivery, observed {slowOkRenewals}.");
         Assert.Equal("completed", slowOk.Outcome);
         Assert.Equal("completed", long429.Outcome);
         Assert.Equal("completed", paused.Outcome);
@@ -735,15 +754,20 @@ public sealed class DurableQueueIngestTests
     }
 
     [Fact]
-    public async Task Slow_lock_renewal_on_one_message_does_not_block_other_messages_in_batch()
+    public async Task Slow_lock_renewal_on_one_message_does_not_block_other_messages_or_batch_shutdown()
     {
         DateTimeOffset now = new(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
         FixedClock clock = new(now);
         int fastRenewals = 0;
+        TaskCompletionSource stalledStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource fastCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseStalledAfterShutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         SlowOrDeferredOutput output = new(async (events, ct) =>
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(140), ct);
+            await Task.WhenAll(
+                stalledStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct),
+                fastCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct));
             return new DeliveryResult([.. events.Select(e => e.EventId)], [], null);
         });
 
@@ -752,23 +776,44 @@ public sealed class DurableQueueIngestTests
             output,
             clock,
             NullLogger<ServiceBusDeliveryProcessor>.Instance,
-            lockRenewalInterval: TimeSpan.FromMilliseconds(25));
+            lockRenewalInterval: TimeSpan.FromMilliseconds(15),
+            lockRenewalCallTimeout: TimeSpan.FromMilliseconds(50));
 
         TrackedMessage stalledRenew = TrackedMessage.FromEvent("stalled-renew-1", sequenceNumber: 1, deliveryCount: 1);
         TrackedMessage fastRenew = TrackedMessage.FromEvent("fast-renew-2", sequenceNumber: 2, deliveryCount: 1);
 
+        // Intentionally ignore the renewal CancellationToken to prove the processor's WaitAsync
+        // upper bound prevents a hung renewal from blocking batch shutdown or later ticks.
         DeliveryQueueMessage m1 = stalledRenew.ToMessage() with
         {
-            RenewLockAsync = ct => Task.Delay(TimeSpan.FromSeconds(5), ct)
+            RenewLockAsync = _ =>
+            {
+                stalledStarted.TrySetResult();
+                return releaseStalledAfterShutdown.Task;
+            }
         };
         DeliveryQueueMessage m2 = fastRenew.ToMessage() with
         {
-            RenewLockAsync = _ => { Interlocked.Increment(ref fastRenewals); return Task.CompletedTask; }
+            RenewLockAsync = _ =>
+            {
+                Interlocked.Increment(ref fastRenewals);
+                fastCompleted.TrySetResult();
+                return Task.CompletedTask;
+            }
         };
 
-        DeliveryBatchSummary summary = await processor.ProcessBatchAsync([m1, m2], TestContext.Current.CancellationToken);
-        Assert.Equal(2, summary.Completed);
-        Assert.True(fastRenewals >= 1, $"Expected fast message lock to renew concurrently while first message stalled; observed {fastRenewals}.");
+        try
+        {
+            DeliveryBatchSummary summary = await processor
+                .ProcessBatchAsync([m1, m2], TestContext.Current.CancellationToken)
+                .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.Equal(2, summary.Completed);
+            Assert.True(fastRenewals >= 1, $"Expected fast message lock to renew concurrently while first message stalled; observed {fastRenewals}.");
+        }
+        finally
+        {
+            releaseStalledAfterShutdown.TrySetResult();
+        }
     }
 
     [Fact]
@@ -812,6 +857,332 @@ public sealed class DurableQueueIngestTests
         using JsonDocument replayDoc = JsonDocument.Parse(replay.Body);
         Assert.Equal(1, replayDoc.RootElement.GetProperty("replayed").GetInt32());
         Assert.Equal(TestEntra.ProducerObjectId, broker.LastReplayOperator);
+    }
+
+    [Fact]
+    public async Task Out_of_window_privacy_alert_retry_succeeds_across_advancing_clock_after_enqueue_failure()
+    {
+        DateTimeOffset start = new(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        FixedClock clock = new(start);
+        int enqueueAttempts = 0;
+        FakeDurableBroker broker = new(onEnqueue: _ =>
+        {
+            enqueueAttempts++;
+            return enqueueAttempts == 1
+                ? DurableEnqueueResult.Fail(EnqueueFailureKind.Transient, "servicebus-unavailable")
+                : DurableEnqueueResult.Success;
+        });
+        InMemoryEventIdentityStore identities = new();
+        using Harness harness = new(DurableSettings(), durableQueue: broker, identityStore: identities, clock: clock);
+
+        // Out-of-window timeGenerated (> 5 years old) triggers a generated privacy alert stamped with clock.GetUtcNow().
+        JsonObject ev = JsonNode.Parse(Harness.Event("oow-alert-1", secret: true))!.AsObject();
+        ev["timeGenerated"] = start.AddYears(-6).ToString("O");
+        string payload = ev.ToJsonString();
+
+        CollectorResponse first = await harness.PostAsync(payload, harness.Entra.Token());
+        Assert.Equal(503, first.StatusCode);
+
+        // Advance collector clock before producer retries: generated privacy alert receives a newer
+        // timeGenerated, but must NOT trigger a 409 conflict while the main event's producer timestamp stays checked.
+        clock.Advance(TimeSpan.FromMinutes(2));
+        CollectorResponse retry = await harness.PostAsync(payload, harness.Entra.Token());
+        Assert.Equal(400, retry.StatusCode); // Main event quarantined for out-of-window; privacy alert enqueued without 409!
+        Assert.DoesNotContain("event-identity-conflict", retry.Body, StringComparison.Ordinal);
+        Assert.Equal(2, enqueueAttempts);
+        Assert.Equal(2, broker.Batches.Count);
+        Assert.Single(broker.Batches[1]); // Privacy alert enqueued on retry without conflict.
+    }
+
+    [Fact]
+    public async Task Delivery_processor_reconciles_enqueued_identity_on_receipt_even_when_deferred()
+    {
+        DateTimeOffset now = new(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        FixedClock clock = new(now);
+        InMemoryEventIdentityStore identities = new();
+        // Simulate intake having written the pending identity record, enqueued to Service Bus,
+        // and then failed both post-enqueue MarkEnqueuedAsync attempts before returning 202.
+        TrackedMessage pending = TrackedMessage.FromEvent("reconcile-defer-1", sequenceNumber: 1, deliveryCount: 1);
+        Assert.Equal(EventIdentityCheckOutcome.New,
+            await identities.CheckAndRecordAsync("reconcile-defer-1", "sha256:v2:reconcile-defer-1", "sha256:body", now, TestContext.Current.CancellationToken));
+
+        FakeDurableBroker broker = new();
+        SlowOrDeferredOutput pausedOutput = new((_, _) => Task.FromResult(new DeliveryResult(
+            AcknowledgedEventIds: [],
+            Failures: [new DeliveryFailure("reconcile-defer-1", ServiceBusDeliveryProcessor.DestinationPausedCode, IsRetryable: true, RetryAfter: now.AddMinutes(2))],
+            "paused")));
+
+        ServiceBusDeliveryProcessor processor = new(
+            DurableSettings(),
+            pausedOutput,
+            clock,
+            NullLogger<ServiceBusDeliveryProcessor>.Instance,
+            delayAsync: (_, _) => Task.CompletedTask,
+            broker: broker,
+            identityStore: identities);
+
+        DeliveryBatchSummary summary = await processor.ProcessBatchAsync([pending.ToMessage()], TestContext.Current.CancellationToken);
+        Assert.Equal(new DeliveryBatchSummary(Completed: 0, Abandoned: 0, DeadLettered: 0, Deferred: 1), summary);
+
+        // Because the processor received the valid message from Service Bus, the identity record
+        // must now be marked Enqueued=true even though Logs Ingestion was paused and deferred.
+        Assert.Equal(EventIdentityCheckOutcome.DuplicateEnqueued,
+            await identities.CheckAndRecordAsync("reconcile-defer-1", "sha256:v2:reconcile-defer-1", "sha256:body", now, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Delivery_processor_continues_settling_other_acknowledged_messages_after_lock_lost()
+    {
+        DateTimeOffset now = new(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        FixedClock clock = new(now);
+        SlowOrDeferredOutput okOutput = new((events, _) =>
+            Task.FromResult(new DeliveryResult([.. events.Select(e => e.EventId)], [], null)));
+
+        ServiceBusDeliveryProcessor processor = new(
+            DurableSettings(),
+            okOutput,
+            clock,
+            NullLogger<ServiceBusDeliveryProcessor>.Instance);
+
+        TrackedMessage first = TrackedMessage.FromEvent("ack-lock-lost-1", sequenceNumber: 1, deliveryCount: 1);
+        TrackedMessage second = TrackedMessage.FromEvent("ack-lock-ok-2", sequenceNumber: 2, deliveryCount: 1);
+        DeliveryQueueMessage m1 = first.ToMessage() with
+        {
+            CompleteAsync = _ => throw new InvalidOperationException("Simulated Service Bus MessageLockLost.")
+        };
+
+        DeliveryBatchSummary summary = await processor.ProcessBatchAsync([m1, second.ToMessage()], TestContext.Current.CancellationToken);
+        Assert.Equal(new DeliveryBatchSummary(Completed: 1, Abandoned: 0, DeadLettered: 0, Deferred: 0), summary);
+        Assert.Equal("completed", second.Outcome);
+    }
+
+    [Fact]
+    public async Task Delivery_processor_does_not_dead_letter_original_when_complete_fails_after_confirmed_defer()
+    {
+        DateTimeOffset now = new(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        FixedClock clock = new(now);
+        FakeDurableBroker broker = new();
+        SlowOrDeferredOutput pausedOutput = new((_, _) => Task.FromResult(new DeliveryResult(
+            AcknowledgedEventIds: [],
+            Failures: [new DeliveryFailure("defer-complete-fail-1", ServiceBusDeliveryProcessor.DestinationPausedCode, IsRetryable: true, RetryAfter: now.AddMinutes(3))],
+            "paused")));
+
+        ServiceBusDeliveryProcessor processor = new(
+            DurableSettings(maxDeliveryCount: 5),
+            pausedOutput,
+            clock,
+            NullLogger<ServiceBusDeliveryProcessor>.Instance,
+            delayAsync: (_, _) => Task.CompletedTask,
+            broker: broker);
+
+        // DeliveryCount == MaxDeliveryCount: if settlement error fell through to exhaustion handling,
+        // the original would be dead-lettered even though its deferred copy was already scheduled!
+        TrackedMessage msg = TrackedMessage.FromEvent("defer-complete-fail-1", sequenceNumber: 1, deliveryCount: 5);
+        DeliveryQueueMessage failingComplete = msg.ToMessage() with
+        {
+            CompleteAsync = _ => throw new InvalidOperationException("Simulated lock lost after ScheduleRetryAsync succeeded.")
+        };
+
+        DeliveryBatchSummary summary = await processor.ProcessBatchAsync([failingComplete], TestContext.Current.CancellationToken);
+        Assert.Equal(new DeliveryBatchSummary(Completed: 0, Abandoned: 0, DeadLettered: 0, Deferred: 1), summary);
+        Assert.Single(broker.ScheduledRetries);
+        Assert.Null(msg.DeadLetterReason);
+        Assert.NotEqual("dead-lettered", msg.Outcome);
+    }
+
+    [Fact]
+    public async Task Distinct_eventIds_sharing_eventOriginalId_with_conflicting_body_return_409_never_202()
+    {
+        FakeDurableBroker broker = new();
+        InMemoryEventIdentityStore identities = new();
+        using Harness harness = new(DurableSettings(), durableQueue: broker, identityStore: identities);
+
+        JsonObject firstObj = JsonNode.Parse(Harness.Event("orig-ev-1", outcomeReason: "FirstReason", secret: false))!.AsObject();
+        firstObj["eventOriginalId"] = "upstream-shared-99";
+        string firstPayload = firstObj.ToJsonString();
+
+        CollectorResponse first = await harness.PostAsync(firstPayload, harness.Entra.Token());
+        Assert.Equal(202, first.StatusCode);
+        Assert.Single(broker.Batches);
+
+        // Exact same content under a new eventId and the same eventOriginalId collapses as 200 duplicate.
+        JsonObject dupObj = JsonNode.Parse(firstPayload)!.AsObject();
+        dupObj["eventId"] = "orig-ev-1-retry";
+        CollectorResponse dup = await harness.PostAsync(dupObj.ToJsonString(), harness.Entra.Token());
+        Assert.Equal(200, dup.StatusCode);
+        Assert.Single(broker.Batches);
+
+        // Different body under a new eventId and the same eventOriginalId MUST return 409 Conflict (never 202).
+        JsonObject conflictObj = JsonNode.Parse(firstPayload)!.AsObject();
+        conflictObj["eventId"] = "orig-ev-2-conflict";
+        conflictObj["eventOutcomeReason"] = "ConflictingSecondBody";
+        CollectorResponse conflict = await harness.PostAsync(conflictObj.ToJsonString(), harness.Entra.Token());
+        Assert.Equal(409, conflict.StatusCode);
+        Assert.Contains("event-identity-conflict", conflict.Body, StringComparison.Ordinal);
+        Assert.Single(broker.Batches);
+    }
+
+    [Fact]
+    public async Task Enabling_identity_hash_key_does_not_strand_pending_exact_mode_retries_with_409()
+    {
+        using TemporaryDirectory temp = new();
+        string privacyPath = Path.Combine(temp.Path, "privacy-hmac-pending.yaml");
+        string hmacKey = Path.Combine(temp.Path, "hmac-k1.key");
+        string comparisonKey = Path.Combine(temp.Path, "identity-cmp.key");
+        File.WriteAllText(hmacKey, Convert.ToBase64String(Enumerable.Range(1, 32).Select(v => (byte)v).ToArray()));
+        File.WriteAllText(comparisonKey, Convert.ToBase64String(Enumerable.Range(90, 32).Select(v => (byte)v).ToArray()));
+        File.WriteAllText(privacyPath, """
+            apiVersion: bower.security/v1
+            kind: PrivacyProfile
+            metadata:
+              id: pending-key-migration-test
+              version: 1.0.0
+            fields:
+              - path: actor.username
+                action: hmac
+              - path: source.hostname
+                action: hmac
+            """);
+
+        InMemoryEventIdentityStore sharedStore = new();
+        FakeDurableBroker failingBroker = new(onEnqueue: _ => DurableEnqueueResult.Fail(EnqueueFailureKind.Transient, "servicebus-unavailable"));
+        string hostScopes = $$$"""
+            [{"producer":"{{{TestEntra.ProducerObjectId}}}","application":{"name":"TestApplication","environment":"test"},
+              "source":{"ipAddress":"192.0.2.10","hostname":"app-host-01.internal"}}]
+            """;
+        FunctionSettings withoutComparisonKey = DurableSettings() with
+        {
+            ProducerScopesJson = hostScopes,
+            PolicySources = new PolicyBundleSources
+            {
+                PolicyDirectory = Harness.PolicyDirectory,
+                PrivacyProfilePath = privacyPath,
+                PrivacyHmacKeyFile = hmacKey,
+                PrivacyHmacKeyId = "k1"
+            }
+        };
+
+        string payload;
+        using (Harness h1 = new(withoutComparisonKey, durableQueue: failingBroker, identityStore: sharedStore))
+        {
+            JsonObject ev = JsonNode.Parse(Harness.Event("pending-mig-1", username: "alice.pending", secret: false))!.AsObject();
+            ev["source"]!["hostname"] = "app-host-01.internal";
+            payload = ev.ToJsonString();
+            Assert.Equal(503, (await h1.PostAsync(payload, h1.Entra.Token())).StatusCode);
+        }
+
+        // Operator now enables BOWER_IDENTITY_HASH_KEY_FILE while the pending exact-mode record exists.
+        FakeDurableBroker healthyBroker = new();
+        FunctionSettings withComparisonKey = withoutComparisonKey with { IdentityHashKeyFile = comparisonKey };
+        using Harness h2 = new(withComparisonKey, durableQueue: healthyBroker, identityStore: sharedStore);
+
+        // Retrying the pending event must succeed with 202 (NOT strand with 409).
+        CollectorResponse retry = await h2.PostAsync(payload, h2.Entra.Token());
+        Assert.Equal(202, retry.StatusCode);
+        Assert.Single(healthyBroker.Batches);
+
+        // A genuinely conflicting payload under the same eventId still returns 409.
+        JsonObject conflictObj = JsonNode.Parse(payload)!.AsObject();
+        conflictObj["actor"]!["username"] = "mallory.conflict";
+        Assert.Equal(409, (await h2.PostAsync(conflictObj.ToJsonString(), h2.Entra.Token())).StatusCode);
+    }
+
+    [Fact]
+    public async Task Hostname_hmac_and_detector_email_hmac_spans_stay_idempotent_across_privacy_key_rotation()
+    {
+        using TemporaryDirectory temp = new();
+        string privacyPath = Path.Combine(temp.Path, "privacy-host-email.yaml");
+        string key1 = Path.Combine(temp.Path, "hmac-k1.key");
+        string key2 = Path.Combine(temp.Path, "hmac-k2.key");
+        string cmpKey = Path.Combine(temp.Path, "identity-cmp.key");
+        File.WriteAllText(key1, Convert.ToBase64String(Enumerable.Range(11, 32).Select(v => (byte)v).ToArray()));
+        File.WriteAllText(key2, Convert.ToBase64String(Enumerable.Range(44, 32).Select(v => (byte)v).ToArray()));
+        File.WriteAllText(cmpKey, Convert.ToBase64String(Enumerable.Range(77, 32).Select(v => (byte)v).ToArray()));
+        File.WriteAllText(privacyPath, """
+            apiVersion: bower.security/v1
+            kind: PrivacyProfile
+            metadata:
+              id: host-and-email-hmac
+              version: 1.0.0
+            detectors:
+              id.email: hmac
+            fields:
+              - path: source.hostname
+                action: hmac
+            """);
+
+        InMemoryEventIdentityStore sharedStore = new();
+        FakeDurableBroker broker1 = new();
+        string edgeHostScopes = $$$"""
+            [
+              {"producer":"{{{TestEntra.ProducerObjectId}}}","application":{"name":"TestApplication","environment":"test"},
+               "source":{"ipAddress":"192.0.2.10","hostname":"edge-01.prod.internal"}},
+              {"producer":"{{{TestEntra.ProducerObjectId}}}","application":{"name":"TestApplication","environment":"test"},
+               "source":{"ipAddress":"192.0.2.10","hostname":"edge-02.prod.internal"}}
+            ]
+            """;
+        FunctionSettings settingsK1 = DurableSettings() with
+        {
+            ProducerScopesJson = edgeHostScopes,
+            IdentityHashKeyFile = cmpKey,
+            PolicySources = new PolicyBundleSources
+            {
+                PolicyDirectory = Harness.PolicyDirectory,
+                PrivacyProfilePath = privacyPath,
+                PrivacyHmacKeyFile = key1,
+                PrivacyHmacKeyId = "k1"
+            }
+        };
+
+        JsonObject ev = JsonNode.Parse(Harness.Event("host-email-1", secret: false))!.AsObject();
+        ev["source"]!["hostname"] = "edge-01.prod.internal";
+        ev["attributes"] = new JsonObject
+        {
+            ["supportNote"] = "Contact alice@example.com for access"
+        };
+        string payload = ev.ToJsonString();
+
+        QueuedEvent firstQueued;
+        using (Harness h1 = new(settingsK1, durableQueue: broker1, identityStore: sharedStore))
+        {
+            Assert.Equal(202, (await h1.PostAsync(payload, h1.Entra.Token())).StatusCode);
+            firstQueued = Assert.Single(Assert.Single(broker1.Batches));
+            // Verify both source.hostname and the embedded email span were actually HMAC-redacted.
+            Assert.Contains("hmac-sha256:k1:", firstQueued.Payload, StringComparison.Ordinal);
+            Assert.DoesNotContain("edge-01.prod.internal", firstQueued.Payload, StringComparison.Ordinal);
+            Assert.DoesNotContain("alice@example.com", firstQueued.Payload, StringComparison.Ordinal);
+        }
+
+        // Rotate privacy HMAC key k1 -> k2 while keeping BOWER_IDENTITY_HASH_KEY_FILE stable.
+        FakeDurableBroker broker2 = new();
+        FunctionSettings settingsK2 = settingsK1 with
+        {
+            PolicySources = settingsK1.PolicySources with
+            {
+                PrivacyHmacKeyFile = key2,
+                PrivacyHmacKeyId = "k2"
+            }
+        };
+        using Harness h2 = new(settingsK2, durableQueue: broker2, identityStore: sharedStore);
+
+        // Unchanged retry must return 200 duplicate (NO false 409 from rotated hostname or embedded email HMAC).
+        Assert.Equal(200, (await h2.PostAsync(payload, h2.Entra.Token())).StatusCode);
+        Assert.Empty(broker2.Batches);
+
+        // Changing only the embedded email inside the free-text attribute MUST return 409 Conflict.
+        JsonObject changedEmail = JsonNode.Parse(payload)!.AsObject();
+        changedEmail["attributes"]!["supportNote"] = "Contact bob@example.com for access";
+        Assert.Equal(409, (await h2.PostAsync(changedEmail.ToJsonString(), h2.Entra.Token())).StatusCode);
+
+        // Changing only the surrounding text around the embedded email MUST return 409 Conflict.
+        JsonObject changedText = JsonNode.Parse(payload)!.AsObject();
+        changedText["attributes"]!["supportNote"] = "Notify alice@example.com for access";
+        Assert.Equal(409, (await h2.PostAsync(changedText.ToJsonString(), h2.Entra.Token())).StatusCode);
+
+        // Changing only the HMAC-protected source.hostname MUST return 409 Conflict.
+        JsonObject changedHost = JsonNode.Parse(payload)!.AsObject();
+        changedHost["source"]!["hostname"] = "edge-02.prod.internal";
+        Assert.Equal(409, (await h2.PostAsync(changedHost.ToJsonString(), h2.Entra.Token())).StatusCode);
     }
 
     private sealed class FakeDurableBroker(
@@ -881,10 +1252,20 @@ public sealed class DurableQueueIngestTests
     private sealed class FailingIdentityStore : IEventIdentityStore
     {
         public Task<EventIdentityCheckOutcome> CheckAndRecordAsync(
-            string eventId, string fingerprint, string contentHash, DateTimeOffset now, CancellationToken cancellationToken) =>
+            string eventId,
+            string fingerprint,
+            string contentHash,
+            DateTimeOffset now,
+            CancellationToken cancellationToken,
+            string? exactFingerprint = null,
+            string? exactContentHash = null) =>
             throw new EventIdentityStoreUnavailableException("synthetic-table-outage");
 
-        public Task MarkEnqueuedAsync(string eventId, DateTimeOffset enqueuedAtUtc, CancellationToken cancellationToken) =>
+        public Task MarkEnqueuedAsync(
+            string eventId,
+            DateTimeOffset enqueuedAtUtc,
+            CancellationToken cancellationToken,
+            string? fingerprint = null) =>
             Task.CompletedTask;
     }
 
@@ -894,17 +1275,27 @@ public sealed class DurableQueueIngestTests
         private int remainingFailures = failMarkAttempts;
 
         public Task<EventIdentityCheckOutcome> CheckAndRecordAsync(
-            string eventId, string fingerprint, string contentHash, DateTimeOffset now, CancellationToken cancellationToken) =>
-            inner.CheckAndRecordAsync(eventId, fingerprint, contentHash, now, cancellationToken);
+            string eventId,
+            string fingerprint,
+            string contentHash,
+            DateTimeOffset now,
+            CancellationToken cancellationToken,
+            string? exactFingerprint = null,
+            string? exactContentHash = null) =>
+            inner.CheckAndRecordAsync(eventId, fingerprint, contentHash, now, cancellationToken, exactFingerprint, exactContentHash);
 
-        public Task MarkEnqueuedAsync(string eventId, DateTimeOffset enqueuedAtUtc, CancellationToken cancellationToken)
+        public Task MarkEnqueuedAsync(
+            string eventId,
+            DateTimeOffset enqueuedAtUtc,
+            CancellationToken cancellationToken,
+            string? fingerprint = null)
         {
             if (Interlocked.Decrement(ref remainingFailures) >= 0)
             {
                 throw new EventIdentityStoreUnavailableException("transient-table-merge-failure");
             }
 
-            return inner.MarkEnqueuedAsync(eventId, enqueuedAtUtc, cancellationToken);
+            return inner.MarkEnqueuedAsync(eventId, enqueuedAtUtc, cancellationToken, fingerprint);
         }
     }
 
@@ -957,7 +1348,11 @@ public sealed class DurableQueueIngestTests
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        private DateTimeOffset current = now;
+
+        public override DateTimeOffset GetUtcNow() => current;
+
+        public void Advance(TimeSpan delta) => current = current.Add(delta);
     }
 
     private sealed class TrackedMessage

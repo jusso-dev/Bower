@@ -85,6 +85,14 @@ public sealed record FunctionSettings
     /// </summary>
     public string? ServiceBusTriggerNamespace { get; init; }
 
+    /// <summary>
+    /// Whether the exact connection-string setting <c>BOWER_SERVICEBUS_CONNECTION</c> is set in
+    /// the host environment. Refused in durable mode outside Development because the Functions
+    /// host resolves the exact setting before <c>__fullyQualifiedNamespace</c>, which would
+    /// allow the delivery trigger to bind via a connection string or to a different namespace.
+    /// </summary>
+    public bool ServiceBusConnectionStringConfigured { get; init; }
+
     /// <summary>Target Service Bus queue name when durable queue mode is enabled.</summary>
     public string ServiceBusQueueName { get; init; } = DefaultServiceBusQueueName;
 
@@ -134,6 +142,7 @@ public sealed record FunctionSettings
         string? endpoint = Blank(read("BOWER_DCE_ENDPOINT"));
         string? identityTableEndpoint = Blank(read("BOWER_IDENTITY_TABLE_ENDPOINT"));
         string? triggerNamespace = Blank(read("BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace"));
+        bool hasConnectionString = Blank(read("BOWER_SERVICEBUS_CONNECTION")) is not null;
         string? serviceBusNamespace = Blank(read("BOWER_SERVICEBUS_NAMESPACE"));
         string? explicitQueueName = Blank(read("BOWER_SERVICEBUS_QUEUE_NAME"));
         string? site = Blank(read("WEBSITE_SITE_NAME"));
@@ -166,6 +175,7 @@ public sealed record FunctionSettings
             DeliveryTimeout = TimeSpan.FromSeconds(ReadInt(read, "BOWER_DELIVERY_TIMEOUT_SECONDS", 30)),
             ServiceBusNamespace = serviceBusNamespace,
             ServiceBusTriggerNamespace = triggerNamespace,
+            ServiceBusConnectionStringConfigured = hasConnectionString,
             ServiceBusQueueName = explicitQueueName ?? DefaultServiceBusQueueName,
             ServiceBusQueueNameExplicit = explicitQueueName is not null,
             ServiceBusTier = ParseServiceBusTier(read("BOWER_SERVICEBUS_TIER")),
@@ -317,6 +327,12 @@ public sealed record FunctionSettings
 
             if (!IsDevelopment)
             {
+                if (ServiceBusConnectionStringConfigured)
+                {
+                    throw new InvalidOperationException(
+                        "BOWER_SERVICEBUS_CONNECTION must not be set in durable mode outside Development; use BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace for managed-identity trigger binding.");
+                }
+
                 if (ServiceBusTriggerNamespace is not null
                     && !string.Equals(ServiceBusTriggerNamespace, ServiceBusNamespace, StringComparison.OrdinalIgnoreCase))
                 {
