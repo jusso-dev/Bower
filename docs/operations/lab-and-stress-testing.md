@@ -39,6 +39,38 @@ The console smoke test showed all six collectors, five behind a relay, redaction
 counts and a clear “not proven yet” Sentinel status. Development administration
 stayed on loopback through an SSM tunnel; production Entra login was not tested.
 
+## Local offline stress & chaos harness
+
+To verify Bower's core durability, privacy, and resilience guarantees continuously with
+zero cloud spend, run the local stress and chaos harness (`LocalStressAndChaosHarnessTests`)
+alongside the scorecard evaluator and parameterized KQL reconciliation library:
+
+```bash
+dotnet test --project tests/Bower.UnitTests --configuration Release \
+  --filter-class "Bower.UnitTests.LocalStressAndChaosHarnessTests"
+python3 -m unittest discover -s tests/scorecard -v
+python3 -m unittest discover -s lab/aws/tests -v
+```
+
+- **Thresholds:** [`tests/scorecard/local-thresholds.json`](https://github.com/jusso-dev/Bower/blob/main/tests/scorecard/local-thresholds.json)
+  pins zero acknowledged loss, zero duplicate delivered events, zero wire or on-disk
+  redaction leaks (scanning SQLite `.db` and `-wal` files byte-for-byte), zero denied
+  events in output, 409 identity-conflict enforcement, hash-chained ledger integrity,
+  429/503 outage drain, poison isolation, crash/restart lease recovery, p95 latency, and
+  minimum sustained admitted throughput.
+- **Scorecard evaluator:** [`tests/scorecard/evaluate_scorecard.py`](https://github.com/jusso-dev/Bower/blob/main/tests/scorecard/evaluate_scorecard.py)
+  validates observed metrics JSON against committed thresholds (failing closed on missing
+  or breached metrics) and renders both JSON and Markdown scorecards.
+- **Sentinel KQL library:** [`tests/kql/`](https://github.com/jusso-dev/Bower/tree/main/tests/kql)
+  provides documented, parameterized KQL queries for live throwaway Sentinel runs
+  (event-loss accounting, duplicate detection, redaction & default-deny verification,
+  per-source latency percentiles, and durable Azure Functions Service Bus ingest
+  reconciliation).
+- **WEC and runtime alignment:** The retired Rust collector is no longer part of the lab
+  matrix (C# native AOT collectors only). For Windows Event Collector hosts, generate the
+  WEC subscription XML directly from the collector allow-list using
+  `bower wec subscription generate` (#214).
+
 ## Read the scope before using a score
 
 Windows inputs were actual Application log events through a signed test pack.
