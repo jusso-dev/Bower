@@ -27,8 +27,9 @@ internal static partial class InitCommands
         ("gpasswd", 2)
     ];
 
-    public static int LinuxSyslog(string[] args)
+    public static int LinuxSyslog(string[] args, TextWriter? output = null)
     {
+        TextWriter writer = output ?? Console.Out;
         string mode = CliOptions.Get(args, "--mode") ?? "local-msi";
         if (mode is not ("local-msi" or "gateway-relp" or "gateway-tls"))
         {
@@ -147,29 +148,29 @@ internal static partial class InitCommands
 
         if (jsonOutput)
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, CliJsonContext.Default.LinuxSyslogInitOutput));
+            writer.WriteLine(JsonSerializer.Serialize(result, CliJsonContext.Default.LinuxSyslogInitOutput));
             return 0;
         }
 
-        Console.WriteLine($"Prepared Bower Linux syslog bundle in {outDir}");
-        Console.WriteLine($"  Mode:              {result.Mode} ({result.SyslogTransport})");
-        Console.WriteLine($"  Output & Identity: {result.Output} ({result.AzureIdentity})");
-        Console.WriteLine($"  Signed pack:       {result.PackId}@{result.PackVersion} (key {result.SignedByKeyId}, hash {result.PackHash})");
+        writer.WriteLine($"Prepared Bower Linux syslog bundle in {outDir}");
+        writer.WriteLine($"  Mode:              {result.Mode} ({result.SyslogTransport})");
+        writer.WriteLine($"  Output & Identity: {result.Output} ({result.AzureIdentity})");
+        writer.WriteLine($"  Signed pack:       {result.PackId}@{result.PackVersion} (key {result.SignedByKeyId}, hash {result.PackHash})");
         if (generatedPrivateKeyPath is not null)
         {
-            Console.WriteLine($"  Signing key:       {generatedPrivateKeyPath} (keep offline in a vault; apply-linux.sh does not copy it)");
+            writer.WriteLine($"  Signing key:       {generatedPrivateKeyPath} (keep offline in a vault; apply-linux.sh does not copy it)");
         }
 
-        Console.WriteLine("  Next steps:");
+        writer.WriteLine("  Next steps:");
         if (outputMode == "azure-logs-ingestion" && (dceEndpoint is null || dcrId is null))
         {
-            Console.WriteLine("    1. Deploy deploy/bicep/main.bicep with ingestPrincipalObjectId=<VM-or-Arc-MSI-principalId> and add BOWER_DCE_ENDPOINT / BOWER_DCR_ID to config/bower.env.");
-            Console.WriteLine($"    2. Run: sudo {applyScriptPath}");
+            writer.WriteLine("    1. Deploy deploy/bicep/main.bicep with ingestPrincipalObjectId=<VM-or-Arc-MSI-principalId> and add BOWER_DCE_ENDPOINT / BOWER_DCR_ID to config/bower.env.");
+            writer.WriteLine($"    2. Run: sudo {applyScriptPath}");
         }
         else
         {
-            Console.WriteLine($"    1. Run: sudo {applyScriptPath}");
-            Console.WriteLine("    2. Prove Sentinel arrival: bower evidence run --collector-url http://127.0.0.1:4319");
+            writer.WriteLine($"    1. Run: sudo {applyScriptPath}");
+            writer.WriteLine("    2. Prove Sentinel arrival: bower evidence run --collector-url http://127.0.0.1:4319");
         }
 
         return 0;

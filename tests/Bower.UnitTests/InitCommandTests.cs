@@ -97,27 +97,18 @@ public sealed class InitCommandTests
         string outDir = Path.Combine(directory.Path, "gateway");
         const string clientId = "11111111-2222-3333-4444-555555555555";
 
-        TextWriter originalOut = Console.Out;
         using StringWriter captured = new();
-        Console.SetOut(captured);
-        int exit;
-        try
-        {
-            exit = InitCommands.LinuxSyslog(
-            [
-                "--out-dir", outDir,
-                "--pack-source", PackSource,
-                "--mode", "gateway-relp",
-                "--allowed-senders", "10.20.0.0/24,10.20.1.5",
-                "--collector-host", "bower-gw.example.internal",
-                "--azure-client-id", clientId,
-                "--json"
-            ]);
-        }
-        finally
-        {
-            Console.SetOut(originalOut);
-        }
+        int exit = InitCommands.LinuxSyslog(
+        [
+            "--out-dir", outDir,
+            "--pack-source", PackSource,
+            "--mode", "gateway-relp",
+            "--allowed-senders", "10.20.0.0/24,10.20.1.5",
+            "--collector-host", "bower-gw.example.internal",
+            "--azure-client-id", clientId,
+            "--json"
+        ],
+        captured);
 
         Assert.Equal(0, exit);
         string stdout = captured.ToString();
