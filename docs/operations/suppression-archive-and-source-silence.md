@@ -45,8 +45,9 @@ suppression:
   of `eventType` alone lets one noisy client hide another.
 - `bower policy test` and `bower policy diff` report the policy decision only;
   suppression is stateful and applies when an event is queued (the bundle comparison
-  lists it under `notExercisedOffline`). The Azure Functions
-  collector has no durable queue and never suppresses.
+  lists it under `notExercisedOffline`). The Azure Functions collector uses Azure Service Bus
+  for durable intake (#137), not a local SQLite window store, so it does not run stateful
+  suppression windows.
 
 ### Aggregate: count only
 

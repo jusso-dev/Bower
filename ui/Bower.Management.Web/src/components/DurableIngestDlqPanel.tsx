@@ -1,0 +1,227 @@
+import { RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
+import { useCallback, useState } from "react";
+import { ApiError, useApi } from "../api";
+import { useResource } from "../hooks/useResource";
+import { formatDate } from "../lib/format";
+import type {
+  Access,
+  DurableIngestDeadLetterResponse,
+  DurableIngestReplayResponse
+} from "../types";
+
+const operateRoles = ["Bower.Operator", "Bower.Approver", "Bower.Administrator"];
+
+export function DurableIngestDlqPanel() {
+  const api = useApi();
+  const access = useResource<Access>("/api/access/me");
+  const dlq = useResource<DurableIngestDeadLetterResponse>("/api/durable-ingest/dead-letters");
+  const [selected, setSelected] = useState<number[]>([]);
+  const [reasonFilter, setReasonFilter] = useState("");
+  const [justification, setJustification] = useState("");
+  const [replaying, setReplaying] = useState(false);
+  const [feedback, setFeedback] = useState<{ heading: string; detail: string } | null>(null);
+  const [replayError, setReplayError] = useState<string | null>(null);
+
+  const canReplay = Boolean(
+    access.data?.roles.some((role) => operateRoles.includes(role))
+  );
+
+  const toggleSequence = useCallback((sequenceNumber: number) => {
+    setSelected((current) =>
+      current.includes(sequenceNumber)
+        ? current.filter((item) => item !== sequenceNumber)
+        : [...current, sequenceNumber]
+    );
+  }, []);
+
+  // Hide cleanly when durable Azure ingest is not configured or unavailable on an older API.
+  if (!dlq.data || !dlq.data.configured) {
+    return null;
+  }
+
+  const snapshot = dlq.data;
+  const visibleItems = reasonFilter
+    ? snapshot.items.filter((item) => item.reason === reasonFilter)
+    : snapshot.items;
+
+  async function handleReplay(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = justification.trim();
+    if (trimmed.length < 3) {
+      setReplayError("Enter a short justification (at least 3 characters) for the audit log.");
+      return;
+    }
+
+    setReplaying(true);
+    setReplayError(null);
+    setFeedback(null);
+    try {
+      const result = await api<DurableIngestReplayResponse>("/api/durable-ingest/dead-letters/replay", {
+        method: "POST",
+        body: JSON.stringify({
+          sequenceNumbers: selected.length > 0 ? selected : null,
+          reason: reasonFilter || null,
+          maxCount: selected.length > 0 ? selected.length : 50,
+          justification: trimmed
+        })
+      });
+      setSelected([]);
+      setJustification("");
+      if (result.outcomeAuditRecorded === false) {
+        setFeedback({
+          heading: "Replay attempt audited (outcome audit pending).",
+          detail: `Replayed ${result.replayed} dead-letter message(s) (${result.skipped} skipped). The pre-dispatch attempt was logged, but writing the outcome audit row failed — check audit storage health.`
+        });
+      } else {
+        setFeedback({
+          heading: "Replay audited.",
+          detail: `Replayed ${result.replayed} dead-letter message(s) (${result.skipped} skipped) and recorded the action in the audit log.`
+        });
+      }
+      await dlq.revalidate();
+    } catch (caught) {
+      setReplayError(caught instanceof ApiError ? caught.message : "Could not replay dead-letter messages.");
+    } finally {
+      setReplaying(false);
+    }
+  }
+
+  return (
+    <section className="sheet" aria-label="Azure durable ingest dead-letter queue">
+      <div className="fleet-card__heading">
+        <div>
+          <h2>Azure durable ingest queue</h2>
+          <p className="home-card__note">
+            {snapshot.collectorHost} · Queue <code>{snapshot.queueName}</code> · Metadata only (event payloads are never shown)
+          </p>
+        </div>
+        <button
+          className="button button--secondary"
+          type="button"
+          onClick={() => void dlq.revalidate()}
+        >
+          <RefreshCw aria-hidden="true" size={14} /> Refresh queue
+        </button>
+      </div>
+
+      <dl className="metrics-grid">
+        <div>
+          <dt>Active queue depth</dt>
+          <dd>{snapshot.activeMessages.toLocaleString()}</dd>
+        </div>
+        <div>
+          <dt>Dead-lettered</dt>
+          <dd>{snapshot.deadLetterMessages.toLocaleString()}</dd>
+        </div>
+        <div>
+          <dt>Scheduled</dt>
+          <dd>{snapshot.scheduledMessages.toLocaleString()}</dd>
+        </div>
+      </dl>
+
+      {snapshot.reasonCounts.length > 0 && (
+        <div className="fleet-filters" aria-label="Dead-letter reason breakdown">
+          <div className="fleet-field">
+            <label htmlFor="dlq-reason-filter">Filter by reason code</label>
+            <select
+              id="dlq-reason-filter"
+              value={reasonFilter}
+              onChange={(event) => {
+                setReasonFilter(event.target.value);
+                setSelected([]);
+              }}
+            >
+              <option value="">All reasons ({snapshot.items.length})</option>
+              {snapshot.reasonCounts.map((entry) => (
+                <option key={entry.reason} value={entry.reason}>
+                  {entry.reason} ({entry.count})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
+      {feedback && (
+        <div className="alert" role="status">
+          <strong>{feedback.heading}</strong> <span>{feedback.detail}</span>
+        </div>
+      )}
+      {replayError && (
+        <div className="alert alert--error" role="alert">
+          <ShieldAlert aria-hidden="true" size={16} /> <span>{replayError}</span>
+        </div>
+      )}
+
+      {visibleItems.length > 0 ? (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  {canReplay && <th>Select</th>}
+                  <th>Reason</th>
+                  <th>Event type</th>
+                  <th>Enqueued</th>
+                  <th>Attempts</th>
+                  <th>Size (bytes)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleItems.map((item) => (
+                  <tr key={item.sequenceNumber}>
+                    {canReplay && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select dead letter #${item.sequenceNumber}`}
+                          checked={selected.includes(item.sequenceNumber)}
+                          onChange={() => toggleSequence(item.sequenceNumber)}
+                        />
+                      </td>
+                    )}
+                    <td><code>{item.reason}</code></td>
+                    <td>{item.eventType ?? "unknown"}</td>
+                    <td>{formatDate(item.enqueuedAtUtc)}</td>
+                    <td>{item.deliveryCount}</td>
+                    <td>{item.sizeBytes.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {canReplay ? (
+            <form onSubmit={(event) => void handleReplay(event)} className="fleet-filters">
+              <div className="fleet-field">
+                <label htmlFor="dlq-replay-justification">Audit justification</label>
+                <input
+                  id="dlq-replay-justification"
+                  type="text"
+                  maxLength={500}
+                  value={justification}
+                  onChange={(event) => setJustification(event.target.value)}
+                  placeholder="Why these dead letters are safe to replay"
+                />
+              </div>
+              <button className="button" type="submit" disabled={replaying}>
+                <RotateCcw aria-hidden="true" size={14} />{" "}
+                {replaying
+                  ? "Replaying…"
+                  : selected.length > 0
+                    ? `Replay selected (${selected.length})`
+                    : "Replay matching dead letters"}
+              </button>
+            </form>
+          ) : (
+            <p className="home-card__note">
+              Viewing only. Someone with <code>Bower.Operator</code> or <code>Bower.Administrator</code> is required to replay dead letters.
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="home-card__note">No dead-lettered messages in the Azure Service Bus queue.</p>
+      )}
+    </section>
+  );
+}

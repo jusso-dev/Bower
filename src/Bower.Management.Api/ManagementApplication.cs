@@ -151,6 +151,9 @@ public static class ManagementApplication
         builder.Services.AddSingleton(OfflineSiteTrustKeys.FromConfiguration(builder.Configuration));
         // Optional: signed pack gallery directory + trusted signing keys (fail closed when keys absent).
         builder.Services.AddSingleton(PackGalleryService.FromConfiguration(builder.Configuration));
+        // Optional: durable Azure Functions ingest DLQ visibility and audited replay (#137).
+        builder.Services.AddSingleton<IDurableIngestClient>(
+            HttpDurableIngestClient.FromConfiguration(builder.Configuration, builder.Environment.IsDevelopment()));
 
         string[] allowedOrigins = builder.Configuration
             .GetSection("Bower:AllowedOrigins")
@@ -373,6 +376,7 @@ public static class ManagementApplication
             .RequireAuthorization("View");
 
         AlertEndpoints.Map(api);
+        DurableIngestEndpoints.Map(api);
 
         // Plain-English fleet view: one state, reason and fix per collector, computed here.
         api.MapGet(

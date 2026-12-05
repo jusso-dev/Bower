@@ -81,6 +81,20 @@ evidence.
   environment or Azure CLI) instead of `DefaultAzureCredential` probing.
   The management heartbeat refuses non-HTTPS remote endpoints. Credentials and
   access tokens are never logged or stored by Bower.
+- Durable Azure Functions Service Bus ingest (new trust boundary at Azure Service Bus,
+  the Table Storage identity-conflict table, and operator DLQ endpoints, #137):
+  only post-redaction, policy-approved events reach Service Bus (`disableLocalAuth: true`,
+  TLS 1.2 minimum, encrypted at rest, customer-managed keys available on Premium);
+  the Function identity holds queue-scoped Data Sender and Data Receiver plus
+  DCR-scoped Monitoring Metrics Publisher only (compromise of the delivery identity
+  cannot write outside the one granted DCR). The Table Storage identity record stores
+  SHA-256 hashes only (`eventId` hash, canonical `EventIdentity`, normalized redacted
+  content hash — never raw `eventId` or payloads) over OAuth (`allowSharedKeyAccess: false`),
+  and fails closed with 503 if unavailable. Operator DLQ endpoints (`/v1/dead-letters`,
+  `/v1/dead-letters/replay`) reject `Bower.Producer` tokens, return metadata only (never
+  payloads), and require `Bower.Operator` or `Bower.Administrator` with an audit log entry
+  in `Bower.Management.Api` for every replay attempt. Private Endpoints with public network
+  access disabled are supported on Service Bus Premium.
 - Destination redirection: endpoint/DCR values are explicit and endpoint requires
   HTTPS. Signed configuration and Azure resource validation remain required.
 - Syslog listeners (new network trust boundary, `BOWER_SYSLOG_CONFIG`): bind loopback

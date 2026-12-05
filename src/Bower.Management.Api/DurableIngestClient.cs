@@ -1,0 +1,307 @@
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using Azure.Core;
+using Azure.Identity;
+using Bower.Abstractions;
+
+namespace Bower.Management.Api;
+
+/// <summary>
+/// Client for inspecting metadata-only dead letters and executing audited replays against a
+/// durable Azure Functions collector (<see cref="Bower.Functions.Collector"/>).
+/// </summary>
+public interface IDurableIngestClient
+{
+    bool Configured { get; }
+
+    string? CollectorHost { get; }
+
+    Task<DurableIngestDeadLetterResponse> GetDeadLettersAsync(int maxCount, CancellationToken cancellationToken);
+
+    Task<DurableIngestReplayResponse> ReplayDeadLettersAsync(
+        DurableIngestReplayRequest request,
+        DateTimeOffset auditedAtUtc,
+        CancellationToken cancellationToken);
+}
+
+public sealed class DurableIngestUnavailableException(string message) : Exception(message);
+
+/// <summary>
+/// HTTPS client using managed identity (<see cref="TokenCredential"/>) and source-generated
+/// JSON so <c>Bower.Management.Api</c> remains Native AOT clean with zero new NuGet packages.
+/// </summary>
+public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
+{
+    public const string UrlSetting = "BOWER_AZURE_INGEST_URL";
+    public const string AudienceSetting = "BOWER_AZURE_INGEST_AUDIENCE";
+    public const string ClientIdSetting = "BOWER_AZURE_INGEST_CLIENT_ID";
+    public const int MaximumResponseBytes = 256 * 1024;
+
+    private readonly Uri? baseUri;
+    private readonly TokenRequestContext? tokenContext;
+    private readonly TokenCredential? credential;
+    private readonly HttpClient? httpClient;
+    private readonly bool ownsClient;
+
+    private HttpDurableIngestClient(
+        Uri? baseUri,
+        TokenRequestContext? tokenContext,
+        TokenCredential? credential,
+        HttpClient? httpClient,
+        bool ownsClient)
+    {
+        this.baseUri = baseUri;
+        this.tokenContext = tokenContext;
+        this.credential = credential;
+        this.httpClient = httpClient;
+        this.ownsClient = ownsClient;
+    }
+
+    public bool Configured => baseUri is not null;
+
+    public string? CollectorHost => baseUri?.Host;
+
+    public static HttpDurableIngestClient Unconfigured() => new(null, null, null, null, false);
+
+    public static HttpDurableIngestClient Create(
+        Uri collectorBaseUri,
+        string? audience,
+        TokenCredential? credential,
+        HttpClient? httpClient = null,
+        bool allowLoopbackHttp = false)
+    {
+        ArgumentNullException.ThrowIfNull(collectorBaseUri);
+        bool validScheme = collectorBaseUri.Scheme == Uri.UriSchemeHttps
+            || (allowLoopbackHttp && collectorBaseUri.Scheme == Uri.UriSchemeHttp && collectorBaseUri.IsLoopback);
+        if (!validScheme || !string.IsNullOrEmpty(collectorBaseUri.UserInfo) || !string.IsNullOrEmpty(collectorBaseUri.Query))
+        {
+            throw new InvalidOperationException(
+                $"{UrlSetting} must be an HTTPS URL without credentials or query parameters.");
+        }
+
+        Uri normalized = new(collectorBaseUri.GetLeftPart(UriPartial.Authority).TrimEnd('/') + "/");
+        TokenRequestContext? scope = null;
+        if (!string.IsNullOrWhiteSpace(audience))
+        {
+            string trimmed = audience.Trim().TrimEnd('/');
+            string scopeValue = trimmed.EndsWith("/.default", StringComparison.Ordinal)
+                ? trimmed
+                : $"{trimmed}/.default";
+            scope = new TokenRequestContext([scopeValue]);
+        }
+
+        HttpClient client = httpClient ?? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(20)
+        };
+        return new HttpDurableIngestClient(normalized, scope, credential, client, ownsClient: httpClient is null);
+    }
+
+    public static HttpDurableIngestClient FromConfiguration(IConfiguration configuration, bool isDevelopment)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        string? rawUrl = configuration[UrlSetting];
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return Unconfigured();
+        }
+
+        if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out Uri? uri))
+        {
+            throw new InvalidOperationException($"{UrlSetting} must be an absolute HTTPS URL.");
+        }
+
+        string? audience = configuration[AudienceSetting];
+        string? clientId = configuration[ClientIdSetting];
+        TokenCredential? credential = null;
+        if (!string.IsNullOrWhiteSpace(audience))
+        {
+            credential = isDevelopment && string.Equals(configuration["BOWER_AZURE_CREDENTIAL"], "azure-cli", StringComparison.OrdinalIgnoreCase)
+                ? new AzureCliCredential()
+                : string.IsNullOrWhiteSpace(clientId)
+                    ? new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned)
+                    : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId.Trim()));
+        }
+
+        return Create(uri, audience, credential, allowLoopbackHttp: isDevelopment);
+    }
+
+    public async Task<DurableIngestDeadLetterResponse> GetDeadLettersAsync(int maxCount, CancellationToken cancellationToken)
+    {
+        if (!Configured || baseUri is null || httpClient is null)
+        {
+            return new DurableIngestDeadLetterResponse(false, null, null, 0, 0, 0, [], []);
+        }
+
+        int bounded = Math.Clamp(maxCount, 1, 200);
+        Uri target = new(baseUri, string.Create(CultureInfo.InvariantCulture, $"v1/dead-letters?maxCount={bounded}"));
+        using HttpRequestMessage request = new(HttpMethod.Get, target);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        await AttachBearerAsync(request, cancellationToken);
+
+        HttpResponseMessage response = await SendAsync(request, cancellationToken);
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new DurableIngestUnavailableException("Durable Azure ingest collector returned an error for dead-letter listing.");
+            }
+
+            byte[]? body = await HttpGuardHelpers.ReadBoundedAsync(
+                await response.Content.ReadAsStreamAsync(cancellationToken),
+                MaximumResponseBytes,
+                cancellationToken,
+                bufferSize: 8192);
+            if (body is null)
+            {
+                throw new DurableIngestUnavailableException("Dead-letter response exceeded the maximum allowed size.");
+            }
+
+            FunctionDeadLetterWireSnapshot? snapshot;
+            try
+            {
+                snapshot = JsonSerializer.Deserialize(body, ManagementJsonContext.Default.FunctionDeadLetterWireSnapshot);
+            }
+            catch (JsonException)
+            {
+                throw new DurableIngestUnavailableException("Dead-letter response was malformed.");
+            }
+
+            if (snapshot is null)
+            {
+                throw new DurableIngestUnavailableException("Dead-letter response was empty.");
+            }
+
+            return new DurableIngestDeadLetterResponse(
+                Configured: true,
+                CollectorHost: baseUri.Host,
+                QueueName: snapshot.QueueName,
+                ActiveMessages: snapshot.ActiveMessages,
+                DeadLetterMessages: snapshot.DeadLetterMessages,
+                ScheduledMessages: snapshot.ScheduledMessages,
+                ReasonCounts: snapshot.ReasonCounts,
+                Items: snapshot.Items);
+        }
+    }
+
+    public async Task<DurableIngestReplayResponse> ReplayDeadLettersAsync(
+        DurableIngestReplayRequest request,
+        DateTimeOffset auditedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!Configured || baseUri is null || httpClient is null)
+        {
+            throw new DurableIngestUnavailableException("Durable Azure ingest collector is not configured.");
+        }
+
+        Uri target = new(baseUri, "v1/dead-letters/replay");
+        FunctionDeadLetterWireReplayRequest wire = new(
+            request.SequenceNumbers,
+            string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim(),
+            Math.Clamp(request.MaxCount, 1, 200));
+        string payload = JsonSerializer.Serialize(wire, ManagementJsonContext.Default.FunctionDeadLetterWireReplayRequest);
+
+        using HttpRequestMessage httpRequest = new(HttpMethod.Post, target);
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        httpRequest.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+        await AttachBearerAsync(httpRequest, cancellationToken);
+
+        HttpResponseMessage response = await SendAsync(httpRequest, cancellationToken);
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new DurableIngestUnavailableException("Durable Azure ingest collector refused or failed dead-letter replay.");
+            }
+
+            byte[]? body = await HttpGuardHelpers.ReadBoundedAsync(
+                await response.Content.ReadAsStreamAsync(cancellationToken),
+                MaximumResponseBytes,
+                cancellationToken,
+                bufferSize: 4096);
+            if (body is null)
+            {
+                throw new DurableIngestUnavailableException("Dead-letter replay response exceeded the maximum allowed size.");
+            }
+
+            FunctionDeadLetterWireReplayResult? result;
+            try
+            {
+                result = JsonSerializer.Deserialize(body, ManagementJsonContext.Default.FunctionDeadLetterWireReplayResult);
+            }
+            catch (JsonException)
+            {
+                throw new DurableIngestUnavailableException("Dead-letter replay response was malformed.");
+            }
+
+            if (result is null)
+            {
+                throw new DurableIngestUnavailableException("Dead-letter replay response was empty.");
+            }
+
+            return new DurableIngestReplayResponse(
+                result.Replayed,
+                result.Skipped,
+                result.ReplayedSequenceNumbers,
+                auditedAtUtc);
+        }
+    }
+
+    private async Task AttachBearerAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (credential is null || tokenContext is null)
+        {
+            return;
+        }
+
+        try
+        {
+            AccessToken token = await credential.GetTokenAsync(tokenContext.Value, cancellationToken);
+            if (string.IsNullOrWhiteSpace(token.Token))
+            {
+                throw new DurableIngestUnavailableException("Managed identity token for durable ingest was empty.");
+            }
+
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (DurableIngestUnavailableException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            throw new DurableIngestUnavailableException("Failed to acquire managed identity token for durable ingest.");
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await httpClient!.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            throw new DurableIngestUnavailableException("Could not reach the durable Azure ingest collector.");
+        }
+    }
+
+    public void Dispose()
+    {
+        if (ownsClient)
+        {
+            httpClient?.Dispose();
+        }
+    }
+}

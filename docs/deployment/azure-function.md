@@ -106,9 +106,9 @@ External third parties never receive access to your Entra tenant, never hold cli
 
 - **Disable public network access on the Function App** once APIM VNet / Private Endpoint routing is in place so callers cannot bypass APIM quotas, WAF rules or partner checks.
 - **Keep redaction and default-deny inside Bower Functions.** Every event — internal or third-party — still passes through Bower's Privacy & Secret Protection Engine and approved policy bundle before reaching Azure Monitor.
-- **No local durable queue.** Because `Bower.Functions.Collector` is stateless, instruct both internal producers and third parties to retry with exponential backoff on HTTP `429` and `503` (honouring `Retry-After`) and keep `eventId` stable across retries so KQL (`BowerSecurityEvents`) deduplicates cleanly.
+- **Durable intake by default (`enableDurableQueue = true`).** With Service Bus durable intake enabled (the Bicep default), HTTP `202` confirms durable Service Bus enqueue (and `200` confirms an idempotent duplicate); the Service Bus trigger delivers to Azure Monitor asynchronously. In direct mode (`enableDurableQueue = false`, no `BOWER_SERVICEBUS_NAMESPACE`), there is no local durable queue, so instruct producers to retry with exponential backoff on HTTP `429` and `503` (honouring `Retry-After`) and keep `eventId` stable across retries so KQL (`BowerSecurityEvents`) deduplicates cleanly.
 - **Auditable provenance in Sentinel.** Every row carries `collector.sourceAdapter = azure-function:<oid>`, letting SOC analysts distinguish internal workloads from each external partner in `BowerSecurity_CL`.
-- **Prove arrival with a canary.** HTTP `202` from APIM/Functions proves Azure Monitor accepted the batch, not that Sentinel indexed it; run a read-only verifier canary query in `BowerSecurity_CL`.
+- **Prove arrival with a canary.** HTTP `202` from APIM/Functions never proves Sentinel indexed the event — in durable mode it proves Service Bus enqueued the event, and in direct mode it proves Azure Monitor Logs Ingestion accepted the batch. Run a read-only verifier canary query in `BowerSecurity_CL`.
 
 ## Endpoints and responses
 
@@ -116,13 +116,15 @@ External third parties never receive access to your Entra tenant, never hold cli
 |---|---|---|
 | `POST /v1/events` | Entra, `Bower.Producer` + producer scope | Same envelope and status classes as the collector. |
 | `GET /health` | Anonymous | `{"status":"healthy"}` only. No configuration or delivery detail. |
-| `GET /v1/status` | Entra, `Bower.Producer` | Metadata only: mode, policy hash/ids, pack ids, privacy profile id, output, stream, credential kind, `durableQueue:false`, `ledger:false`, number of scopes. |
+| `GET /v1/status` | Entra, `Bower.Producer` | Metadata only: mode, policy hash/ids, pack ids, privacy profile id, output, stream, credential kind, `durableQueue` (`true` in durable mode, `false` in direct mode), `ledger:false`, queue metrics (in durable mode), and number of scopes. |
 
 Ingest responses keep the collector fields (`eventId`, `decision`, `queued`,
-`duplicate`, `reasons`, `policy`) and add `delivered`. `queued` is always `false`
-(there is no queue); `delivered:true` means the Logs Ingestion API accepted every
-record staged for the request. `202` is never returned before that
-acknowledgement. Reasons never contain payload values.
+`duplicate`, `reasons`, `policy`) and add `delivered`:
+
+- **Durable mode (default, `BOWER_SERVICEBUS_NAMESPACE` set):** `202` is returned only after Service Bus confirms enqueue (`queued: true`, `duplicate: false`, `delivered: false`); delivery to Logs Ingestion happens asynchronously in `deliver`. An idempotent retry of an already-enqueued event returns `200` (`queued: false`, `duplicate: true`, `delivered: false`). A conflicting payload under an existing `eventId` or `eventOriginalId` fingerprint returns `409` (`event-identity-conflict`).
+- **Direct mode (`enableDurableQueue = false` / `BOWER_SERVICEBUS_NAMESPACE` unset):** there is no queue, so `queued` is always `false` and `delivered: true` on `202` means the Logs Ingestion API accepted every record staged for the request (`202` is never returned before that acknowledgement).
+
+Reasons never contain payload values.
 
 Function-level keys are not used (`AuthorizationLevel.Anonymous`): they are shared
 secrets. Every protected route validates the Entra token in code and fails closed.
@@ -244,12 +246,8 @@ Optional parameters: `userAssignedIdentityResourceId`, `producerClaim`,
 
 ## Delivery and duplicate semantics
 
-There is no local durable queue. A request succeeds only after the Logs Ingestion
-API accepted every record staged for it (the event and, when the Privacy & Secret Protection Engine
-raised one, its privacy alert). Otherwise the function answers 503 (or 429 when
-Azure throttles) with `Retry-After`, keeps nothing, and the producer retries:
-**at-least-once**. Bower forwarders (`Bower.Forwarding`) already treat 429/503 as retry and
-202/400/413/422 as final; the SDK surfaces any non-success status to the caller.
+- **Durable mode (default, `enableDurableQueue = true`):** `POST /v1/events` returns `202` (`queued: true`, `delivered: false`) only after Service Bus confirms durable enqueue of every staged record (and `200` with `duplicate: true` on an idempotent duplicate). Delivery to Azure Monitor Logs Ingestion runs asynchronously in the `deliver` trigger, which completes messages only after Logs Ingestion acknowledgement and dead-letters permanent rejections or exhausted retries.
+- **Direct mode (`enableDurableQueue = false` / no Service Bus):** there is no local durable queue. A request succeeds (`202`, `queued: false`, `delivered: true`) only after the Logs Ingestion API accepts every record staged for it (the event and, when the Privacy & Secret Protection Engine raised one, its privacy alert). Otherwise the function answers 503 (or 429 when Azure throttles) with `Retry-After`, keeps nothing, and the producer retries: **at-least-once**. Bower forwarders (`Bower.Forwarding`) already treat 429/503 as retry and 202/400/413/422 as final; the SDK surfaces any non-success status to the caller.
 
 A retry after a partial or ambiguous outcome (for example a timeout after Azure
 accepted the upload) can duplicate rows. Event IDs are stable and privacy-alert
@@ -275,14 +273,80 @@ prompt 503 instead of a long hold. Permanent record failures (preflight, oversiz
 row, isolated HTTP 400) return 422 with the failure code. An ambiguous single
 record HTTP 400 returns 503: check the DCR and stream before replaying.
 
+## Durable Azure Service Bus ingest (#137)
+
+By default (`enableDurableQueue = true` in `deploy/azure-function/main.bicep`), the
+Azure Functions collector decouples HTTP intake from Logs Ingestion delivery with an
+**Azure Service Bus queue** (see the [architecture decision record](../architecture/durable-azure-ingest-decision.md)):
+
+```text
+producer (Entra Bower.Producer + producer scope)
+  │  POST /v1/events
+  ▼
+Azure Functions HTTP intake (ingest)
+  1. Entra token + producer scope + 1 MiB bound + SecurityEventProcessor (redact → policy)
+  2. Tier message-size guard (Standard 240 KiB / Premium 960 KiB)     → 413 permanent
+  3. Table Storage identity conflict guard (OAuth, hashes only)       → 409 conflict
+  4. Service Bus enqueue (MessageId = retry-stable EventIdentity)     → 503/429 on error
+  5. Answer 202 (or 200 on idempotent duplicate) ONLY after enqueue confirms
+  ▼
+Azure Service Bus queue (duplicate detection + native DLQ, disableLocalAuth=true)
+  ▼
+Azure Functions Service Bus trigger (deliver, batched, AutoCompleteMessages=false)
+  - AzureLogsIngestionOutput (ConcurrencyScope.Output, adaptive concurrency + Retry-After)
+  - Acknowledged → Complete
+  - Malformed / permanent 4xx → Dead-letter immediately with Bower reason code
+  - Retryable 429/5xx/timeout → Bounded backoff + Abandon (dead-letters at maxDeliveryCount)
+  ▼
+DCR (Monitoring Metrics Publisher on this DCR only) → BowerSecurity_CL / Sentinel
+```
+
+### Durable queue settings
+
+| Setting | Default | Notes |
+|---|---|---|
+| `BOWER_SERVICEBUS_NAMESPACE` | — | Service Bus FQDN (`<name>.servicebus.windows.net`). Enables durable mode; connection strings and SAS keys are refused. |
+| `BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace` | yes (Production durable) | Managed-identity connection setting read by the Service Bus trigger extension. Must match `BOWER_SERVICEBUS_NAMESPACE` outside Development, and `BOWER_SERVICEBUS_CONNECTION` (connection string) must not be set. |
+| `BOWER_SERVICEBUS_QUEUE_NAME` | yes (Production durable) | Target Service Bus queue name (defaults to `bower-events` in local Development; must be set explicitly in Production so the `%BOWER_SERVICEBUS_QUEUE_NAME%` trigger binding always resolves). |
+| `BOWER_SERVICEBUS_TIER` | `standard` | `standard` (240 KiB pre-enqueue ceiling) or `premium` (960 KiB). Oversized events return permanent `413`. |
+| `BOWER_SERVICEBUS_MAX_DELIVERY_COUNT` | `10` | Attempts before retryable failures dead-letter with `delivery-attempts-exhausted:<code>`. Long `Retry-After` destination pauses schedule deferred retries instead of burning delivery attempts. Deferred retries stop after 24 rounds (`MaximumDeferredRetries`). The counted attempts then restart, so one event can receive up to 24 deferred deliveries plus `BOWER_SERVICEBUS_MAX_DELIVERY_COUNT` counted attempts. |
+| `BOWER_ENQUEUE_TIMEOUT_SECONDS` | `15` | Bounded intake enqueue timeout (5–120). |
+| `BOWER_IDENTITY_TABLE_ENDPOINT` | — | HTTPS Table Storage URL for hash-only 409 identity conflict records (required in Production durable mode; OAuth only). |
+| `BOWER_IDENTITY_TABLE_NAME` | `BowerEventIdentities` | Table name for identity records (no raw `eventId` or event payloads). |
+| `BOWER_IDENTITY_HASH_KEY_FILE` | — | Optional path to a separately managed base64 key file (≥ 32 bytes) used for keyed, privacy-key-rotation-stable identity comparison digests (`sha256-cmp-v1:`) when `hmac` privacy actions are enabled. Configure it **before** enabling durable ingest and keep the exact same key across all Function instances and across privacy HMAC key rotations; changing the comparison key invalidates comparisons for previously stored keyed records (causing `409` on retries of those records). Existing exact-mode (`sha256:`) records written before enabling `BOWER_IDENTITY_HASH_KEY_FILE` keep exact-mode comparison so pending retries are not stranded, but only records written with the key configured survive privacy HMAC key rotation. Without this key, identity conflict hashing uses exact redacted payload hashes (never unkeyed hashes of raw PII). |
+| `BOWER_OPERATOR_AUDIENCE` | `BOWER_ENTRA_AUDIENCE` | Entra audience for `/v1/dead-letters` (`Bower.Viewer`+) and `/v1/dead-letters/replay` (`Bower.Operator`+). |
+
+Service Bus and Table Storage always authenticate with the Function App's **system-assigned** managed identity (matching the Bicep role assignments), even when `BOWER_AZURE_CLIENT_ID` selects a user-assigned identity for DCR Logs Ingestion.
+
+### Dead-letter queue visibility and audited replay
+
+- `GET /v1/status` reports `durableQueue: true`, `queueName`, `serviceBusTier`, `queueDepth`, `deadLetterCount`, `scheduledCount`, and bounded `eventIdentityConflicts` diagnostics.
+- `GET /v1/dead-letters` (Entra `Bower.Viewer`, `Bower.Operator`, or `Bower.Administrator`; `Bower.Producer` refused with 403) peeks metadata only (`sequenceNumber`, `messageId`, `eventId`, `eventType`, `reason`, `enqueuedAtUtc`, `deliveryCount`, `sizeBytes`) — never payloads.
+- `POST /v1/dead-letters/replay` (Entra `Bower.Operator` or `Bower.Administrator`) resubmits matching dead-letter messages with a fresh replay `MessageId` so Service Bus duplicate detection does not drop an intentional replay, and completes each DLQ message only after active-queue send succeeds.
+- **Entra operator role setup for `Bower.Management.Api`**:
+  - Define `Bower.Viewer`, `Bower.Operator`, and `Bower.Administrator` as **application-assignable** app roles (`"allowedMemberTypes": ["Application"]` or `["User", "Application"]`) on the Entra app registration whose client ID is configured as `operatorAudience` (`BOWER_OPERATOR_AUDIENCE` on the Function App) and `BOWER_AZURE_INGEST_AUDIENCE` on `Bower.Management.Api`. Keep these roles separate from `Bower.Producer` so compromised producer workloads can never inspect or replay dead letters.
+  - Assign `Bower.Operator` (or `Bower.Viewer` for read-only visibility) to the `Bower.Management.Api` managed identity service principal on that enterprise application so client-credentials tokens (`api://<BOWER_AZURE_INGEST_AUDIENCE>/.default`) carry the required `roles` claim.
+- In `Bower.Management.Api`, configure `BOWER_AZURE_INGEST_URL` and `BOWER_AZURE_INGEST_AUDIENCE` to surface DLQ counts, reason breakdowns, and role-gated replay in the Management Console (`Collectors` view); every replay records a durable pre-dispatch attempt audit row (`durable-ingest.dlq.replay-attempt`, storing the redacted operator justification in the audit record's `justification` field) before contacting the Function App and a post-dispatch outcome (`durable-ingest.dlq.replay` or `durable-ingest.dlq.replay-failed`). If writing the post-dispatch outcome row fails after replay completes, the response still returns the replay counts with `outcomeAuditRecorded: false` so operators and the console see the outcome-audit gap while retaining the pre-dispatch attempt record.
+
+### Region pinning, Private Endpoints, and rough monthly cost bands
+
+- **Region pinning**: `deploy/azure-function/main.bicep` defaults to `australiaeast` and refuses regions outside `australiaeast` / `australiasoutheast` unless `allowNonAustralianRegions = true` is explicitly passed.
+- **Private Endpoints & Private DNS Zones**: set `enablePrivateEndpoints = true`, `serviceBusSku = 'Premium'`, `vnetSubnetResourceId`, and `privateEndpointSubnetResourceId`. Public network access is disabled on the Function App, Storage Account, and Service Bus namespace, and Private Endpoints are created for `sites`, `blob`, `table`, and `namespace`. Service Bus Standard does not support Private Endpoints; Bicep fails closed if `enablePrivateEndpoints = true` is combined with `Standard`.
+  - **Private DNS resolution is required** when public network access is disabled so the VNet-integrated Function App and callers resolve the private IPs instead of public DNS. Either bind existing VNet-linked Private DNS Zones directly via the optional Bicep parameters (`sitePrivateDnsZoneResourceId` for `privatelink.azurewebsites.net`, `storageBlobPrivateDnsZoneResourceId` for `privatelink.blob.core.windows.net`, `storageTablePrivateDnsZoneResourceId` for `privatelink.table.core.windows.net`, and `serviceBusPrivateDnsZoneResourceId` for `privatelink.servicebus.windows.net`) or manage equivalent Private DNS Zone Groups via Azure Policy / landing-zone automation.
+- **Rough monthly cost bands (Australia East, indicative AUD/USD order of magnitude, excluding Log Analytics ingestion)**:
+  - **Low (~1–10 EPS, ~2.5–25M events/month)**: Flex Consumption + Service Bus Standard + ZRS Storage ≈ **$15–$50/month**.
+  - **Medium (~50–250 EPS, ~130–650M events/month)**: Flex Consumption + Service Bus Standard ≈ **$100–$350/month** (or **+$700–$950/month** if Service Bus Premium 1 MU is chosen for Private Endpoints/VNet isolation).
+  - **High (~500–2,000 EPS, ~1.3–5B events/month)**: Flex Consumption (higher concurrency/instances) + Service Bus Premium (2–4 MUs, Private Endpoints) ≈ **$1,600–$3,800/month**.
+
 ## Limits compared with the HTTP collector
 
-| Capability | HTTP collector | Azure Functions collector |
+| Capability | HTTP collector | Azure Functions collector (durable mode) |
 |---|---|---|
-| Durable queue, offline buffering, backpressure by queue size | yes | **no** – producers must retry and buffer |
-| Tamper-evident ledger, dead-letter queue, replay | yes | **no** |
-| Duplicate collapse (200 on repeat) and event-identity conflict detection (409) | yes | **no** – de-duplicate by `EventId` in KQL |
-| Management registration and heartbeat | optional | **no** (not implemented) |
+| Durable queue, async retries, backpressure | yes (SQLite) | **yes (Azure Service Bus)** – 202 only after enqueue |
+| Dead-letter queue and audited replay | yes (SQLite + CLI/command) | **yes (Service Bus DLQ + Management API/Console audited replay)** |
+| Duplicate collapse (200 on repeat) and event-identity conflict detection (409) | yes (SQLite) | **yes (Service Bus dedupe + Table Storage hash-only conflict guard)** |
+| Tamper-evident hash-chained ledger and stateful suppression windows | yes | **no** – use HTTP collector where local ledger or suppression windows are required |
+| Management registration and heartbeat | optional | **no** (inspected via `/v1/status` and `/v1/dead-letters`) |
 | Background jobs | yes | none |
 | AMA spool output | yes | no – Logs Ingestion only |
 | Producer auth | per-producer bearer tokens | Entra app role + producer scopes |

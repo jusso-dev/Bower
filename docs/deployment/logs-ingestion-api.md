@@ -47,9 +47,10 @@ Each output (one DCR stream) runs an AIMD controller over its upload requests.
 4) is the ceiling and the starting limit, so the healthy case is never slower than
 the old fixed setting. The minimum is 1. The collector uses one controller for the
 whole output (`ConcurrencyScope.Output`), because its single delivery loop is the only
-caller. The Azure Functions host delivers up to `httpPerInstanceConcurrency` caller
-requests at once through one output, so it uses `ConcurrencyScope.Delivery`: each
-request gets its own controller, bounded as the fixed setting was.
+caller. In durable Service Bus mode (#137), the Azure Functions collector also uses
+`ConcurrencyScope.Output` so Service Bus delivery batches share adaptive concurrency
+across the worker instance; in direct synchronous HTTP mode (no Service Bus configured),
+it uses `ConcurrencyScope.Delivery` so each request keeps its own bound.
 
 - Decrease: halve the limit on 429, 5xx, 408, network timeout or transport failure;
   cut it by a quarter on a latency spike (RTT above twice the EWMA and at least

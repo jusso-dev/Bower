@@ -137,6 +137,8 @@ public sealed partial class ManagementStore(string databasePath)
             connection, "management_audit", "initiated_by_object_id", "TEXT NULL", cancellationToken);
         await AddColumnIfMissingAsync(
             connection, "management_audit", "initiated_by_name", "TEXT NULL", cancellationToken);
+        await AddColumnIfMissingAsync(
+            connection, "management_audit", "justification", "TEXT NULL", cancellationToken);
         await InitializeSetupAsync(connection, cancellationToken);
         await InitializeEnrolmentAsync(connection, cancellationToken);
         await AddColumnIfMissingAsync(
@@ -545,7 +547,8 @@ public sealed partial class ManagementStore(string databasePath)
             r => new AuditRecord(
                 r.Str("id"), r.Str("action"), r.Str("target_type"), r.Str("target_id"),
                 r.Str("actor_object_id"), r.Str("actor_name"), r.Date("occurred_at"),
-                r.NullStr("initiated_by_object_id"), r.NullStr("initiated_by_name")),
+                r.NullStr("initiated_by_object_id"), r.NullStr("initiated_by_name"),
+                r.NullStr("justification")),
             cancellationToken);
 
     public async Task<OverviewRecord> OverviewAsync(
@@ -1083,9 +1086,11 @@ public sealed partial class ManagementStore(string databasePath)
         string actorObjectId,
         string actorName,
         DateTimeOffset now,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        string? justification = null) =>
         InTransactionAsync((conn, tx) => InsertAuditAsync(
-            conn, tx, action, targetId, actorObjectId, actorName, now, cancellationToken, targetType), cancellationToken);
+            conn, tx, action, targetId, actorObjectId, actorName, now, cancellationToken,
+            targetType, justification: justification), cancellationToken);
 
     public const string SystemActorId = "bower.background-jobs";
     public const string SystemActorName = "Bower background jobs";
@@ -1204,7 +1209,8 @@ public sealed partial class ManagementStore(string databasePath)
         CancellationToken cancellationToken,
         string targetType = "collector",
         string? initiatedByObjectId = null,
-        string? initiatedByName = null)
+        string? initiatedByName = null,
+        string? justification = null)
     {
         await CommandAsync(
             connection,
@@ -1212,8 +1218,8 @@ public sealed partial class ManagementStore(string databasePath)
             """
             INSERT INTO management_audit (
                 id, action, target_type, target_id, actor_object_id, actor_name, occurred_at,
-                initiated_by_object_id, initiated_by_name)
-            VALUES ($id, $action, $target_type, $target, $actor, $name, $occurred, $initiated_by, $initiated_name);
+                initiated_by_object_id, initiated_by_name, justification)
+            VALUES ($id, $action, $target_type, $target, $actor, $name, $occurred, $initiated_by, $initiated_name, $justification);
             """,
             [
                 ("$id", Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)),
@@ -1224,7 +1230,8 @@ public sealed partial class ManagementStore(string databasePath)
                 ("$name", actorName),
                 ("$occurred", Format(now)),
                 ("$initiated_by", initiatedByObjectId),
-                ("$initiated_name", initiatedByName)
+                ("$initiated_name", initiatedByName),
+                ("$justification", justification)
             ],
             cancellationToken);
     }

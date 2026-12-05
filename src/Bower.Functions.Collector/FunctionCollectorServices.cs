@@ -22,7 +22,10 @@ public static class FunctionCollectorServices
         FunctionSettings settings,
         IOutputAdapter? output = null,
         IProducerAuthenticator? authenticator = null,
-        TokenCredential? credential = null)
+        TokenCredential? credential = null,
+        IDurableIngestBroker? durableQueue = null,
+        IEventIdentityStore? identityStore = null,
+        IOperatorAuthenticator? operatorAuthenticator = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(settings);
@@ -39,14 +42,42 @@ public static class FunctionCollectorServices
             ? ProducerAuthorization.FromJson(settings.ProducerScopesJson)
             : new ProducerAuthorization(settings.ProducerScopesFile);
 
+        TokenCredential outputCredential = credential ?? FunctionCredentialFactory.Create(settings);
+        TokenCredential hostCredential = credential ?? FunctionCredentialFactory.CreateHostIdentity(settings);
+
         services.AddSingleton(settings);
         services.AddSingleton(bundle);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<ITelemetryPolicyEvaluator>(evaluator);
         services.AddSingleton(redactor);
         services.AddSingleton(authorization);
+        services.AddSingleton<FunctionEventIdentityConflicts>();
         services.AddSingleton(authenticator ?? CreateAuthenticator(settings));
-        services.AddSingleton(output ?? CreateOutput(settings, credential ?? FunctionCredentialFactory.Create(settings)));
+        services.AddSingleton(operatorAuthenticator ?? CreateOperatorAuthenticator(settings));
+        services.AddSingleton(output ?? CreateOutput(settings, outputCredential));
+
+        IDurableIngestBroker? resolvedQueue = durableQueue ?? CreateDurableQueue(settings, hostCredential);
+        if (resolvedQueue is not null)
+        {
+            services.AddSingleton(resolvedQueue);
+        }
+
+        IEventIdentityStore? resolvedIdentityStore = identityStore ?? CreateIdentityStore(settings, hostCredential);
+        if (resolvedIdentityStore is not null)
+        {
+            services.AddSingleton(resolvedIdentityStore);
+        }
+
+        services.AddSingleton(provider => new ServiceBusDeliveryProcessor(
+            settings,
+            provider.GetRequiredService<IOutputAdapter>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<ServiceBusDeliveryProcessor>>(),
+            broker: resolvedQueue,
+            identityStore: resolvedIdentityStore));
+
+        byte[]? identityHashKey = LoadIdentityHashKey(settings.IdentityHashKeyFile);
+
         services.AddSingleton(provider => new FunctionCollector(
             settings,
             bundle,
@@ -56,8 +87,44 @@ public static class FunctionCollectorServices
             provider.GetRequiredService<IProducerAuthenticator>(),
             provider.GetRequiredService<IOutputAdapter>(),
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<FunctionCollector>>()));
+            provider.GetRequiredService<ILogger<FunctionCollector>>(),
+            resolvedQueue,
+            resolvedIdentityStore,
+            provider.GetRequiredService<IOperatorAuthenticator>(),
+            provider.GetRequiredService<FunctionEventIdentityConflicts>(),
+            identityHashKey));
         return services;
+    }
+
+    private static byte[]? LoadIdentityHashKey(string? keyFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(keyFilePath))
+        {
+            return null;
+        }
+
+        if (!File.Exists(keyFilePath))
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE does not exist.");
+        }
+
+        string raw = File.ReadAllText(keyFilePath).Trim();
+        byte[] decoded;
+        try
+        {
+            decoded = Convert.FromBase64String(raw);
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE must contain a base64-encoded key of at least 32 bytes.");
+        }
+
+        if (decoded.Length < 32)
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE must contain at least 32 bytes of key material.");
+        }
+
+        return decoded;
     }
 
     public static IProducerAuthenticator CreateAuthenticator(FunctionSettings settings)
@@ -69,6 +136,47 @@ public static class FunctionCollectorServices
             : new EntraProducerAuthenticator(settings.EntraTenantId!, settings.EntraAudience!, settings.ProducerClaim);
     }
 
+    public static IOperatorAuthenticator CreateOperatorAuthenticator(FunctionSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        settings.Validate();
+        return settings.DevelopmentAuthentication
+            ? new DevelopmentOperatorAuthenticator()
+            : new EntraOperatorAuthenticator(
+                settings.EntraTenantId!,
+                settings.OperatorAudience ?? settings.EntraAudience!);
+    }
+
+    public static IDurableIngestBroker? CreateDurableQueue(FunctionSettings settings, TokenCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(credential);
+        if (!settings.DurableQueueEnabled)
+        {
+            return null;
+        }
+
+        return new AzureServiceBusIngestBroker(
+            settings.ServiceBusNamespace!,
+            settings.ServiceBusQueueName,
+            settings.ServiceBusTier,
+            credential);
+    }
+
+    public static IEventIdentityStore? CreateIdentityStore(FunctionSettings settings, TokenCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(credential);
+        if (!settings.DurableQueueEnabled)
+        {
+            return null;
+        }
+
+        return settings.IdentityTableEndpoint is not null
+            ? new TableEventIdentityStore(settings.IdentityTableEndpoint, settings.IdentityTableName, credential)
+            : new InMemoryEventIdentityStore();
+    }
+
     public static AzureLogsIngestionOutput CreateOutput(
         FunctionSettings settings,
         TokenCredential credential,
@@ -76,7 +184,7 @@ public static class FunctionCollectorServices
     {
         ArgumentNullException.ThrowIfNull(settings);
         clientOptions ??= new LogsIngestionClientOptions();
-        // The caller is waiting: keep SDK retries short and bounded; the producer retries.
+        // Keep SDK retries short and bounded; durable mode retries via Service Bus, direct mode via producer.
         clientOptions.Retry.MaxRetries = 2;
         clientOptions.Retry.Delay = TimeSpan.FromMilliseconds(500);
         clientOptions.Retry.MaxDelay = TimeSpan.FromSeconds(4);
@@ -85,9 +193,11 @@ public static class FunctionCollectorServices
             new AzureLogsIngestionOptions
             {
                 Id = "azure-logs-ingestion",
-                // Up to httpPerInstanceConcurrency requests share this output; each keeps
-                // its own bound, as the fixed setting did.
-                ConcurrencyScope = ConcurrencyScope.Delivery,
+                // Durable Service Bus delivery shares one adaptive concurrency controller across
+                // batches on the worker instance (#94); direct HTTP mode bounds each request.
+                ConcurrencyScope = settings.DurableQueueEnabled
+                    ? ConcurrencyScope.Output
+                    : ConcurrencyScope.Delivery,
                 Endpoint = settings.LogsIngestionEndpoint!,
                 DcrImmutableId = settings.DcrImmutableId!,
                 StreamName = settings.StreamName

@@ -62,6 +62,9 @@ internal sealed class TestEntra : IDisposable
     public EntraProducerAuthenticator Authenticator(string producerClaim = "oid") =>
         new(Tenant, Audience, producerClaim, Metadata);
 
+    public EntraOperatorAuthenticator OperatorAuthenticator(string audience = Audience) =>
+        new(Tenant, audience, Metadata);
+
     public string Token(
         string? audience = Audience,
         string issuer = Issuer,
@@ -182,7 +185,11 @@ internal sealed class Harness : IDisposable
         FunctionSettings? settings = null,
         IOutputAdapter? output = null,
         IProducerAuthenticator? authenticator = null,
-        IEventRedactor? redactor = null)
+        IEventRedactor? redactor = null,
+        IDurableIngestBroker? durableQueue = null,
+        IEventIdentityStore? identityStore = null,
+        IOperatorAuthenticator? operatorAuthenticator = null,
+        TimeProvider? clock = null)
     {
         Entra = new TestEntra();
         Output = output ?? new FakeOutput();
@@ -192,7 +199,14 @@ internal sealed class Harness : IDisposable
             settings ?? Settings(),
             Output,
             authenticator ?? Entra.Authenticator(),
-            new StaticCredential());
+            new StaticCredential(),
+            durableQueue,
+            identityStore,
+            operatorAuthenticator ?? Entra.OperatorAuthenticator());
+        if (clock is not null)
+        {
+            services.AddSingleton(clock);
+        }
         if (redactor is not null)
         {
             services.AddSingleton(provider => new FunctionCollector(
@@ -204,10 +218,15 @@ internal sealed class Harness : IDisposable
                 provider.GetRequiredService<IProducerAuthenticator>(),
                 provider.GetRequiredService<IOutputAdapter>(),
                 provider.GetRequiredService<TimeProvider>(),
-                provider.GetRequiredService<ILogger<FunctionCollector>>()));
+                provider.GetRequiredService<ILogger<FunctionCollector>>(),
+                durableQueue,
+                identityStore,
+                provider.GetRequiredService<IOperatorAuthenticator>(),
+                provider.GetRequiredService<FunctionEventIdentityConflicts>()));
         }
         provider = services.BuildServiceProvider();
         Collector = provider.GetRequiredService<FunctionCollector>();
+        DeliveryProcessor = provider.GetRequiredService<ServiceBusDeliveryProcessor>();
     }
 
     public TestEntra Entra { get; }
@@ -219,6 +238,8 @@ internal sealed class Harness : IDisposable
     public CapturingLoggerProvider Logs { get; } = new();
 
     public FunctionCollector Collector { get; }
+
+    public ServiceBusDeliveryProcessor DeliveryProcessor { get; }
 
     public static string PolicyDirectory => Path.Combine(AppContext.BaseDirectory, "repo-policies");
 

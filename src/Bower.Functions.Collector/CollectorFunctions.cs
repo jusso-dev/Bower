@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Azure.Messaging.ServiceBus;
 using Bower.Abstractions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -7,11 +8,13 @@ using Microsoft.Azure.Functions.Worker.Http;
 namespace Bower.Functions.Collector;
 
 /// <summary>
-/// Thin HTTP trigger adapter. Function-level auth is Anonymous on purpose: function keys
-/// are shared secrets, and every protected route validates an Entra token in code instead.
-/// Routes match the HTTP collector (host.json sets an empty route prefix).
+/// Thin Azure Functions trigger adapter. Function-level auth is Anonymous on purpose: function
+/// keys are shared secrets, and every protected HTTP route validates an Entra token in code
+/// instead. Routes match the HTTP collector (host.json sets an empty route prefix).
 /// </summary>
-public sealed class CollectorFunctions(FunctionCollector collector)
+public sealed class CollectorFunctions(
+    FunctionCollector collector,
+    ServiceBusDeliveryProcessor deliveryProcessor)
 {
     [Function("ingest")]
     public async Task<HttpResponseData> IngestAsync(
@@ -32,6 +35,67 @@ public sealed class CollectorFunctions(FunctionCollector collector)
         return result;
     }
 
+    /// <summary>
+    /// Durable Service Bus delivery trigger: receives redacted, policy-approved events in
+    /// batches, uploads to Logs Ingestion through the shared output adapter with adaptive
+    /// concurrency, completes acknowledged messages, dead-letters permanent rejections, and
+    /// backs off retryable failures. Uses managed identity via
+    /// <c>BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace</c> (no connection strings).
+    /// </summary>
+    [Function("deliver")]
+    public async Task DeliverAsync(
+        [ServiceBusTrigger(
+            "%BOWER_SERVICEBUS_QUEUE_NAME%",
+            Connection = "BOWER_SERVICEBUS_CONNECTION",
+            IsBatched = true,
+            AutoCompleteMessages = false)]
+        ServiceBusReceivedMessage[] messages,
+        ServiceBusMessageActions messageActions,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        ArgumentNullException.ThrowIfNull(messageActions);
+        if (messages.Length == 0)
+        {
+            return;
+        }
+
+        DeliveryQueueMessage[] batch = new DeliveryQueueMessage[messages.Length];
+        for (int index = 0; index < messages.Length; index++)
+        {
+            ServiceBusReceivedMessage current = messages[index];
+            int deferredRetryCount = ReadDeferredRetryCount(current);
+            batch[index] = new DeliveryQueueMessage(
+                current.SequenceNumber,
+                current.MessageId ?? string.Empty,
+                current.DeliveryCount,
+                current.Body,
+                token => messageActions.CompleteMessageAsync(current, token),
+                token => messageActions.AbandonMessageAsync(current, cancellationToken: token),
+                (reason, description, token) => messageActions.DeadLetterMessageAsync(
+                    current, deadLetterReason: reason, deadLetterErrorDescription: description, cancellationToken: token),
+                RenewLockAsync: token => messageActions.RenewMessageLockAsync(current, token),
+                DeferredRetryCount: deferredRetryCount);
+        }
+
+        _ = await deliveryProcessor.ProcessBatchAsync(batch, cancellationToken);
+    }
+
+    private static int ReadDeferredRetryCount(ServiceBusReceivedMessage message)
+    {
+        if (!message.ApplicationProperties.TryGetValue(AzureServiceBusIngestBroker.PropertyDeferredRetryAttempt, out object? raw))
+        {
+            return 0;
+        }
+
+        return raw switch
+        {
+            int count when count > 0 => count,
+            long count when count is > 0 and <= int.MaxValue => (int)count,
+            _ => 0
+        };
+    }
+
     /// <summary>Anonymous liveness: status only, no configuration or delivery detail.</summary>
     [Function("health")]
     public static Task<HttpResponseData> HealthAsync(
@@ -45,7 +109,7 @@ public sealed class CollectorFunctions(FunctionCollector collector)
         CancellationToken cancellationToken) =>
         await WriteAsync(request, await collector.IntakeReadinessAsync(Header(request, "Authorization"), cancellationToken), cancellationToken);
 
-    /// <summary>Metadata-only status for authenticated producers (policy hash, mode, limits).</summary>
+    /// <summary>Metadata-only status for authenticated producers (policy hash, mode, queue depth, limits).</summary>
     [Function("status")]
     public async Task<HttpResponseData> StatusAsync(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "v1/status")] HttpRequestData request,
@@ -56,8 +120,64 @@ public sealed class CollectorFunctions(FunctionCollector collector)
         return await WriteAsync(request, response, cancellationToken);
     }
 
+    /// <summary>Metadata-only dead-letter queue inspection for Viewer/Operator/Administrator callers.</summary>
+    [Function("dead-letters-list")]
+    public async Task<HttpResponseData> ListDeadLettersAsync(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "v1/dead-letters")] HttpRequestData request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        int? maxCount = int.TryParse(Query(request, "maxCount"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
+            ? parsed
+            : null;
+        CollectorResponse response = await collector.ListDeadLettersAsync(
+            Header(request, "Authorization"), maxCount, cancellationToken);
+        return await WriteAsync(request, response, cancellationToken);
+    }
+
+    /// <summary>Role-gated dead-letter replay for Operator/Administrator callers (never Bower.Producer).</summary>
+    [Function("dead-letters-replay")]
+    public async Task<HttpResponseData> ReplayDeadLettersAsync(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "v1/dead-letters/replay")] HttpRequestData request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        long? length = long.TryParse(Header(request, "Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out long value)
+            ? value
+            : null;
+        CollectorResponse response = await collector.ReplayDeadLettersAsync(
+            new IngestRequest(Header(request, "Authorization"), Header(request, "Content-Type"), length, request.Body),
+            cancellationToken);
+        return await WriteAsync(request, response, cancellationToken);
+    }
+
     private static string? Header(HttpRequestData request, string name) =>
         request.Headers.TryGetValues(name, out IEnumerable<string>? values) ? values.FirstOrDefault() : null;
+
+    private static string? Query(HttpRequestData request, string name)
+    {
+        string query = request.Url.Query;
+        if (string.IsNullOrEmpty(query))
+        {
+            return null;
+        }
+
+        foreach (string part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int separator = part.IndexOf('=', StringComparison.Ordinal);
+            if (separator <= 0)
+            {
+                continue;
+            }
+
+            if (string.Equals(Uri.UnescapeDataString(part[..separator]), name, StringComparison.OrdinalIgnoreCase))
+            {
+                return Uri.UnescapeDataString(part[(separator + 1)..]);
+            }
+        }
+
+        return null;
+    }
 
     private static async Task<HttpResponseData> WriteAsync(
         HttpRequestData request,

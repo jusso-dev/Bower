@@ -46,4 +46,30 @@ public static class FunctionCredentialFactory
             _ => new AzureCliCredential()
         };
     }
+
+    /// <summary>
+    /// Host-owned managed identity selection for Service Bus and Table Storage (always the
+    /// system-assigned identity in production, matching Bicep role assignments on
+    /// <c>site.identity.principalId</c> even when a separate user-assigned identity is used for
+    /// DCR Logs Ingestion).
+    /// </summary>
+    public static CredentialSelection SelectHostIdentity(FunctionSettings settings)
+    {
+        CredentialSelection selection = Select(settings);
+        return selection.Mode switch
+        {
+            FunctionCredentialMode.ManagedIdentity => new CredentialSelection(FunctionCredentialMode.ManagedIdentity, null),
+            _ => selection
+        };
+    }
+
+    public static TokenCredential CreateHostIdentity(FunctionSettings settings)
+    {
+        CredentialSelection selection = SelectHostIdentity(settings);
+        return selection.Mode switch
+        {
+            FunctionCredentialMode.ManagedIdentity => new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned),
+            _ => new AzureCliCredential()
+        };
+    }
 }

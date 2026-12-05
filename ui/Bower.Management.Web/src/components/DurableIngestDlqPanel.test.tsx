@@ -1,0 +1,189 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AuthenticationProvider } from "../auth";
+import { DurableIngestDlqPanel } from "./DurableIngestDlqPanel";
+import type { DurableIngestDeadLetterResponse } from "../types";
+
+const sampleDlq: DurableIngestDeadLetterResponse = {
+  configured: true,
+  collectorHost: "bower-fn-prod.azurewebsites.net",
+  queueName: "bower-events",
+  activeMessages: 14,
+  deadLetterMessages: 2,
+  scheduledMessages: 1,
+  reasonCounts: [
+    { reason: "azure-http-400-isolated", count: 1 },
+    { reason: "delivery-attempts-exhausted:destination-azure-http-503", count: 1 }
+  ],
+  items: [
+    {
+      sequenceNumber: 41,
+      messageId: "sha256:v2:m1",
+      eventId: "ev-41",
+      eventType: "authentication_failure",
+      reason: "azure-http-400-isolated",
+      enqueuedAtUtc: "2026-12-05T10:00:00Z",
+      deliveryCount: 1,
+      sizeBytes: 512
+    },
+    {
+      sequenceNumber: 42,
+      messageId: "sha256:v2:m2",
+      eventId: "ev-42",
+      eventType: "privilege_escalation",
+      reason: "delivery-attempts-exhausted:destination-azure-http-503",
+      enqueuedAtUtc: "2026-12-05T10:05:00Z",
+      deliveryCount: 10,
+      sizeBytes: 640
+    }
+  ]
+};
+
+function respond(value: unknown, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "Content-Type": "application/json" }
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("DurableIngestDlqPanel", () => {
+  it("shows metadata-only DLQ counts and hides replay controls for Bower.Viewer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({
+            objectId: "viewer-1",
+            displayName: "Viewer",
+            roles: ["Bower.Viewer"],
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          return respond(sampleDlq);
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText("Azure durable ingest queue")).toBeTruthy();
+    expect(screen.getByText("azure-http-400-isolated")).toBeTruthy();
+    expect(screen.getByText("privilege_escalation")).toBeTruthy();
+    expect(screen.getByText(/Metadata only/i)).toBeTruthy();
+    expect(screen.getByText(/Viewing only/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Replay/i })).toBeNull();
+  });
+
+  it("allows Bower.Operator to replay selected dead letters with audit justification", async () => {
+    let replayPayload: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({
+            objectId: "op-1",
+            displayName: "Operator",
+            roles: ["Bower.Operator"],
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          return respond(sampleDlq);
+        }
+        if (path === "/api/durable-ingest/dead-letters/replay" && init?.method === "POST") {
+          replayPayload = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return respond({
+            replayed: 1,
+            skipped: 1,
+            replayedSequenceNumbers: [42],
+            auditedAtUtc: "2026-12-05T10:15:00Z"
+          });
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    const checkbox = await screen.findByLabelText("Select dead letter #42");
+    fireEvent.click(checkbox);
+    fireEvent.change(screen.getByLabelText("Audit justification"), {
+      target: { value: "Transient 503 resolved" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Replay selected \(1\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Replayed 1 dead-letter message/i)).toBeTruthy();
+    });
+    expect(replayPayload).toEqual({
+      sequenceNumbers: [42],
+      reason: null,
+      maxCount: 1,
+      justification: "Transient 503 resolved"
+    });
+  });
+
+  it("signals when outcome audit recording fails while preserving replay counts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({
+            objectId: "op-1",
+            displayName: "Operator",
+            roles: ["Bower.Operator"],
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          return respond(sampleDlq);
+        }
+        if (path === "/api/durable-ingest/dead-letters/replay" && init?.method === "POST") {
+          return respond({
+            replayed: 1,
+            skipped: 0,
+            replayedSequenceNumbers: [42],
+            auditedAtUtc: "2026-12-05T10:15:00Z",
+            outcomeAuditRecorded: false
+          });
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    const checkbox = await screen.findByLabelText("Select dead letter #42");
+    fireEvent.click(checkbox);
+    fireEvent.change(screen.getByLabelText("Audit justification"), {
+      target: { value: "Transient 503 resolved" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Replay selected \(1\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/outcome audit pending/i)).toBeTruthy();
+    });
+  });
+});

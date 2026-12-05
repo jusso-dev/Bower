@@ -917,3 +917,38 @@ export interface FleetBulkActionResult {
   skipped: number;
   results: FleetBulkItemResult[];
 }
+
+export interface DurableIngestReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface DurableIngestDeadLetterItem {
+  sequenceNumber: number;
+  messageId: string;
+  eventId: string | null;
+  eventType: string | null;
+  reason: string;
+  enqueuedAtUtc: string;
+  deliveryCount: number;
+  sizeBytes: number;
+}
+
+export interface DurableIngestDeadLetterResponse {
+  configured: boolean;
+  collectorHost: string | null;
+  queueName: string | null;
+  activeMessages: number;
+  deadLetterMessages: number;
+  scheduledMessages: number;
+  reasonCounts: DurableIngestReasonCount[];
+  items: DurableIngestDeadLetterItem[];
+}
+
+export interface DurableIngestReplayResponse {
+  replayed: number;
+  skipped: number;
+  replayedSequenceNumbers: number[];
+  auditedAtUtc: string;
+  outcomeAuditRecorded?: boolean;
+}
