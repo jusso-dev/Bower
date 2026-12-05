@@ -1,6 +1,6 @@
 # Decision: durable queue for the Azure Functions collector
 
-Status: **proposed** (09-11-2026), awaiting approval. Issue: #137.
+Status: **accepted** (implemented in #137). Issue: #137.
 
 ## Context
 
@@ -91,8 +91,8 @@ Design:
   identity-conflict check, the tier size limit and error classification. Poison, duplicate, throttling and outage behaviour need a real throwaway
   namespace, which means Azure spend and is out of scope until approved.
 
-## Decisions needed
+## Decisions recorded
 
-1. Approve (c) and the two new Microsoft packages.
-2. Standard by default with Premium optional, or Premium only (private endpoints mandatory)?
-3. Who may spend on a throwaway namespace for the integration tests, and when?
+1. **Option (c) accepted** with `Azure.Messaging.ServiceBus` and `Microsoft.Azure.Functions.Worker.Extensions.ServiceBus` (documented in `docs/architecture/dependencies.md`). The durable identity conflict record uses Azure Table Storage OAuth REST over `HttpClient` + `TokenCredential` (no extra SDK dependency), and `Bower.Management.Api` integrates via HTTPS + managed identity to remain Native AOT clean with zero new packages.
+2. **Standard by default with Premium optional** (`serviceBusSku = 'Standard' | 'Premium'`). Enabling `enablePrivateEndpoints = true` enforces `serviceBusSku = 'Premium'` at template compile/evaluation time via Bicep guards.
+3. **Live throwaway namespace tests** remain opt-in and out of automated CI until Azure spend is approved; unit tests prove enqueue-before-ack, retry-stable `MessageId`, 409 identity conflicts, tier size ceilings (413), delivery classification/backoff/DLQ, and role-gated audited replay offline.

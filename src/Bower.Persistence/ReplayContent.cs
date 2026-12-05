@@ -1,12 +1,25 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 namespace Bower.Persistence;
 
-internal static class ReplayContent
+public static class ReplayContent
 {
-    internal static bool Equivalent(string left, string right) =>
+    public static bool Equivalent(string left, string right) =>
         string.Equals(Normalize(left), Normalize(right), StringComparison.Ordinal);
+
+    /// <summary>
+    /// SHA-256 hash of the canonically normalized redacted envelope (excluding collector
+    /// decoration). Safe to persist in a durable identity record without storing event bodies.
+    /// </summary>
+    public static string ComputeHash(string payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        string normalized = Normalize(payload);
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return "sha256:" + Convert.ToHexStringLower(hash);
+    }
 
     private static string Normalize(string payload)
     {

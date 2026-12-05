@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
@@ -8,6 +7,7 @@ using Bower.Abstractions;
 using Bower.Contracts;
 using Bower.Core;
 using Bower.Packs;
+using Bower.Persistence;
 using Bower.Redaction;
 using Microsoft.Extensions.Logging;
 
@@ -22,10 +22,15 @@ public sealed record CollectorResponse(int StatusCode, string Body, IReadOnlyDic
 /// <summary>
 /// Serverless Bower collector: authenticate (Entra), authorize the producer's event identity,
 /// then run the unchanged <see cref="SecurityEventProcessor"/> (redact, validate, policy,
-/// privacy alert) into a per-request buffer and deliver that buffer to Logs Ingestion before
-/// answering. Success means the Logs Ingestion API accepted every staged record; anything
-/// else answers 503/429 with Retry-After and keeps nothing, so producers retry
-/// (at-least-once). Framework-free so tests drive it without the Functions host.
+/// privacy alert) into a per-request buffer.
+/// <para>
+/// In durable Service Bus mode (<see cref="FunctionSettings.DurableQueueEnabled"/>), intake
+/// verifies tier size limits and durable event-identity conflicts (409), enqueues redacted,
+/// policy-approved events to Service Bus with a retry-stable <c>MessageId</c>, and answers
+/// 202 (or 200 on duplicate replay) only after Service Bus confirms the send. In direct mode
+/// (no Service Bus configured), intake delivers synchronously to Logs Ingestion before answering.
+/// Framework-free so tests drive it without the Functions host.
+/// </para>
 /// </summary>
 public sealed partial class FunctionCollector(
     FunctionSettings settings,
@@ -36,9 +41,14 @@ public sealed partial class FunctionCollector(
     IProducerAuthenticator authenticator,
     IOutputAdapter output,
     TimeProvider clock,
-    ILogger<FunctionCollector> logger)
+    ILogger<FunctionCollector> logger,
+    IDurableIngestBroker? durableQueue = null,
+    IEventIdentityStore? identityStore = null,
+    IOperatorAuthenticator? operatorAuthenticator = null,
+    FunctionEventIdentityConflicts? conflicts = null)
 {
     public const int MaximumPayloadBytes = JsonEventRedactor.MaximumPayloadBytes;
+    public const int MaximumReplayRequestBytes = 64 * 1024;
     public static readonly TimeSpan DefaultRetryAfter = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan MaximumRetryAfter = TimeSpan.FromHours(1);
 
@@ -47,6 +57,7 @@ public sealed partial class FunctionCollector(
 
     private readonly CollectorIdentity identity = new(
         settings.CollectorId, settings.Version, "azure-function", settings.ConfigurationHash());
+    private readonly FunctionEventIdentityConflicts identityConflicts = conflicts ?? new FunctionEventIdentityConflicts();
 
     public static CollectorResponse Health() =>
         Json(200, new HealthResponse("healthy"), FunctionJsonContext.Default.HealthResponse);
@@ -66,6 +77,24 @@ public sealed partial class FunctionCollector(
             return AuthenticationFailed(authentication.Failure);
         }
 
+        DurableQueueMetrics? metrics = durableQueue is null
+            ? null
+            : await durableQueue.GetMetricsAsync(cancellationToken);
+
+        StatusDeliveryResponse delivery = new(
+            output.Id,
+            settings.StreamName,
+            FunctionCredentialFactory.Select(settings).Description,
+            DurableQueue: durableQueue is not null,
+            Ledger: false)
+        {
+            QueueName = durableQueue?.QueueName,
+            ServiceBusTier = durableQueue is null ? null : settings.ServiceBusTier.ToString().ToLowerInvariant(),
+            QueueDepth = metrics?.ActiveMessages,
+            DeadLetterCount = metrics?.DeadLetterMessages,
+            ScheduledCount = metrics?.ScheduledMessages
+        };
+
         StatusResponse status = new(
             "healthy",
             "azure-function",
@@ -74,14 +103,147 @@ public sealed partial class FunctionCollector(
                 [.. bundle.Policies.Select(item => new StatusPolicyItem(item.Policy.Metadata.Id, item.Policy.Metadata.Version))],
                 [.. bundle.LoadedPacks.Select(pack => new StatusPackItem(pack.Manifest.Id, pack.Manifest.Version, pack.Manifest.PackHash))],
                 bundle.PrivacyProfile),
-            new StatusDeliveryResponse(
-                output.Id,
-                settings.StreamName,
-                FunctionCredentialFactory.Select(settings).Description,
-                DurableQueue: false,
-                Ledger: false),
-            authorization.ScopeCount);
+            delivery,
+            authorization.ScopeCount)
+        {
+            EventIdentityConflicts = durableQueue is null ? null : identityConflicts.Snapshot()
+        };
         return Json(200, status, FunctionJsonContext.Default.StatusResponse);
+    }
+
+    public async Task<CollectorResponse> ListDeadLettersAsync(
+        string? authorizationHeader,
+        int? maxCount,
+        CancellationToken cancellationToken)
+    {
+        if (operatorAuthenticator is null)
+        {
+            return Error(403, "Operator dead-letter inspection is not configured.");
+        }
+
+        OperatorAuthenticationOutcome auth = await operatorAuthenticator.AuthenticateAsync(
+            authorizationHeader, requireWrite: false, cancellationToken);
+        if (auth.Caller is null)
+        {
+            return OperatorAuthenticationFailed(auth.Failure, requireWrite: false);
+        }
+
+        if (durableQueue is null)
+        {
+            return Error(404, "Durable Service Bus queue is not enabled on this Function collector.");
+        }
+
+        int bounded = Math.Clamp(maxCount ?? 50, 1, ServiceBusEnvelopeCodec.MaximumDeadLetterPeek);
+        try
+        {
+            DurableDeadLetterSnapshot snapshot = await durableQueue.PeekDeadLettersAsync(bounded, cancellationToken);
+            return Json(200, snapshot, FunctionJsonContext.Default.DurableDeadLetterSnapshot);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            LogQueueOperationFailed(logger, "dlq-peek-failed");
+            return Retry(503, DefaultRetryAfter, "Dead-letter queue is temporarily unavailable; retry later.");
+        }
+    }
+
+    public async Task<CollectorResponse> ReplayDeadLettersAsync(
+        IngestRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (operatorAuthenticator is null)
+        {
+            return Error(403, "Operator dead-letter replay is not configured.");
+        }
+
+        OperatorAuthenticationOutcome auth = await operatorAuthenticator.AuthenticateAsync(
+            request.Authorization, requireWrite: true, cancellationToken);
+        if (auth.Caller is null)
+        {
+            return OperatorAuthenticationFailed(auth.Failure, requireWrite: true);
+        }
+
+        if (durableQueue is null)
+        {
+            return Error(404, "Durable Service Bus queue is not enabled on this Function collector.");
+        }
+
+        if (!IsJsonContentType(request.ContentType))
+        {
+            return Error(415, "Content-Type must be application/json.");
+        }
+
+        if (request.ContentLength is > MaximumReplayRequestBytes)
+        {
+            return Error(413, "Replay request exceeds the 64 KiB limit.");
+        }
+
+        byte[]? body = await ReadBoundedAsync(request.Body, MaximumReplayRequestBytes, cancellationToken);
+        if (body is null)
+        {
+            return Error(413, "Replay request exceeds the 64 KiB limit.");
+        }
+
+        DurableDeadLetterReplayRequest? replayRequest;
+        try
+        {
+            replayRequest = JsonSerializer.Deserialize(
+                StrictUtf8.GetString(body), FunctionJsonContext.Default.DurableDeadLetterReplayRequest);
+        }
+        catch (Exception exception) when (exception is JsonException or DecoderFallbackException or ArgumentException)
+        {
+            return Error(400, "Replay request body must be a valid JSON object.");
+        }
+        finally
+        {
+            Array.Clear(body);
+        }
+
+        if (replayRequest is null)
+        {
+            return Error(400, "Replay request body must be a valid JSON object.");
+        }
+
+        if (replayRequest.MaxCount is < 1 or > ServiceBusEnvelopeCodec.MaximumDeadLetterReplay)
+        {
+            return Error(400, $"maxCount must be between 1 and {ServiceBusEnvelopeCodec.MaximumDeadLetterReplay}.");
+        }
+
+        if (replayRequest.SequenceNumbers is { Count: > ServiceBusEnvelopeCodec.MaximumDeadLetterReplay })
+        {
+            return Error(400, $"At most {ServiceBusEnvelopeCodec.MaximumDeadLetterReplay} sequence numbers may be replayed at once.");
+        }
+
+        if (replayRequest.SequenceNumbers is { } numbers && numbers.Any(number => number < 0))
+        {
+            return Error(400, "Sequence numbers must be non-negative.");
+        }
+
+        if (replayRequest.Reason is { Length: > 128 })
+        {
+            return Error(400, "Reason filter exceeds the 128 character limit.");
+        }
+
+        try
+        {
+            DurableDeadLetterReplayResult result = await durableQueue.ReplayDeadLettersAsync(
+                replayRequest, auth.Caller.SubjectId, cancellationToken);
+            LogDeadLettersReplayed(logger, auth.Caller.SubjectId, result.Replayed, result.Skipped);
+            return Json(200, result, FunctionJsonContext.Default.DurableDeadLetterReplayResult);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            LogQueueOperationFailed(logger, "dlq-replay-failed");
+            return Retry(503, DefaultRetryAfter, "Dead-letter replay failed; retry later.");
+        }
     }
 
     public async Task<CollectorResponse> IngestAsync(IngestRequest request, CancellationToken cancellationToken)
@@ -143,22 +305,43 @@ public sealed partial class FunctionCollector(
             cancellationToken);
 
         bool delivered = false;
+        bool queued = false;
+        bool duplicate = result.Duplicate;
         if (buffer.Events.Count > 0)
         {
-            CollectorResponse? retry = await DeliverAsync(buffer.Events, cancellationToken);
-            if (retry is not null)
+            if (durableQueue is not null)
             {
-                return retry;
-            }
+                (CollectorResponse? failure, bool mainDuplicate) = await EnqueueDurablyAsync(
+                    buffer.Events, result, producer, cancellationToken);
+                if (failure is not null)
+                {
+                    return failure;
+                }
 
-            delivered = buffer.Events.Any(item => string.Equals(item.EventId, result.EventId, StringComparison.Ordinal));
+                bool mainStaged = buffer.Events.Any(item => string.Equals(item.EventId, result.EventId, StringComparison.Ordinal));
+                if (mainStaged)
+                {
+                    duplicate = mainDuplicate;
+                    queued = !mainDuplicate;
+                }
+            }
+            else
+            {
+                CollectorResponse? retry = await DeliverAsync(buffer.Events, cancellationToken);
+                if (retry is not null)
+                {
+                    return retry;
+                }
+
+                delivered = buffer.Events.Any(item => string.Equals(item.EventId, result.EventId, StringComparison.Ordinal));
+            }
         }
 
         IngestResponse response = new(
             result.EventId,
             result.Action.ToString().ToLowerInvariant(),
-            Queued: false,
-            result.Duplicate,
+            queued,
+            duplicate,
             result.Reasons,
             result.PolicyDecision is null
                 ? null
@@ -170,7 +353,7 @@ public sealed partial class FunctionCollector(
             delivered);
         int statusCode = result.RedactionRetryRequired ? 503 : result.Action switch
         {
-            DecisionAction.Accept or DecisionAction.RedactAndAccept => 202,
+            DecisionAction.Accept or DecisionAction.RedactAndAccept => duplicate ? 200 : 202,
             DecisionAction.Reject => 422,
             _ => 400
         };
@@ -184,6 +367,132 @@ public sealed partial class FunctionCollector(
                 }
             }
             : completed;
+    }
+
+    private async Task<(CollectorResponse? Failure, bool MainDuplicate)> EnqueueDurablyAsync(
+        IReadOnlyList<QueuedEvent> events,
+        ProcessingResult result,
+        string producer,
+        CancellationToken cancellationToken)
+    {
+        // 1. Pre-check encoded message size against the Service Bus tier limit BEFORE touching
+        //    identity records or Service Bus, so oversized events get permanent 413, never 503.
+        int maxBytes = durableQueue!.MaximumMessageBytes;
+        foreach (QueuedEvent item in events)
+        {
+            (_, byte[] encoded) = ServiceBusEnvelopeCodec.Encode(item);
+            if (encoded.Length > maxBytes)
+            {
+                LogEnqueueFailed(logger, "servicebus-message-size-limit-exceeded", events.Count);
+                return (OversizedMessageError(), false);
+            }
+        }
+
+        // 2. Check durable identity store BEFORE sending to Service Bus: Service Bus duplicate
+        //    detection drops same-MessageId duplicates silently and cannot report 409 conflicts.
+        bool mainDuplicate = false;
+        if (identityStore is not null)
+        {
+            DateTimeOffset now = clock.GetUtcNow();
+            foreach (QueuedEvent item in events)
+            {
+                EventIdentityCheckOutcome outcome;
+                try
+                {
+                    string contentHash = ReplayContent.ComputeHash(item.Payload);
+                    outcome = await identityStore.CheckAndRecordAsync(
+                        item.EventId, item.Fingerprint, contentHash, now, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (EventIdentityStoreUnavailableException)
+                {
+                    LogEnqueueFailed(logger, "identity-store-unavailable", events.Count);
+                    return (Retry(503, DefaultRetryAfter, "Identity conflict check is temporarily unavailable; retry later."), false);
+                }
+                catch (Exception)
+                {
+                    LogEnqueueFailed(logger, "identity-store-unavailable", events.Count);
+                    return (Retry(503, DefaultRetryAfter, "Identity conflict check is temporarily unavailable; retry later."), false);
+                }
+
+                bool isMain = string.Equals(item.EventId, result.EventId, StringComparison.Ordinal);
+                if (outcome == EventIdentityCheckOutcome.Conflict)
+                {
+                    identityConflicts.Record(producer, !settings.DevelopmentAuthentication);
+                    IngestResponse conflict = new(
+                        result.EventId,
+                        DecisionAction.Quarantine.ToString().ToLowerInvariant(),
+                        Queued: false,
+                        Duplicate: false,
+                        [FunctionEventIdentityConflicts.Reason],
+                        result.PolicyDecision is null
+                            ? null
+                            : new IngestPolicyResponse(
+                                result.PolicyDecision.PolicyId,
+                                result.PolicyDecision.PolicyVersion,
+                                result.PolicyDecision.PolicyHash,
+                                result.PolicyDecision.Score),
+                        Delivered: false)
+                    {
+                        Remediation = FunctionEventIdentityConflicts.Remediation
+                    };
+                    return (Json(409, conflict, FunctionJsonContext.Default.IngestResponse), false);
+                }
+
+                if (isMain && outcome == EventIdentityCheckOutcome.Duplicate)
+                {
+                    mainDuplicate = true;
+                }
+            }
+        }
+
+        // 3. Enqueue durably to Service Bus with a bounded timeout. Even on Duplicate from the
+        //    identity table, still send so a crash between identity write and Service Bus send
+        //    recovers without loss; Service Bus duplicate detection drops already-sent copies.
+        DurableEnqueueResult enqueue;
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(settings.EnqueueTimeout);
+        try
+        {
+            enqueue = await durableQueue.EnqueueAsync(events, timeout.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogEnqueueFailed(logger, "servicebus-enqueue-timeout", events.Count);
+            return (Retry(503, DefaultRetryAfter, "Durable queue did not confirm enqueue in time; retry later."), false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogEnqueueFailed(logger, "servicebus-enqueue-exception", events.Count);
+            return (Retry(503, DefaultRetryAfter, "Durable queue is unavailable; retry later."), false);
+        }
+
+        if (enqueue.Succeeded)
+        {
+            return (null, mainDuplicate);
+        }
+
+        string code = enqueue.FailureCode ?? "servicebus-unavailable";
+        LogEnqueueFailed(logger, code, events.Count);
+        return enqueue.FailureKind switch
+        {
+            EnqueueFailureKind.MessageTooLarge => (OversizedMessageError(), false),
+            EnqueueFailureKind.Throttled => (Retry(429, enqueue.RetryAfter ?? DefaultRetryAfter, "Durable queue is throttled; retry later."), false),
+            _ => (Retry(503, enqueue.RetryAfter ?? DefaultRetryAfter, "Durable queue did not accept the event; retry later."), false)
+        };
+    }
+
+    private CollectorResponse OversizedMessageError()
+    {
+        int kib = durableQueue!.MaximumMessageBytes / 1024;
+        string tier = settings.ServiceBusTier == ServiceBusTier.Premium ? "Premium" : "Standard";
+        string guidance = settings.ServiceBusTier == ServiceBusTier.Standard
+            ? "reduce event size or deploy Service Bus Premium"
+            : "reduce event size";
+        return Error(413, $"Event exceeds the Azure Service Bus {tier} tier message size limit ({kib} KiB); {guidance} (servicebus-message-size-limit-exceeded).");
     }
 
     /// <summary>Null when Logs Ingestion accepted every staged record; otherwise the retry response.</summary>
@@ -252,6 +561,27 @@ public sealed partial class FunctionCollector(
         }
     }
 
+    private CollectorResponse OperatorAuthenticationFailed(AuthenticationFailure failure, bool requireWrite)
+    {
+        switch (failure)
+        {
+            case AuthenticationFailure.Forbidden:
+                return Error(403, requireWrite
+                    ? "The caller lacks the Bower.Operator or Bower.Administrator role."
+                    : "The caller lacks the Bower.Viewer, Bower.Operator or Bower.Administrator role.");
+            case AuthenticationFailure.Unavailable:
+                LogAuthenticationUnavailable(logger);
+                return Retry(503, DefaultRetryAfter, "Token validation is temporarily unavailable; retry later.");
+            default:
+                return new CollectorResponse(
+                    401,
+                    JsonSerializer.Serialize(
+                        new ErrorResponse("A valid Microsoft Entra access token is required."),
+                        FunctionJsonContext.Default.ErrorResponse),
+                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["WWW-Authenticate"] = "Bearer" });
+        }
+    }
+
     private static CollectorResponse Retry(int statusCode, TimeSpan wait, string message)
     {
         double seconds = Math.Clamp(Math.Ceiling(wait.TotalSeconds), 1, MaximumRetryAfter.TotalSeconds);
@@ -286,4 +616,16 @@ public sealed partial class FunctionCollector(
     [LoggerMessage(EventId = 2001, Level = LogLevel.Warning,
         Message = "Entra signing metadata unavailable; ingest answered 503.")]
     private static partial void LogAuthenticationUnavailable(ILogger logger);
+
+    [LoggerMessage(EventId = 2002, Level = LogLevel.Warning,
+        Message = "Durable enqueue failed ({FailureCode}, {Count} record(s)); caller told to retry or rejected.")]
+    private static partial void LogEnqueueFailed(ILogger logger, string failureCode, int count);
+
+    [LoggerMessage(EventId = 2003, Level = LogLevel.Warning,
+        Message = "Durable queue operation failed ({FailureCode}).")]
+    private static partial void LogQueueOperationFailed(ILogger logger, string failureCode);
+
+    [LoggerMessage(EventId = 2004, Level = LogLevel.Information,
+        Message = "Operator {OperatorId} replayed {Replayed} dead-letter message(s) ({Skipped} skipped).")]
+    private static partial void LogDeadLettersReplayed(ILogger logger, string operatorId, int replayed, int skipped);
 }

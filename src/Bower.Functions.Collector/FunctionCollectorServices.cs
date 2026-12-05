@@ -22,7 +22,10 @@ public static class FunctionCollectorServices
         FunctionSettings settings,
         IOutputAdapter? output = null,
         IProducerAuthenticator? authenticator = null,
-        TokenCredential? credential = null)
+        TokenCredential? credential = null,
+        IDurableIngestBroker? durableQueue = null,
+        IEventIdentityStore? identityStore = null,
+        IOperatorAuthenticator? operatorAuthenticator = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(settings);
@@ -39,14 +42,37 @@ public static class FunctionCollectorServices
             ? ProducerAuthorization.FromJson(settings.ProducerScopesJson)
             : new ProducerAuthorization(settings.ProducerScopesFile);
 
+        TokenCredential resolvedCredential = credential ?? FunctionCredentialFactory.Create(settings);
+
         services.AddSingleton(settings);
         services.AddSingleton(bundle);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<ITelemetryPolicyEvaluator>(evaluator);
         services.AddSingleton(redactor);
         services.AddSingleton(authorization);
+        services.AddSingleton<FunctionEventIdentityConflicts>();
         services.AddSingleton(authenticator ?? CreateAuthenticator(settings));
-        services.AddSingleton(output ?? CreateOutput(settings, credential ?? FunctionCredentialFactory.Create(settings)));
+        services.AddSingleton(operatorAuthenticator ?? CreateOperatorAuthenticator(settings));
+        services.AddSingleton(output ?? CreateOutput(settings, resolvedCredential));
+
+        IDurableIngestBroker? resolvedQueue = durableQueue ?? CreateDurableQueue(settings, resolvedCredential);
+        if (resolvedQueue is not null)
+        {
+            services.AddSingleton(resolvedQueue);
+        }
+
+        IEventIdentityStore? resolvedIdentityStore = identityStore ?? CreateIdentityStore(settings, resolvedCredential);
+        if (resolvedIdentityStore is not null)
+        {
+            services.AddSingleton(resolvedIdentityStore);
+        }
+
+        services.AddSingleton(provider => new ServiceBusDeliveryProcessor(
+            settings,
+            provider.GetRequiredService<IOutputAdapter>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<ServiceBusDeliveryProcessor>>()));
+
         services.AddSingleton(provider => new FunctionCollector(
             settings,
             bundle,
@@ -56,7 +82,11 @@ public static class FunctionCollectorServices
             provider.GetRequiredService<IProducerAuthenticator>(),
             provider.GetRequiredService<IOutputAdapter>(),
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<FunctionCollector>>()));
+            provider.GetRequiredService<ILogger<FunctionCollector>>(),
+            resolvedQueue,
+            resolvedIdentityStore,
+            provider.GetRequiredService<IOperatorAuthenticator>(),
+            provider.GetRequiredService<FunctionEventIdentityConflicts>()));
         return services;
     }
 
@@ -69,6 +99,47 @@ public static class FunctionCollectorServices
             : new EntraProducerAuthenticator(settings.EntraTenantId!, settings.EntraAudience!, settings.ProducerClaim);
     }
 
+    public static IOperatorAuthenticator CreateOperatorAuthenticator(FunctionSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        settings.Validate();
+        return settings.DevelopmentAuthentication
+            ? new DevelopmentOperatorAuthenticator()
+            : new EntraOperatorAuthenticator(
+                settings.EntraTenantId!,
+                settings.OperatorAudience ?? settings.EntraAudience!);
+    }
+
+    public static IDurableIngestBroker? CreateDurableQueue(FunctionSettings settings, TokenCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(credential);
+        if (!settings.DurableQueueEnabled)
+        {
+            return null;
+        }
+
+        return new AzureServiceBusIngestBroker(
+            settings.ServiceBusNamespace!,
+            settings.ServiceBusQueueName,
+            settings.ServiceBusTier,
+            credential);
+    }
+
+    public static IEventIdentityStore? CreateIdentityStore(FunctionSettings settings, TokenCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(credential);
+        if (!settings.DurableQueueEnabled)
+        {
+            return null;
+        }
+
+        return settings.IdentityTableEndpoint is not null
+            ? new TableEventIdentityStore(settings.IdentityTableEndpoint, settings.IdentityTableName, credential)
+            : new InMemoryEventIdentityStore();
+    }
+
     public static AzureLogsIngestionOutput CreateOutput(
         FunctionSettings settings,
         TokenCredential credential,
@@ -76,7 +147,7 @@ public static class FunctionCollectorServices
     {
         ArgumentNullException.ThrowIfNull(settings);
         clientOptions ??= new LogsIngestionClientOptions();
-        // The caller is waiting: keep SDK retries short and bounded; the producer retries.
+        // Keep SDK retries short and bounded; durable mode retries via Service Bus, direct mode via producer.
         clientOptions.Retry.MaxRetries = 2;
         clientOptions.Retry.Delay = TimeSpan.FromMilliseconds(500);
         clientOptions.Retry.MaxDelay = TimeSpan.FromSeconds(4);
@@ -85,9 +156,11 @@ public static class FunctionCollectorServices
             new AzureLogsIngestionOptions
             {
                 Id = "azure-logs-ingestion",
-                // Up to httpPerInstanceConcurrency requests share this output; each keeps
-                // its own bound, as the fixed setting did.
-                ConcurrencyScope = ConcurrencyScope.Delivery,
+                // Durable Service Bus delivery shares one adaptive concurrency controller across
+                // batches on the worker instance (#94); direct HTTP mode bounds each request.
+                ConcurrencyScope = settings.DurableQueueEnabled
+                    ? ConcurrencyScope.Output
+                    : ConcurrencyScope.Delivery,
                 Endpoint = settings.LogsIngestionEndpoint!,
                 DcrImmutableId = settings.DcrImmutableId!,
                 StreamName = settings.StreamName

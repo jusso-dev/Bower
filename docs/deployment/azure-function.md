@@ -275,14 +275,73 @@ prompt 503 instead of a long hold. Permanent record failures (preflight, oversiz
 row, isolated HTTP 400) return 422 with the failure code. An ambiguous single
 record HTTP 400 returns 503: check the DCR and stream before replaying.
 
+## Durable Azure Service Bus ingest (#137)
+
+By default (`enableDurableQueue = true` in `deploy/azure-function/main.bicep`), the
+Azure Functions collector decouples HTTP intake from Logs Ingestion delivery with an
+**Azure Service Bus queue** (see the [architecture decision record](../architecture/durable-azure-ingest-decision.md)):
+
+```text
+producer (Entra Bower.Producer + producer scope)
+  │  POST /v1/events
+  ▼
+Azure Functions HTTP intake (ingest)
+  1. Entra token + producer scope + 1 MiB bound + SecurityEventProcessor (redact → policy)
+  2. Tier message-size guard (Standard 240 KiB / Premium 960 KiB)     → 413 permanent
+  3. Table Storage identity conflict guard (OAuth, hashes only)       → 409 conflict
+  4. Service Bus enqueue (MessageId = retry-stable EventIdentity)     → 503/429 on error
+  5. Answer 202 (or 200 on idempotent duplicate) ONLY after enqueue confirms
+  ▼
+Azure Service Bus queue (duplicate detection + native DLQ, disableLocalAuth=true)
+  ▼
+Azure Functions Service Bus trigger (deliver, batched, AutoCompleteMessages=false)
+  - AzureLogsIngestionOutput (ConcurrencyScope.Output, adaptive concurrency + Retry-After)
+  - Acknowledged → Complete
+  - Malformed / permanent 4xx → Dead-letter immediately with Bower reason code
+  - Retryable 429/5xx/timeout → Bounded backoff + Abandon (dead-letters at maxDeliveryCount)
+  ▼
+DCR (Monitoring Metrics Publisher on this DCR only) → BowerSecurity_CL / Sentinel
+```
+
+### Durable queue settings
+
+| Setting | Default | Notes |
+|---|---|---|
+| `BOWER_SERVICEBUS_NAMESPACE` | — | Service Bus FQDN (`<name>.servicebus.windows.net`). Enables durable mode; connection strings and SAS keys are refused. |
+| `BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace` | — | Managed-identity connection setting read by the Service Bus trigger extension. |
+| `BOWER_SERVICEBUS_QUEUE_NAME` | `bower-events` | Target Service Bus queue name. |
+| `BOWER_SERVICEBUS_TIER` | `standard` | `standard` (240 KiB pre-enqueue ceiling) or `premium` (960 KiB). Oversized events return permanent `413`. |
+| `BOWER_SERVICEBUS_MAX_DELIVERY_COUNT` | `10` | Attempts before retryable failures dead-letter with `delivery-attempts-exhausted:<code>`. |
+| `BOWER_ENQUEUE_TIMEOUT_SECONDS` | `15` | Bounded intake enqueue timeout (5–120). |
+| `BOWER_IDENTITY_TABLE_ENDPOINT` | — | HTTPS Table Storage URL for hash-only 409 identity conflict records (required in Production durable mode; OAuth only). |
+| `BOWER_IDENTITY_TABLE_NAME` | `BowerEventIdentities` | Table name for identity records (no raw `eventId` or event payloads). |
+| `BOWER_OPERATOR_AUDIENCE` | `BOWER_ENTRA_AUDIENCE` | Entra audience for `/v1/dead-letters` (`Bower.Viewer`+) and `/v1/dead-letters/replay` (`Bower.Operator`+). |
+
+### Dead-letter queue visibility and audited replay
+
+- `GET /v1/status` reports `durableQueue: true`, `queueName`, `serviceBusTier`, `queueDepth`, `deadLetterCount`, `scheduledCount`, and bounded `eventIdentityConflicts` diagnostics.
+- `GET /v1/dead-letters` (Entra `Bower.Viewer`, `Bower.Operator`, or `Bower.Administrator`; `Bower.Producer` refused with 403) peeks metadata only (`sequenceNumber`, `messageId`, `eventId`, `eventType`, `reason`, `enqueuedAtUtc`, `deliveryCount`, `sizeBytes`) — never payloads.
+- `POST /v1/dead-letters/replay` (Entra `Bower.Operator` or `Bower.Administrator`) resubmits matching dead-letter messages with a fresh replay `MessageId` so Service Bus duplicate detection does not drop an intentional replay, and completes each DLQ message only after active-queue send succeeds.
+- In `Bower.Management.Api`, configure `BOWER_AZURE_INGEST_URL` and `BOWER_AZURE_INGEST_AUDIENCE` to surface DLQ counts, reason breakdowns, and role-gated replay in the Management Console (`Collectors` view); every replay attempt is recorded in the Management API audit log (`durable-ingest.dlq.replay`).
+
+### Region pinning, Private Endpoints, and rough monthly cost bands
+
+- **Region pinning**: `deploy/azure-function/main.bicep` defaults to `australiaeast` and refuses regions outside `australiaeast` / `australiasoutheast` unless `allowNonAustralianRegions = true` is explicitly passed.
+- **Private Endpoints**: set `enablePrivateEndpoints = true`, `serviceBusSku = 'Premium'`, `vnetSubnetResourceId`, and `privateEndpointSubnetResourceId`. Public network access is disabled on the Function App, Storage Account, and Service Bus namespace, and Private Endpoints are created for `sites`, `blob`, `table`, and `namespace`. Service Bus Standard does not support Private Endpoints; Bicep fails closed if `enablePrivateEndpoints = true` is combined with `Standard`.
+- **Rough monthly cost bands (Australia East, indicative AUD/USD order of magnitude, excluding Log Analytics ingestion)**:
+  - **Low (~1–10 EPS, ~2.5–25M events/month)**: Flex Consumption + Service Bus Standard + ZRS Storage ≈ **$15–$50/month**.
+  - **Medium (~50–250 EPS, ~130–650M events/month)**: Flex Consumption + Service Bus Standard ≈ **$100–$350/month** (or **+$700–$950/month** if Service Bus Premium 1 MU is chosen for Private Endpoints/VNet isolation).
+  - **High (~500–2,000 EPS, ~1.3–5B events/month)**: Flex Consumption (higher concurrency/instances) + Service Bus Premium (2–4 MUs, Private Endpoints) ≈ **$1,600–$3,800/month**.
+
 ## Limits compared with the HTTP collector
 
-| Capability | HTTP collector | Azure Functions collector |
+| Capability | HTTP collector | Azure Functions collector (durable mode) |
 |---|---|---|
-| Durable queue, offline buffering, backpressure by queue size | yes | **no** – producers must retry and buffer |
-| Tamper-evident ledger, dead-letter queue, replay | yes | **no** |
-| Duplicate collapse (200 on repeat) and event-identity conflict detection (409) | yes | **no** – de-duplicate by `EventId` in KQL |
-| Management registration and heartbeat | optional | **no** (not implemented) |
+| Durable queue, async retries, backpressure | yes (SQLite) | **yes (Azure Service Bus)** – 202 only after enqueue |
+| Dead-letter queue and audited replay | yes (SQLite + CLI/command) | **yes (Service Bus DLQ + Management API/Console audited replay)** |
+| Duplicate collapse (200 on repeat) and event-identity conflict detection (409) | yes (SQLite) | **yes (Service Bus dedupe + Table Storage hash-only conflict guard)** |
+| Tamper-evident hash-chained ledger and stateful suppression windows | yes | **no** – use HTTP collector where local ledger or suppression windows are required |
+| Management registration and heartbeat | optional | **no** (inspected via `/v1/status` and `/v1/dead-letters`) |
 | Background jobs | yes | none |
 | AMA spool output | yes | no – Logs Ingestion only |
 | Producer auth | per-producer bearer tokens | Entra app role + producer scopes |

@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Bower.Functions.Collector;
 
 // Response bodies. Ingest and error shapes match the HTTP collector (camelCase, same field
-// order) with one additive field, `delivered`, because this host has no durable queue.
+// order) with additive fields for durable Service Bus queue state and identity conflicts.
 
 internal sealed record ErrorResponse(string Error);
 
@@ -17,7 +17,11 @@ internal sealed record IngestResponse(
     bool Duplicate,
     IReadOnlyList<string> Reasons,
     IngestPolicyResponse? Policy,
-    bool Delivered);
+    bool Delivered)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Remediation { get; init; }
+}
 
 internal sealed record IngestPolicyResponse(string PolicyId, string PolicyVersion, string PolicyHash, int Score);
 
@@ -26,7 +30,11 @@ internal sealed record StatusResponse(
     string Mode,
     StatusPolicyResponse Policy,
     StatusDeliveryResponse Delivery,
-    int ProducerScopes);
+    int ProducerScopes)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EventIdentityConflictSnapshot? EventIdentityConflicts { get; init; }
+}
 
 internal sealed record StatusPolicyResponse(
     string Hash,
@@ -43,11 +51,40 @@ internal sealed record StatusDeliveryResponse(
     string StreamName,
     string Credential,
     bool DurableQueue,
-    bool Ledger);
+    bool Ledger)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? QueueName { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ServiceBusTier { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? QueueDepth { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? DeadLetterCount { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ScheduledCount { get; init; }
+}
+
+internal sealed record TableIdentityEntity(
+    [property: JsonPropertyName("PartitionKey")] string PartitionKey,
+    [property: JsonPropertyName("RowKey")] string RowKey,
+    [property: JsonPropertyName("Fingerprint")] string Fingerprint,
+    [property: JsonPropertyName("ContentHash")] string ContentHash,
+    [property: JsonPropertyName("RecordedAtUtc")] string RecordedAtUtc);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(ErrorResponse))]
 [JsonSerializable(typeof(HealthResponse))]
 [JsonSerializable(typeof(IngestResponse))]
 [JsonSerializable(typeof(StatusResponse))]
+[JsonSerializable(typeof(TableIdentityEntity))]
+[JsonSerializable(typeof(ServiceBusQueuedEnvelope))]
+[JsonSerializable(typeof(DurableDeadLetterSnapshot))]
+[JsonSerializable(typeof(DurableDeadLetterReplayRequest))]
+[JsonSerializable(typeof(DurableDeadLetterReplayResult))]
+[JsonSerializable(typeof(EventIdentityConflictSnapshot))]
 internal sealed partial class FunctionJsonContext : JsonSerializerContext;

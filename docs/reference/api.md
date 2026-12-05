@@ -63,6 +63,8 @@ Authenticated via Microsoft Entra ID (`Bower.Viewer`, `Bower.Operator`, `Bower.A
 | `GET` | `/api/collectors/{id}/producer-scopes/deployment` | Role: `Collector` |
 | `POST` | `/api/custom-logs/generate` | Role: `Operate` |
 | `POST` | `/api/custom-logs/preview` | Role: `Operate` |
+| `GET` | `/api/durable-ingest/dead-letters` | Role: `View` |
+| `POST` | `/api/durable-ingest/dead-letters/replay` | Role: `Operate` |
 | `GET` | `/api/endpoint-configs` | Role: `View` |
 | `POST` | `/api/endpoint-configs` | Role: `Operate` |
 | `POST` | `/api/endpoint-configs/{id}/approve` | Role: `Approve` |

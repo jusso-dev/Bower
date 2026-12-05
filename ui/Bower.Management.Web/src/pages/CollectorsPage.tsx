@@ -2,6 +2,7 @@ import { Boxes, CheckCircle2, CircleDashed, Search, TriangleAlert, XCircle } fro
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigationType, useParams, useSearchParams } from "react-router-dom";
 import { CollectorTable, EmptyState, Page, ResourceState } from "../components/ui";
+import { DurableIngestDlqPanel } from "../components/DurableIngestDlqPanel";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
 import type { Collector, Fleet, FleetCollector } from "../types";
@@ -111,6 +112,7 @@ export function CollectorsPage() {
                 </>
               ) : <EmptyState icon={<Boxes aria-hidden="true" />} title="No collectors yet" detail="Connect your first machine using Setup. It will appear here when it asks to join." />}
               {!fleet.collectors.length && <Link to="/setup">Open Setup</Link>}
+              <DurableIngestDlqPanel />
             </>
           );
         }}

@@ -182,11 +182,22 @@ public sealed class SettingsAndDeploymentTests
         Assert.DoesNotContain("azure-cli", bicep, StringComparison.Ordinal);
         Assert.DoesNotContain("listKeys", bicep, StringComparison.Ordinal);
         Assert.DoesNotContain("AccountKey", bicep, StringComparison.Ordinal);
+        Assert.DoesNotContain("SharedAccessKey", bicep, StringComparison.Ordinal);
         Assert.DoesNotContain("AzureWebJobsStorage'", bicep, StringComparison.Ordinal);
         Assert.Contains("{ name: 'AZURE_FUNCTIONS_ENVIRONMENT', value: 'Production' }", bicep, StringComparison.Ordinal);
         Assert.Contains("{ name: 'AzureWebJobsStorage__accountName', value: storage.name }", bicep, StringComparison.Ordinal);
         Assert.Contains("{ name: 'BOWER_AZURE_CREDENTIAL', value: 'managed-identity' }", bicep, StringComparison.Ordinal);
         Assert.Contains("allowSharedKeyAccess: false", bicep, StringComparison.Ordinal);
+        Assert.Contains("disableLocalAuth: true", bicep, StringComparison.Ordinal);
+        Assert.Contains("requiresDuplicateDetection: true", bicep, StringComparison.Ordinal);
+        Assert.Contains("deadLetteringOnMessageExpiration: true", bicep, StringComparison.Ordinal);
+        Assert.Contains("69a216fc-b8fb-44d8-bc22-1f3c2cd27a39", bicep, StringComparison.Ordinal); // Service Bus Data Sender
+        Assert.Contains("4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0", bicep, StringComparison.Ordinal); // Service Bus Data Receiver
+        Assert.Contains("0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3", bicep, StringComparison.Ordinal); // Storage Table Data Contributor
+        Assert.Contains("allowNonAustralianRegions", bicep, StringComparison.Ordinal);
+        Assert.Contains("australiasoutheast", bicep, StringComparison.Ordinal);
+        Assert.Contains("enablePrivateEndpoints", bicep, StringComparison.Ordinal);
+        Assert.Contains("Microsoft.Insights/diagnosticSettings", bicep, StringComparison.Ordinal);
         Assert.Contains("httpsOnly: true", bicep, StringComparison.Ordinal);
         Assert.Contains("minTlsVersion: '1.2'", bicep, StringComparison.Ordinal);
         Assert.Contains("minimumTlsVersion: 'TLS1_2'", bicep, StringComparison.Ordinal);
@@ -207,6 +218,45 @@ public sealed class SettingsAndDeploymentTests
         Assert.DoesNotContain("scope: subscription()", bicep, StringComparison.Ordinal);
         Assert.DoesNotContain("8e3af657-a8ff-443c-a75c-2fe8c4bcb635", bicep + role, StringComparison.Ordinal); // Owner
         Assert.DoesNotContain("b24988ac-6180-42a0-ab88-20f7382dd24c", bicep + role, StringComparison.Ordinal); // Contributor
+    }
+
+    [Theory]
+    [InlineData("BOWER_SERVICEBUS_NAMESPACE", "Endpoint=sb://x.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=secret")]
+    [InlineData("BOWER_SERVICEBUS_NAMESPACE", "https://bower.servicebus.windows.net")]
+    [InlineData("BOWER_SERVICEBUS_NAMESPACE", "not-a-fqdn")]
+    [InlineData("BOWER_SERVICEBUS_QUEUE_NAME", "../escape")]
+    [InlineData("BOWER_SERVICEBUS_TIER", "basic")]
+    [InlineData("BOWER_SERVICEBUS_MAX_DELIVERY_COUNT", "0")]
+    [InlineData("BOWER_SERVICEBUS_MAX_DELIVERY_COUNT", "101")]
+    [InlineData("BOWER_ENQUEUE_TIMEOUT_SECONDS", "1")]
+    [InlineData("BOWER_IDENTITY_TABLE_ENDPOINT", "http://storage.table.core.windows.net")]
+    [InlineData("BOWER_IDENTITY_TABLE_ENDPOINT", "https://storage.table.core.windows.net?sig=sas")]
+    [InlineData("BOWER_IDENTITY_TABLE_NAME", "1invalid")]
+    [InlineData("BOWER_OPERATOR_AUDIENCE", "*")]
+    public void Invalid_durable_queue_settings_fail_start_up(string name, string value)
+    {
+        Dictionary<string, string?> values = Environment();
+        values["BOWER_SERVICEBUS_NAMESPACE"] = "bower-sb-test.servicebus.windows.net";
+        values["BOWER_IDENTITY_TABLE_ENDPOINT"] = "https://bowerfntest.table.core.windows.net";
+        values[name] = value;
+
+        Assert.Throws<InvalidOperationException>(() => Read(values));
+    }
+
+    [Fact]
+    public void Durable_queue_requires_identity_table_endpoint_in_production()
+    {
+        Dictionary<string, string?> values = Environment();
+        values["BOWER_SERVICEBUS_NAMESPACE"] = "bower-sb-test.servicebus.windows.net";
+
+        Assert.Throws<InvalidOperationException>(() => Read(values));
+
+        values["BOWER_IDENTITY_TABLE_ENDPOINT"] = "https://bowerfntest.table.core.windows.net";
+        FunctionSettings parsed = Read(values);
+        Assert.True(parsed.DurableQueueEnabled);
+        Assert.Equal("bower-sb-test.servicebus.windows.net", parsed.ServiceBusNamespace);
+        Assert.Equal("bower-events", parsed.ServiceBusQueueName);
+        Assert.Equal(ServiceBusTier.Standard, parsed.ServiceBusTier);
     }
 
     [Fact]
