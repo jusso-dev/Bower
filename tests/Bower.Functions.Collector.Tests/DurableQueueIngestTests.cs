@@ -15,7 +15,8 @@ public sealed class DurableQueueIngestTests
         string? scopesJson = null,
         string? privacyProfile = null,
         string? hmacKeyFile = null,
-        string hmacKeyId = "k1") =>
+        string hmacKeyId = "k1",
+        string? identityHashKeyFile = null) =>
         Harness.Settings(scopesJson: scopesJson, privacyProfile: privacyProfile, hmacKeyFile: hmacKeyFile) with
         {
             ServiceBusNamespace = "bower-sb-test.servicebus.windows.net",
@@ -25,6 +26,7 @@ public sealed class DurableQueueIngestTests
             ServiceBusTier = tier,
             ServiceBusMaxDeliveryCount = maxDeliveryCount,
             IdentityTableEndpoint = new Uri("https://bowerfntest.table.core.windows.net"),
+            IdentityHashKeyFile = identityHashKeyFile,
             PolicySources = new Bower.Packs.PolicyBundleSources
             {
                 PolicyDirectory = Harness.PolicyDirectory,
@@ -138,40 +140,75 @@ public sealed class DurableQueueIngestTests
             fields:
               - path: actor.username
                 action: hmac
+              - path: request.correlationId
+                action: hmac
+              - path: attributes.attemptNumber
+                action: hmac
             """);
         string key1 = Path.Combine(temp.Path, "k1.key");
         string key2 = Path.Combine(temp.Path, "k2.key");
+        string identityKey = Path.Combine(temp.Path, "identity.key");
         File.WriteAllText(key1, Convert.ToBase64String(Enumerable.Range(1, 32).Select(v => (byte)v).ToArray()));
         File.WriteAllText(key2, Convert.ToBase64String(Enumerable.Range(33, 32).Select(v => (byte)v).ToArray()));
+        File.WriteAllText(identityKey, Convert.ToBase64String(Enumerable.Range(65, 32).Select(v => (byte)v).ToArray()));
 
-        // Share ONE durable identity store across key rotation: attempt 1 under k1 fails Service Bus
-        // enqueue (503), key rotates to k2, retry 2 succeeds (202, not 409) with the same MessageId,
-        // and retry 3 returns 200 duplicate without re-sending.
+        // Share ONE durable identity store across key rotation with a separately managed keyed
+        // identity hash key (BOWER_IDENTITY_HASH_KEY_FILE): attempt 1 under k1 fails Service Bus
+        // enqueue (503) for BOTH the main event (with string + numeric HMAC leaves) AND a derived
+        // privacy alert (which copies HMAC-protected request.correlationId). Key rotates to k2,
+        // retry 2 succeeds (202, not 409) with the same MessageId, and retry 3 returns 200.
         InMemoryEventIdentityStore sharedIdentities = new();
         FakeDurableBroker broker1 = new(onEnqueue: _ => DurableEnqueueResult.Fail(EnqueueFailureKind.Transient, "servicebus-unavailable", TimeSpan.FromSeconds(5)));
         FakeDurableBroker broker2 = new();
-        using Harness h1 = new(DurableSettings(privacyProfile: profile, hmacKeyFile: key1, hmacKeyId: "k1"),
+        using Harness h1 = new(DurableSettings(privacyProfile: profile, hmacKeyFile: key1, hmacKeyId: "k1", identityHashKeyFile: identityKey),
             durableQueue: broker1, identityStore: sharedIdentities);
-        using Harness h2 = new(DurableSettings(privacyProfile: profile, hmacKeyFile: key2, hmacKeyId: "k2"),
+        using Harness h2 = new(DurableSettings(privacyProfile: profile, hmacKeyFile: key2, hmacKeyId: "k2", identityHashKeyFile: identityKey),
             durableQueue: broker2, identityStore: sharedIdentities);
 
-        string payload = Harness.Event("hmac-ev-1", username: "alice.private", secret: false);
+        JsonObject candidateObj = JsonNode.Parse(Harness.Event("hmac-ev-1", username: "alice.private", secret: true))!.AsObject();
+        candidateObj["request"] = new JsonObject { ["correlationId"] = "trace-rot-1" };
+        candidateObj["attributes"]!["attemptNumber"] = 7;
+        string payload = candidateObj.ToJsonString();
+
         Assert.Equal(503, (await h1.PostAsync(payload, h1.Entra.Token())).StatusCode);
         Assert.Equal(202, (await h2.PostAsync(payload, h2.Entra.Token())).StatusCode);
         Assert.Equal(200, (await h2.PostAsync(payload, h2.Entra.Token())).StatusCode);
 
-        QueuedEvent e1 = Assert.Single(Assert.Single(broker1.Batches));
-        QueuedEvent e2 = Assert.Single(Assert.Single(broker2.Batches));
-        // Redacted bodies differ because of HMAC key rotation, yet Service Bus MessageId and content hash stay compatible!
+        IReadOnlyList<QueuedEvent> batch1 = Assert.Single(broker1.Batches);
+        IReadOnlyList<QueuedEvent> batch2 = Assert.Single(broker2.Batches);
+        Assert.Equal(2, batch1.Count); // main event + derived privacy alert
+        Assert.Equal(2, batch2.Count);
+        QueuedEvent e1 = batch1[0];
+        QueuedEvent e2 = batch2[0];
+        // Redacted bodies differ because of HMAC key rotation, yet Service Bus MessageId and keyed content hash stay compatible!
         Assert.NotEqual(e1.Payload, e2.Payload);
         Assert.Equal(ServiceBusEnvelopeCodec.BuildMessageId(e1), ServiceBusEnvelopeCodec.BuildMessageId(e2));
 
-        // Same eventId with a DIFFERENT pseudonymized value (bob.private vs alice.private) MUST still return 409 Conflict!
-        string conflictingPayload = Harness.Event("hmac-ev-1", username: "bob.private", secret: false);
-        CollectorResponse conflict = await h2.PostAsync(conflictingPayload, h2.Entra.Token());
-        Assert.Equal(409, conflict.StatusCode);
-        Assert.Contains("event-identity-conflict", conflict.Body, StringComparison.Ordinal);
+        // Same eventId with a DIFFERENT pseudonymized string value (bob.private vs alice.private) MUST return 409 Conflict!
+        JsonObject conflictStrObj = JsonNode.Parse(Harness.Event("hmac-ev-1", username: "bob.private", secret: true))!.AsObject();
+        conflictStrObj["request"] = new JsonObject { ["correlationId"] = "trace-rot-1" };
+        conflictStrObj["attributes"]!["attemptNumber"] = 7;
+        CollectorResponse conflictStr = await h2.PostAsync(conflictStrObj.ToJsonString(), h2.Entra.Token());
+        Assert.Equal(409, conflictStr.StatusCode);
+        Assert.Contains("event-identity-conflict", conflictStr.Body, StringComparison.Ordinal);
+
+        // Same eventId with a DIFFERENT pseudonymized numeric leaf (8 vs 7) MUST also return 409 Conflict!
+        JsonObject conflictNumObj = JsonNode.Parse(Harness.Event("hmac-ev-1", username: "alice.private", secret: true))!.AsObject();
+        conflictNumObj["request"] = new JsonObject { ["correlationId"] = "trace-rot-1" };
+        conflictNumObj["attributes"]!["attemptNumber"] = 8;
+        CollectorResponse conflictNum = await h2.PostAsync(conflictNumObj.ToJsonString(), h2.Entra.Token());
+        Assert.Equal(409, conflictNum.StatusCode);
         Assert.Single(broker2.Batches);
+
+        // Large source arrays traverse in O(N) without blowing up CPU.
+        JsonObject largeArrayObj = JsonNode.Parse(Harness.Event("hmac-arr-1", username: "alice.private", secret: false))!.AsObject();
+        JsonArray samples = new(Enumerable.Repeat(0, 5_000).Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
+        largeArrayObj["attributes"] = new JsonObject { ["samples"] = samples };
+        string largeJson = largeArrayObj.ToJsonString();
+        byte[] keyBytes = Enumerable.Range(65, 32).Select(v => (byte)v).ToArray();
+        string hash1 = Bower.Persistence.ReplayContent.ComputeRotationSafeHash(largeJson, largeJson, "hmac-arr-1", keyBytes);
+        string hash2 = Bower.Persistence.ReplayContent.ComputeRotationSafeHash(largeJson, largeJson, "hmac-arr-1", keyBytes);
+        Assert.Equal(hash1, hash2);
     }
 
     [Fact]
@@ -567,9 +604,10 @@ public sealed class DurableQueueIngestTests
         TrackedMessage slowOk = TrackedMessage.FromEvent("slow-ok-1", sequenceNumber: 1, deliveryCount: 1);
         TrackedMessage long429 = TrackedMessage.FromEvent("long-429-1", sequenceNumber: 2, deliveryCount: 5);
         TrackedMessage paused = TrackedMessage.FromEvent("paused-1", sequenceNumber: 3, deliveryCount: 5);
+        DeliveryQueueMessage pausedReplayed = paused.ToMessage() with { MessageId = "replay:dlq-paused-1" };
 
         DeliveryBatchSummary summary = await processor.ProcessBatchAsync(
-            [slowOk.ToMessage(), long429.ToMessage(), paused.ToMessage()],
+            [slowOk.ToMessage(), long429.ToMessage(), pausedReplayed],
             TestContext.Current.CancellationToken);
 
         Assert.Equal(new DeliveryBatchSummary(Completed: 1, Abandoned: 0, DeadLettered: 0, Deferred: 2), summary);
@@ -578,8 +616,16 @@ public sealed class DurableQueueIngestTests
         Assert.Equal("completed", long429.Outcome);
         Assert.Equal("completed", paused.Outcome);
         Assert.Equal(2, broker.ScheduledRetries.Count);
-        Assert.Contains(broker.ScheduledRetries, r => r.Item.EventId == "long-429-1" && r.ScheduledAt == now.AddSeconds(600) && r.Attempt == 1);
-        Assert.Contains(broker.ScheduledRetries, r => r.Item.EventId == "paused-1" && r.ScheduledAt == now.AddSeconds(120) && r.Attempt == 1);
+        Assert.Contains(broker.ScheduledRetries, r =>
+            r.Item.EventId == "long-429-1"
+            && r.SourceMessageId == long429.MessageId
+            && r.ScheduledAt == now.AddSeconds(600)
+            && r.Attempt == 1);
+        Assert.Contains(broker.ScheduledRetries, r =>
+            r.Item.EventId == "paused-1"
+            && r.SourceMessageId == "replay:dlq-paused-1"
+            && r.ScheduledAt == now.AddSeconds(120)
+            && r.Attempt == 1);
     }
 
     [Fact]
@@ -675,13 +721,17 @@ public sealed class DurableQueueIngestTests
         Assert.Equal("op-oid-1", target[AzureServiceBusIngestBroker.PropertyReplayedBy]);
         Assert.Equal(99L, target[AzureServiceBusIngestBroker.PropertyOriginalSequenceNumber]);
 
-        // Deferred retry MessageId depends only on original message ID + attempt number, never wall-clock time.
+        // Deferred retry MessageId depends on the source message ID + attempt number, so a replayed
+        // message (replay:...) never collides with the original intake message's first deferral.
         string id1 = ServiceBusEnvelopeCodec.BuildDeferredRetryMessageId("sha256:v2:abc", 1);
         string id2 = ServiceBusEnvelopeCodec.BuildDeferredRetryMessageId("sha256:v2:abc", 1);
+        string idReplayed = ServiceBusEnvelopeCodec.BuildDeferredRetryMessageId("replay:def", 1);
         string idAttempt2 = ServiceBusEnvelopeCodec.BuildDeferredRetryMessageId("sha256:v2:abc", 2);
         Assert.Equal(id1, id2);
+        Assert.NotEqual(id1, idReplayed);
         Assert.NotEqual(id1, idAttempt2);
         Assert.True(id1.Length <= ServiceBusEnvelopeCodec.MaximumServiceBusMessageIdLength);
+        Assert.True(idReplayed.Length <= ServiceBusEnvelopeCodec.MaximumServiceBusMessageIdLength);
     }
 
     [Fact]
@@ -771,7 +821,7 @@ public sealed class DurableQueueIngestTests
         IReadOnlyList<DeadLetterMessageMetadata>? deadLetters = null) : IDurableIngestBroker
     {
         public List<IReadOnlyList<QueuedEvent>> Batches { get; } = [];
-        public List<(QueuedEvent Item, DateTimeOffset ScheduledAt, int Attempt)> ScheduledRetries { get; } = [];
+        public List<(QueuedEvent Item, string SourceMessageId, DateTimeOffset ScheduledAt, int Attempt)> ScheduledRetries { get; } = [];
         public string? LastReplayOperator { get; private set; }
         public string QueueName => "bower-events";
         public int MaximumMessageBytes => ServiceBusEnvelopeCodec.MaximumBodyBytes(tier);
@@ -785,12 +835,13 @@ public sealed class DurableQueueIngestTests
 
         public Task ScheduleRetryAsync(
             QueuedEvent item,
+            string sourceMessageId,
             DateTimeOffset scheduledEnqueueTimeUtc,
             int deferredRetryAttempt,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ScheduledRetries.Add((item, scheduledEnqueueTimeUtc, deferredRetryAttempt));
+            ScheduledRetries.Add((item, sourceMessageId, scheduledEnqueueTimeUtc, deferredRetryAttempt));
             return Task.CompletedTask;
         }
 

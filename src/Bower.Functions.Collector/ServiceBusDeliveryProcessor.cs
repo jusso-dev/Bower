@@ -192,7 +192,12 @@ public sealed partial class ServiceBusDeliveryProcessor(
                     DateTimeOffset scheduledAt = ComputeDeferredEnqueueTime(failure, now);
                     try
                     {
-                        await broker.ScheduleRetryAsync(queued, scheduledAt, message.DeferredRetryCount + 1, cancellationToken);
+                        await broker.ScheduleRetryAsync(
+                            queued,
+                            message.MessageId,
+                            scheduledAt,
+                            message.DeferredRetryCount + 1,
+                            cancellationToken);
                         activeLocks.TryRemove(message.SequenceNumber, out _);
                         await message.CompleteAsync(cancellationToken);
                         deferred++;

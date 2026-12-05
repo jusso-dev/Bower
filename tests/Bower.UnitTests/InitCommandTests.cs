@@ -91,15 +91,24 @@ public sealed class InitCommandTests
     }
 
     [Fact]
-    public void LinuxSyslog_GatewayRelpWithUserAssignedMsiAndJson_WritesValidMutualTlsConfigWithoutLeakingSecrets()
+    public async Task LinuxSyslog_GatewayRelpWithUserAssignedMsiAndJson_WritesValidMutualTlsConfigWithoutLeakingSecrets()
     {
+        CancellationToken ct = TestContext.Current.CancellationToken;
         using TemporaryDirectory directory = new();
         string outDir = Path.Combine(directory.Path, "gateway");
         const string clientId = "11111111-2222-3333-4444-555555555555";
 
-        using StringWriter captured = new();
-        int exit = InitCommands.LinuxSyslog(
-        [
+        // Run the CLI in an isolated child process so we capture its complete stdout (including
+        // any direct Console.Out writes from helpers) without racing parallel tests on Console.SetOut.
+        string cliExecutable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "bower.exe" : "bower");
+        System.Diagnostics.ProcessStartInfo start = new(cliExecutable)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (string arg in new[]
+        {
+            "init", "linux-syslog",
             "--out-dir", outDir,
             "--pack-source", PackSource,
             "--mode", "gateway-relp",
@@ -107,11 +116,21 @@ public sealed class InitCommandTests
             "--collector-host", "bower-gw.example.internal",
             "--azure-client-id", clientId,
             "--json"
-        ],
-        captured);
+        })
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using System.Diagnostics.Process process = System.Diagnostics.Process.Start(start)!;
+        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+        int exit = process.ExitCode;
+        string stdout = await stdoutTask;
+        string stderr = await stderrTask;
 
         Assert.Equal(0, exit);
-        string stdout = captured.ToString();
+        Assert.True(string.IsNullOrWhiteSpace(stderr), $"Unexpected stderr: {stderr}");
         string privateKey = File.ReadAllText(Path.Combine(outDir, "keys", "bower-signing.key.pem"));
         string hmacKey = File.ReadAllText(Path.Combine(outDir, "secrets", "bower-hmac.key")).Trim();
         Assert.DoesNotContain("BEGIN PRIVATE KEY", stdout, StringComparison.Ordinal);

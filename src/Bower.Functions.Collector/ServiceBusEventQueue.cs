@@ -96,6 +96,7 @@ public interface IDurableIngestBroker
 
     Task ScheduleRetryAsync(
         QueuedEvent item,
+        string sourceMessageId,
         DateTimeOffset scheduledEnqueueTimeUtc,
         int deferredRetryAttempt,
         CancellationToken cancellationToken);
@@ -419,13 +420,16 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
 
     public async Task ScheduleRetryAsync(
         QueuedEvent item,
+        string sourceMessageId,
         DateTimeOffset scheduledEnqueueTimeUtc,
         int deferredRetryAttempt,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(item);
         (ServiceBusQueuedEnvelope envelope, byte[] bytes) = ServiceBusEnvelopeCodec.Encode(item);
-        string baseMessageId = ServiceBusEnvelopeCodec.BuildMessageId(item);
+        string baseMessageId = string.IsNullOrWhiteSpace(sourceMessageId)
+            ? ServiceBusEnvelopeCodec.BuildMessageId(item)
+            : sourceMessageId;
         ServiceBusMessage message = new(bytes)
         {
             MessageId = ServiceBusEnvelopeCodec.BuildDeferredRetryMessageId(

@@ -76,6 +76,8 @@ public static class FunctionCollectorServices
             broker: resolvedQueue,
             identityStore: resolvedIdentityStore));
 
+        byte[]? identityHashKey = LoadIdentityHashKey(settings.IdentityHashKeyFile);
+
         services.AddSingleton(provider => new FunctionCollector(
             settings,
             bundle,
@@ -89,8 +91,40 @@ public static class FunctionCollectorServices
             resolvedQueue,
             resolvedIdentityStore,
             provider.GetRequiredService<IOperatorAuthenticator>(),
-            provider.GetRequiredService<FunctionEventIdentityConflicts>()));
+            provider.GetRequiredService<FunctionEventIdentityConflicts>(),
+            identityHashKey));
         return services;
+    }
+
+    private static byte[]? LoadIdentityHashKey(string? keyFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(keyFilePath))
+        {
+            return null;
+        }
+
+        if (!File.Exists(keyFilePath))
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE does not exist.");
+        }
+
+        string raw = File.ReadAllText(keyFilePath).Trim();
+        byte[] decoded;
+        try
+        {
+            decoded = Convert.FromBase64String(raw);
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE must contain a base64-encoded key of at least 32 bytes.");
+        }
+
+        if (decoded.Length < 32)
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE must contain at least 32 bytes of key material.");
+        }
+
+        return decoded;
     }
 
     public static IProducerAuthenticator CreateAuthenticator(FunctionSettings settings)

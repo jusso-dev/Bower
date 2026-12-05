@@ -81,12 +81,17 @@ public sealed class DurableIngestManagementTests
             Assert.True(replayed.OutcomeAuditRecorded);
         }
 
-        // 5. Collector outage during replay returns 503 and still audits the failed attempt with redacted justification.
+        // 5. Collector outage during replay returns 503 and still audits the failed attempt with redacted justification
+        //    (stripping both cloud access keys and embedded Authorization: Bearer credentials while keeping prose).
         fakeClient.FailReplay = true;
         using (HttpRequestMessage failedReplay = Request(HttpMethod.Post, "/api/durable-ingest/dead-letters/replay", "op-1", "Operator One", BowerRoles.Operator))
         {
             failedReplay.Content = JsonContent.Create(
-                new DurableIngestReplayRequest([102], null, 10, "Retry after fix AKIAIOSFODNN7EXAMPLE"),
+                new DurableIngestReplayRequest(
+                    [102],
+                    null,
+                    10,
+                    "Retry after fix AKIAIOSFODNN7EXAMPLE Authorization: Bearer opaque-example-credential"),
                 ManagementJsonContext.Default.DurableIngestReplayRequest);
             HttpResponseMessage resp = await client.SendAsync(failedReplay, ct);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
@@ -109,6 +114,7 @@ public sealed class DurableIngestManagementTests
                 && entry.Justification is not null
                 && entry.Justification.Contains("Retry after fix", StringComparison.Ordinal));
             Assert.DoesNotContain("AKIAIOSFODNN7EXAMPLE", redactedEntry.Justification!, StringComparison.Ordinal);
+            Assert.DoesNotContain("opaque-example-credential", redactedEntry.Justification!, StringComparison.Ordinal);
             Assert.Contains(audit, entry =>
                 entry.Action == "durable-ingest.dlq.replay"
                 && entry.ActorObjectId == "op-1"

@@ -45,7 +45,8 @@ public sealed partial class FunctionCollector(
     IDurableIngestBroker? durableQueue = null,
     IEventIdentityStore? identityStore = null,
     IOperatorAuthenticator? operatorAuthenticator = null,
-    FunctionEventIdentityConflicts? conflicts = null)
+    FunctionEventIdentityConflicts? conflicts = null,
+    byte[]? identityHashKey = null)
 {
     public const int MaximumPayloadBytes = JsonEventRedactor.MaximumPayloadBytes;
     public const int MaximumReplayRequestBytes = 64 * 1024;
@@ -405,9 +406,11 @@ public sealed partial class FunctionCollector(
                 EventIdentityCheckOutcome outcome;
                 try
                 {
-                    string contentHash = isMain
-                        ? ReplayContent.ComputeRotationSafeHash(item.Payload, candidateJson, item.EventId)
-                        : ReplayContent.ComputeHash(item.Payload);
+                    // Apply keyed rotation-safe hashing to BOTH the main event AND derived privacy alerts
+                    // (which copy redacted Request fields from the source event), falling back to exact
+                    // hashing when no separate BOWER_IDENTITY_HASH_KEY_FILE is configured.
+                    string contentHash = ReplayContent.ComputeRotationSafeHash(
+                        item.Payload, candidateJson, item.EventId, identityHashKey);
                     outcome = await identityStore.CheckAndRecordAsync(
                         item.EventId, item.Fingerprint, contentHash, now, cancellationToken);
                 }

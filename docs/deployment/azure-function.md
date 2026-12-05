@@ -315,6 +315,7 @@ DCR (Monitoring Metrics Publisher on this DCR only) → BowerSecurity_CL / Senti
 | `BOWER_ENQUEUE_TIMEOUT_SECONDS` | `15` | Bounded intake enqueue timeout (5–120). |
 | `BOWER_IDENTITY_TABLE_ENDPOINT` | — | HTTPS Table Storage URL for hash-only 409 identity conflict records (required in Production durable mode; OAuth only). |
 | `BOWER_IDENTITY_TABLE_NAME` | `BowerEventIdentities` | Table name for identity records (no raw `eventId` or event payloads). |
+| `BOWER_IDENTITY_HASH_KEY_FILE` | — | Optional path to a separately managed base64 key file (≥ 32 bytes) used for keyed, privacy-key-rotation-stable identity comparison digests when `hmac` privacy actions are enabled. Without it, identity conflict hashing uses exact redacted payload hashes (never unkeyed hashes of raw PII). |
 | `BOWER_OPERATOR_AUDIENCE` | `BOWER_ENTRA_AUDIENCE` | Entra audience for `/v1/dead-letters` (`Bower.Viewer`+) and `/v1/dead-letters/replay` (`Bower.Operator`+). |
 
 Service Bus and Table Storage always authenticate with the Function App's **system-assigned** managed identity (matching the Bicep role assignments), even when `BOWER_AZURE_CLIENT_ID` selects a user-assigned identity for DCR Logs Ingestion.

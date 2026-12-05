@@ -111,6 +111,13 @@ public sealed record FunctionSettings
     public string IdentityTableName { get; init; } = DefaultIdentityTableName;
 
     /// <summary>
+    /// Optional path to a separately managed 32+ byte base64 key file (<c>BOWER_IDENTITY_HASH_KEY_FILE</c>)
+    /// used to compute keyed, privacy-key-rotation-stable comparison digests for HMAC-pseudonymized
+    /// fields in the durable identity store (never an unkeyed hash of raw PII).
+    /// </summary>
+    public string? IdentityHashKeyFile { get; init; }
+
+    /// <summary>
     /// Optional Entra audience for operator DLQ inspection and replay routes. Defaults to
     /// <see cref="EntraAudience"/> when omitted.
     /// </summary>
@@ -165,7 +172,8 @@ public sealed record FunctionSettings
             ServiceBusMaxDeliveryCount = ReadInt(read, "BOWER_SERVICEBUS_MAX_DELIVERY_COUNT", 10),
             EnqueueTimeout = TimeSpan.FromSeconds(ReadInt(read, "BOWER_ENQUEUE_TIMEOUT_SECONDS", 15)),
             IdentityTableEndpoint = identityTableEndpoint is null ? null : ParseUri(identityTableEndpoint, "BOWER_IDENTITY_TABLE_ENDPOINT"),
-            IdentityTableName = Blank(read("BOWER_IDENTITY_TABLE_NAME")) ?? DefaultIdentityTableName
+            IdentityTableName = Blank(read("BOWER_IDENTITY_TABLE_NAME")) ?? DefaultIdentityTableName,
+            IdentityHashKeyFile = ResolveOptional(read("BOWER_IDENTITY_HASH_KEY_FILE"))
         };
         settings.Validate();
         return settings;

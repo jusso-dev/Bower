@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Bower.Abstractions;
 using Bower.Redaction;
 using Microsoft.AspNetCore.Mvc;
@@ -12,7 +13,7 @@ namespace Bower.Management.Api;
 /// Fleet-level dead-letter queue visibility (metadata only) and role-gated, audited replay
 /// for the durable Azure Functions ingest collector (#137).
 /// </summary>
-internal static class DurableIngestEndpoints
+internal static partial class DurableIngestEndpoints
 {
     private const long ReplayBodyLimit = 32 * 1024;
     private const int MaximumBatchSize = 200;
@@ -201,7 +202,7 @@ internal static class DurableIngestEndpoints
             cleaned.Append(char.IsControl(ch) ? ' ' : ch);
         }
 
-        string bounded = cleaned.ToString().Trim();
+        string bounded = ScrubEmbeddedCredentials(cleaned.ToString().Trim());
         using MemoryStream stream = new();
         using (Utf8JsonWriter writer = new(stream))
         {
@@ -234,6 +235,24 @@ internal static class DurableIngestEndpoints
 
         return "[REDACTED]";
     }
+
+    private static string ScrubEmbeddedCredentials(string text)
+    {
+        string scrubbed = EmbeddedAuthHeaderRegex().Replace(text, "[REDACTED]");
+        return EmbeddedKeyParamRegex().Replace(scrubbed, "$1=[REDACTED]");
+    }
+
+    [GeneratedRegex(
+        @"(?i)\b(?:authorization\s*[:=]\s*)?(?:bearer|basic|token)\s+[A-Za-z0-9\-._~+/]+=*",
+        RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: 100)]
+    private static partial Regex EmbeddedAuthHeaderRegex();
+
+    [GeneratedRegex(
+        @"(?i)\b(SharedAccessKey|AccountKey|sig)\s*=\s*[^\s;&""']+",
+        RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: 100)]
+    private static partial Regex EmbeddedKeyParamRegex();
 
     private static string BuildAttemptAuditTarget(string host, DurableIngestReplayRequest request)
     {
