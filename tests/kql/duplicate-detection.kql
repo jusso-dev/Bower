@@ -1,0 +1,22 @@
+// Claim: Identify duplicate (CollectorId, EventId) rows and confirm replay-safe deduplication (#136).
+// Parameters:
+//   runId       - Synthetic run correlation prefix
+//   windowStart - Inclusive UTC start of the run window
+//   windowEnd   - Inclusive UTC end of the run window
+//   collectorId - Optional CollectorId filter (empty string matches all collectors)
+let runId = "REPLACE_RUN_ID";
+let windowStart = datetime(2026-12-05T00:00:00Z);
+let windowEnd = datetime(2026-12-05T01:00:00Z);
+let collectorId = "";
+BowerSecurity_CL
+| where TimeGenerated between (windowStart .. windowEnd)
+| where RequestCorrelationId startswith strcat(runId, ":")
+| where isempty(collectorId) or CollectorId == collectorId
+| summarize RowCount = count(), FirstIngested = min(ingestion_time()), LastIngested = max(ingestion_time())
+    by CollectorId, EventId
+| summarize
+    DistinctEvents = count(),
+    DuplicateEventIds = countif(RowCount > 1),
+    ExtraDuplicateRows = sum(iff(RowCount > 1, RowCount - 1, long(0))),
+    MaxCopiesPerEvent = max(RowCount)
+| extend Passed = (DuplicateEventIds == 0)

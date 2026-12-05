@@ -1,0 +1,23 @@
+// Claim: Measure end-to-end ingestion latency percentiles overall and per SourceAdapter / delivery mode (#136).
+// Parameters:
+//   runId       - Synthetic run correlation prefix
+//   windowStart - Inclusive UTC start of the run window
+//   windowEnd   - Inclusive UTC end of the run window
+let runId = "REPLACE_RUN_ID";
+let windowStart = datetime(2026-12-05T00:00:00Z);
+let windowEnd = datetime(2026-12-05T01:00:00Z);
+BowerSecurity_CL
+| where TimeGenerated between (windowStart .. windowEnd)
+| where RequestCorrelationId startswith strcat(runId, ":")
+| summarize FirstIngested = min(ingestion_time()), EventTime = min(TimeGenerated), SourceAdapter = any(SourceAdapter)
+    by CollectorId, EventId
+| extend LatencySeconds = datetime_diff('millisecond', FirstIngested, EventTime) / 1000.0
+| where LatencySeconds >= 0
+| summarize
+    Events = count(),
+    P50Seconds = percentile(LatencySeconds, 50),
+    P95Seconds = percentile(LatencySeconds, 95),
+    P99Seconds = percentile(LatencySeconds, 99),
+    MaxSeconds = max(LatencySeconds)
+    by SourceAdapter
+| order by SourceAdapter asc

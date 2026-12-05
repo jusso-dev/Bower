@@ -1,0 +1,26 @@
+// Claim: Zero acknowledged event loss in BowerSecurity_CL for a synthetic lab run (#136).
+// Parameters:
+//   runId         - Synthetic run correlation prefix (e.g. "bower-lab-20261205-01")
+//   windowStart   - Inclusive UTC start of the run window
+//   windowEnd     - Inclusive UTC end of the run window
+//   collectorId   - Optional CollectorId filter (empty string matches all collectors)
+//   expectedCount - Total distinct acknowledged events recorded by the producer harness
+let runId = "REPLACE_RUN_ID";
+let windowStart = datetime(2026-12-05T00:00:00Z);
+let windowEnd = datetime(2026-12-05T01:00:00Z);
+let collectorId = "";
+let expectedCount = long(0);
+BowerSecurity_CL
+| where TimeGenerated between (windowStart .. windowEnd)
+| where RequestCorrelationId startswith strcat(runId, ":")
+| where isempty(collectorId) or CollectorId == collectorId
+| where EventType != "sensitive_data_detected"
+| summarize
+    RawRows = count(),
+    DistinctEvents = dcount(strcat(CollectorId, "|", EventId)),
+    FirstTimeGenerated = min(TimeGenerated),
+    LastIngestionTime = max(ingestion_time())
+| extend
+    ExpectedEvents = expectedCount,
+    MissingEvents = iff(expectedCount > DistinctEvents, expectedCount - DistinctEvents, long(0)),
+    Passed = (DistinctEvents == expectedCount)

@@ -1,0 +1,33 @@
+// Claim: Zero raw secret patterns and zero default-denied event types reach BowerSecurity_CL (#136).
+// Parameters:
+//   runId           - Synthetic run correlation prefix
+//   windowStart     - Inclusive UTC start of the run window
+//   windowEnd       - Inclusive UTC end of the run window
+//   deniedTypes     - Dynamic list of synthetic denied event types submitted during the run
+//   canaryMarker    - Safe synthetic non-secret prefix used in redaction canary checks
+let runId = "REPLACE_RUN_ID";
+let windowStart = datetime(2026-12-05T00:00:00Z);
+let windowEnd = datetime(2026-12-05T01:00:00Z);
+let deniedTypes = dynamic(["page_view", "debug_trace", "health_ping_noise", "unknown_telemetry_event"]);
+let canaryMarker = "BOWER-LAB-UNREDACTED-CANARY";
+BowerSecurity_CL
+| where TimeGenerated between (windowStart .. windowEnd)
+| where RequestCorrelationId startswith strcat(runId, ":")
+| summarize arg_max(ingestion_time(), *) by CollectorId, EventId
+| extend SerializedRow = tostring(pack_all())
+| extend
+    HasCanaryLeak = SerializedRow contains canaryMarker,
+    HasJwtPattern = SerializedRow matches regex @"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+    HasAwsKeyPattern = SerializedRow matches regex @"\b(AKIA|ASIA)[0-9A-Z]{16}\b",
+    HasBearerPattern = SerializedRow matches regex @"(?i)bearer\s+[A-Za-z0-9._~+/=-]{20,}",
+    IsDeniedType = EventType in (deniedTypes)
+| summarize
+    InspectedEvents = count(),
+    CanaryLeaks = countif(HasCanaryLeak),
+    JwtLeaks = countif(HasJwtPattern),
+    AwsKeyLeaks = countif(HasAwsKeyPattern),
+    BearerLeaks = countif(HasBearerPattern),
+    DeniedEventsDelivered = countif(IsDeniedType)
+| extend
+    TotalLeaks = CanaryLeaks + JwtLeaks + AwsKeyLeaks + BearerLeaks,
+    Passed = (CanaryLeaks == 0 and JwtLeaks == 0 and AwsKeyLeaks == 0 and BearerLeaks == 0 and DeniedEventsDelivered == 0)
