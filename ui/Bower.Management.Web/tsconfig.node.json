@@ -13,5 +13,5 @@
     "strict": true,
     "types": ["node"]
   },
-  "include": ["playwright.config.ts", "vite.config.ts", "vitest.config.ts"]
+  "include": ["playwright.config.ts", "vite.config.ts", "vitest.config.ts", "vitest.oracle.config.ts"]
 }
