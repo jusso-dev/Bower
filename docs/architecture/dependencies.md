@@ -206,3 +206,9 @@ and field lengths are bounded; unsupported APIs and read errors fail the
 qualification. The production collector retains its existing SQLite dependency.
 The API must be exercised on the owned Windows host; cross-platform compilation
 and mocked tests do not establish native compatibility.
+
+## Management console oracle tests (`ui/Bower.Management.Web`)
+
+| Dependency | Scope | Reason and alternatives |
+|---|---|---|
+| `@tanstack/oracles` 0.0.1, `fast-check` 4.11.0 (MIT) | Development and test only (`devDependencies` in `ui/Bower.Management.Web`); never bundled into the production console | Law-based oracle testing with independent reference models, shrinking counterexamples, and mutation gap checking (`oracle-gaps`) for stateful console hooks and pure utilities. Alternatives: hand-written unit tests alone (missed out-of-order fetch races and stale `refreshError` transitions in `useResource`); raw property testing without `oracle-gaps` (no mutation-driven gap detection or calibration checks). |
