@@ -14,9 +14,11 @@ native `librdkafka` to the collector binary (see
   `behavior.on.error=fail`. Confluent's HTTP sink treats any `2xx` response as
   success (Bower `/v1/events` returns `202` newly queued or `200` exact
   duplicate); do not place a proxy in front of `/v1/events` that synthesises
-  other `2xx` responses. Because this template declares no Single Message
-  Transform, upstream producers or an SMT must populate the deterministic
-  `eventId` and `labels.kafka.*` fields before HTTP delivery.
+  other `2xx` responses. Because a Kafka producer cannot know a record's final
+  offset before sending and this template declares no Single Message Transform,
+  a sink-side SMT or another post-consumption step with access to the record
+  coordinates and topic ID must populate the deterministic `eventId` and
+  `labels.kafka.*` fields before HTTP delivery.
 - `bridge.py`: stdlib-only Python reference implementation of the bridge contract:
   explicit topic allow-list validation, deterministic `eventId` derivation from
   `(topic, topic_id, partition, offset)`, secret-file bearer token loading,

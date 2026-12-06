@@ -1,10 +1,13 @@
 # Kafka source (HTTP bridge pattern)
 
 Some estates already centralise application security events on Apache Kafka.
-Bower connects to Kafka through a narrow **Kafka-to-HTTP bridge** (such as Kafka
-Connect HTTP sink or a small consumer sidecar) that posts events to the
-collector's `POST /v1/events` endpoint and commits consumer offsets **only on
-HTTP `202 Accepted` (newly queued) or `200 OK` (exact idempotent duplicate)**.
+Bower connects to Kafka through a narrow **Kafka-to-HTTP bridge** (a custom
+consumer sidecar such as `examples/kafka-bridge/bridge.py`, or Kafka Connect
+HTTP sink) that posts events to the collector's `POST /v1/events` endpoint and
+commits consumer offsets only after collector acceptance (`202 Accepted` newly
+queued or `200 OK` exact idempotent duplicate in a custom bridge; Confluent's
+HTTP Sink treats any `2xx` as success, so connect directly to `/v1/events`
+without a proxy that synthesises other `2xx` codes).
 
 ## Architecture decision
 
@@ -76,9 +79,11 @@ executable reference bridge contract under
   `behavior.on.error=fail` and raw-message error logging disabled. Confluent's
   HTTP Sink treats any `2xx` response as success (Bower `/v1/events` returns
   only `202` or `200` for accepted events; do not put an intermediary in front
-  of `/v1/events` that synthesises other `2xx` codes). Upstream producers or a
-  Kafka Connect Single Message Transform (SMT) must populate the deterministic
-  `eventId` and `labels.kafka.*` fields before delivery.
+  of `/v1/events` that synthesises other `2xx` codes). Because a Kafka producer
+  cannot know a record's final offset before sending, a sink-side Single
+  Message Transform (SMT) or another post-consumption step with access to the
+  record coordinates and topic ID must populate the deterministic `eventId` and
+  `labels.kafka.*` fields before delivery.
 - [`bridge.py`](../../examples/kafka-bridge/bridge.py) and
   [`test_bridge.py`](../../examples/kafka-bridge/test_bridge.py): stdlib-only
   reference contract exercising allow-list enforcement, deterministic
