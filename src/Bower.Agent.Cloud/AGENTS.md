@@ -39,6 +39,5 @@ candidate events to a Bower collector. Event selection stays in collector policy
 - Unit tests use fakes for queues, S3 and credential HTTP (`HttpMessageHandler`); no
   live cloud calls.
 - Exit with a status code on fatal errors (PID 1 aborts can hang).
-- Bower code here must stay trim/AOT safe (it is analysed on every build). The host is
-  not published as Native AOT only because Google.Apis.Auth needs Newtonsoft.Json
-  reflection; see docs/architecture/dependencies.md.
+- Bower code here must stay trim/AOT safe (it is analysed on every build and published
+  as Native AOT; see docs/architecture/dependencies.md).

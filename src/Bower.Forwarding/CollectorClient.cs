@@ -129,11 +129,15 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
 
     private static async Task<JsonDocument?> ReadJsonAsync(HttpContent content, CancellationToken token)
     {
-        if (!string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
-            || content.Headers.ContentLength > 64 * 1024) return null;
-        await content.LoadIntoBufferAsync(64 * 1024, token);
-        return JsonDocument.Parse(await content.ReadAsByteArrayAsync(token),
-            new JsonDocumentOptions { AllowDuplicateProperties = false });
+        if (!string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        byte[]? body = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, 64 * 1024, token);
+        return body is null
+            ? null
+            : JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
     }
 
     private static string? Text(JsonElement root, string key) =>

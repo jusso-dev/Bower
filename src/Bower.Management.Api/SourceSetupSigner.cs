@@ -20,28 +20,8 @@ public sealed class SourceSetupSigner
 
     public bool Configured => privateKeyPem is not null;
 
-    public static SourceSetupSigner FromFile(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return new SourceSetupSigner(null);
-        }
-
-        try
-        {
-            string pem = File.ReadAllText(path);
-            _ = Bower.Integrity.DetachedSigner.Sign([], pem);
-            return new SourceSetupSigner(pem);
-        }
-        catch (Exception exception) when (exception is IOException
-            or UnauthorizedAccessException
-            or ArgumentException
-            or CryptographicException)
-        {
-            throw new InvalidOperationException(
-                $"{KeyFileSetting} must name a readable ECDSA P-256 private key PEM file.");
-        }
-    }
+    public static SourceSetupSigner FromFile(string? path) =>
+        new(Bower.Integrity.DetachedSigner.LoadOptionalPrivateKey(path, KeyFileSetting));
 
     /// <summary>Signs an approved request. The approval timestamp is the review time, so every download signs the same fields.</summary>
     public SignedSourceSetup Sign(SourceSetupRequestDetail request)

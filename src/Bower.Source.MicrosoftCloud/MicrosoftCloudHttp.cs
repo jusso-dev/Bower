@@ -300,43 +300,26 @@ public sealed class MicrosoftCloudHttp(
 
     private async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
-        if (response.Content.Headers.ContentLength > MaximumResponseBytes)
+        byte[]? bytes;
+        try
+        {
+            bytes = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                response.Content, MaximumResponseBytes, cancellationToken);
+        }
+        catch (InvalidDataException)
+        {
+            // Corrupt gzip or deflate content.
+            throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseInvalid, response.StatusCode);
+        }
+
+        if (bytes is null)
         {
             throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseTooLarge, response.StatusCode);
         }
 
-        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using MemoryStream buffer = new();
-        byte[] chunk = new byte[81_920];
-        int read;
-        while (true)
-        {
-            try
-            {
-                read = await stream.ReadAsync(chunk, cancellationToken);
-            }
-            catch (InvalidDataException)
-            {
-                // Corrupt gzip or deflate content.
-                throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseInvalid, response.StatusCode);
-            }
-
-            if (read == 0)
-            {
-                break;
-            }
-
-            if (buffer.Length + read > MaximumResponseBytes)
-            {
-                throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseTooLarge, response.StatusCode);
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
         try
         {
-            return JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length), new JsonDocumentOptions { MaxDepth = 32 });
+            return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
         }
         catch (JsonException)
         {
@@ -358,32 +341,15 @@ public sealed class MicrosoftCloudHttp(
         try
         {
             const int maximumErrorBytes = 8_192;
-            if (response.Content.Headers.ContentLength > maximumErrorBytes)
-            {
-                return false;
-            }
-
-            await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using MemoryStream buffer = new();
-            byte[] chunk = new byte[2_048];
-            int read;
-            while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
-            {
-                if (buffer.Length + read > maximumErrorBytes)
-                {
-                    return false;
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
-
-            if (buffer.Length == 0)
+            byte[]? bytes = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                response.Content, maximumErrorBytes, cancellationToken);
+            if (bytes is null || bytes.Length == 0)
             {
                 return false;
             }
 
             using JsonDocument document = JsonDocument.Parse(
-                buffer.GetBuffer().AsMemory(0, (int)buffer.Length),
+                bytes,
                 new JsonDocumentOptions { MaxDepth = 16 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("error", out JsonElement error)

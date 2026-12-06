@@ -100,7 +100,7 @@ public static class CollectorEnrolment
         {
             using ECDsa key = ECDsa.Create();
             key.ImportFromPem(pem);
-            if (key.KeySize != 256)
+            if (!DetachedSigner.IsP256(key))
             {
                 return false;
             }

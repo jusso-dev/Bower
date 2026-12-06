@@ -19,7 +19,7 @@ internal static class PolicyCommands
 
     private const string FailOnChange = "--fail-on-change";
 
-    private static readonly CollectorIdentity Identity = new("bower-cli", "0.1.0", "policy-test", "policy-test");
+    private static readonly CollectorIdentity Identity = new("bower-cli", Bower.Contracts.BowerVersion.Current, "policy-test", "policy-test");
 
     /// <summary>
     /// Loads the bundle exactly as the collector does (policy directory, signed packs,

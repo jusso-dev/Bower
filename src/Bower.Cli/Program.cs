@@ -121,10 +121,7 @@ static int PipelineTemplate(string[] args)
 
 static async Task<int> InspectQueueAsync(string[] args)
 {
-    string path = GetOption(args, "--database")
-        ?? Path.Combine(Directory.GetCurrentDirectory(), "data", "bower.db");
-    SqliteEventStore queue = new(path, 10L * 1024 * 1024 * 1024);
-    await queue.InitializeAsync();
+    SqliteEventStore queue = await QueueCommands.OpenStoreAsync(args);
     Bower.Abstractions.QueueSnapshot snapshot = await queue.GetSnapshotAsync();
     Console.WriteLine(
         JsonSerializer.Serialize(snapshot, CliJsonContext.Default.QueueSnapshot));
@@ -207,7 +204,7 @@ static int DeveloperInit(string[] args)
                 true,
                 root,
                 "dotnet",
-                "Package references are documented but not changed automatically in 0.1.0."),
+                $"Package references are documented but not changed automatically in {BowerVersion.Current}."),
             CliJsonContext.Default.InitOutput));
     return 0;
 }
@@ -282,8 +279,7 @@ internal static class DeveloperTemplates
         4. Include actor, action, target, outcome and correlation data.
         5. Never include passwords, tokens, cookies, secrets or unrestricted bodies.
         6. Add or update telemetry contract tests and event catalogue.
-        7. Run `dotnet test`, `dotnet bower analyse`, and
-           `dotnet bower catalogue validate`.
+        7. Run `dotnet test`, `bower policy test`, and `bower doctor`.
 
         Do not use ILogger as substitute for Bower security event. Do not create
         free-form event types where semantic event exists. Do not duplicate events

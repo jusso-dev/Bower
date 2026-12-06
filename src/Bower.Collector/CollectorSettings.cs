@@ -1088,10 +1088,11 @@ public sealed record CollectorSettings
             : throw new InvalidOperationException($"{name} must be an absolute https:// URL.");
     }
 
-    private static bool ReadBoolean(Func<string, string?> read, string name) =>
+    private static bool ReadBoolean(Func<string, string?> read, string name, bool fallback = false) =>
         Blank(read(name))?.Trim().ToLowerInvariant() switch
         {
-            null or "false" => false,
+            null => fallback,
+            "false" => false,
             "true" => true,
             _ => throw new InvalidOperationException($"{name} must be true or false.")
         };
@@ -1180,22 +1181,6 @@ public sealed record CollectorSettings
             : throw new InvalidOperationException($"{name} must be an integer.");
     }
 
-    private static bool ReadBoolean(Func<string, string?> read, string name, bool fallback)
-    {
-        string? value = read(name);
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return fallback;
-        }
-
-        return value.Trim().ToLowerInvariant() switch
-        {
-            "true" => true,
-            "false" => false,
-            _ => throw new InvalidOperationException($"{name} must be true or false.")
-        };
-    }
-
     private static AzureCredentialMode ParseCredentialMode(string? value) =>
         value?.Trim().ToLowerInvariant() switch
         {
@@ -1208,7 +1193,6 @@ public sealed record CollectorSettings
         };
 }
 
-/// <summary>Values of BOWER_PRIVACY_PROFILE_SOURCE.</summary>
 /// <summary>BOWER_MANAGEMENT_AUTH values.</summary>
 public static class ManagementAuthenticationModes
 {
@@ -1216,6 +1200,7 @@ public static class ManagementAuthenticationModes
     public const string Enrolment = "enrolment";
 }
 
+/// <summary>Values of BOWER_PRIVACY_PROFILE_SOURCE.</summary>
 public static class PrivacyProfileSources
 {
     public const string Local = "local";

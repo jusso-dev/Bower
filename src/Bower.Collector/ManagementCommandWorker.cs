@@ -147,29 +147,11 @@ public sealed partial class ManagementCommandProcessor(
     /// </summary>
     private static List<string> LoadTrustedKeys(CollectorSettings settings, ILogger logger)
     {
-        List<string> keys = [];
-        foreach (string path in settings.ManagementCommandTrustedKeyFiles)
+        List<string> keys = Bower.Integrity.DetachedSigner.LoadTrustedPublicKeys(
+            settings.ManagementCommandTrustedKeyFiles, out string? failureType);
+        if (failureType is not null)
         {
-            try
-            {
-                string pem = File.ReadAllText(path);
-                using System.Security.Cryptography.ECDsa key = System.Security.Cryptography.ECDsa.Create();
-                key.ImportFromPem(pem);
-                if (key.KeySize != 256)
-                {
-                    throw new System.Security.Cryptography.CryptographicException("Not a P-256 key.");
-                }
-
-                keys.Add(pem);
-            }
-            catch (Exception exception) when (exception is IOException
-                or UnauthorizedAccessException
-                or ArgumentException
-                or System.Security.Cryptography.CryptographicException)
-            {
-                LogTrustedKeysInvalid(logger, settings.ManagementCommandTrustedKeyFiles.Count, exception.GetType().Name);
-                return [];
-            }
+            LogTrustedKeysInvalid(logger, settings.ManagementCommandTrustedKeyFiles.Count, failureType);
         }
 
         return keys;

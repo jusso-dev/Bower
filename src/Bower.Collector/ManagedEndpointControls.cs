@@ -321,28 +321,10 @@ public sealed partial class ManagedEndpointControlSyncJob(
                 return null;
             }
 
-            if (response.Content.Headers.ContentLength > MaximumDocumentBytes)
-            {
-                return null;
-            }
-
             using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             bodyTimeout.CancelAfter(TimeSpan.FromSeconds(15));
-            await using Stream stream = await response.Content.ReadAsStreamAsync(bodyTimeout.Token);
-            using MemoryStream buffer = new();
-            byte[] chunk = new byte[8192];
-            int read;
-            while ((read = await stream.ReadAsync(chunk, bodyTimeout.Token)) > 0)
-            {
-                if (buffer.Length + read > MaximumDocumentBytes)
-                {
-                    return null;
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
-
-            return buffer.ToArray();
+            return await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                response.Content, MaximumDocumentBytes, bodyTimeout.Token);
         }
         catch (Exception exception) when (exception is HttpRequestException
             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
@@ -351,23 +333,8 @@ public sealed partial class ManagedEndpointControlSyncJob(
         }
     }
 
-    private List<string> LoadTrustedKeys()
-    {
-        List<string> keys = [];
-        foreach (string path in settings.ManagementCommandTrustedKeyFiles)
-        {
-            try
-            {
-                keys.Add(File.ReadAllText(path));
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // Skip unreadable key files; verification fails closed when empty.
-            }
-        }
-
-        return keys;
-    }
+    private List<string> LoadTrustedKeys() =>
+        DetachedSigner.LoadTrustedPublicKeys(settings.ManagementCommandTrustedKeyFiles, out _);
 
     [LoggerMessage(
         EventId = 1480,

@@ -36,23 +36,17 @@ public static partial class CollectorApplication
                 {
                     return PackError(413, "pack-record-too-large");
                 }
-                byte[] buffer = new byte[PackRuntime.MaximumRecordBytes + 1];
-                int length = 0;
-                while (length < buffer.Length)
-                {
-                    int read = await context.Request.Body.ReadAsync(buffer.AsMemory(length), cancellationToken);
-                    if (read == 0) { break; }
-                    length += read;
-                }
-                if (length > PackRuntime.MaximumRecordBytes)
+                byte[]? buffer = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                    context.Request.Body, PackRuntime.MaximumRecordBytes, cancellationToken);
+                if (buffer is null)
                 {
                     return PackError(413, "pack-record-too-large");
                 }
                 string rawJson;
                 try
                 {
-                    int offset = length >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
-                    rawJson = new UTF8Encoding(false, true).GetString(buffer, offset, length - offset);
+                    int offset = buffer.Length >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+                    rawJson = new UTF8Encoding(false, true).GetString(buffer, offset, buffer.Length - offset);
                 }
                 catch (DecoderFallbackException) { return PackError(400, "pack-record-invalid"); }
 
@@ -71,7 +65,7 @@ public static partial class CollectorApplication
                     // policy or the queue, and only the stable code is reported.
                     ProcessingResult quarantined = ProcessingResult.Failed(
                         DecisionAction.Quarantine, exception.Code, ProcessingStage.Transform);
-                    telemetry.Record(quarantined, length);
+                    telemetry.Record(quarantined, buffer.Length);
                     // Metadata only: stage, action and code. The raw record is never tapped.
                     tap.Publish(quarantined);
                     return Results.Json(

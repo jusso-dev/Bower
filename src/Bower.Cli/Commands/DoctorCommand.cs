@@ -170,22 +170,28 @@ internal static class DoctorCommand
         // Local queue ledger.
         if (CliOptions.Get(args, "--database") is { } database)
         {
-            SqliteEventStore store = new(database, 10L * 1024 * 1024 * 1024);
-            await store.InitializeAsync();
-            LedgerVerification ledger = await store.VerifyLedgerAsync();
-            if (ledger.Intact)
+            if (!File.Exists(database))
             {
-                Pass("ledger", $"Queue ledger intact ({ledger.Entries} entries, head {ledger.HeadSequence}).");
+                Fail("ledger", $"Queue database does not exist: {database}");
             }
             else
             {
-                Fail("ledger", $"Queue ledger has {ledger.Issues.Count} issue(s); run 'bower queue verify'.");
-            }
+                SqliteEventStore store = await QueueCommands.OpenStoreAsync(args);
+                LedgerVerification ledger = await store.VerifyLedgerAsync();
+                if (ledger.Intact)
+                {
+                    Pass("ledger", $"Queue ledger intact ({ledger.Entries} entries, head {ledger.HeadSequence}).");
+                }
+                else
+                {
+                    Fail("ledger", $"Queue ledger has {ledger.Issues.Count} issue(s); run 'bower queue verify'.");
+                }
 
-            QueueSnapshot snapshot = await store.GetSnapshotAsync();
-            if (snapshot.DeadLettered > 0)
-            {
-                Warn("queue", $"{snapshot.DeadLettered} dead-lettered event(s); inspect with 'bower queue dead-letters'.");
+                QueueSnapshot snapshot = await store.GetSnapshotAsync();
+                if (snapshot.DeadLettered > 0)
+                {
+                    Warn("queue", $"{snapshot.DeadLettered} dead-lettered event(s); inspect with 'bower queue dead-letters'.");
+                }
             }
         }
 

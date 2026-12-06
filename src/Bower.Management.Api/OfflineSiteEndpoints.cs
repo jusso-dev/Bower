@@ -62,8 +62,8 @@ internal static class OfflineSiteEndpoints
                     }
 
                     DateTimeOffset now = clock.GetUtcNow();
-                    string actorId = user.FindFirstValue("oid") ?? user.Identity?.Name ?? "unknown";
-                    string actorName = user.FindFirstValue("name") ?? user.Identity?.Name ?? actorId;
+                    string actorId = ManagementApplication.ObjectId(user);
+                    string actorName = ManagementApplication.DisplayName(user);
                     try
                     {
                         _ = await store.ImportOfflineSiteReportAsync(signedReport.Report, actorId, actorName, now, cancellationToken);

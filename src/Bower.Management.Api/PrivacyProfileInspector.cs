@@ -252,29 +252,8 @@ public sealed class ManagedPrivacyProfileSigner
     /// Unset path: signing is not configured (the deployment endpoint returns 503). A set
     /// path that is not a readable P-256 private key fails start-up. Never logs the key.
     /// </summary>
-    public static ManagedPrivacyProfileSigner FromFile(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return new ManagedPrivacyProfileSigner(null);
-        }
-
-        try
-        {
-            string pem = File.ReadAllText(path);
-            // Proves the key is a usable P-256 private key before the host starts.
-            _ = Bower.Integrity.DetachedSigner.Sign([], pem);
-            return new ManagedPrivacyProfileSigner(pem);
-        }
-        catch (Exception exception) when (exception is IOException
-            or UnauthorizedAccessException
-            or ArgumentException
-            or CryptographicException)
-        {
-            throw new InvalidOperationException(
-                $"{KeyFileSetting} must name a readable ECDSA P-256 private key PEM file.");
-        }
-    }
+    public static ManagedPrivacyProfileSigner FromFile(string? path) =>
+        new(Bower.Integrity.DetachedSigner.LoadOptionalPrivateKey(path, KeyFileSetting));
 
     /// <summary>
     /// Signs the collector's latest assignment. <paramref name="issuedAt"/> is the

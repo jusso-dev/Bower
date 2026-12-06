@@ -92,29 +92,9 @@ internal sealed partial class GoogleAuthHttp : IDisposable
         HttpContent content,
         int maximumBytes,
         string operation,
-        CancellationToken cancellationToken)
-    {
-        if (content.Headers.ContentLength is long declared && declared > maximumBytes)
-        {
-            throw new InvalidOperationException($"{operation}: response exceeds {maximumBytes} bytes.");
-        }
-
-        await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
-        using MemoryStream buffer = new();
-        byte[] chunk = new byte[8192];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
-        {
-            if (buffer.Length + read > maximumBytes)
-            {
-                throw new InvalidOperationException($"{operation}: response exceeds {maximumBytes} bytes.");
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        return buffer.ToArray();
-    }
+        CancellationToken cancellationToken) =>
+        await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, maximumBytes, cancellationToken)
+            ?? throw new InvalidOperationException($"{operation}: response exceeds {maximumBytes} bytes.");
 
     /// <summary>The RFC 6749 <c>error</c> code only, when it is a short token.</summary>
     private static string? ErrorCode(byte[] body)

@@ -175,51 +175,45 @@ public static partial class CollectorApplication
                 services.GetService<IOutputAdapter>()));
         }
         builder.Services.AddHostedService<QueueStorageMonitor>();
-        if (sources.Syslog is { } syslog)
+        if (sources.Syslog is not null || sources.WindowsEventLog is not null || sources.FileTail is not null || sources.MicrosoftCloud is not null)
         {
             builder.Services.AddSingleton(services =>
             {
                 PolicyBundleHolder bundleHolder = services.GetRequiredService<PolicyBundleHolder>();
-                return new SyslogSource(
-                    syslog,
-                    new CollectorSyslogSink(
-                        () => bundleHolder.CurrentBundle,
-                        services.GetRequiredService<SecurityEventProcessor>(),
-                        services.GetRequiredService<CollectorIdentity>(),
-                        services.GetRequiredService<ManagedPrivacyProfileState>(),
-                        services.GetRequiredService<PipelineTelemetry>(),
-                        services.GetRequiredService<TimeProvider>(),
-                        services.GetRequiredService<EventTap>()),
-                    services.GetRequiredService<TimeProvider>());
+                return new PackRecordIntake(
+                    () => bundleHolder.CurrentBundle,
+                    services.GetRequiredService<SecurityEventProcessor>(),
+                    services.GetRequiredService<CollectorIdentity>(),
+                    services.GetRequiredService<ManagedPrivacyProfileState>(),
+                    services.GetRequiredService<PipelineTelemetry>(),
+                    services.GetRequiredService<TimeProvider>(),
+                    services.GetRequiredService<EventTap>());
             });
+        }
+        if (sources.Syslog is { } syslog)
+        {
+            builder.Services.AddSingleton(services => new SyslogSource(
+                syslog,
+                new CollectorSyslogSink(services.GetRequiredService<PackRecordIntake>()),
+                services.GetRequiredService<TimeProvider>()));
             builder.Services.AddHostedService<SyslogIntakeService>();
         }
         if (sources.WindowsEventLog is { } windowsEventLog)
         {
             // Bookmarks live with the queue, so a restart resumes where the queue left off.
             builder.Services.AddSingleton(new WindowsEventLogBookmarks(settings.QueuePath));
-            builder.Services.AddSingleton(services =>
+            builder.Services.AddSingleton(services => new WindowsEventLogSource(
+                windowsEventLog,
+                new CollectorWindowsEventSink(
+                    services.GetRequiredService<PackRecordIntake>(),
+                    services.GetRequiredService<IDurableEventStore>() as SqliteEventStore),
+                services.GetRequiredService<WindowsEventLogBookmarks>().Store,
+                // Tests supply an in-memory channel; otherwise the Windows reader (Windows only).
+                services.GetService<IWindowsEventChannelFactory>() ?? WindowsEventLogRoutes.PlatformChannels(),
+                services.GetRequiredService<TimeProvider>())
             {
-                PolicyBundleHolder bundleHolder = services.GetRequiredService<PolicyBundleHolder>();
-                return new WindowsEventLogSource(
-                    windowsEventLog,
-                    new CollectorWindowsEventSink(new PackRecordIntake(
-                        () => bundleHolder.CurrentBundle,
-                        services.GetRequiredService<SecurityEventProcessor>(),
-                        services.GetRequiredService<CollectorIdentity>(),
-                        services.GetRequiredService<ManagedPrivacyProfileState>(),
-                        services.GetRequiredService<PipelineTelemetry>(),
-                        services.GetRequiredService<TimeProvider>(),
-                        services.GetRequiredService<EventTap>()),
-                        services.GetRequiredService<IDurableEventStore>() as SqliteEventStore),
-                    services.GetRequiredService<WindowsEventLogBookmarks>().Store,
-                    // Tests supply an in-memory channel; otherwise the Windows reader (Windows only).
-                    services.GetService<IWindowsEventChannelFactory>() ?? WindowsEventLogRoutes.PlatformChannels(),
-                    services.GetRequiredService<TimeProvider>())
-                {
-                    // A busy queue database (for example during a retention batch) is backpressure.
-                    IsTransientStorageFailure = QueueStorageErrors.IsBusy
-                };
+                // A busy queue database (for example during a retention batch) is backpressure.
+                IsTransientStorageFailure = QueueStorageErrors.IsBusy
             });
             builder.Services.AddHostedService<WindowsEventLogIntakeService>();
             string[] wecSubscriptions = sources.WindowsEventLog.Subscriptions
@@ -246,14 +240,7 @@ public static partial class CollectorApplication
                 PolicyBundleHolder bundleHolder = services.GetRequiredService<PolicyBundleHolder>();
                 return new FileTailSource(
                     fileTail,
-                    new CollectorFileTailSink(new PackRecordIntake(
-                        () => bundleHolder.CurrentBundle,
-                        services.GetRequiredService<SecurityEventProcessor>(),
-                        services.GetRequiredService<CollectorIdentity>(),
-                        services.GetRequiredService<ManagedPrivacyProfileState>(),
-                        services.GetRequiredService<PipelineTelemetry>(),
-                        services.GetRequiredService<TimeProvider>(),
-                        services.GetRequiredService<EventTap>())),
+                    new CollectorFileTailSink(services.GetRequiredService<PackRecordIntake>()),
                     services.GetRequiredService<FileTailCursors>().Store,
                     services.GetRequiredService<TimeProvider>(),
                     input => PackRecordIntake.Parser(bundleHolder.CurrentBundle, input.Route.Pack, input.Route.Parser)?.Multiline is { } rule
@@ -280,7 +267,6 @@ public static partial class CollectorApplication
             builder.Services.AddSingleton(new MicrosoftCloudCursors(settings.QueuePath));
             builder.Services.AddSingleton(services =>
             {
-                PolicyBundleHolder bundleHolder = services.GetRequiredService<PolicyBundleHolder>();
                 TimeProvider clock = services.GetRequiredService<TimeProvider>();
                 // Tests supply a fake API (IMicrosoftCloudTokenProvider and HttpClient); otherwise
                 // the collector's one configured Azure credential, or the input's certificate.
@@ -290,14 +276,7 @@ public static partial class CollectorApplication
                 HttpClient client = injected ?? MicrosoftCloudRoutes.CreateHttpClient();
                 return new MicrosoftCloudSource(
                     microsoftCloud,
-                    new CollectorMicrosoftCloudSink(new PackRecordIntake(
-                        () => bundleHolder.CurrentBundle,
-                        services.GetRequiredService<SecurityEventProcessor>(),
-                        services.GetRequiredService<CollectorIdentity>(),
-                        services.GetRequiredService<ManagedPrivacyProfileState>(),
-                        services.GetRequiredService<PipelineTelemetry>(),
-                        clock,
-                        services.GetRequiredService<EventTap>())),
+                    new CollectorMicrosoftCloudSink(services.GetRequiredService<PackRecordIntake>()),
                     services.GetRequiredService<MicrosoftCloudCursors>().Store,
                     new MicrosoftCloudHttp(client, tokens, clock),
                     clock)
@@ -449,7 +428,7 @@ public static partial class CollectorApplication
     public static async Task InitializeAsync(WebApplication app, CancellationToken cancellationToken)
     {
         CollectorSettings settings = app.Services.GetRequiredService<CollectorSettings>();
-        if (settings.IngestToken is null && !settings.IsLoopbackListener)
+        if (!app.Services.GetRequiredService<IngestAuthentication>().Required && !settings.IsLoopbackListener)
         {
             LogUnauthenticatedIngest(app.Logger);
         }

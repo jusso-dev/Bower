@@ -70,28 +70,8 @@ public sealed class ManagementCommandSigner
     /// Unset path: commands cannot be issued (503) and all else works. A set path that is not a
     /// readable P-256 private key fails start-up. Never logs the key.
     /// </summary>
-    public static ManagementCommandSigner FromFile(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return new ManagementCommandSigner(null);
-        }
-
-        try
-        {
-            string pem = File.ReadAllText(path);
-            _ = Bower.Integrity.DetachedSigner.Sign([], pem);
-            return new ManagementCommandSigner(pem);
-        }
-        catch (Exception exception) when (exception is IOException
-            or UnauthorizedAccessException
-            or ArgumentException
-            or CryptographicException)
-        {
-            throw new InvalidOperationException(
-                $"{KeyFileSetting} must name a readable ECDSA P-256 private key PEM file.");
-        }
-    }
+    public static ManagementCommandSigner FromFile(string? path) =>
+        new(Bower.Integrity.DetachedSigner.LoadOptionalPrivateKey(path, KeyFileSetting));
 
     public SignedCollectorCommand Sign(
         string commandId,

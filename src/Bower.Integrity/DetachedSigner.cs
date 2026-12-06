@@ -98,6 +98,67 @@ public static class DetachedSigner
         return KeyId(key);
     }
 
+    /// <summary>
+    /// Loads an optional ECDSA P-256 private key PEM from <paramref name="path"/>, verifying it can
+    /// sign before startup. Returns null when <paramref name="path"/> is blank; throws an
+    /// <see cref="InvalidOperationException"/> naming only <paramref name="settingName"/> on failure.
+    /// </summary>
+    public static string? LoadOptionalPrivateKey(string? path, string settingName)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            string pem = File.ReadAllText(path);
+            _ = Sign([], pem);
+            return pem;
+        }
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or ArgumentException
+            or CryptographicException)
+        {
+            throw new InvalidOperationException(
+                $"{settingName} must name a readable ECDSA P-256 private key PEM file.");
+        }
+    }
+
+    /// <summary>
+    /// Loads and validates every trusted ECDSA P-256 public key PEM path. Fails closed (returns
+    /// an empty list and sets <paramref name="failureType"/>) if any configured file is unreadable
+    /// or not a NIST P-256 key.
+    /// </summary>
+    public static List<string> LoadTrustedPublicKeys(IEnumerable<string> paths, out string? failureType)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        failureType = null;
+        List<string> keys = [];
+        foreach (string path in paths)
+        {
+            try
+            {
+                string pem = File.ReadAllText(path);
+                using ECDsa key = ECDsa.Create();
+                key.ImportFromPem(pem);
+                RequireP256(key);
+                keys.Add(pem);
+            }
+            catch (Exception exception) when (exception is IOException
+                or UnauthorizedAccessException
+                or ArgumentException
+                or CryptographicException)
+            {
+                failureType = exception.GetType().Name;
+                return [];
+            }
+        }
+
+        return keys;
+    }
+
     private static void RequireP256(ECDsa key)
     {
         if (!IsP256(key))
@@ -106,7 +167,7 @@ public static class DetachedSigner
         }
     }
 
-    private static bool IsP256(ECDsa key)
+    public static bool IsP256(ECDsa key)
     {
         if (key.KeySize != 256)
         {

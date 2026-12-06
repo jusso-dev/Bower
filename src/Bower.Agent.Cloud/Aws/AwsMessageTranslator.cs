@@ -35,9 +35,11 @@ public sealed class S3ObjectReader(IAmazonS3 s3) : IS3ObjectReader
                 throw new MalformedCloudMessageException($"S3 object is {response.ContentLength} bytes; maximum is {maximumBytes}");
             }
 
-            using MemoryStream buffer = new();
-            await response.ResponseStream.CopyToAsync(buffer, cancellationToken);
-            return buffer.ToArray();
+            int cap = (int)Math.Min(maximumBytes, int.MaxValue);
+            byte[]? bytes = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                response.ResponseStream, cap, cancellationToken);
+            return bytes
+                ?? throw new MalformedCloudMessageException($"S3 object exceeds maximum of {maximumBytes} bytes");
         }
         catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.NotFound)
         {

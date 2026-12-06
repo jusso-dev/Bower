@@ -207,7 +207,7 @@ public sealed partial class ManagementStore
                 : "SQLite WAL durable queue healthy";
 
         string deliveryLower = collector.DeliveryStatus.ToLowerInvariant();
-        string deliverLight = deliveryLower is "healthy" or "waiting" or "idle"
+        string deliverLight = DeliveryOperational(collector.DeliveryStatus)
             ? "green"
             : deliveryLower is "degraded" or "retrying" or "paused"
                 ? "amber"

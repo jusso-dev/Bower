@@ -11,29 +11,8 @@ namespace Bower.Collector;
 /// durable admission boundary. TCP/TLS acknowledgements do not confirm this commit
 /// to the sender; bytes buffered before admission can be lost on a process crash.
 /// </summary>
-internal sealed class CollectorSyslogSink(
-    Func<PolicyBundle> bundleProvider,
-    SecurityEventProcessor processor,
-    CollectorIdentity identity,
-    ManagedPrivacyProfileState managedPrivacy,
-    PipelineTelemetry telemetry,
-    TimeProvider timeProvider,
-    EventTap? tap = null) : ISyslogSink
+internal sealed class CollectorSyslogSink(PackRecordIntake intake) : ISyslogSink
 {
-    public CollectorSyslogSink(
-        PolicyBundle bundle,
-        SecurityEventProcessor processor,
-        CollectorIdentity identity,
-        ManagedPrivacyProfileState managedPrivacy,
-        PipelineTelemetry telemetry,
-        TimeProvider timeProvider,
-        EventTap? tap = null)
-        : this(() => bundle, processor, identity, managedPrivacy, telemetry, timeProvider, tap)
-    {
-    }
-
-    private readonly PackRecordIntake intake = new(bundleProvider, processor, identity, managedPrivacy, telemetry, timeProvider, tap);
-
     public async ValueTask<SyslogSubmitOutcome> SubmitAsync(
         SyslogListenerOptions listener,
         SyslogRoute route,
