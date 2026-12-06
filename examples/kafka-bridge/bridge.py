@@ -24,6 +24,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import threading
 from typing import Callable, Iterable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -181,8 +182,22 @@ class KafkaHttpBridge:
         self.allowed_topics = validate_topic_allowlist(allowed_topics)
         self.timeout = timeout
         self._opener = opener if opener is not None else make_no_redirect_opener()
+        self._locks_guard = threading.Lock()
+        self._partition_locks: dict[tuple[str, int], threading.Lock] = {}
         # Maps (topic, partition) -> earliest unaccepted offset blocking later commits.
         self._halted_partitions: dict[tuple[str, int], int] = {}
+
+    def _lock_for(self, key: tuple[str, int]) -> threading.Lock:
+        with self._locks_guard:
+            lock = self._partition_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._partition_locks[key] = lock
+            return lock
+
+    def _halt(self, key: tuple[str, int], offset: int) -> None:
+        existing = self._halted_partitions.get(key)
+        self._halted_partitions[key] = offset if existing is None else min(existing, offset)
 
     def process_record(
         self,
@@ -193,59 +208,65 @@ class KafkaHttpBridge:
             return BridgeResult(status="skipped_unlisted", http_status=None, event_id=None)
 
         key = (record.topic, record.partition)
-        blocked_offset = self._halted_partitions.get(key)
-        if blocked_offset is not None and record.offset > blocked_offset:
-            # Never allow a later offset to advance the partition commit past an unaccepted record.
-            return BridgeResult(status="partition_halted", http_status=None, event_id=None)
+        with self._lock_for(key):
+            blocked_offset = self._halted_partitions.get(key)
+            if blocked_offset is not None and record.offset > blocked_offset:
+                # Never allow a later offset to advance the partition commit past an unaccepted record.
+                return BridgeResult(status="partition_halted", http_status=None, event_id=None)
 
-        envelope = build_bower_envelope(record)
-        event_id = envelope["eventId"]
-        body = json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        request = Request(
-            self.collector_url,
-            data=body,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self._token}",
-            },
-        )
+            try:
+                envelope = build_bower_envelope(record)
+                event_id = envelope["eventId"]
+                body = json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            except (ValueError, TypeError):
+                self._halt(key, record.offset)
+                raise
 
-        retry_after: float | None = None
-        try:
-            with self._opener(request, timeout=self.timeout) as response:
-                status = getattr(response, "status", response.getcode())
-        except HTTPError as err:
-            status = err.code
-            retry_after = parse_retry_after(err.headers)
-            err.close()
-        except (URLError, TimeoutError, OSError):
-            self._halted_partitions[key] = record.offset if blocked_offset is None else min(blocked_offset, record.offset)
-            return BridgeResult(status="retryable", http_status=None, event_id=event_id)
+            request = Request(
+                self.collector_url,
+                data=body,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self._token}",
+                },
+            )
 
-        if status in (200, 202):
-            # Commit ONLY after Bower durably queued the event (202 newly queued, 200 exact duplicate).
-            commit_offset(record.topic, record.partition, record.offset + 1)
-            if blocked_offset is not None and record.offset == blocked_offset:
-                del self._halted_partitions[key]
-            return BridgeResult(status="committed", http_status=status, event_id=event_id)
+            retry_after: float | None = None
+            try:
+                with self._opener(request, timeout=self.timeout) as response:
+                    status = getattr(response, "status", response.getcode())
+            except HTTPError as err:
+                status = err.code
+                retry_after = parse_retry_after(err.headers)
+                err.close()
+            except (URLError, TimeoutError, OSError):
+                self._halt(key, record.offset)
+                return BridgeResult(status="retryable", http_status=None, event_id=event_id)
 
-        self._halted_partitions[key] = record.offset if blocked_offset is None else min(blocked_offset, record.offset)
-        if 300 <= status < 400:
-            # Redirects are refused: never follow redirects or advance offsets.
-            return BridgeResult(status="rejected", http_status=status, event_id=event_id)
-        if status in RETRYABLE_HTTP_STATUSES:
+            if status in (200, 202):
+                # Commit ONLY after Bower durably queued the event (202 newly queued, 200 exact duplicate).
+                commit_offset(record.topic, record.partition, record.offset + 1)
+                if blocked_offset is not None and record.offset == blocked_offset:
+                    del self._halted_partitions[key]
+                return BridgeResult(status="committed", http_status=status, event_id=event_id)
+
+            self._halt(key, record.offset)
+            if 300 <= status < 400:
+                # Redirects are refused: never follow redirects or advance offsets.
+                return BridgeResult(status="rejected", http_status=status, event_id=event_id)
+            if status in RETRYABLE_HTTP_STATUSES:
+                return BridgeResult(
+                    status="retryable",
+                    http_status=status,
+                    event_id=event_id,
+                    retry_after_seconds=retry_after,
+                )
+            if status in PERMANENT_HTTP_STATUSES:
+                return BridgeResult(status="rejected", http_status=status, event_id=event_id)
             return BridgeResult(
                 status="retryable",
                 http_status=status,
                 event_id=event_id,
                 retry_after_seconds=retry_after,
             )
-        if status in PERMANENT_HTTP_STATUSES:
-            return BridgeResult(status="rejected", http_status=status, event_id=event_id)
-        return BridgeResult(
-            status="retryable",
-            http_status=status,
-            event_id=event_id,
-            retry_after_seconds=retry_after,
-        )

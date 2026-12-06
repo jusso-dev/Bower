@@ -3,6 +3,7 @@ from email.utils import format_datetime
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request
@@ -223,6 +224,67 @@ class KafkaBridgeContractTests(unittest.TestCase):
             r43_ok = bridge.process_record(_sample_record(offset=43), lambda t, p, o: committed.update({(t, p): o}))
             self.assertEqual(r43_ok.status, "committed")
             self.assertEqual(committed, {("security.auth.events", 0): 44})
+
+    def test_local_validation_failure_and_concurrent_in_flight_record_halt_later_offsets(self):
+        committed: dict[tuple[str, int], int] = {}
+        in_flight = threading.Event()
+        release_42 = threading.Event()
+
+        def blocking_opener(req, timeout=15.0):
+            payload = json.loads(req.data.decode("utf-8"))
+            if payload["labels"]["kafka.offset"] == "42":
+                in_flight.set()
+                release_42.wait(timeout=5.0)
+                raise HTTPError(req.full_url, 503, "Service Unavailable", {}, None)
+            return _FakeResponse(202)
+
+        with tempfile.TemporaryDirectory() as directory:
+            token_file = Path(directory) / "ingest.token"
+            token_file.write_text("synthetic-test-token\n", encoding="utf-8")
+
+            # 1. Local envelope validation failure halts partition so offset 43 cannot skip offset 42.
+            bridge_val = KafkaHttpBridge(
+                collector_url="https://collector.example.gov.au:4319/v1/events",
+                token_file=token_file,
+                allowed_topics=["security.auth.events"],
+                opener=lambda req, timeout=15.0: _FakeResponse(202),
+            )
+            bad = KafkaRecord(topic="security.auth.events", partition=0, offset=42, payload=["not-an-object"])  # type: ignore[arg-type]
+            with self.assertRaises(ValueError):
+                bridge_val.process_record(bad, lambda t, p, o: committed.update({(t, p): o}))
+            blocked = bridge_val.process_record(
+                _sample_record(offset=43),
+                lambda t, p, o: committed.update({(t, p): o}),
+            )
+            self.assertEqual(blocked.status, "partition_halted")
+            self.assertEqual(committed, {})
+
+            # 2. Concurrent offset 43 waits on per-partition lock while offset 42 is in flight; when 42 fails, 43 is halted.
+            bridge_conc = KafkaHttpBridge(
+                collector_url="https://collector.example.gov.au:4319/v1/events",
+                token_file=token_file,
+                allowed_topics=["security.auth.events"],
+                opener=blocking_opener,
+            )
+            results: dict[int, object] = {}
+
+            def run(offset: int):
+                results[offset] = bridge_conc.process_record(
+                    _sample_record(offset=offset),
+                    lambda t, p, o: committed.update({(t, p): o}),
+                )
+
+            t42 = threading.Thread(target=run, args=(42,))
+            t43 = threading.Thread(target=run, args=(43,))
+            t42.start()
+            self.assertTrue(in_flight.wait(timeout=5.0))
+            t43.start()
+            release_42.set()
+            t42.join(timeout=5.0)
+            t43.join(timeout=5.0)
+            self.assertEqual(results[42].status, "retryable")
+            self.assertEqual(results[43].status, "partition_halted")
+            self.assertEqual(committed, {})
 
     def test_redirects_are_refused_and_never_commit_offsets(self):
         handler = _NoRedirectHandler()
