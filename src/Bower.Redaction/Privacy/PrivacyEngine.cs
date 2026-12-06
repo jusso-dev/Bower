@@ -124,7 +124,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
             SwiftBicDetector => (DetectorGate.NeedsUpper, 8, 0, 0),
             PayIdDetector => (DetectorGate.None, 7, 0, 0),
             EmailDetector => (DetectorGate.NeedsAt | DetectorGate.NeedsDot, 6, 0, 0),
-            PhoneAuDetector => (DetectorGate.None, 9, 9, 9),
+            PhoneAuDetector => (DetectorGate.None, 10, 10, 8),
             PhoneInternationalDetector => (DetectorGate.NeedsPlus, 8, 7, 7),
             DateOfBirthDetector => (DetectorGate.None, 10, 4, 0),
             AddressDetector => (DetectorGate.None, 7, 1, 0),
