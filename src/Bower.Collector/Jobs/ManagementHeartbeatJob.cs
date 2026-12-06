@@ -143,6 +143,7 @@ public sealed partial class ManagementHeartbeatJob(
         LedgerHead ledger = await eventStore.GetLedgerHeadAsync(cancellationToken);
 
         PolicyBundle activeBundle = ActiveBundle;
+        string configurationHash = settings.ConfigurationHash();
         using HttpRequestMessage registration = CreateRequest(
             "api/collectors/register",
             accessToken.Token,
@@ -152,7 +153,7 @@ public sealed partial class ManagementHeartbeatJob(
                     System.Environment.MachineName,
                     settings.Environment,
                     settings.Version,
-                    settings.ConfigurationHash(),
+                    configurationHash,
                     activeBundle.Hash,
                     sources,
                     outputs),
@@ -171,7 +172,7 @@ public sealed partial class ManagementHeartbeatJob(
             JsonContent.Create(
                 new CollectorHeartbeat(
                     settings.Version,
-                    settings.ConfigurationHash(),
+                    configurationHash,
                     activeBundle.Hash,
                     snapshot.Queued + snapshot.Retrying + snapshot.Uploading,
                     deliveryStatus,

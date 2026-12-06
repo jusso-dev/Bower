@@ -42,17 +42,17 @@ public static class S3ObjectLayout
         ArgumentNullException.ThrowIfNull(events);
         List<S3PlannedObject> objects = [];
         List<DeliveryFailure> rejected = [];
-        List<QueuedEvent> current = [];
+        List<(QueuedEvent Item, byte[] Utf8)> current = [];
         long currentBytes = 0;
         foreach (QueuedEvent item in events)
         {
-            if (!IsSingleLineJson(item.Payload))
+            if (TryEncodeSingleLineJson(item.Payload) is not { } utf8)
             {
                 rejected.Add(new DeliveryFailure(item.EventId, InvalidJsonCode, false, null));
                 continue;
             }
 
-            long recordBytes = Encoding.UTF8.GetByteCount(item.Payload) + 1L;
+            long recordBytes = utf8.Length + 1L;
             if (recordBytes > maximumObjectBytes)
             {
                 rejected.Add(new DeliveryFailure(item.EventId, TooLargeCode, false, null));
@@ -66,7 +66,7 @@ public static class S3ObjectLayout
                 currentBytes = 0;
             }
 
-            current.Add(item);
+            current.Add((item, utf8));
             currentBytes += recordBytes;
         }
 
@@ -110,42 +110,44 @@ public static class S3ObjectLayout
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
-    private static S3PlannedObject Build(List<QueuedEvent> events, string prefix, string collectorId, long bytes, bool gzip)
+    private static S3PlannedObject Build(List<(QueuedEvent Item, byte[] Utf8)> events, string prefix, string collectorId, long bytes, bool gzip)
     {
         byte[] body = new byte[bytes];
         int offset = 0;
-        foreach (QueuedEvent item in events)
+        foreach ((_, byte[] utf8) in events)
         {
-            offset += Encoding.UTF8.GetBytes(item.Payload, body.AsSpan(offset));
+            utf8.CopyTo(body.AsSpan(offset));
+            offset += utf8.Length;
             body[offset++] = (byte)'\n';
         }
 
-        string[] ids = [.. events.Select(item => item.EventId)];
-        return new S3PlannedObject(Key(prefix, collectorId, events[0].ReceivedAt, ids, body, gzip), ids, body);
+        string[] ids = [.. events.Select(entry => entry.Item.EventId)];
+        return new S3PlannedObject(Key(prefix, collectorId, events[0].Item.ReceivedAt, ids, body, gzip), ids, body);
     }
 
-    /// <summary>One JSON value with no raw line break, so it is exactly one NDJSON line.</summary>
-    private static bool IsSingleLineJson(string payload)
+    /// <summary>Encodes one JSON object with no raw line break as UTF-8 in a single pass.</summary>
+    private static byte[]? TryEncodeSingleLineJson(string payload)
     {
         if (payload.AsSpan().IndexOfAny('\n', '\r') >= 0)
         {
-            return false;
+            return null;
         }
 
+        byte[] utf8 = Encoding.UTF8.GetBytes(payload);
         try
         {
-            Utf8JsonReader reader = new(Encoding.UTF8.GetBytes(payload), new JsonReaderOptions { MaxDepth = 64 });
+            Utf8JsonReader reader = new(utf8, new JsonReaderOptions { MaxDepth = 64 });
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
             {
-                return false;
+                return null;
             }
 
             reader.Skip();
-            return !reader.Read();
+            return reader.Read() ? null : utf8;
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
     }
 }

@@ -375,8 +375,22 @@ public static class AirGappedBundle
         IEnumerable<string> trustedPublicKeyPems,
         byte[]? decryptionKey = null)
     {
-        // Verify and extract from the same open archive handle so the file cannot be swapped
-        // between signature verification and event reading (TOCTOU).
+        (AirGappedBundleVerification verification, IReadOnlyList<string>? events) =
+            VerifyAndReadEvents(bundlePath, trustedPublicKeyPems, decryptionKey);
+        if (!verification.Valid || events is null)
+        {
+            throw new InvalidDataException(verification.Error ?? "Bundle verification failed.");
+        }
+
+        return events;
+    }
+
+    /// <summary>Verifies and extracts events from the same open archive handle in a single pass.</summary>
+    public static (AirGappedBundleVerification Verification, IReadOnlyList<string>? Events) VerifyAndReadEvents(
+        string bundlePath,
+        IEnumerable<string> trustedPublicKeyPems,
+        byte[]? decryptionKey = null)
+    {
         AirGappedBundleVerification verification = VerifyCore(
             bundlePath,
             trustedPublicKeyPems,
@@ -386,7 +400,7 @@ public static class AirGappedBundle
             out byte[]? plain);
         if (!verification.Valid || verification.Manifest is null || plain is null)
         {
-            throw new InvalidDataException(verification.Error ?? "Bundle verification failed.");
+            return (verification, null);
         }
 
         List<string> lines = [];
@@ -400,7 +414,7 @@ public static class AirGappedBundle
             }
         }
 
-        return lines;
+        return (verification, lines);
     }
 
     public static bool VerifyOfflineSiteReport(

@@ -104,13 +104,14 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
                     break;
                 }
 
-                if (Prepare(item) is { } refusal)
+                (byte[]? datagram, string? refusal) = Prepare(item);
+                if (refusal is not null)
                 {
                     failures.Add(new DeliveryFailure(item.EventId, refusal, false, null));
                     continue;
                 }
 
-                SendOutcome outcome = await SendAsync(TryFormat(item.Payload)!, stop.Token).ConfigureAwait(false);
+                SendOutcome outcome = await SendAsync(datagram!, stop.Token).ConfigureAwait(false);
                 if (outcome == SendOutcome.Sent)
                 {
                     acknowledged.Add(item.EventId);
@@ -167,8 +168,8 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
         }
     }
 
-    /// <summary>The failure code that refuses this event before sending, or null to send it.</summary>
-    private string? Prepare(QueuedEvent item)
+    /// <summary>Validates and formats one event in a single UTF-8 pass.</summary>
+    private (byte[]? Datagram, string? FailureCode) Prepare(QueuedEvent item)
     {
         byte[] json;
         try
@@ -178,7 +179,7 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
         catch (EncoderFallbackException)
         {
             // An unpaired surrogate: not a size problem.
-            return InvalidPayloadCode;
+            return (null, InvalidPayloadCode);
         }
 
         // The same record checks the Logs Ingestion output runs, against the same table.
@@ -187,27 +188,29 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
             using JsonDocument document = JsonDocument.Parse(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return InvalidPayloadCode;
+                return (null, InvalidPayloadCode);
             }
 
             if (!document.RootElement.TryGetProperty("eventId", out JsonElement eventId)
                 || eventId.ValueKind != JsonValueKind.String
                 || !string.Equals(eventId.GetString(), item.EventId, StringComparison.Ordinal))
             {
-                return EventIdMismatchCode;
+                return (null, EventIdMismatchCode);
             }
 
             if (IngestionPreflight.Check(json, SentinelSchema.Default) is { Count: > 0 } issues)
             {
-                return $"preflight-{issues[0].Code}";
+                return (null, $"preflight-{issues[0].Code}");
             }
         }
         catch (JsonException)
         {
-            return InvalidPayloadCode;
+            return (null, InvalidPayloadCode);
         }
 
-        return MessageBytes(json.Length) > options.MaximumMessageBytes ? MessageTooLargeCode : null;
+        return FormatJson(json) is { } datagram
+            ? (datagram, null)
+            : (null, MessageTooLargeCode);
     }
 
     /// <summary>Header bytes before the base64 body, for the configured tag and priority.</summary>
@@ -226,16 +229,18 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
     /// <summary>The datagram for one envelope, or null when it is invalid text or exceeds the limit.</summary>
     internal byte[]? TryFormat(string payload)
     {
-        byte[] json;
         try
         {
-            json = StrictUtf8.GetBytes(payload);
+            return FormatJson(StrictUtf8.GetBytes(payload));
         }
         catch (EncoderFallbackException)
         {
             return null;
         }
+    }
 
+    private byte[]? FormatJson(ReadOnlySpan<byte> json)
+    {
         int length = MessageBytes(json.Length);
         if (length > options.MaximumMessageBytes)
         {

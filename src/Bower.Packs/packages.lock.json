@@ -32,13 +32,6 @@
       "bower.dcr": {
         "type": "Project"
       },
-      "bower.detection": {
-        "type": "Project",
-        "dependencies": {
-          "Bower.Contracts": "[1.0.0, )",
-          "YamlDotNet": "[18.1.0, )"
-        }
-      },
       "bower.integrity": {
         "type": "Project"
       },

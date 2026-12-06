@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Bower.Core;
 
 namespace Bower.Functions.Collector;
 

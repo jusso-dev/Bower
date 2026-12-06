@@ -161,8 +161,9 @@ internal static class BundleCommands
         string? collectorUrl = CliOptions.Get(args, "--collector-url");
         string? managementUrl = CliOptions.Get(args, "--management-url");
 
-        AirGappedBundleVerification verification = AirGappedBundle.Verify(bundlePath, keys, decryptionKey: decryptionKey);
-        if (!verification.Valid || verification.Manifest is null || verification.OfflineReport is null)
+        (AirGappedBundleVerification verification, IReadOnlyList<string>? verifiedEvents) =
+            AirGappedBundle.VerifyAndReadEvents(bundlePath, keys, decryptionKey);
+        if (!verification.Valid || verification.Manifest is null || verification.OfflineReport is null || verifiedEvents is null)
         {
             output.WriteLine(JsonSerializer.Serialize(
                 new BundleVerifyOutput(false, verification.Error, null, null, null, null, null, null),
@@ -171,7 +172,7 @@ internal static class BundleCommands
             return 3;
         }
 
-        IReadOnlyList<string> events = AirGappedBundle.ReadVerifiedEvents(bundlePath, keys, decryptionKey);
+        IReadOnlyList<string> events = verifiedEvents;
         SortedDictionary<string, long> collectorResponses = new(StringComparer.Ordinal);
         string? managementStatus = null;
 

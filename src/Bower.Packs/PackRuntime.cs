@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Net;
 using System.Runtime.CompilerServices;
@@ -19,7 +20,13 @@ public static class PackRuntime
 {
     public const int MaximumRecordBytes = 32 * 1024;
 
-    private static readonly ConditionalWeakTable<CustomLogParserConfiguration, TransformProgram> Programs = new();
+    private sealed record CompiledParser(
+        CustomLogRuntimeMapping Mapping,
+        FrozenDictionary<string, CustomLogField> FieldsBySource,
+        (string LabelKey, string SourceName)[] LabelMappings,
+        TransformProgram? Program);
+
+    private static readonly ConditionalWeakTable<CustomLogParserConfiguration, CompiledParser> Compiled = new();
 
     /// <param name="evaluationTime">
     /// The only time a transform can read (<c>now()</c> and the RFC 3164 year).
@@ -31,11 +38,26 @@ public static class PackRuntime
             throw new InvalidDataException("pack-record-too-large");
         }
 
-        if (parser.Runtime is not { } mapping || CustomLogParser.ValidateConfiguration(parser).Count != 0)
+        CompiledParser compiled = Compiled.GetValue(parser, static config =>
         {
-            throw new InvalidDataException("pack-parser-inactive");
-        }
+            if (config.Runtime is not { } runtime || CustomLogParser.ValidateConfiguration(config).Count != 0)
+            {
+                throw new InvalidDataException("pack-parser-inactive");
+            }
 
+            TransformProgram? program = runtime.ToTransformDefinition(config.Fields) is { } definition
+                ? TransformProgram.Compile(definition)
+                : null;
+            FrozenDictionary<string, CustomLogField> fieldsBySource = config.Fields
+                .ToFrozenDictionary(static field => field.SourceName, StringComparer.Ordinal);
+            (string, string)[] labelMappings = runtime.Fields
+                .Where(static pair => pair.Key.StartsWith("labels.", StringComparison.Ordinal))
+                .Select(static pair => (pair.Key[7..], pair.Value))
+                .ToArray();
+            return new CompiledParser(runtime, fieldsBySource, labelMappings, program);
+        });
+
+        CustomLogRuntimeMapping mapping = compiled.Mapping;
         using JsonDocument document = JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 16 });
         JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() > 64 || HasDuplicates(root))
@@ -43,7 +65,7 @@ public static class PackRuntime
             throw new InvalidDataException("pack-record-invalid");
         }
 
-        using JsonDocument? transformed = Transform(parser, mapping, root, evaluationTime);
+        using JsonDocument? transformed = Transform(compiled.Program, root, evaluationTime);
         if (transformed is not null)
         {
             root = transformed.RootElement;
@@ -57,7 +79,7 @@ public static class PackRuntime
                 throw new InvalidDataException("pack-field-invalid");
             }
 
-            CustomLogField field = parser.Fields.Single(field => field.SourceName == name);
+            CustomLogField field = compiled.FieldsBySource[name];
             bool valid = field.Type switch
             {
                 CustomLogValueType.Text => true,
@@ -123,17 +145,12 @@ public static class PackRuntime
         }
 
         Dictionary<string, string>? labels = null;
-        foreach ((string target, string source) in mapping.Fields)
+        foreach ((string labelKey, string source) in compiled.LabelMappings)
         {
-            if (!target.StartsWith("labels.", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
             if (ReadOptional(source) is { } labelValue)
             {
                 labels ??= new Dictionary<string, string>(StringComparer.Ordinal);
-                labels[target[7..]] = labelValue;
+                labels[labelKey] = labelValue;
             }
         }
 
@@ -164,17 +181,15 @@ public static class PackRuntime
     /// consistently; every other transform failure propagates its code.
     /// </summary>
     private static JsonDocument? Transform(
-        CustomLogParserConfiguration parser,
-        CustomLogRuntimeMapping mapping,
+        TransformProgram? program,
         JsonElement root,
         DateTimeOffset evaluationTime)
     {
-        if (mapping.ToTransformDefinition(parser.Fields) is not { } definition)
+        if (program is null)
         {
             return null;
         }
 
-        TransformProgram program = Programs.GetValue(parser, _ => TransformProgram.Compile(definition));
         TransformOutput output;
         try
         {

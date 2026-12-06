@@ -1,4 +1,4 @@
-using Bower.Collector;
+using Bower.Core;
 
 namespace Bower.UnitTests;
 

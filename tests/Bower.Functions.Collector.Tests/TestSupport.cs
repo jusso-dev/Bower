@@ -222,7 +222,7 @@ internal sealed class Harness : IDisposable
                 durableQueue,
                 identityStore,
                 provider.GetRequiredService<IOperatorAuthenticator>(),
-                provider.GetRequiredService<FunctionEventIdentityConflicts>()));
+                provider.GetRequiredService<Bower.Core.EventIdentityConflicts>()));
         }
         provider = services.BuildServiceProvider();
         Collector = provider.GetRequiredService<FunctionCollector>();

@@ -45,7 +45,7 @@ public sealed partial class FunctionCollector(
     IDurableIngestBroker? durableQueue = null,
     IEventIdentityStore? identityStore = null,
     IOperatorAuthenticator? operatorAuthenticator = null,
-    FunctionEventIdentityConflicts? conflicts = null,
+    EventIdentityConflicts? conflicts = null,
     byte[]? identityHashKey = null)
 {
     public const int MaximumPayloadBytes = JsonEventRedactor.MaximumPayloadBytes;
@@ -58,7 +58,7 @@ public sealed partial class FunctionCollector(
 
     private readonly CollectorIdentity identity = new(
         settings.CollectorId, settings.Version, "azure-function", settings.ConfigurationHash());
-    private readonly FunctionEventIdentityConflicts identityConflicts = conflicts ?? new FunctionEventIdentityConflicts();
+    private readonly EventIdentityConflicts identityConflicts = conflicts ?? new EventIdentityConflicts();
 
     public static CollectorResponse Health() =>
         Json(200, new HealthResponse("healthy"), FunctionJsonContext.Default.HealthResponse);
@@ -446,11 +446,6 @@ public sealed partial class FunctionCollector(
                 {
                     throw;
                 }
-                catch (EventIdentityStoreUnavailableException)
-                {
-                    LogEnqueueFailed(logger, "identity-store-unavailable", events.Count);
-                    return (Retry(503, DefaultRetryAfter, "Identity conflict check is temporarily unavailable; retry later."), false);
-                }
                 catch (Exception)
                 {
                     LogEnqueueFailed(logger, "identity-store-unavailable", events.Count);
@@ -465,7 +460,7 @@ public sealed partial class FunctionCollector(
                         DecisionAction.Quarantine.ToString().ToLowerInvariant(),
                         Queued: false,
                         Duplicate: false,
-                        [FunctionEventIdentityConflicts.Reason],
+                        [EventIdentityConflicts.Reason],
                         result.PolicyDecision is null
                             ? null
                             : new IngestPolicyResponse(
@@ -475,7 +470,7 @@ public sealed partial class FunctionCollector(
                                 result.PolicyDecision.Score),
                         Delivered: false)
                     {
-                        Remediation = FunctionEventIdentityConflicts.Remediation
+                        Remediation = EventIdentityConflicts.Remediation
                     };
                     return (Json(409, conflict, FunctionJsonContext.Default.IngestResponse), false);
                 }
@@ -714,44 +709,30 @@ public sealed partial class FunctionCollector(
         return Retry(throttled ? 429 : 503, wait, "Destination did not accept the event; retry later.");
     }
 
-    private CollectorResponse AuthenticationFailed(AuthenticationFailure failure)
-    {
-        switch (failure)
-        {
-            case AuthenticationFailure.Forbidden:
-                return Error(403, "The caller lacks the Bower.Producer application role.");
-            case AuthenticationFailure.Unavailable:
-                LogAuthenticationUnavailable(logger);
-                return Retry(503, DefaultRetryAfter, "Token validation is temporarily unavailable; retry later.");
-            default:
-                return new CollectorResponse(
-                    401,
-                    JsonSerializer.Serialize(
-                        new ErrorResponse("A valid Microsoft Entra access token is required."),
-                        FunctionJsonContext.Default.ErrorResponse),
-                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["WWW-Authenticate"] = "Bearer" });
-        }
-    }
+    private CollectorResponse AuthenticationFailed(AuthenticationFailure failure) =>
+        MapAuthFailure(failure, "The caller lacks the Bower.Producer application role.");
 
-    private CollectorResponse OperatorAuthenticationFailed(AuthenticationFailure failure, bool requireWrite)
+    private CollectorResponse OperatorAuthenticationFailed(AuthenticationFailure failure, bool requireWrite) =>
+        MapAuthFailure(failure, requireWrite
+            ? "The caller lacks the Bower.Operator or Bower.Administrator role."
+            : "The caller lacks the Bower.Viewer, Bower.Operator or Bower.Administrator role.");
+
+    private CollectorResponse MapAuthFailure(AuthenticationFailure failure, string forbiddenMessage) => failure switch
     {
-        switch (failure)
-        {
-            case AuthenticationFailure.Forbidden:
-                return Error(403, requireWrite
-                    ? "The caller lacks the Bower.Operator or Bower.Administrator role."
-                    : "The caller lacks the Bower.Viewer, Bower.Operator or Bower.Administrator role.");
-            case AuthenticationFailure.Unavailable:
-                LogAuthenticationUnavailable(logger);
-                return Retry(503, DefaultRetryAfter, "Token validation is temporarily unavailable; retry later.");
-            default:
-                return new CollectorResponse(
-                    401,
-                    JsonSerializer.Serialize(
-                        new ErrorResponse("A valid Microsoft Entra access token is required."),
-                        FunctionJsonContext.Default.ErrorResponse),
-                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["WWW-Authenticate"] = "Bearer" });
-        }
+        AuthenticationFailure.Forbidden => Error(403, forbiddenMessage),
+        AuthenticationFailure.Unavailable => UnavailableAuth(),
+        _ => new CollectorResponse(
+            401,
+            JsonSerializer.Serialize(
+                new ErrorResponse("A valid Microsoft Entra access token is required."),
+                FunctionJsonContext.Default.ErrorResponse),
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["WWW-Authenticate"] = "Bearer" })
+    };
+
+    private CollectorResponse UnavailableAuth()
+    {
+        LogAuthenticationUnavailable(logger);
+        return Retry(503, DefaultRetryAfter, "Token validation is temporarily unavailable; retry later.");
     }
 
     private static CollectorResponse Retry(int statusCode, TimeSpan wait, string message)

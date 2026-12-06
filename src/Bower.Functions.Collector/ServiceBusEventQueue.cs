@@ -393,12 +393,6 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
                 EnqueueFailureKind.Throttled, "servicebus-throttled", TimeSpan.FromSeconds(10),
                 confirmedEventIds: confirmedEventIds);
         }
-        catch (ServiceBusException)
-        {
-            return DurableEnqueueResult.Fail(
-                EnqueueFailureKind.Transient, "servicebus-unavailable", TimeSpan.FromSeconds(10),
-                confirmedEventIds: confirmedEventIds);
-        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;

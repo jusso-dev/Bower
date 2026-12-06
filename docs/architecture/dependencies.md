@@ -131,7 +131,7 @@ be silent).
 
 ### Signed pack runtime activation
 
-`Bower.Packs` reuses its existing Detection, Pipeline, PolicyEngine and Redaction
+`Bower.Packs` hosts the Sigma detection engine (`Detection/`) alongside its existing Pipeline, PolicyEngine and Redaction
 references for bounded raw mapping and post-redaction detection enrichment. The
 collector composes that wrapper around its existing redactor; no external runtime
 package is added. Detection's internal scalar/condition encoding uses a generated

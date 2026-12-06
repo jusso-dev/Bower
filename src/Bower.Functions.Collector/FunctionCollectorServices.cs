@@ -51,9 +51,12 @@ public static class FunctionCollectorServices
         services.AddSingleton<ITelemetryPolicyEvaluator>(evaluator);
         services.AddSingleton(redactor);
         services.AddSingleton(authorization);
-        services.AddSingleton<FunctionEventIdentityConflicts>();
-        services.AddSingleton(authenticator ?? CreateAuthenticator(settings));
-        services.AddSingleton(operatorAuthenticator ?? CreateOperatorAuthenticator(settings));
+        services.AddSingleton<EventIdentityConflicts>();
+        IProducerAuthenticator resolvedAuthenticator = authenticator ?? CreateAuthenticator(settings);
+        services.AddSingleton(resolvedAuthenticator);
+        services.AddSingleton(operatorAuthenticator ?? CreateOperatorAuthenticator(
+            settings,
+            (resolvedAuthenticator as EntraProducerAuthenticator)?.Metadata));
         services.AddSingleton(output ?? CreateOutput(settings, outputCredential));
 
         IDurableIngestBroker? resolvedQueue = durableQueue ?? CreateDurableQueue(settings, hostCredential);
@@ -91,7 +94,7 @@ public static class FunctionCollectorServices
             resolvedQueue,
             resolvedIdentityStore,
             provider.GetRequiredService<IOperatorAuthenticator>(),
-            provider.GetRequiredService<FunctionEventIdentityConflicts>(),
+            provider.GetRequiredService<EventIdentityConflicts>(),
             identityHashKey));
         return services;
     }
@@ -136,7 +139,9 @@ public static class FunctionCollectorServices
             : new EntraProducerAuthenticator(settings.EntraTenantId!, settings.EntraAudience!, settings.ProducerClaim);
     }
 
-    public static IOperatorAuthenticator CreateOperatorAuthenticator(FunctionSettings settings)
+    public static IOperatorAuthenticator CreateOperatorAuthenticator(
+        FunctionSettings settings,
+        Microsoft.IdentityModel.Protocols.IConfigurationManager<Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration>? sharedMetadata = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         settings.Validate();
@@ -144,7 +149,8 @@ public static class FunctionCollectorServices
             ? new DevelopmentOperatorAuthenticator()
             : new EntraOperatorAuthenticator(
                 settings.EntraTenantId!,
-                settings.OperatorAudience ?? settings.EntraAudience!);
+                settings.OperatorAudience ?? settings.EntraAudience!,
+                sharedMetadata);
     }
 
     public static IDurableIngestBroker? CreateDurableQueue(FunctionSettings settings, TokenCredential credential)

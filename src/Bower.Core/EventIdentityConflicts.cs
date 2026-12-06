@@ -1,4 +1,4 @@
-namespace Bower.Collector;
+namespace Bower.Core;
 
 /// <summary>Process-local, payload-free conflict counts with bounded producer cardinality.</summary>
 public sealed class EventIdentityConflicts

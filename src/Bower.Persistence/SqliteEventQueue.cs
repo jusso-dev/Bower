@@ -126,10 +126,18 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         check.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='queue_events_v5';";
         if (Convert.ToInt64(await check.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture) == 0)
         {
-            await InitializeLegacyAsync(cancellationToken);
-            await using SqliteTransaction migration = await BeginWriteAsync(connection, true, cancellationToken);
-            await QueueMigration.UpgradeAsync(connection, migration, cancellationToken);
-            await migration.CommitAsync(cancellationToken);
+            check.CommandText = "SELECT COUNT(*) FROM sqlite_master;";
+            if (Convert.ToInt64(await check.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture) == 0)
+            {
+                await InitializeFreshV5Async(connection, cancellationToken);
+            }
+            else
+            {
+                await InitializeLegacyAsync(cancellationToken);
+                await using SqliteTransaction migration = await BeginWriteAsync(connection, true, cancellationToken);
+                await QueueMigration.UpgradeAsync(connection, migration, cancellationToken);
+                await migration.CommitAsync(cancellationToken);
+            }
         }
         check.CommandText = "SELECT MAX(version) FROM schema_history;";
         if (Convert.ToInt64(await check.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture) != SchemaVersion)
@@ -162,6 +170,79 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         {
             throw new UnsupportedQueueSchemaException(version, SchemaVersion);
         }
+    }
+
+    private async Task InitializeFreshV5Async(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        await using SqliteCommand command = connection.CreateCommand();
+        // New databases let retention return freed pages to the file system (incremental
+        // vacuum). The mode can only be chosen before the first table exists.
+        command.CommandText = "PRAGMA auto_vacuum = INCREMENTAL;";
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        command.CommandText = "PRAGMA journal_mode = WAL;";
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        await using SqliteTransaction transaction = await BeginWriteAsync(connection, true, cancellationToken);
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            CREATE TABLE IF NOT EXISTS queue_events_v5 (
+                event_id TEXT PRIMARY KEY NOT NULL,
+                fingerprint TEXT NOT NULL UNIQUE,
+                payload TEXT NOT NULL,
+                payload_bytes INTEGER NOT NULL,
+                received_at TEXT NOT NULL,
+                state INTEGER NOT NULL,
+                delivery_attempts INTEGER NOT NULL DEFAULT 0,
+                lease_until TEXT NULL,
+                next_attempt_at TEXT NULL,
+                last_failure_code TEXT NULL,
+                acknowledgement TEXT NULL,
+                delivered_at TEXT NULL,
+                enqueue_sequence INTEGER NOT NULL DEFAULT 0,
+                lease_generation INTEGER NOT NULL DEFAULT 0,
+                CHECK (length(event_id) BETWEEN 1 AND 128),
+                CHECK (payload_bytes > 0)
+            );
+
+            CREATE INDEX IF NOT EXISTS ix_queue_events_delivery
+                ON queue_events_v5(state, next_attempt_at, received_at);
+
+            CREATE INDEX IF NOT EXISTS ix_queue_events_delivered_at
+                ON queue_events_v5(state, delivered_at);
+
+            CREATE INDEX IF NOT EXISTS ix_queue_events_state_bytes
+                ON queue_events_v5(state, payload_bytes, received_at);
+
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_queue_events_incarnation
+                ON queue_events_v5(enqueue_sequence);
+
+            CREATE VIEW IF NOT EXISTS queue_events AS SELECT event_id, fingerprint, payload, payload_bytes,
+                received_at, state, delivery_attempts, lease_until, next_attempt_at,
+                last_failure_code, acknowledgement, delivered_at FROM queue_events_v5;
+
+            CREATE TABLE IF NOT EXISTS schema_history (
+                version INTEGER PRIMARY KEY NOT NULL,
+                applied_at TEXT NOT NULL,
+                hash TEXT NOT NULL
+            );
+
+            INSERT OR IGNORE INTO schema_history(version, applied_at, hash)
+            VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'bower-queue-v1');
+
+            INSERT OR IGNORE INTO schema_history(version, applied_at, hash)
+            VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'bower-queue-v2-retention');
+            """ + QueueLedger.Schema +
+            """
+
+            INSERT OR IGNORE INTO schema_history(version, applied_at, hash)
+            VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'bower-queue-v4-capacity-index');
+
+            INSERT OR IGNORE INTO schema_history(version, applied_at, hash)
+            VALUES (5, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'bower-queue-v5-fencing-segments');
+            """;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     private async Task InitializeLegacyAsync(CancellationToken cancellationToken = default)
@@ -535,7 +616,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
                     OR (state = $uploading AND lease_until <= $now)
                   )
               AND NOT EXISTS (
-                  SELECT 1 FROM queue_events AS outage
+                  SELECT 1 FROM queue_events_v5 AS outage
                   WHERE outage.state = $retrying
                     AND outage.last_failure_code GLOB 'destination-*'
                     AND outage.next_attempt_at > $now)
@@ -1275,29 +1356,6 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         long pageSize = Volatile.Read(ref cachedPageSize);
         long ceiling = Volatile.Read(ref cachedCeilingPages);
         await using SqliteCommand pragmas = connection.CreateCommand();
-        if (pageSize > 0)
-        {
-            pragmas.CommandText =
-                $"""
-                PRAGMA busy_timeout = 5000;
-                PRAGMA synchronous = FULL;
-                PRAGMA foreign_keys = ON;
-                PRAGMA wal_autocheckpoint = 1;
-                PRAGMA journal_size_limit = {journalLimit};
-                PRAGMA cache_spill = OFF;
-                """;
-            await pragmas.ExecuteNonQueryAsync(cancellationToken);
-            pragmas.CommandText = $"PRAGMA max_page_count = {ceiling};";
-            long effectivePages = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
-            if (effectivePages > ceiling)
-            {
-                await connection.DisposeAsync();
-                throw new QueueCapacityExceededException(MaximumStorageBytes, effectivePages * pageSize, 0);
-            }
-
-            return connection;
-        }
-
         pragmas.CommandText =
             $"""
             PRAGMA busy_timeout = 5000;
@@ -1308,9 +1366,15 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             PRAGMA cache_spill = OFF;
             """;
         await pragmas.ExecuteNonQueryAsync(cancellationToken);
-        pragmas.CommandText = "PRAGMA page_size;";
-        pageSize = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
-        ceiling = SettlementCeilingPages(pageSize);
+        if (pageSize <= 0)
+        {
+            pragmas.CommandText = "PRAGMA page_size;";
+            pageSize = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+            ceiling = SettlementCeilingPages(pageSize);
+            Volatile.Write(ref cachedPageSize, pageSize);
+            Volatile.Write(ref cachedCeilingPages, ceiling);
+        }
+
         pragmas.CommandText = $"PRAGMA max_page_count = {ceiling};";
         long effective = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
         if (effective > ceiling)
@@ -1319,8 +1383,6 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             throw new QueueCapacityExceededException(MaximumStorageBytes, effective * pageSize, 0);
         }
 
-        Volatile.Write(ref cachedPageSize, pageSize);
-        Volatile.Write(ref cachedCeilingPages, ceiling);
         return connection;
     }
 

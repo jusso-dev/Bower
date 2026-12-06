@@ -231,18 +231,21 @@ public static partial class CollectorApplication
         }
     }
 
+    private static readonly byte[] SseFrameEnd = "\n\n"u8.ToArray();
+    private static readonly byte[] SseKeepAlive = ": keep-alive\n\n"u8.ToArray();
+
     private static async Task WriteEventAsync(HttpResponse response, string name, byte[] json, CancellationToken cancellationToken)
     {
         // Compact JSON never contains a raw line break, so one data line carries the frame.
         await response.Body.WriteAsync(Encoding.UTF8.GetBytes($"event: {name}\ndata: "), cancellationToken);
         await response.Body.WriteAsync(json, cancellationToken);
-        await response.Body.WriteAsync("\n\n"u8.ToArray(), cancellationToken);
+        await response.Body.WriteAsync(SseFrameEnd, cancellationToken);
         await response.Body.FlushAsync(cancellationToken);
     }
 
     private static async Task WriteCommentAsync(HttpResponse response, CancellationToken cancellationToken)
     {
-        await response.Body.WriteAsync(": keep-alive\n\n"u8.ToArray(), cancellationToken);
+        await response.Body.WriteAsync(SseKeepAlive, cancellationToken);
         await response.Body.FlushAsync(cancellationToken);
     }
 

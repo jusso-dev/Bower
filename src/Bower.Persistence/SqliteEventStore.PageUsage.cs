@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace Bower.Persistence;
@@ -49,16 +48,15 @@ public sealed partial class SqliteEventStore : IQueuePageUsageSource
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
-        async Task<long> PragmaAsync(string name)
-        {
-            command.CommandText = $"PRAGMA {name};";
-            return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
-        }
-
-        long pageSize = await PragmaAsync("page_size");
-        long pageCount = await PragmaAsync("page_count");
-        long freeList = await PragmaAsync("freelist_count");
-        long ceiling = await PragmaAsync("max_page_count");
+        command.CommandText =
+            "SELECT page_size, page_count, freelist_count, max_page_count " +
+            "FROM pragma_page_size, pragma_page_count, pragma_freelist_count, pragma_max_page_count;";
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        long pageSize = reader.GetInt64(0);
+        long pageCount = reader.GetInt64(1);
+        long freeList = reader.GetInt64(2);
+        long ceiling = reader.GetInt64(3);
         return new QueuePageUsage(pageSize, pageCount, freeList, IntakePageLimit(MaximumStorageBytes / 4 / pageSize, pageSize), ceiling);
     }
 }

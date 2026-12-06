@@ -35,6 +35,25 @@ public sealed class PackDetectionRedactor(
             return new RedactionResult(false, null, [], [], RedactedEventIdentity.RetryReason);
         }
 
+        // Fast path when no detection rules are active and the redacted JSON cannot carry
+        // forged bowerDetections (including via JSON \uXXXX escapes): avoid a full
+        // deserialize + re-serialize cycle while preserving inner-corruption detection.
+        bool mayContainForgedEvidence =
+            result.RedactedJson.Contains(EvidenceAttribute, StringComparison.OrdinalIgnoreCase)
+            || result.RedactedJson.Contains("\\u", StringComparison.OrdinalIgnoreCase);
+        if (engine is null && !mayContainForgedEvidence)
+        {
+            try
+            {
+                using JsonDocument _ = JsonDocument.Parse(result.RedactedJson);
+                return result;
+            }
+            catch (JsonException)
+            {
+                // Fall through to distinguish malformed input from inner-damaged output.
+            }
+        }
+
         SecurityEventEnvelope envelope;
         try
         {
@@ -61,13 +80,27 @@ public sealed class PackDetectionRedactor(
 
         try
         {
-            Dictionary<string, JsonElement> attributes = new(envelope.Attributes ?? new Dictionary<string, JsonElement>(), StringComparer.Ordinal);
-            // Producers cannot forge local engine evidence. Also strip it when no rules are active.
-            foreach (string key in attributes.Keys.Where(key => key.Equals(EvidenceAttribute, StringComparison.OrdinalIgnoreCase)).ToArray())
+            bool modified = false;
+            Dictionary<string, JsonElement>? attributes = null;
+            if (envelope.Attributes is { Count: > 0 } existing)
             {
-                attributes.Remove(key);
+                // Producers cannot forge local engine evidence. Also strip it when no rules are active.
+                foreach (string key in existing.Keys)
+                {
+                    if (key.Equals(EvidenceAttribute, StringComparison.OrdinalIgnoreCase))
+                    {
+                        attributes ??= new Dictionary<string, JsonElement>(existing, StringComparer.Ordinal);
+                        attributes.Remove(key);
+                        modified = true;
+                    }
+                }
             }
-            envelope = envelope with { Attributes = attributes.Count == 0 ? null : attributes };
+
+            if (modified)
+            {
+                envelope = envelope with { Attributes = attributes!.Count == 0 ? null : attributes };
+            }
+
             if (engine is not null && policies.Evaluate(envelope).Action is DecisionAction.Accept or DecisionAction.RedactAndAccept)
             {
                 DetectionEvidence[] evidence = engine.EvaluateStateless(envelope).Alerts
@@ -75,12 +108,14 @@ public sealed class PackDetectionRedactor(
                     .OrderBy(item => item.RuleId, StringComparer.Ordinal).ToArray();
                 if (evidence.Length > 0)
                 {
+                    attributes ??= new Dictionary<string, JsonElement>(envelope.Attributes ?? new Dictionary<string, JsonElement>(), StringComparer.Ordinal);
                     attributes[EvidenceAttribute] = JsonSerializer.SerializeToElement(evidence, DetectionEvidenceJson.Default.DetectionEvidenceArray);
                     envelope = envelope with { Attributes = attributes };
+                    modified = true;
                 }
             }
 
-            return result with { RedactedJson = JsonSerializer.Serialize(envelope, BowerJson.Envelope) };
+            return modified ? result with { RedactedJson = JsonSerializer.Serialize(envelope, BowerJson.Envelope) } : result;
         }
         catch (Exception exception) when (exception is JsonException or InvalidDataException or ArgumentException)
         {

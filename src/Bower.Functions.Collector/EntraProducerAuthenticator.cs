@@ -53,28 +53,19 @@ public interface IOperatorAuthenticator
 }
 
 /// <summary>
-/// Validates Microsoft Entra v2 access tokens in code: RS256 signature against the tenant's
-/// OIDC signing keys, exact v2 issuer and <c>tid</c>, exact audience, lifetime, then the
-/// application-only <c>Bower.Producer</c> app role. The producer id used for producer scopes
-/// is the caller's <c>oid</c> (service principal object ID) or <c>azp</c> (client ID).
-/// Tokens and validation exception text are never logged or returned.
+/// Shared Microsoft Entra v2 JWT validation (bearer extraction, RS256 OIDC key lookup with
+/// single rollover refresh, exact v2 issuer, <c>tid</c>, <c>ver</c> and audience).
 /// </summary>
-public sealed class EntraProducerAuthenticator : IProducerAuthenticator
+internal sealed class EntraJwtValidator
 {
-    public const string ProducerRole = "Bower.Producer";
-    public const int MaximumTokenLength = 16 * 1024;
-
     private readonly IConfigurationManager<OpenIdConnectConfiguration> metadata;
     private readonly JsonWebTokenHandler handler = new() { MapInboundClaims = false };
     private readonly string tenantId;
     private readonly string audience;
-    private readonly string issuer;
-    private readonly string producerClaim;
 
-    public EntraProducerAuthenticator(
+    public EntraJwtValidator(
         string tenantId,
         string audience,
-        string producerClaim,
         IConfigurationManager<OpenIdConnectConfiguration>? metadata = null)
     {
         if (!Guid.TryParse(tenantId, out Guid tenant) || tenant == Guid.Empty)
@@ -85,93 +76,79 @@ public sealed class EntraProducerAuthenticator : IProducerAuthenticator
         ArgumentException.ThrowIfNullOrWhiteSpace(audience);
         this.tenantId = tenant.ToString("D");
         this.audience = audience;
-        this.producerClaim = producerClaim is "oid" or "azp"
-            ? producerClaim
-            : throw new ArgumentException("Producer claim must be oid or azp.", nameof(producerClaim));
-        issuer = $"https://login.microsoftonline.com/{this.tenantId}/v2.0";
-        this.metadata = metadata ?? new ConfigurationManager<OpenIdConnectConfiguration>(
-            $"{issuer}/.well-known/openid-configuration",
-            new OpenIdConnectConfigurationRetriever(),
-            new HttpDocumentRetriever { RequireHttps = true });
+        Issuer = $"https://login.microsoftonline.com/{this.tenantId}/v2.0";
+        this.metadata = metadata ?? CreateMetadataManager(this.tenantId);
     }
 
-    public string Issuer => issuer;
+    public string Issuer { get; }
 
-    public async Task<AuthenticationOutcome> AuthenticateAsync(
+    public IConfigurationManager<OpenIdConnectConfiguration> Metadata => metadata;
+
+    public static ConfigurationManager<OpenIdConnectConfiguration> CreateMetadataManager(string normalizedTenantId) =>
+        new(
+            $"https://login.microsoftonline.com/{normalizedTenantId}/v2.0/.well-known/openid-configuration",
+            new OpenIdConnectConfigurationRetriever(),
+            new HttpDocumentRetriever { RequireHttps = true });
+
+    public async Task<(ClaimsIdentity? Identity, AuthenticationFailure Failure)> ValidateAsync(
         string? authorizationHeader,
         CancellationToken cancellationToken)
     {
         const string prefix = "Bearer ";
         if (string.IsNullOrWhiteSpace(authorizationHeader))
         {
-            return AuthenticationOutcome.Fail(AuthenticationFailure.Missing);
+            return (null, AuthenticationFailure.Missing);
         }
 
         if (!authorizationHeader.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
         {
-            return AuthenticationOutcome.Fail(AuthenticationFailure.Invalid);
+            return (null, AuthenticationFailure.Invalid);
         }
 
         string token = authorizationHeader[prefix.Length..].Trim();
-        if (token.Length == 0 || token.Length > MaximumTokenLength)
+        if (token.Length == 0 || token.Length > EntraProducerAuthenticator.MaximumTokenLength)
         {
-            return AuthenticationOutcome.Fail(AuthenticationFailure.Invalid);
+            return (null, AuthenticationFailure.Invalid);
         }
 
         TokenValidationResult result;
         try
         {
-            result = await ValidateAsync(token, cancellationToken);
+            result = await ValidateTokenAsync(token, cancellationToken);
             if (!result.IsValid && result.Exception is SecurityTokenSignatureKeyNotFoundException)
             {
                 // Key rollover: refresh the signing keys once, then decide.
                 metadata.RequestRefresh();
-                result = await ValidateAsync(token, cancellationToken);
+                result = await ValidateTokenAsync(token, cancellationToken);
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Metadata retrieval failed (network or service). Retryable, never a credential verdict.
-            return AuthenticationOutcome.Fail(AuthenticationFailure.Unavailable);
+            return (null, AuthenticationFailure.Unavailable);
         }
 
         if (!result.IsValid)
         {
-            return AuthenticationOutcome.Fail(AuthenticationFailure.Invalid);
+            return (null, AuthenticationFailure.Invalid);
         }
 
         ClaimsIdentity identity = result.ClaimsIdentity;
-        if (!string.Equals(Claim(identity, "tid"), tenantId, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(Claim(identity, "ver"), "2.0", StringComparison.Ordinal))
+        if (!string.Equals(identity.FindFirst("tid")?.Value, tenantId, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(identity.FindFirst("ver")?.Value, "2.0", StringComparison.Ordinal))
         {
-            return AuthenticationOutcome.Fail(AuthenticationFailure.Invalid);
+            return (null, AuthenticationFailure.Invalid);
         }
 
-        // Application-only role (allowedMemberTypes: Application); a delegated user token
-        // cannot carry it, and an explicit idtyp other than app is refused.
-        string? tokenType = Claim(identity, "idtyp");
-        if (!identity.FindAll("roles").Any(claim => string.Equals(claim.Value, ProducerRole, StringComparison.Ordinal))
-            || (tokenType is not null && !string.Equals(tokenType, "app", StringComparison.Ordinal))
-            || identity.FindFirst("scp") is not null)
-        {
-            return AuthenticationOutcome.Fail(AuthenticationFailure.Forbidden);
-        }
-
-        string? producer = Claim(identity, producerClaim);
-        if (!Guid.TryParse(producer, out Guid producerId) || producerId == Guid.Empty)
-        {
-            return AuthenticationOutcome.Fail(AuthenticationFailure.Forbidden);
-        }
-
-        return new AuthenticationOutcome(new ProducerCaller(producerId.ToString("D")), AuthenticationFailure.None);
+        return (identity, AuthenticationFailure.None);
     }
 
-    private async Task<TokenValidationResult> ValidateAsync(string token, CancellationToken cancellationToken)
+    private async Task<TokenValidationResult> ValidateTokenAsync(string token, CancellationToken cancellationToken)
     {
         OpenIdConnectConfiguration configuration = await metadata.GetConfigurationAsync(cancellationToken);
         TokenValidationParameters parameters = new()
         {
-            ValidIssuer = issuer,
+            ValidIssuer = Issuer,
             ValidAudience = audience,
             IssuerSigningKeys = configuration.SigningKeys,
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
@@ -188,8 +165,67 @@ public sealed class EntraProducerAuthenticator : IProducerAuthenticator
         };
         return await handler.ValidateTokenAsync(token, parameters);
     }
+}
 
-    private static string? Claim(ClaimsIdentity identity, string type) => identity.FindFirst(type)?.Value;
+/// <summary>
+/// Validates Microsoft Entra v2 access tokens in code: RS256 signature against the tenant's
+/// OIDC signing keys, exact v2 issuer and <c>tid</c>, exact audience, lifetime, then the
+/// application-only <c>Bower.Producer</c> app role. The producer id used for producer scopes
+/// is the caller's <c>oid</c> (service principal object ID) or <c>azp</c> (client ID).
+/// Tokens and validation exception text are never logged or returned.
+/// </summary>
+public sealed class EntraProducerAuthenticator : IProducerAuthenticator
+{
+    public const string ProducerRole = "Bower.Producer";
+    public const int MaximumTokenLength = 16 * 1024;
+
+    private readonly EntraJwtValidator validator;
+    private readonly string producerClaim;
+
+    public EntraProducerAuthenticator(
+        string tenantId,
+        string audience,
+        string producerClaim,
+        IConfigurationManager<OpenIdConnectConfiguration>? metadata = null)
+    {
+        validator = new EntraJwtValidator(tenantId, audience, metadata);
+        this.producerClaim = producerClaim is "oid" or "azp"
+            ? producerClaim
+            : throw new ArgumentException("Producer claim must be oid or azp.", nameof(producerClaim));
+    }
+
+    public string Issuer => validator.Issuer;
+
+    internal IConfigurationManager<OpenIdConnectConfiguration> Metadata => validator.Metadata;
+
+    public async Task<AuthenticationOutcome> AuthenticateAsync(
+        string? authorizationHeader,
+        CancellationToken cancellationToken)
+    {
+        (ClaimsIdentity? identity, AuthenticationFailure failure) = await validator.ValidateAsync(authorizationHeader, cancellationToken);
+        if (identity is null)
+        {
+            return AuthenticationOutcome.Fail(failure);
+        }
+
+        // Application-only role (allowedMemberTypes: Application); a delegated user token
+        // cannot carry it, and an explicit idtyp other than app is refused.
+        string? tokenType = identity.FindFirst("idtyp")?.Value;
+        if (!identity.FindAll("roles").Any(claim => string.Equals(claim.Value, ProducerRole, StringComparison.Ordinal))
+            || (tokenType is not null && !string.Equals(tokenType, "app", StringComparison.Ordinal))
+            || identity.FindFirst("scp") is not null)
+        {
+            return AuthenticationOutcome.Fail(AuthenticationFailure.Forbidden);
+        }
+
+        string? producer = identity.FindFirst(producerClaim)?.Value;
+        if (!Guid.TryParse(producer, out Guid producerId) || producerId == Guid.Empty)
+        {
+            return AuthenticationOutcome.Fail(AuthenticationFailure.Forbidden);
+        }
+
+        return new AuthenticationOutcome(new ProducerCaller(producerId.ToString("D")), AuthenticationFailure.None);
+    }
 }
 
 /// <summary>
@@ -197,85 +233,26 @@ public sealed class EntraProducerAuthenticator : IProducerAuthenticator
 /// <c>Bower.Operator</c>, or <c>Bower.Administrator</c>) and audited replay (<c>Bower.Operator</c>
 /// or <c>Bower.Administrator</c>). Producer-only (<c>Bower.Producer</c>) tokens are always refused.
 /// </summary>
-public sealed class EntraOperatorAuthenticator : IOperatorAuthenticator
+public sealed class EntraOperatorAuthenticator(
+    string tenantId,
+    string audience,
+    IConfigurationManager<OpenIdConnectConfiguration>? metadata = null) : IOperatorAuthenticator
 {
     public const string ViewerRole = "Bower.Viewer";
     public const string OperatorRole = "Bower.Operator";
     public const string AdministratorRole = "Bower.Administrator";
 
-    private readonly IConfigurationManager<OpenIdConnectConfiguration> metadata;
-    private readonly JsonWebTokenHandler handler = new() { MapInboundClaims = false };
-    private readonly string tenantId;
-    private readonly string audience;
-    private readonly string issuer;
-
-    public EntraOperatorAuthenticator(
-        string tenantId,
-        string audience,
-        IConfigurationManager<OpenIdConnectConfiguration>? metadata = null)
-    {
-        if (!Guid.TryParse(tenantId, out Guid tenant) || tenant == Guid.Empty)
-        {
-            throw new ArgumentException("Tenant ID must be a GUID.", nameof(tenantId));
-        }
-
-        ArgumentException.ThrowIfNullOrWhiteSpace(audience);
-        this.tenantId = tenant.ToString("D");
-        this.audience = audience;
-        issuer = $"https://login.microsoftonline.com/{this.tenantId}/v2.0";
-        this.metadata = metadata ?? new ConfigurationManager<OpenIdConnectConfiguration>(
-            $"{issuer}/.well-known/openid-configuration",
-            new OpenIdConnectConfigurationRetriever(),
-            new HttpDocumentRetriever { RequireHttps = true });
-    }
+    private readonly EntraJwtValidator validator = new(tenantId, audience, metadata);
 
     public async Task<OperatorAuthenticationOutcome> AuthenticateAsync(
         string? authorizationHeader,
         bool requireWrite,
         CancellationToken cancellationToken)
     {
-        const string prefix = "Bearer ";
-        if (string.IsNullOrWhiteSpace(authorizationHeader))
+        (ClaimsIdentity? identity, AuthenticationFailure failure) = await validator.ValidateAsync(authorizationHeader, cancellationToken);
+        if (identity is null)
         {
-            return OperatorAuthenticationOutcome.Fail(AuthenticationFailure.Missing);
-        }
-
-        if (!authorizationHeader.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return OperatorAuthenticationOutcome.Fail(AuthenticationFailure.Invalid);
-        }
-
-        string token = authorizationHeader[prefix.Length..].Trim();
-        if (token.Length == 0 || token.Length > EntraProducerAuthenticator.MaximumTokenLength)
-        {
-            return OperatorAuthenticationOutcome.Fail(AuthenticationFailure.Invalid);
-        }
-
-        TokenValidationResult result;
-        try
-        {
-            result = await ValidateAsync(token, cancellationToken);
-            if (!result.IsValid && result.Exception is SecurityTokenSignatureKeyNotFoundException)
-            {
-                metadata.RequestRefresh();
-                result = await ValidateAsync(token, cancellationToken);
-            }
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            return OperatorAuthenticationOutcome.Fail(AuthenticationFailure.Unavailable);
-        }
-
-        if (!result.IsValid)
-        {
-            return OperatorAuthenticationOutcome.Fail(AuthenticationFailure.Invalid);
-        }
-
-        ClaimsIdentity identity = result.ClaimsIdentity;
-        if (!string.Equals(identity.FindFirst("tid")?.Value, tenantId, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(identity.FindFirst("ver")?.Value, "2.0", StringComparison.Ordinal))
-        {
-            return OperatorAuthenticationOutcome.Fail(AuthenticationFailure.Invalid);
+            return OperatorAuthenticationOutcome.Fail(failure);
         }
 
         HashSet<string> roles = new(identity.FindAll("roles").Select(claim => claim.Value), StringComparer.Ordinal);
@@ -293,29 +270,6 @@ public sealed class EntraOperatorAuthenticator : IOperatorAuthenticator
         }
 
         return new OperatorAuthenticationOutcome(new OperatorCaller(subjectId.ToString("D"), canReplay), AuthenticationFailure.None);
-    }
-
-    private async Task<TokenValidationResult> ValidateAsync(string token, CancellationToken cancellationToken)
-    {
-        OpenIdConnectConfiguration configuration = await metadata.GetConfigurationAsync(cancellationToken);
-        TokenValidationParameters parameters = new()
-        {
-            ValidIssuer = issuer,
-            ValidAudience = audience,
-            IssuerSigningKeys = configuration.SigningKeys,
-            ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            RequireExpirationTime = true,
-            RequireSignedTokens = true,
-            RequireAudience = true,
-            ClockSkew = TimeSpan.FromMinutes(2),
-            NameClaimType = "oid",
-            RoleClaimType = "roles"
-        };
-        return await handler.ValidateTokenAsync(token, parameters);
     }
 }
 
