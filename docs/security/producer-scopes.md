@@ -87,7 +87,7 @@ attribution. Quarantine/reconcile those records through a separately authorised
 incident process before trusting or replaying them. Rolling back removes these
 enforcement controls; do not expose an old collector to isolated producers.
 
-## Semantic privacy behaviour
+## Semantic privacy behaviour {#semantic-privacy-behavior}
 
 Before/after values in `change` are removed except for reviewed event/field
 pairs: `role_membership_changed` with `role`, and `aws_cloudtrail` or

@@ -24,9 +24,17 @@ class SpellingCheckTests(unittest.TestCase):
             "",
             "Keep `behavior` in inline code and [links](https://example.com/behavior) untouched.",
             "Also ignore <Screenshot alt=\"color\" /> JSX attributes.",
+            "<Screenshot",
+            '  alt="color behavior"',
+            "/>",
+            "[api]: ../reference/authorization.md",
+            "## Collector enrolment flow {#collector-enrollment-flow}",
+            "````markdown",
             "```json",
             '{"behavior": "color", "authorization": "ok"}',
             "```",
+            "color stays inside outer four-backtick fence",
+            "````",
             "~~~yaml",
             "normalize: true",
             "~~~",
@@ -40,8 +48,8 @@ class SpellingCheckTests(unittest.TestCase):
             wordlist.write_text("# empty\n", encoding="utf-8")
             errors = mod.check_paths([doc], wordlist_path=wordlist)
         self.assertEqual(len(errors), 2)
-        self.assertIn(":14: use Australian English 'behaviour' instead of 'behavior'", errors[0])
-        self.assertIn(":14: use Australian English 'authorisation' instead of 'authorization'", errors[1])
+        self.assertIn(":22: use Australian English 'behaviour' instead of 'behavior'", errors[0])
+        self.assertIn(":22: use Australian English 'authorisation' instead of 'authorization'", errors[1])
 
     def test_honours_project_wordlist_phrases_and_words(self):
         mod = load_spelling()

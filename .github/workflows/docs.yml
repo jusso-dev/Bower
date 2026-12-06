@@ -50,7 +50,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: docs-${{ github.event_name }}-${{ github.ref }}
+  # Publishing runs on main (push and workflow_dispatch) share one queue so Pages deployments
+  # never overlap; the scheduled external-link audit runs in its own group.
+  group: docs-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

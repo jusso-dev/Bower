@@ -168,8 +168,37 @@ US_TO_AU: dict[str, str] = {
 WORD_PATTERN = re.compile(r"\b(" + "|".join(sorted(US_TO_AU, key=len, reverse=True)) + r")\b", re.IGNORECASE)
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 MARKDOWN_LINK_TARGET_RE = re.compile(r"\]\([^)]*\)")
+REF_LINK_DEF_RE = re.compile(r"^(\s*\[[^\]]+\]:)\s*\S.*$")
+HEADING_ID_RE = re.compile(r"\{#[^}\s]+\}")
 URL_RE = re.compile(r"https?://\S+")
-HTML_TAG_RE = re.compile(r"<[^>]+>")
+FENCE_OPEN_RE = re.compile(r"^(`{3,}|~{3,})")
+
+
+def _strip_html_tags(line: str, in_tag: bool) -> tuple[str, bool]:
+    out: list[str] = []
+    idx = 0
+    length = len(line)
+    while idx < length:
+        if in_tag:
+            close = line.find(">", idx)
+            if close == -1:
+                return "".join(out), True
+            in_tag = False
+            idx = close + 1
+        else:
+            open_pos = line.find("<", idx)
+            if open_pos == -1:
+                out.append(line[idx:])
+                break
+            # Only treat `<` followed by a tag start character (`/`, `!`, `?`, or ASCII letter) as HTML/JSX.
+            if open_pos + 1 < length and (line[open_pos + 1].isalpha() or line[open_pos + 1] in "/!?"):
+                out.append(line[idx:open_pos])
+                in_tag = True
+                idx = open_pos + 1
+            else:
+                out.append(line[idx : open_pos + 1])
+                idx = open_pos + 1
+    return "".join(out), in_tag
 
 
 def load_wordlist(path: Path) -> list[str]:
@@ -200,8 +229,10 @@ def _compile_allow_patterns(wordlist: list[str]) -> list[re.Pattern[str]]:
 def check_text(text: str, *, allow_patterns: list[re.Pattern[str]]) -> list[tuple[int, str, str]]:
     findings: list[tuple[int, str, str]] = []
     in_fence = False
-    fence_marker = ""
+    fence_char = ""
+    fence_len = 0
     in_frontmatter = False
+    in_tag = False
 
     for line_no, raw_line in enumerate(text.splitlines(), start=1):
         stripped = raw_line.strip()
@@ -213,22 +244,29 @@ def check_text(text: str, *, allow_patterns: list[re.Pattern[str]]) -> list[tupl
                 in_frontmatter = False
             continue
 
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            marker = stripped[:3]
+        fence_match = FENCE_OPEN_RE.match(stripped)
+        if fence_match:
+            run = fence_match.group(1)
+            char = run[0]
             if not in_fence:
                 in_fence = True
-                fence_marker = marker
-            elif marker == fence_marker:
+                fence_char = char
+                fence_len = len(run)
+                continue
+            if char == fence_char and len(run) >= fence_len and stripped[len(run):].strip() == "":
                 in_fence = False
-                fence_marker = ""
-            continue
+                fence_char = ""
+                fence_len = 0
+                continue
         if in_fence:
             continue
 
         cleaned = INLINE_CODE_RE.sub("", raw_line)
+        cleaned = REF_LINK_DEF_RE.sub(r"\1", cleaned)
         cleaned = MARKDOWN_LINK_TARGET_RE.sub("]()", cleaned)
+        cleaned = HEADING_ID_RE.sub("", cleaned)
         cleaned = URL_RE.sub("", cleaned)
-        cleaned = HTML_TAG_RE.sub("", cleaned)
+        cleaned, in_tag = _strip_html_tags(cleaned, in_tag)
         cleaned = _mask_allowed(cleaned, allow_patterns)
 
         for match in WORD_PATTERN.finditer(cleaned):

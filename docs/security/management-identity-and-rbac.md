@@ -134,7 +134,7 @@ page clears the token cache; sign in again using the existing Entra session.
 Allow sign-in popups for the approved console origin. Redirect authentication is
 not supported with the in-memory cache.
 
-## Collector enrolment flow
+## Collector enrolment flow {#collector-enrollment-flow}
 
 ```text
 Collector service principal receives Bower.Collector

@@ -1,8 +1,11 @@
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
 TOOLS = Path(__file__).resolve().parents[1]
 
@@ -49,6 +52,16 @@ class ExternalLinkCheckTests(unittest.TestCase):
         self.assertFalse(mod.is_skipped_url("https://github.com/jusso-dev/Bower"))
         self.assertFalse(mod.is_skipped_url("https://learn.microsoft.com/en-us/azure/sentinel/"))
 
+    def test_rejects_missing_site_directory_and_accepts_empty_existing_site(self):
+        mod = load_external_links()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(mod.collect_external_links(root), {})
+            missing = root / "does-not-exist"
+            with self.assertRaises(FileNotFoundError):
+                mod.collect_external_links(missing)
+            self.assertEqual(mod.main([str(missing)]), 1)
+
     def test_collects_and_deduplicates_without_fragments(self):
         mod = load_external_links()
         with tempfile.TemporaryDirectory() as directory:
@@ -65,6 +78,62 @@ class ExternalLinkCheckTests(unittest.TestCase):
             )
             links = mod.collect_external_links(root)
         self.assertEqual(links, {"https://github.com/jusso-dev/Bower": ["a.html", "b.html"]})
+
+    def test_safe_redirect_handler_blocks_disallowed_targets_and_allows_public(self):
+        mod = load_external_links()
+        handler = mod._SafeRedirectHandler()
+        req = Request("https://github.com/jusso-dev/Bower", method="HEAD")
+
+        with self.assertRaisesRegex(URLError, "disallowed destination"):
+            handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1:4320/admin")
+
+        redirected = handler.redirect_request(req, None, 302, "Found", {}, "https://learn.microsoft.com/en-us/")
+        self.assertIsNotNone(redirected)
+        self.assertEqual(redirected.full_url, "https://learn.microsoft.com/en-us/")
+
+    def test_retry_after_parses_seconds_and_http_date_and_defers_over_budget(self):
+        mod = load_external_links()
+        now = datetime(2026, 12, 6, 0, 0, 0, tzinfo=timezone.utc)
+        self.assertEqual(mod.parse_retry_after({"Retry-After": "45"}, now=now), 45.0)
+        future_date = format_datetime(now + timedelta(seconds=30), usegmt=True)
+        self.assertEqual(mod.parse_retry_after({"Retry-After": future_date}, now=now), 30.0)
+
+        sleeps: list[float] = []
+        calls = 0
+
+        def throttled_then_ok(req, timeout=15.0):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "25"}, None)
+            return _FakeResponse(200)
+
+        ok, detail = mod.probe_url(
+            "https://docs.python.org/rate-limited",
+            retries=1,
+            max_retry_wait=60.0,
+            opener=throttled_then_ok,
+            sleep_fn=sleeps.append,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(detail, "HTTP 200")
+        self.assertEqual(sleeps, [25.0])
+
+        over_budget_sleeps: list[float] = []
+
+        def long_throttle(req, timeout=15.0):
+            raise HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "120"}, None)
+
+        ok, detail = mod.probe_url(
+            "https://docs.python.org/long-wait",
+            retries=2,
+            max_retry_wait=60.0,
+            opener=long_throttle,
+            sleep_fn=over_budget_sleeps.append,
+        )
+        self.assertFalse(ok)
+        self.assertIn("deferred", detail)
+        self.assertEqual(over_budget_sleeps, [])
 
     def test_head_405_falls_back_to_get_and_404_fails(self):
         mod = load_external_links()

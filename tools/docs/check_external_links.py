@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 import ipaddress
 from pathlib import Path
@@ -12,8 +14,8 @@ import sys
 import threading
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit, urlunsplit
-from urllib.request import Request, urlopen
+from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 USER_AGENT = "Bower-Docs-Link-Checker/1.0 (+https://github.com/jusso-dev/Bower)"
 
@@ -93,6 +95,29 @@ def is_skipped_url(url: str, ignore_prefixes: tuple[str, ...] = ()) -> bool:
     return False
 
 
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    """Reject redirects to private, loopback, example, or otherwise skipped destinations."""
+
+    def __init__(self, ignore_prefixes: tuple[str, ...] = ()) -> None:
+        super().__init__()
+        self._ignore_prefixes = ignore_prefixes
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urljoin(req.full_url, newurl)
+        if is_skipped_url(resolved, ignore_prefixes=self._ignore_prefixes):
+            raise URLError(f"redirect to disallowed destination: {resolved}")
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def make_safe_opener(ignore_prefixes: tuple[str, ...] = ()):
+    opener = build_opener(_SafeRedirectHandler(ignore_prefixes=ignore_prefixes))
+
+    def _open(req: Request, timeout: float = 15.0):
+        return opener.open(req, timeout=timeout)
+
+    return _open
+
+
 def normalise_probe_url(url: str) -> str:
     parsed = urlsplit(url)
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ""))
@@ -103,6 +128,8 @@ def collect_external_links(
     ignore_prefixes: tuple[str, ...] = (),
 ) -> dict[str, list[str]]:
     root = root.resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Built site directory does not exist: {root}")
     urls: dict[str, set[str]] = defaultdict(set)
     for html_path in sorted(root.rglob("*.html")):
         parser = _ExternalLinkParser()
@@ -131,12 +158,30 @@ def load_ignore_prefixes(path: Path | None) -> tuple[str, ...]:
     return tuple(prefixes)
 
 
-def _retry_delay(headers, attempt: int) -> float:
-    if headers is not None:
-        raw = headers.get("Retry-After")
-        if raw and raw.strip().isdigit():
-            return min(float(int(raw.strip())), 15.0)
-    return min(2.0 * (attempt + 1), 10.0)
+def parse_retry_after(headers, *, now: datetime | None = None) -> float | None:
+    if headers is None:
+        return None
+    raw = headers.get("Retry-After")
+    if not raw:
+        return None
+    value = raw.strip()
+    if value.isdigit():
+        return float(int(value))
+    try:
+        target = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if target.tzinfo is None:
+        target = target.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    return max(0.0, (target - current).total_seconds())
+
+
+def _retry_delay(headers, attempt: int, *, now: datetime | None = None) -> tuple[float, bool]:
+    explicit = parse_retry_after(headers, now=now)
+    if explicit is not None:
+        return explicit, True
+    return min(2.0 * (attempt + 1), 10.0), False
 
 
 def probe_url(
@@ -144,10 +189,13 @@ def probe_url(
     *,
     timeout: float = 15.0,
     retries: int = 2,
-    opener=urlopen,
+    max_retry_wait: float = 60.0,
+    opener=None,
     host_locks: dict[str, threading.Lock] | None = None,
     per_host_delay: float = 0.0,
+    sleep_fn=time.sleep,
 ) -> tuple[bool, str]:
+    open_fn = opener if opener is not None else make_safe_opener()
     host = (urlsplit(url).hostname or "").lower()
     lock = host_locks.get(host) if host_locks is not None else None
 
@@ -156,15 +204,15 @@ def probe_url(
         if lock is not None:
             with lock:
                 if per_host_delay > 0:
-                    time.sleep(per_host_delay)
-                with opener(req, timeout=timeout) as response:
+                    sleep_fn(per_host_delay)
+                with open_fn(req, timeout=timeout) as response:
                     return getattr(response, "status", response.getcode())
-        with opener(req, timeout=timeout) as response:
+        with open_fn(req, timeout=timeout) as response:
             return getattr(response, "status", response.getcode())
 
     last_error = ""
     for attempt in range(retries + 1):
-        delay = _retry_delay(None, attempt)
+        delay, from_header = _retry_delay(None, attempt)
         try:
             status = _request("HEAD")
             if 200 <= status < 400:
@@ -172,7 +220,7 @@ def probe_url(
             last_error = f"HTTP {status}"
         except HTTPError as err:
             code = err.code
-            delay = _retry_delay(err.headers, attempt)
+            delay, from_header = _retry_delay(err.headers, attempt)
             err.close()
             if code in HEAD_FALLBACK_STATUSES:
                 try:
@@ -182,7 +230,7 @@ def probe_url(
                     last_error = f"HTTP {status} (GET)"
                 except HTTPError as get_err:
                     get_code = get_err.code
-                    delay = _retry_delay(get_err.headers, attempt)
+                    delay, from_header = _retry_delay(get_err.headers, attempt)
                     get_err.close()
                     last_error = f"HTTP {get_code}"
                     if get_code not in RETRYABLE_STATUSES:
@@ -197,7 +245,9 @@ def probe_url(
             last_error = str(err)
 
         if attempt < retries:
-            time.sleep(delay)
+            if from_header and delay > max_retry_wait:
+                return False, f"{last_error} (deferred: Retry-After {delay:.0f}s exceeds {max_retry_wait:.0f}s budget)"
+            sleep_fn(delay)
     return False, last_error
 
 
@@ -207,15 +257,17 @@ def check_site(
     ignore_prefixes: tuple[str, ...] = (),
     timeout: float = 15.0,
     retries: int = 2,
+    max_retry_wait: float = 60.0,
     workers: int = 8,
     per_host_delay: float = 0.05,
     dry_run: bool = False,
-    opener=urlopen,
+    opener=None,
 ) -> tuple[int, list[tuple[str, str, list[str]]]]:
     links = collect_external_links(root, ignore_prefixes=ignore_prefixes)
     if dry_run:
         return len(links), []
 
+    open_fn = opener if opener is not None else make_safe_opener(ignore_prefixes=ignore_prefixes)
     host_locks = {
         (urlsplit(url).hostname or "").lower(): threading.Lock()
         for url in links
@@ -228,7 +280,8 @@ def check_site(
                 url,
                 timeout=timeout,
                 retries=retries,
-                opener=opener,
+                max_retry_wait=max_retry_wait,
+                opener=open_fn,
                 host_locks=host_locks,
                 per_host_delay=per_host_delay,
             ): (url, pages)
@@ -248,20 +301,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("site_dir", nargs="?", type=Path, default=Path("website/build"))
     parser.add_argument("--ignore-file", type=Path, default=None)
     parser.add_argument("--timeout", type=float, default=15.0)
-    parser.add_argument("--retries", type=int, default=1)
+    parser.add_argument("--retries", type=int, default=2)
+    parser.add_argument("--max-retry-wait", type=float, default=60.0)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
     ignore_prefixes = load_ignore_prefixes(args.ignore_file)
-    total, failures = check_site(
-        args.site_dir,
-        ignore_prefixes=ignore_prefixes,
-        timeout=args.timeout,
-        retries=args.retries,
-        workers=args.workers,
-        dry_run=args.dry_run,
-    )
+    try:
+        total, failures = check_site(
+            args.site_dir,
+            ignore_prefixes=ignore_prefixes,
+            timeout=args.timeout,
+            retries=args.retries,
+            max_retry_wait=args.max_retry_wait,
+            workers=args.workers,
+            dry_run=args.dry_run,
+        )
+    except FileNotFoundError as err:
+        print(str(err), file=sys.stderr)
+        return 1
     if args.dry_run:
         print(f"Discovered {total} unique external URL(s) in {args.site_dir}.")
         return 0
