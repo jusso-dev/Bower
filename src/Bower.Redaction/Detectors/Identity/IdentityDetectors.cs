@@ -23,7 +23,7 @@ public sealed partial class PhoneAuDetector : RegexDetectorBase
 
     public override void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
     {
-        if (text.Length < 9 || (!text.Contains('0') && !text.Contains("61", StringComparison.Ordinal)))
+        if (text.Length < 10 || (!text.Contains('0') && !text.Contains("61", StringComparison.Ordinal)))
         {
             return;
         }
@@ -32,7 +32,7 @@ public sealed partial class PhoneAuDetector : RegexDetectorBase
     }
 
     [GeneratedRegex(
-        @"\b(?:\+?61[\s\-]?|0)(?:4\d{2}|[2378]\d)[\s\-]?\d{3}[\s\-]?\d{3}\b",
+        @"(?<!\w)(?:(?:\+?61[\s\-]?|0)4\d{2}[\s\-]?\d{3}[\s\-]?\d{3}|(?:(?:\+?61[\s\-]?|0)[2378]|\(0[2378]\))[\s\-]?\d{4}[\s\-]?\d{4})\b",
         RegexOptions.CultureInvariant)]
     private static partial Regex PhoneAuRegex();
 }

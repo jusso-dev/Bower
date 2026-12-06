@@ -92,6 +92,8 @@ def select(paths, full=False):
             selected.update(("dotnet", "infrastructure"))
         elif path.startswith("lab/aws/packs/"):
             selected.update(("infrastructure", "dotnet"))
+        elif path.startswith("tests/data/"):
+            selected.update(("dotnet", "infrastructure"))
         elif path.startswith(("lab/aws/", "tests/scorecard/")):
             selected.add("infrastructure")
             if path in WEC_POSITION_INPUTS or path.startswith("lab/aws/upgrade-recovery/probe/"):

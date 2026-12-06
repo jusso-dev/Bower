@@ -48,10 +48,20 @@ alongside the scorecard evaluator and parameterized KQL reconciliation library:
 ```bash
 dotnet test --project tests/Bower.UnitTests --configuration Release \
   --filter-class "Bower.UnitTests.LocalStressAndChaosHarnessTests"
+dotnet test --project tests/Bower.UnitTests --configuration Release \
+  --filter-class "Bower.UnitTests.SyntheticAustralianCorpusTests"
+python3 -m unittest discover -s tests/data -v
 python3 -m unittest discover -s tests/scorecard -v
 python3 -m unittest discover -s lab/aws/tests -v
 ```
 
+- **Synthetic Australian identifier corpus:** [`tests/data/`](https://github.com/jusso-dev/Bower/tree/main/tests/data)
+  generates deterministic, checksum-valid fake positives (TFN, Medicare, ABN, IHI, CRN,
+  driver licence, ACMA fictional Australian phone numbers, synthetic street addresses,
+  BSB + account, Visa test prefix, AWS/GitHub/JWT secrets) alongside near-miss negative
+  controls and intact canary fields. `SyntheticAustralianCorpusTests` proves 100%
+  positive redaction, zero raw leaks on disk in SQLite `.db`/`.db-wal` files, intact
+  canaries, and zero near-miss false positives (under the 1% target).
 - **Thresholds:** [`tests/scorecard/local-thresholds.json`](https://github.com/jusso-dev/Bower/blob/main/tests/scorecard/local-thresholds.json)
   pins zero acknowledged loss, zero duplicate delivered events, zero wire or on-disk
   redaction leaks (scanning SQLite `.db` and `-wal` files byte-for-byte), zero denied

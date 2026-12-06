@@ -95,6 +95,7 @@ class SelectionTests(unittest.TestCase):
                      "lab/aws/upgrade-recovery/probes/other.cs"):
             with self.subTest(path=path):
                 self.assertEqual({"infrastructure"}, self.enabled([path]))
+        self.assertEqual({"dotnet", "infrastructure"}, self.enabled(["tests/data/generate_synthetic_corpus.py"]))
 
     def test_unrelated_sources_do_not_run_lab_infrastructure(self):
         for path in ("src/Bower.Source.Syslog/SyslogSource.cs", "src/Bower.Collector/Program.cs",

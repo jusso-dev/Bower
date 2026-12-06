@@ -294,6 +294,8 @@ jobs:
         run: |
           pwsh -NoProfile -File lab/aws/tests/test_wec_receiving_position.ps1
           python3 -m unittest discover -s lab/aws/tests -v
+          python3 -m unittest discover -s tests/data -v
+          python3 -m unittest discover -s tests/scorecard -v
           python3 -m unittest discover -s tools/docs/tests -p 'test_wec_helper_sync.py' -v
           python3 -m unittest discover -s lab/aws/monitoring -p 'test_*.py' -v
           python3 -m compileall -q lab/aws/scripts
