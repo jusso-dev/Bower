@@ -101,7 +101,7 @@ public sealed class HeartbeatV2CollectorTests
         await store.InitializeAsync(ct);
         ManagementHeartbeatJob job = new(
             new SingleClientFactory(stub),
-            new StaticCredential(),
+            new StaticCredential(BearerToken),
             store,
             new Bower.Jobs.BackgroundJobCatalog(new Bower.Jobs.RecurringJobRegistry()),
             settings,
@@ -295,7 +295,7 @@ public sealed class HeartbeatV2CollectorTests
                 builder.Services.AddHttpClient(ManagementHeartbeatJob.HttpClientName)
                     .ConfigurePrimaryHttpMessageHandler(() => stub);
             },
-            credential: new StaticCredential());
+            credential: new StaticCredential(BearerToken));
         await CollectorApplication.InitializeAsync(app, ct);
         await app.StartAsync(ct);
         ManagementCommandLedger ledger = app.Services.GetRequiredService<ManagementCommandLedger>();
@@ -389,7 +389,7 @@ public sealed class HeartbeatV2CollectorTests
         await store.InitializeAsync(ct);
         ManagementHeartbeatJob job = new(
             new SingleClientFactory(stub),
-            new StaticCredential(),
+            new StaticCredential(BearerToken),
             store,
             new Bower.Jobs.BackgroundJobCatalog(new Bower.Jobs.RecurringJobRegistry()),
             settings,
@@ -541,16 +541,5 @@ public sealed class HeartbeatV2CollectorTests
     {
         public HttpClient CreateClient(string name) =>
             new(handler, disposeHandler: false) { BaseAddress = new Uri("https://management.example.test/") };
-    }
-
-    private sealed class StaticCredential : TokenCredential
-    {
-        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
-            new(BearerToken, DateTimeOffset.UtcNow.AddHours(1));
-
-        public override ValueTask<AccessToken> GetTokenAsync(
-            TokenRequestContext requestContext,
-            CancellationToken cancellationToken) =>
-            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }
 }

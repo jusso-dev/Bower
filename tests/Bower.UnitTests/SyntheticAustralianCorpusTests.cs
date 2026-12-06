@@ -419,14 +419,5 @@ public sealed class SyntheticAustralianCorpusTests
         return $"{header}.{payload}.synthetic_signature_0123456789abcdef";
     }
 
-    private static string RepositoryRoot()
-    {
-        DirectoryInfo? current = new(AppContext.BaseDirectory);
-        while (current is not null && !File.Exists(Path.Combine(current.FullName, "Bower.sln")))
-        {
-            current = current.Parent;
-        }
-
-        return current?.FullName ?? throw new DirectoryNotFoundException("Could not locate Bower repository root.");
-    }
+    private static string RepositoryRoot() => TestRepository.Root();
 }

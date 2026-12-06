@@ -18,8 +18,11 @@ internal static class PackSourceYamlReader
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
         .Build();
 
-    public static Model.PackSource? Read(string yaml) =>
-        Deserializer.Deserialize<PackSource?>(yaml)?.ToModel();
+    public static Model.PackSource? Read(string yaml)
+    {
+        Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000);
+        return Deserializer.Deserialize<PackSource?>(yaml)?.ToModel();
+    }
 }
 
 /// <summary>YamlDotNet static context for pack.yaml. Infrastructure only.</summary>

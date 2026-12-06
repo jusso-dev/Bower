@@ -228,7 +228,7 @@ public sealed class WecRuntimeAndDoctorTests
             """, cancellation);
 
         const string token = "wec-runtime-test-token-0123456789abcdef";
-        StepClock clock = new(Now);
+        FakeClock clock = new(Now);
         StaticWecRuntimeReader reader = new(
             new WecSubscriptionRuntimeStatus(
                 "bower-security-logon",
@@ -344,10 +344,4 @@ public sealed class WecRuntimeAndDoctorTests
         }
     }
 
-    private sealed class StepClock(DateTimeOffset start) : TimeProvider
-    {
-        private DateTimeOffset current = start;
-        public void Advance(TimeSpan delta) => current += delta;
-        public override DateTimeOffset GetUtcNow() => current;
-    }
 }

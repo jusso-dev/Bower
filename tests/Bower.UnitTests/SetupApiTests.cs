@@ -779,15 +779,6 @@ public sealed partial class SetupApiTests
             Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
     }
 
-    private sealed class StaticCredential : Azure.Core.TokenCredential
-    {
-        public override Azure.Core.AccessToken GetToken(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken) =>
-            new("synthetic", DateTimeOffset.UtcNow.AddHours(1));
-
-        public override ValueTask<Azure.Core.AccessToken> GetTokenAsync(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
-    }
-
     private sealed class FakeArm : Dictionary<string, JsonObject>, IArmReader
     {
         public FakeArm()

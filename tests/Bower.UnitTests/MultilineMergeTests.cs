@@ -363,7 +363,7 @@ public sealed class MultilineMergeTests
         string cursorDb = Path.Combine(directory.Path, "cursors.db");
         EfSourceCursorStore cursors = new(cursorDb);
         await cursors.InitializeAsync(cancellation);
-        StepClock clock = new(BaseTime);
+        FakeClock clock = new(BaseTime);
 
         // First run: reads the 3 lines into memory buffer, does NOT submit yet (waiting for more
         // continuation lines or timeout) and keeps durable cursor at offset 0.
@@ -426,10 +426,4 @@ public sealed class MultilineMergeTests
         }
     }
 
-    private sealed class StepClock(DateTimeOffset start) : TimeProvider
-    {
-        private DateTimeOffset current = start;
-        public void Advance(TimeSpan delta) => current += delta;
-        public override DateTimeOffset GetUtcNow() => current;
-    }
 }

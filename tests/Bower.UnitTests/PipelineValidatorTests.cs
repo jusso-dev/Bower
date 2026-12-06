@@ -209,6 +209,20 @@ public sealed class PipelineValidatorTests
         Assert.Equal(kind, PipelineDocument.ParseYaml(PipelineDocument.ToYaml(pipeline)).Nodes[1].Kind);
     }
 
+    [Fact]
+    public void ParseYaml_RejectsYamlAliasBomb()
+    {
+        string bomb = """
+            a: &a ["x", "x", "x", "x", "x", "x", "x", "x", "x", "x"]
+            b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]
+            c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]
+            d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
+            e: [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d]
+            """;
+
+        Assert.Throws<YamlDotNet.Core.YamlException>(() => PipelineDocument.ParseYaml(bomb));
+    }
+
     private static TelemetryPipeline Connected(PipelineNodeKind middle, string type) => new(
         "p",
         "P",

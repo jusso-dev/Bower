@@ -1,3 +1,4 @@
+using Azure.Core;
 using Bower.Abstractions;
 using Bower.Contracts;
 using Bower.PolicyEngine;
@@ -378,4 +379,37 @@ internal static class TestEvents
         };
         return new LoadedPolicy(policy, "sha256:test-privacy-policy", "test");
     }
+}
+
+internal static class TestRepository
+{
+    public static string Root()
+    {
+        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "VERSION")) && File.Exists(Path.Combine(directory.FullName, "Bower.sln")))
+            {
+                return directory.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("Repository root not found.");
+    }
+}
+
+internal sealed class StaticCredential(string token = "test-token") : TokenCredential
+{
+    public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+        new(token, DateTimeOffset.UtcNow.AddHours(1));
+
+    public override ValueTask<AccessToken> GetTokenAsync(
+        TokenRequestContext requestContext,
+        CancellationToken cancellationToken) =>
+        ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+}
+
+internal sealed class ChunkedStream(byte[] data, int chunk) : MemoryStream(data)
+{
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+        base.ReadAsync(buffer[..Math.Min(buffer.Length, chunk)], cancellationToken);
 }

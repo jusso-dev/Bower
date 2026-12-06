@@ -12,15 +12,17 @@ control plane, or runtime AI filter.
 ## Architecture and repository map
 
 - `src/Bower.Contracts`: immutable event contracts and serialization.
+- `src/Bower.Abstractions`: shared runtime interfaces and bounded HTTP helpers.
 - `src/Bower.PolicyEngine`: deterministic, explainable event selection.
 - `src/Bower.Redaction`: Privacy & Secret Protection Engine — modular detectors (AU identifiers, financial, secrets, crypto), policy actions, privacy metadata; redacts before persistence.
 - `src/Bower.Persistence`: SQLite queue, cursors, delivery state and evidence.
 - `src/Bower.Core`: source-to-policy-to-queue orchestration.
 - `src/Bower.Jobs`: in-process cron scheduler for recurring maintenance and health jobs.
 - `src/Bower.Integrity`: ECDSA signing and canonical JSON for packs and evidence.
-- `src/Bower.Packs`: signed, versioned packs (policy, privacy, parsers, detections, samples, DCR).
+- `src/Bower.Packs`: signed, versioned packs (policy, privacy, parsers, Sigma detections in `Detection/`, samples, DCR).
 - `src/Bower.Evidence`: Sentinel query-verified, signed evidence bundles.
 - `src/Bower.Sdk`: semantic developer API and transports.
+- `src/Bower.Cli`: operator CLI (`bower`) for policy, privacy, packs, queue, evidence, doctor, and bundle workflows.
 - `src/Bower.Collector`: local HTTP collector host, including the relay role (`Relay/`, mutual TLS listener and management tunnel).
 - `src/Bower.Functions.Collector`: serverless Azure Functions collector (Entra-authenticated, no durable queue).
 - `src/Bower.Management.Api`: Entra-protected fleet, approval and audit API.
@@ -30,18 +32,14 @@ control plane, or runtime AI filter.
 - `src/Bower.Source.Gcp`: Cloud Audit Logs and Security Command Center mapper for Pub/Sub messages.
 - `src/Bower.Forwarding`: shared collector client for agents (at-least-once acknowledgement rule) and the relay output and wire contract.
 - `src/Bower.Agent.Cloud`: AWS SQS and Google Pub/Sub forwarder host.
-- `src/Bower.Ocsf`: OCSF normalisation engine and source mappers.
-- `src/Bower.Detection`: Sigma-compatible detection rules engine.
 - `src/Bower.Pipeline`: declarative telemetry pipeline model, templates and validation, and the bounded parser transform language (`Transforms/`).
-- `src/Bower.Analytics`: telemetry quality and coverage scoring.
-- `src/Bower.Source.Ama`: Azure Monitor Agent companion discovery and custom log mapping.
-- `src/Bower.Dcr`: Data Collection Rule optimiser and health assessment.
-- `src/Bower.Agent.Aws`: native EC2 host telemetry agent with IMDS enrichment.
+- `src/Bower.Dcr`: Data Collection Rule health assessment and Sentinel schema definitions.
 - `src/Bower.Source.Docker`: read-only Docker json-file discovery, tailing and event mapping.
 - `src/Bower.Source.Syslog`: RFC 5424/3164 syslog over TCP, TLS and UDP, routed to signed pack parsers (collector `BOWER_SYSLOG_CONFIG`).
 - `src/Bower.Source.File`: security-selected local file tail (operator-named files under allowed roots, no wildcards), routed to signed pack parsers with durable cursors (collector `BOWER_FILE_CONFIG`).
-- `src/Bower.Source.WindowsEventLog`: channel and event ID allow-listed Windows Event Log subscriptions with durable bookmarks, mapped by signed pack parsers (C# collector on Windows, `BOWER_WINDOWS_EVENTLOG_CONFIG`).
+- `src/Bower.Source.WindowsEventLog`: channel and event ID allow-listed Windows Event Log subscriptions with durable bookmarks, mapped by signed pack parsers (Windows collector, `BOWER_WINDOWS_EVENTLOG_CONFIG`).
 - `src/Bower.Source.MicrosoftCloud`: least-privilege pull of Microsoft cloud admin and audit APIs (Intune audit and device compliance, Dataverse audit, Power Platform / Power Automate activity, and Entra provisioning) with bounded HTTPS, a token host allow-list and durable per-page/blob cursors, mapped by signed pack parsers (collector `BOWER_MICROSOFT_CONFIG`). Not the Unified Audit Log or an audit archive.
+- `src/Bower.Source.SqlServer`: SQL Server Extended Events / audit polling library (EF Core SQL Server; not referenced by AOT executables).
 - `src/Bower.Agent.Docker`: Docker sidecar that forwards opted-in container security events.
 - `src/Bower.ServiceDefaults`: opt-in OpenTelemetry host defaults; inert unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - `src/Bower.AppHost`, `tools/Bower.DevSinks`, `tests/Bower.AppHost.Tests`: Aspire local development and integration-test harness with local stand-in destinations (development only, never deployed). See `docs/getting-started/aspire.md`.

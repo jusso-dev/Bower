@@ -25,18 +25,7 @@ public sealed class LinuxSyslogSecurityPackTests
 
     private static string PackSource => Path.Combine(AppContext.BaseDirectory, "packs", "linux-syslog-security");
 
-    private static string RepositoryRoot()
-    {
-        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "VERSION")) && File.Exists(Path.Combine(directory.FullName, "Bower.sln")))
-            {
-                return directory.FullName;
-            }
-        }
-
-        throw new InvalidOperationException("Repository root not found.");
-    }
+    private static string RepositoryRoot() => TestRepository.Root();
 
     [Fact]
     public void LinuxSyslogSecurityPack_BuildsSignsAndPassesAllSamples()

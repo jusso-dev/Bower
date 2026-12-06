@@ -37,16 +37,5 @@ public sealed class CliHelpTests
         Assert.EndsWith("  bower version | bower --version", CliHelp.Text.ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
-    private static string RepositoryRoot()
-    {
-        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "VERSION")) && File.Exists(Path.Combine(directory.FullName, "Bower.sln")))
-            {
-                return directory.FullName;
-            }
-        }
-
-        throw new UnreachableException("Repository root not found.");
-    }
+    private static string RepositoryRoot() => TestRepository.Root();
 }

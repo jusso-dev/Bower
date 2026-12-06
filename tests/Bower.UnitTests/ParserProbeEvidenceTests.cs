@@ -488,15 +488,6 @@ public sealed partial class ParserProbeEvidenceTests
         }
     }
 
-    private sealed class StaticCredential : Azure.Core.TokenCredential
-    {
-        public override Azure.Core.AccessToken GetToken(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken) =>
-            new("synthetic", DateTimeOffset.UtcNow.AddHours(1));
-
-        public override ValueTask<Azure.Core.AccessToken> GetTokenAsync(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
-    }
-
     [Theory]
     [InlineData(401, ProbeOutcomes.CollectorPermissionDenied)]
     [InlineData(500, ProbeOutcomes.CollectorStatusUnreadable)]

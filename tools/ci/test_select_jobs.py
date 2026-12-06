@@ -18,7 +18,7 @@ class SelectionTests(unittest.TestCase):
     def test_editorial_changes_do_not_build_product(self):
         self.assertEqual(set(), self.enabled([
             "website/src/css/custom.css", "website/docusaurus.config.ts", "plans/001-expected-inventory.md",
-            "reports/s3-output-bower-s3-20261105-004926/summary.json", "DESIGN.md", "CONTRIBUTING.md",
+            "reports/s3-output-bower-s3-20261105-011831/README.md", "DESIGN.md", "CONTRIBUTING.md",
             ".gitignore", "AGENTS.md", ".github/dependabot.yml",
         ]))
 

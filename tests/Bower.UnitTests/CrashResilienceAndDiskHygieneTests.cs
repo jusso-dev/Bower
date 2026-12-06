@@ -29,7 +29,7 @@ public sealed class CrashResilienceAndDiskHygieneTests
     {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         using SqliteTemporaryDirectory directory = new();
-        StepClock clock = new(BaseTime);
+        FakeClock clock = new(BaseTime);
         SqliteEventStore store = new(Path.Combine(directory.Path, "queue.db"), 1024 * 1024, clock);
         await store.InitializeAsync(cancellation);
 
@@ -59,7 +59,7 @@ public sealed class CrashResilienceAndDiskHygieneTests
     {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         using SqliteTemporaryDirectory directory = new();
-        StepClock clock = new(BaseTime);
+        FakeClock clock = new(BaseTime);
         SqliteEventStore store = new(Path.Combine(directory.Path, "queue.db"), 1024 * 1024, clock);
         await store.InitializeAsync(cancellation);
 
@@ -213,12 +213,6 @@ public sealed class CrashResilienceAndDiskHygieneTests
             directory.StartsWith(criticalDirectory, StringComparison.OrdinalIgnoreCase)
                 ? criticalSpace
                 : new DiskSpace(50L * 1024 * 1024 * 1024, 100L * 1024 * 1024 * 1024);
-    }
-
-    private sealed class StepClock(DateTimeOffset start) : TimeProvider
-    {
-        private DateTimeOffset current = start;
-        public override DateTimeOffset GetUtcNow() => current;
     }
 
     private sealed class RecordingLogger<T> : ILogger<T>

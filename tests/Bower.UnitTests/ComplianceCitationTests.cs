@@ -177,18 +177,7 @@ public sealed partial class ComplianceCitationTests
 
     private static string VerifiedPath(string file) => Path.Combine(RepositoryRoot(), "docs", "security", "verified", file);
 
-    private static string RepositoryRoot()
-    {
-        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "VERSION")) && File.Exists(Path.Combine(directory.FullName, "Bower.sln")))
-            {
-                return directory.FullName;
-            }
-        }
-
-        throw new InvalidOperationException("Repository root not found.");
-    }
+    private static string RepositoryRoot() => TestRepository.Root();
 
     [GeneratedRegex(@"^V[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}$")]
     private static partial Regex AsvsId();
