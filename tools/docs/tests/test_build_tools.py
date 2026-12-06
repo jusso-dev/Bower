@@ -139,7 +139,6 @@ class ConfigAndApiReferenceTests(unittest.TestCase):
         self.assertIn("| `POST` | `/api/producer-scopes/{id}/approve` | Role: `Approve` |", api_md)
         self.assertIn("| `POST` | `/api/endpoint-configs/{id}/reject` | Role: `Approve` |", api_md)
         self.assertIn("| `GET` | `/api/collectors/{id}/endpoint-config/deployment` | Role: `Collector` |", api_md)
-        self.assertIn("| `POST` | `/api/agents/{id}/approve` | Role: `Approve` |", api_md)
         self.assertEqual(mod.CONFIG_TARGET.read_text(encoding="utf-8"), config_md)
         self.assertEqual(mod.API_TARGET.read_text(encoding="utf-8"), api_md)
 

@@ -158,47 +158,6 @@ public sealed class EndpointControlsTests
     }
 
     [Fact]
-    public async Task AgentEndpoints_EnforcePrincipalBinding_LifecycleAndTargetValidation()
-    {
-        CancellationToken ct = TestContext.Current.CancellationToken;
-        using TemporaryDirectory dir = new();
-        ManagementStore store = new(Path.Combine(dir.Path, "mgmt.db"));
-        await store.InitializeAsync(ct);
-
-        AgentHeartbeatResponse first = await store.HeartbeatAgentAsync(
-            new AgentHeartbeatRequest("docker-01", "docker", "host-1", "production", "1.0.1", "https://collector-a.example.com", 10, 1),
-            "agent-oid-1", Now, ct);
-        Assert.Equal("Pending", first.Status);
-        Assert.True(first.Paused);
-
-        // Wrong principal cannot hijack the agent endpoint.
-        await Assert.ThrowsAsync<CollectorIdentityConflictException>(() =>
-            store.HeartbeatAgentAsync(
-                new AgentHeartbeatRequest("docker-01", "docker", "host-2", "production", "1.0.1", "https://collector-a.example.com"),
-                "rogue-oid", Now.AddMinutes(1), ct));
-
-        // Approve, transition to Active, reassign target URL, and pause.
-        _ = await store.DecideAgentAsync("docker-01", "approve", "Expected sidecar", "approver-1", "Approver", Now.AddMinutes(1), ct);
-        AgentHeartbeatResponse active = await store.HeartbeatAgentAsync(
-            new AgentHeartbeatRequest("docker-01", "docker", "host-1", "production", "1.0.1", "https://collector-a.example.com", 25, 1),
-            "agent-oid-1", Now.AddMinutes(2), ct);
-        Assert.Equal("Active", active.Status);
-        Assert.False(active.Paused);
-
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            store.AssignAgentTargetAsync("docker-01", "http://unencrypted.example.com", "Bad URL", "admin-1", "Admin", Now.AddMinutes(3), ct));
-
-        _ = await store.AssignAgentTargetAsync("docker-01", "https://collector-b.example.com", "Failover", "admin-1", "Admin", Now.AddMinutes(3), ct);
-        _ = await store.DecideAgentAsync("docker-01", "pause", "Maintenance", "op-1", "Operator", Now.AddMinutes(4), ct);
-
-        AgentHeartbeatResponse directed = await store.HeartbeatAgentAsync(
-            new AgentHeartbeatRequest("docker-01", "docker", "host-1", "production", "1.0.1", "https://collector-a.example.com", 25, 1),
-            "agent-oid-1", Now.AddMinutes(5), ct);
-        Assert.Equal("https://collector-b.example.com", directed.DesiredCollectorUrl);
-        Assert.True(directed.Paused);
-    }
-
-    [Fact]
     public async Task FleetBulkActions_IssueCommandsAndAssignPolicyAcrossEnvironment()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;

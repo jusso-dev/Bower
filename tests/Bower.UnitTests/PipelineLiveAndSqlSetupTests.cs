@@ -2,14 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using Bower.Management.Api;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Bower.UnitTests;
 
 /// <summary>
-/// Live visual pipeline telemetry (#101) and SQL Server guided source setup (#99):
-/// heartbeat pipeline/activity counters, /api/pipelines/live, Operator-only audited tap,
-/// and SQL Server plan validation + redacted preview.
+/// Live visual pipeline telemetry (#101): heartbeat pipeline/activity counters,
+/// /api/pipelines/live, and Operator-only audited CLI tap command generation.
 /// </summary>
 [Collection(SerialHostTests.Name)]
 public sealed class PipelineLiveAndSqlSetupTests
@@ -21,11 +19,7 @@ public sealed class PipelineLiveAndSqlSetupTests
     {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         using TemporaryDirectory directory = new();
-        await using WebApplication app = await ManagementApiTests.StartAsync(
-            directory,
-            services => services.AddSingleton<ICollectorTapClient>(new StubTapClient()),
-            null,
-            cancellation);
+        await using WebApplication app = await ManagementApiTests.StartAsync(directory, cancellation);
 
         HttpClient collector = ManagementApiTests.Client(app, BowerRoles.Collector, "sp-edge-01");
         HttpClient approver = ManagementApiTests.Client(app, BowerRoles.Approver, "approver-oid");
@@ -99,90 +93,17 @@ public sealed class PipelineLiveAndSqlSetupTests
             "/api/pipelines/collectors/edge-01/tap", new PipelineTapRequest(Limit: 5), cancellation);
         Assert.Equal(HttpStatusCode.Forbidden, viewerTap.StatusCode);
 
-        // Operator succeeds, receives redacted frames, and writes an audit row.
+        // Operator succeeds, receives outbound-only CLI tap command, and writes an audit row.
         using HttpResponseMessage opTap = await oper.PostAsJsonAsync(
             "/api/pipelines/collectors/edge-01/tap", new PipelineTapRequest(Source: "portal", Limit: 5), cancellation);
         Assert.Equal(HttpStatusCode.OK, opTap.StatusCode);
         PipelineTapResponse tapBody = (await opTap.Content.ReadFromJsonAsync<PipelineTapResponse>(ManagementApiTests.ApiJson, cancellation))!;
-        Assert.Equal("live", tapBody.Mode);
-        Assert.Single(tapBody.Frames);
+        Assert.Equal("cli", tapBody.Mode);
+        Assert.Empty(tapBody.Frames);
         Assert.Contains("--source portal", tapBody.Command, StringComparison.Ordinal);
 
         List<AuditRecord> audits = (await viewer.GetFromJsonAsync<List<AuditRecord>>(
             "/api/audit", ManagementApiTests.ApiJson, cancellation))!;
         Assert.Contains(audits, row => row.Action == "pipeline.tap-sampled" && row.TargetId == "edge-01");
-    }
-
-    [Fact]
-    public async Task SqlServerGuidedSource_ValidatesSecretRefAndBuildsReadOnlyPlanAndRedactedPreview()
-    {
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        using TemporaryDirectory directory = new();
-        await using WebApplication app = await ManagementApiTests.StartAsync(directory, cancellation);
-        HttpClient collector = ManagementApiTests.Client(app, BowerRoles.Collector, "sp-sql-01");
-        HttpClient approver = ManagementApiTests.Client(app, BowerRoles.Approver, "approver-oid");
-        HttpClient oper = ManagementApiTests.Client(app, BowerRoles.Operator, "operator-oid");
-
-        await collector.PostAsJsonAsync(
-            "/api/collectors/register",
-            new CollectorRegistration("sql-01", "sql-01.corp.example", "production", "1.0.1", "sha256:c", "sha256:p", [], []),
-            cancellation);
-        await approver.PostAsJsonAsync("/api/approvals/sql-01/approve", new ApprovalRequest("SQL collector"), cancellation);
-
-        Dictionary<string, string> validValues = new()
-        {
-            ["sourceId"] = "sql-audit-primary",
-            ["schema"] = "dbo",
-            ["table"] = "SecurityAuditLog",
-            ["cursorKind"] = "Timestamp",
-            ["timestampOverlapSeconds"] = "300",
-            ["pollIntervalSeconds"] = "30",
-            ["batchSize"] = "500",
-            ["connectionStringRef"] = "/run/secrets/bower-sql-readonly",
-            ["application"] = "core-db",
-            ["environment"] = "production",
-            ["maximumSilenceMinutes"] = "60"
-        };
-
-        using HttpResponseMessage ok = await oper.PostAsJsonAsync(
-            "/api/sources/plan", new SourceSetupDraft("sql-server", "sql-01", validValues), cancellation);
-        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
-        SourceSetupPlanResult planResult = (await ok.Content.ReadFromJsonAsync<SourceSetupPlanResult>(ManagementApiTests.ApiJson, cancellation))!;
-        Assert.True(planResult.Valid);
-        Assert.NotNull(planResult.Plan);
-        Assert.Contains(planResult.Plan!.Files, f => f.Name == "sql-server.json" && f.Content.Contains("SecurityAuditLog", StringComparison.Ordinal));
-        Assert.Contains(planResult.Plan.Snippets, s => s.Content.Contains("GRANT SELECT ON [dbo].[SecurityAuditLog]", StringComparison.Ordinal));
-        Assert.NotNull(planResult.Preview);
-        Assert.True(planResult.Preview!.Valid);
-        // Synthetic sample contains a TFN which must be redacted before returning to the browser.
-        Assert.DoesNotContain("123 456 782", planResult.Preview.Redacted!, StringComparison.Ordinal);
-
-        // Reject inline password / raw connection string instead of secret reference.
-        Dictionary<string, string> badValues = new(validValues)
-        {
-            ["connectionStringRef"] = "Server=sql01;Database=Audit;User Id=sa;Password=SuperSecret123!;"
-        };
-        using HttpResponseMessage bad = await oper.PostAsJsonAsync(
-            "/api/sources/plan", new SourceSetupDraft("sql-server", "sql-01", badValues), cancellation);
-        SourceSetupPlanResult badResult = (await bad.Content.ReadFromJsonAsync<SourceSetupPlanResult>(ManagementApiTests.ApiJson, cancellation))!;
-        Assert.False(badResult.Valid);
-    }
-
-    private sealed class StubTapClient : ICollectorTapClient
-    {
-        public Task<IReadOnlyList<PipelineTapFrame>?> TrySampleAsync(
-            string collectorId,
-            PipelineTapRequest request,
-            CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<PipelineTapFrame>?>([
-                new PipelineTapFrame(
-                    Now,
-                    "policy",
-                    "redact-and-accept",
-                    "authentication_failure",
-                    "portal/production",
-                    "BWR-POL-AUTH-FAILURE",
-                    "{\"eventType\":\"authentication_failure\",\"actor\":{\"username\":\"[MASKED]\"}}")
-            ]);
     }
 }

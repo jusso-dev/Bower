@@ -17,7 +17,7 @@ describe("EndpointControlsPage", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders producer scopes, endpoint configs, agent endpoints, and bulk actions tabs", async () => {
+  it("renders producer scopes, endpoint configs, and bulk actions tabs", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -51,27 +51,6 @@ describe("EndpointControlsPage", () => {
         if (url.includes("/api/endpoint-configs")) {
           return json([]);
         }
-        if (url.includes("/api/agents")) {
-          return json([
-            {
-              id: "docker-sidecar-01",
-              agentType: "docker",
-              hostname: "app-host-01",
-              environment: "production",
-              version: "1.0.1",
-              collectorUrl: "https://collector.example.com",
-              desiredCollectorUrl: null,
-              status: "Active",
-              desiredPaused: false,
-              principalObjectId: "agent-oid",
-              firstSeenAt: "2026-11-29T08:00:00Z",
-              lastSeenAt: "2026-11-29T08:10:00Z",
-              eventsForwarded: 42,
-              eventsDropped: 0,
-              lastErrorCode: null
-            }
-          ]);
-        }
         return json({});
       })
     );
@@ -85,9 +64,6 @@ describe("EndpointControlsPage", () => {
     );
 
     expect(await screen.findByText("checkout-api")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Agent endpoints" }));
-    expect(await screen.findByText("docker-sidecar-01")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "Fleet bulk actions" }));
     expect(screen.getByText("Fleet & environment bulk controls")).toBeTruthy();

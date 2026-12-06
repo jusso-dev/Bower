@@ -24,15 +24,6 @@ Authenticated via Microsoft Entra ID (`Bower.Viewer`, `Bower.Operator`, `Bower.A
 | Method | Path | Access |
 |---|---|---|
 | `GET` | `/api/access/me` | Role: `View` |
-| `GET` | `/api/agents` | Role: `View` |
-| `POST` | `/api/agents/heartbeat` | Role: `Collector` |
-| `POST` | `/api/agents/{id}/approve` | Role: `Approve` |
-| `POST` | `/api/agents/{id}/pause` | Role: `Operate` |
-| `POST` | `/api/agents/{id}/reinstate` | Role: `Administer` |
-| `POST` | `/api/agents/{id}/resume` | Role: `Operate` |
-| `POST` | `/api/agents/{id}/revoke` | Role: `Administer` |
-| `POST` | `/api/agents/{id}/suspend` | Role: `Administer` |
-| `POST` | `/api/agents/{id}/target` | Role: `Administer` |
 | `GET` | `/api/alerts/catalogue` | Role: `View` |
 | `GET` | `/api/alerts/channels` | Role: `View` |
 | `POST` | `/api/alerts/mute` | Role: `Operate` |

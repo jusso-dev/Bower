@@ -20,7 +20,7 @@
 | Transform Linux `sshd`, `sudo` and account syslog into Sentinel | [Transform Linux syslog](../deployment/linux-syslog-transformation.md) |
 | Install deb, rpm or MSI packages, offline bundles or Ansible | [Linux and Windows packages](../deployment/installers.md) |
 | Collect Windows Event Logs or Windows Event Forwarding | [Windows Event Log](../deployment/windows-event-log-source.md) · [WEF](../deployment/windows-event-forwarding.md) |
-| Tail allow-listed local files or systemd journald | [Local files](../deployment/file-tail-source.md) · [systemd journald](../deployment/journald-source.md) |
+| Tail allow-listed local files | [Local files](../deployment/file-tail-source.md) |
 | Run Bower in containers or tail opted-in Docker containers | [Container images](../deployment/container-images.md) · [Docker sidecar](../deployment/docker-sidecar.md) |
 | Collect AWS or Google Cloud security findings | [AWS](../deployment/aws.md) · [Google Cloud](../deployment/gcp.md) |
 | Pull Microsoft Intune audit and device compliance events | [Microsoft cloud sources](../deployment/microsoft-cloud-sources.md) |

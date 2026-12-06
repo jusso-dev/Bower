@@ -16,9 +16,6 @@ public sealed partial class ManagementStore
     private static readonly string[] AllowedSyslogFacilities =
         ["local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7"];
 
-    private static readonly string[] AllowedAgentTypes =
-        ["docker", "cloud-aws", "cloud-gcp", "aws-host"];
-
     private static async Task InitializeEndpointControlsAsync(
         SqliteConnection connection,
         CancellationToken cancellationToken)
@@ -76,26 +73,6 @@ public sealed partial class ManagementStore
             );
             CREATE INDEX IF NOT EXISTS ix_endpoint_configs_env_status
                 ON collector_endpoint_configs(environment, status);
-
-            CREATE TABLE IF NOT EXISTS agent_endpoints (
-                id TEXT PRIMARY KEY,
-                agent_type TEXT NOT NULL,
-                hostname TEXT NOT NULL,
-                environment TEXT NOT NULL,
-                version TEXT NOT NULL,
-                collector_url TEXT NOT NULL,
-                desired_collector_url TEXT NULL,
-                status TEXT NOT NULL,
-                desired_paused INTEGER NOT NULL DEFAULT 0,
-                principal_object_id TEXT NOT NULL,
-                first_seen_at TEXT NOT NULL,
-                last_seen_at TEXT NOT NULL,
-                events_forwarded INTEGER NOT NULL DEFAULT 0,
-                events_dropped INTEGER NOT NULL DEFAULT 0,
-                last_error_code TEXT NULL
-            );
-            CREATE INDEX IF NOT EXISTS ix_agent_endpoints_env
-                ON agent_endpoints(environment, status);
             """,
             cancellationToken);
     }
@@ -793,217 +770,7 @@ public sealed partial class ManagementStore
     }
 
     // =========================================================================
-    // 3. Agent Endpoint Registry & Controls
-    // =========================================================================
-
-    public async Task<AgentHeartbeatResponse> HeartbeatAgentAsync(
-        AgentHeartbeatRequest request,
-        string principalObjectId,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        string agentId = RequireBoundedText(request.AgentId, 128, nameof(request.AgentId));
-        string agentType = RequireBoundedText(request.AgentType, 32, nameof(request.AgentType)).ToLowerInvariant();
-        if (!AllowedAgentTypes.Contains(agentType, StringComparer.Ordinal))
-        {
-            throw new ArgumentException($"AgentType must be one of: {string.Join(", ", AllowedAgentTypes)}.", nameof(request));
-        }
-
-        string hostname = RequireBoundedText(request.Hostname, 256, nameof(request.Hostname));
-        string environment = RequireBoundedText(request.Environment, 64, nameof(request.Environment));
-        string version = RequireBoundedText(request.Version, 64, nameof(request.Version));
-        string collectorUrl = ValidateCollectorTargetUrl(request.CollectorUrl);
-        string? lastError = OptionalBoundedText(request.LastErrorCode, 128, nameof(request.LastErrorCode));
-        if (request.EventsForwarded < 0 || request.EventsDropped < 0)
-        {
-            throw new ArgumentException("Agent event counters must be non-negative.", nameof(request));
-        }
-
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-
-        string? existingStatus = null;
-        string? boundPrincipal = null;
-        string? desiredCollectorUrl = null;
-        bool desiredPaused = false;
-        await using (SqliteCommand select = connection.CreateCommand())
-        {
-            select.Transaction = transaction;
-            select.CommandText = "SELECT status, principal_object_id, desired_collector_url, desired_paused FROM agent_endpoints WHERE id = $id;";
-            select.Parameters.AddWithValue("$id", agentId);
-            await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
-            if (await reader.ReadAsync(cancellationToken))
-            {
-                existingStatus = reader.GetString(0);
-                boundPrincipal = reader.GetString(1);
-                desiredCollectorUrl = reader.IsDBNull(2) ? null : reader.GetString(2);
-                desiredPaused = reader.GetInt64(3) != 0;
-            }
-        }
-
-        if (boundPrincipal is not null && !string.Equals(boundPrincipal, principalObjectId, StringComparison.Ordinal))
-        {
-            throw new CollectorIdentityConflictException(agentId);
-        }
-
-        string nextStatus = existingStatus switch
-        {
-            null => "Pending",
-            "Approved" => "Active",
-            _ => existingStatus
-        };
-
-        await CommandAsync(
-            connection,
-            transaction,
-            """
-            INSERT INTO agent_endpoints (
-                id, agent_type, hostname, environment, version, collector_url,
-                status, desired_paused, principal_object_id, first_seen_at, last_seen_at,
-                events_forwarded, events_dropped, last_error_code)
-            VALUES (
-                $id, $type, $host, $env, $ver, $url,
-                $status, 0, $principal, $now, $now,
-                $forwarded, $dropped, $err)
-            ON CONFLICT(id) DO UPDATE SET
-                agent_type = excluded.agent_type,
-                hostname = excluded.hostname,
-                environment = excluded.environment,
-                version = excluded.version,
-                collector_url = excluded.collector_url,
-                status = $status,
-                last_seen_at = excluded.last_seen_at,
-                events_forwarded = excluded.events_forwarded,
-                events_dropped = excluded.events_dropped,
-                last_error_code = excluded.last_error_code;
-            """,
-            [
-                ("$id", agentId),
-                ("$type", agentType),
-                ("$host", hostname),
-                ("$env", environment),
-                ("$ver", version),
-                ("$url", collectorUrl),
-                ("$status", nextStatus),
-                ("$principal", principalObjectId),
-                ("$now", Format(now)),
-                ("$forwarded", request.EventsForwarded),
-                ("$dropped", request.EventsDropped),
-                ("$err", lastError)
-            ],
-            cancellationToken);
-
-        if (existingStatus is null)
-        {
-            await InsertAuditAsync(
-                connection, transaction, "agent.registered", agentId, principalObjectId, hostname,
-                now, cancellationToken, "agent");
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-        bool paused = desiredPaused || nextStatus is "Suspended" or "Revoked" or "Pending";
-        return new AgentHeartbeatResponse(agentId, nextStatus, desiredCollectorUrl, paused);
-    }
-
-    public Task<List<AgentEndpointRecord>> ListAgentsAsync(
-        string? environment,
-        CancellationToken cancellationToken) =>
-        !string.IsNullOrWhiteSpace(environment)
-            ? QueryListAsync(
-                "SELECT * FROM agent_endpoints WHERE environment = $env ORDER BY last_seen_at DESC LIMIT 500;",
-                [("$env", environment.Trim())], ReadAgentEndpoint, cancellationToken)
-            : QueryListAsync(
-                "SELECT * FROM agent_endpoints ORDER BY last_seen_at DESC LIMIT 500;",
-                [], ReadAgentEndpoint, cancellationToken);
-
-    public async Task<AgentEndpointRecord?> DecideAgentAsync(
-        string agentId,
-        string action,
-        string reason,
-        string actorObjectId,
-        string actorName,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        _ = RequireBoundedText(reason, 500, nameof(reason));
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-
-        AgentEndpointRecord? existing = await ReadAgentByIdAsync(connection, transaction, agentId, cancellationToken);
-        if (existing is null)
-        {
-            return null;
-        }
-
-        (string nextStatus, bool nextPaused) = action switch
-        {
-            "approve" when existing.Status == "Pending" => ("Approved", false),
-            "suspend" when existing.Status is "Approved" or "Active" => ("Suspended", true),
-            "reinstate" when existing.Status == "Suspended" => ("Approved", false),
-            "revoke" when existing.Status != "Revoked" => ("Revoked", true),
-            "pause" when existing.Status is "Approved" or "Active" => (existing.Status, true),
-            "resume" when existing.Status is "Approved" or "Active" => (existing.Status, false),
-            _ => throw new CollectorStateException(agentId, existing.Status)
-        };
-
-        await CommandAsync(
-            connection,
-            transaction,
-            "UPDATE agent_endpoints SET status = $status, desired_paused = $paused WHERE id = $id;",
-            [("$status", nextStatus), ("$paused", nextPaused ? 1 : 0), ("$id", agentId)],
-            cancellationToken);
-
-        await InsertAuditAsync(
-            connection, transaction, $"agent.{action}", agentId, actorObjectId, actorName,
-            now, cancellationToken, "agent");
-        await transaction.CommitAsync(cancellationToken);
-
-        return existing with { Status = nextStatus, DesiredPaused = nextPaused };
-    }
-
-    public async Task<AgentEndpointRecord?> AssignAgentTargetAsync(
-        string agentId,
-        string collectorUrl,
-        string reason,
-        string actorObjectId,
-        string actorName,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        string validatedUrl = ValidateCollectorTargetUrl(collectorUrl);
-        _ = RequireBoundedText(reason, 500, nameof(reason));
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-
-        AgentEndpointRecord? existing = await ReadAgentByIdAsync(connection, transaction, agentId, cancellationToken);
-        if (existing is null)
-        {
-            return null;
-        }
-
-        if (existing.Status == "Revoked")
-        {
-            throw new CollectorStateException(agentId, existing.Status);
-        }
-
-        await CommandAsync(
-            connection,
-            transaction,
-            "UPDATE agent_endpoints SET desired_collector_url = $url WHERE id = $id;",
-            [("$url", validatedUrl), ("$id", agentId)],
-            cancellationToken);
-
-        await InsertAuditAsync(
-            connection, transaction, "agent.target-assigned", agentId, actorObjectId, actorName,
-            now, cancellationToken, "agent");
-        await transaction.CommitAsync(cancellationToken);
-
-        return existing with { DesiredCollectorUrl = validatedUrl };
-    }
-
-    // =========================================================================
-    // 4. Fleet / Environment Bulk Actions
+    // 3. Fleet / Environment Bulk Actions
     // =========================================================================
 
     public Task<FleetBulkActionResult> BulkIssueCommandAsync(
@@ -1197,24 +964,6 @@ public sealed partial class ManagementStore
         return row.Environment;
     }
 
-    private static string ValidateCollectorTargetUrl(string? url)
-    {
-        string trimmed = RequireBoundedText(url, 512, nameof(url));
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? parsed)
-            || !string.IsNullOrEmpty(parsed.UserInfo)
-            || !string.IsNullOrEmpty(parsed.Query)
-            || !string.IsNullOrEmpty(parsed.Fragment)
-            || (parsed.Scheme != Uri.UriSchemeHttps
-                && !(parsed.Scheme == Uri.UriSchemeHttp && parsed.IsLoopback)))
-        {
-            throw new ArgumentException(
-                "CollectorUrl must be an HTTPS URL (or loopback HTTP) without credentials or query parameters.",
-                nameof(url));
-        }
-
-        return parsed.GetLeftPart(UriPartial.Path).TrimEnd('/');
-    }
-
     private static string RequireBoundedText(string? value, int maxLength, string name)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -1324,29 +1073,6 @@ public sealed partial class ManagementStore
             reader.NullStr("reviewer_name"),
             reader.NullDate("reviewed_at"),
             reader.NullStr("review_reason"));
-
-    private static Task<AgentEndpointRecord?> ReadAgentByIdAsync(
-        SqliteConnection connection, SqliteTransaction? transaction, string id, CancellationToken cancellationToken) =>
-        QueryFirstOrDefaultAsync(
-            connection, transaction, "SELECT * FROM agent_endpoints WHERE id = $id;", [("$id", id)], ReadAgentEndpoint, cancellationToken);
-
-    private static AgentEndpointRecord ReadAgentEndpoint(SqliteDataReader reader) =>
-        new(
-            reader.Str("id"),
-            reader.Str("agent_type"),
-            reader.Str("hostname"),
-            reader.Str("environment"),
-            reader.Str("version"),
-            reader.Str("collector_url"),
-            reader.NullStr("desired_collector_url"),
-            reader.Str("status"),
-            reader.Bool("desired_paused"),
-            reader.Str("principal_object_id"),
-            reader.Date("first_seen_at"),
-            reader.Date("last_seen_at"),
-            reader.Long("events_forwarded"),
-            reader.Long("events_dropped"),
-            reader.NullStr("last_error_code"));
 }
 
 public sealed class SelfApprovalException(string message) : Exception(message);

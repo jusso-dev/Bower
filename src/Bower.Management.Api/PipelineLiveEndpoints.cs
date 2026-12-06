@@ -23,7 +23,6 @@ internal static class PipelineLiveEndpoints
                     ClaimsPrincipal user,
                     ManagementStore store,
                     TimeProvider clock,
-                    HttpContext httpContext,
                     CancellationToken cancellationToken) =>
                 {
                     CollectorRecord? collector = await store.GetAsync(id, cancellationToken);
@@ -38,32 +37,15 @@ internal static class PipelineLiveEndpoints
                     PipelineTapRequest normalized = new(source, eventType, limit);
 
                     DateTimeOffset now = clock.GetUtcNow();
-                    string actorId = user.FindFirstValue("oid") ?? user.Identity?.Name ?? "unknown";
-                    string actorName = user.FindFirstValue("name") ?? user.Identity?.Name ?? actorId;
+                    string actorId = ManagementApplication.ObjectId(user);
+                    string actorName = ManagementApplication.DisplayName(user);
                     await store.RecordPipelineTapAuditAsync(id, actorId, actorName, now, cancellationToken);
-
-                    string command = BuildCliCommand(normalized);
-                    ICollectorTapClient? tapClient = httpContext.RequestServices.GetService<ICollectorTapClient>();
-                    if (tapClient is not null)
-                    {
-                        IReadOnlyList<PipelineTapFrame>? frames = await tapClient.TrySampleAsync(id, normalized, cancellationToken);
-                        if (frames is not null)
-                        {
-                            return Results.Ok(new PipelineTapResponse(
-                                id,
-                                "live",
-                                command,
-                                "Post-redaction frames sampled from the allow-listed collector tap endpoint. Raw payloads are never shown.",
-                                frames.Take(limit).ToArray(),
-                                now));
-                        }
-                    }
 
                     return Results.Ok(new PipelineTapResponse(
                         id,
                         "cli",
-                        command,
-                        "Collectors communicate outbound only, so management does not open inbound connections to them. Run this command on the collector host (or configure an allow-listed tap relay) to inspect live redacted frames.",
+                        BuildCliCommand(normalized),
+                        "Collectors communicate outbound only, so management does not open inbound connections to them. Run this command on the collector host to inspect live redacted frames.",
                         [],
                         now));
                 })

@@ -34,10 +34,6 @@ SIGNED_DEPLOYMENT_PATTERN = re.compile(
     r'\bMapSignedDeployment\(\s*api\s*,\s*"([^"]+)"',
     re.S,
 )
-AGENT_ACTION_PATTERN = re.compile(
-    r'\bMapAgentAction\(\s*api\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)',
-    re.S,
-)
 
 
 def _clean(text: str) -> str:
@@ -241,11 +237,6 @@ def _extract_routes(file_path: Path, default_prefix: str) -> list[tuple[str, str
     for match in SIGNED_DEPLOYMENT_PATTERN.finditer(text):
         full_path = _prefix_api(match.group(1), default_prefix)
         routes.append(("GET", full_path, "Role: `Collector`"))
-
-    for match in AGENT_ACTION_PATTERN.finditer(text):
-        action, policy = match.group(1), match.group(2)
-        full_path = _prefix_api(f"/agents/{{id}}/{action}", default_prefix)
-        routes.append(("POST", full_path, f"Role: `{policy}`"))
 
     return routes
 

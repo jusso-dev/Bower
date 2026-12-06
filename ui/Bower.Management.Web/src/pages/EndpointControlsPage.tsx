@@ -4,7 +4,6 @@ import { Page, ResourceState } from "../components/ui";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
 import type {
-  AgentEndpointRecord,
   CollectorEndpointConfigEnvPreview,
   CollectorEndpointConfigRecord,
   FleetBulkActionResult,
@@ -12,7 +11,7 @@ import type {
   ProducerScopeRecord
 } from "../types";
 
-type ControlTab = "scopes" | "configs" | "agents" | "bulk";
+type ControlTab = "scopes" | "configs" | "bulk";
 
 const BULK_COMMANDS = [
   { value: "pause-intake", label: "Pause intake (admin)" },
@@ -33,7 +32,6 @@ export function EndpointControlsPage() {
 
   const scopes = useResource<ProducerScopeRecord[]>("/api/producer-scopes");
   const configs = useResource<CollectorEndpointConfigRecord[]>("/api/endpoint-configs");
-  const agents = useResource<AgentEndpointRecord[]>("/api/agents");
 
   // Producer scope request form
   const [scopeEnv, setScopeEnv] = useState("production");
@@ -54,9 +52,6 @@ export function EndpointControlsPage() {
   const [cfgPaused, setCfgPaused] = useState(false);
   const [cfgReason, setCfgReason] = useState("");
   const [envPreview, setEnvPreview] = useState<CollectorEndpointConfigEnvPreview | null>(null);
-
-  // Agent target update state
-  const [targetUrlByAgent, setTargetUrlByAgent] = useState<Record<string, string>>({});
 
   // Fleet bulk actions
   const [bulkEnv, setBulkEnv] = useState("production");
@@ -81,14 +76,13 @@ export function EndpointControlsPage() {
   return (
     <Page
       title="Endpoint controls"
-      description="Manage signed producer scopes, collector AMA/output settings, forwarder agent endpoints, and fleet bulk operations."
+      description="Manage signed producer scopes, collector AMA/output settings, and fleet bulk operations."
     >
       <div className="button-row" role="tablist" aria-label="Control sections">
         {(
           [
             ["scopes", "Producer scopes & onboarding"],
             ["configs", "Collector endpoint & AMA config"],
-            ["agents", "Agent endpoints"],
             ["bulk", "Fleet bulk actions"]
           ] as const
         ).map(([id, label]) => (
@@ -513,140 +507,6 @@ export function EndpointControlsPage() {
               </pre>
             </div>
           )}
-        </section>
-      )}
-
-      {tab === "agents" && (
-        <section className="sheet sheet-body section-gap" aria-label="Forwarder agent endpoints">
-          <h2>Forwarder agent endpoints (Docker, Cloud, AWS)</h2>
-          <ResourceState loading={agents.loading} error={agents.error} data={agents.data}>
-            {(items) =>
-              items.length === 0 ? (
-                <p>No forwarder agents have reported yet.</p>
-              ) : (
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Agent</th>
-                      <th>Status</th>
-                      <th>Collector endpoint</th>
-                      <th>Reassign collector URL</th>
-                      <th>Controls</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((agent) => (
-                      <tr key={agent.id}>
-                        <td>
-                          <strong>{agent.id}</strong> ({agent.agentType})
-                          <br />
-                          <small>
-                            {agent.hostname} · {agent.environment} · fwd {agent.eventsForwarded} / drop{" "}
-                            {agent.eventsDropped}
-                          </small>
-                        </td>
-                        <td>
-                          {agent.status}
-                          {agent.desiredPaused ? " (Paused)" : ""}
-                        </td>
-                        <td>
-                          <code>{agent.collectorUrl}</code>
-                          {agent.desiredCollectorUrl && agent.desiredCollectorUrl !== agent.collectorUrl && (
-                            <div>
-                              <small>Desired: {agent.desiredCollectorUrl}</small>
-                            </div>
-                          )}
-                        </td>
-                        <td>
-                          <div className="button-row">
-                            <input
-                              aria-label={`Target collector URL for ${agent.id}`}
-                              value={targetUrlByAgent[agent.id] ?? agent.desiredCollectorUrl ?? agent.collectorUrl}
-                              onChange={(e) =>
-                                setTargetUrlByAgent((prev) => ({ ...prev, [agent.id]: e.target.value }))
-                              }
-                            />
-                            <button
-                              className="button button--secondary"
-                              type="button"
-                              onClick={() =>
-                                void runAction(async () => {
-                                  await api(`/api/agents/${encodeURIComponent(agent.id)}/target`, {
-                                    method: "POST",
-                                    body: JSON.stringify({
-                                      collectorUrl: targetUrlByAgent[agent.id] ?? agent.collectorUrl,
-                                      reason: "Updated target collector via console"
-                                    })
-                                  });
-                                  agents.reload();
-                                }, `Assigned new target collector URL for ${agent.id}.`)
-                              }
-                            >
-                              Set URL
-                            </button>
-                          </div>
-                        </td>
-                        <td className="button-row">
-                          {agent.status === "Pending" && (
-                            <button
-                              className="button button--primary"
-                              type="button"
-                              onClick={() =>
-                                void runAction(async () => {
-                                  await api(`/api/agents/${encodeURIComponent(agent.id)}/approve`, {
-                                    method: "POST",
-                                    body: JSON.stringify({ reason: "Approved via console" })
-                                  });
-                                  agents.reload();
-                                }, `Approved agent ${agent.id}.`)
-                              }
-                            >
-                              Approve
-                            </button>
-                          )}
-                          {(agent.status === "Active" || agent.status === "Approved") && (
-                            <button
-                              className="button button--secondary"
-                              type="button"
-                              onClick={() =>
-                                void runAction(async () => {
-                                  const action = agent.desiredPaused ? "resume" : "pause";
-                                  await api(`/api/agents/${encodeURIComponent(agent.id)}/${action}`, {
-                                    method: "POST",
-                                    body: JSON.stringify({ reason: `${action} via console` })
-                                  });
-                                  agents.reload();
-                                }, `Sent ${agent.desiredPaused ? "resume" : "pause"} to ${agent.id}.`)
-                              }
-                            >
-                              {agent.desiredPaused ? "Resume" : "Pause"}
-                            </button>
-                          )}
-                          {agent.status !== "Revoked" && (
-                            <button
-                              className="button button--secondary"
-                              type="button"
-                              onClick={() =>
-                                void runAction(async () => {
-                                  await api(`/api/agents/${encodeURIComponent(agent.id)}/revoke`, {
-                                    method: "POST",
-                                    body: JSON.stringify({ reason: "Revoked via console" })
-                                  });
-                                  agents.reload();
-                                }, `Revoked agent ${agent.id}.`)
-                              }
-                            >
-                              Revoke
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )
-            }
-          </ResourceState>
         </section>
       )}
 

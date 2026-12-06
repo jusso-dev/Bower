@@ -149,48 +149,6 @@ public sealed record CollectorEndpointConfigEnvPreview(
     string EnvContent);
 
 // ---------------------------------------------------------------------------
-// Agent Endpoint Registry & Controls (Docker / Cloud / AWS Agents)
-// ---------------------------------------------------------------------------
-
-public sealed record AgentHeartbeatRequest(
-    string AgentId,
-    string AgentType,
-    string Hostname,
-    string Environment,
-    string Version,
-    string CollectorUrl,
-    long EventsForwarded = 0,
-    long EventsDropped = 0,
-    string? LastErrorCode = null);
-
-public sealed record AgentHeartbeatResponse(
-    string AgentId,
-    string Status,
-    string? DesiredCollectorUrl,
-    bool Paused);
-
-public sealed record AgentEndpointRecord(
-    string Id,
-    string AgentType,
-    string Hostname,
-    string Environment,
-    string Version,
-    string CollectorUrl,
-    string? DesiredCollectorUrl,
-    string Status,
-    bool DesiredPaused,
-    string PrincipalObjectId,
-    DateTimeOffset FirstSeenAt,
-    DateTimeOffset LastSeenAt,
-    long EventsForwarded,
-    long EventsDropped,
-    string? LastErrorCode);
-
-public sealed record AgentTargetRequest(
-    string CollectorUrl,
-    string Reason);
-
-// ---------------------------------------------------------------------------
 // Fleet / Environment Bulk Actions
 // ---------------------------------------------------------------------------
 

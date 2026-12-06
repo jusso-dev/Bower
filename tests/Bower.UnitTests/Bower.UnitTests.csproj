@@ -174,7 +174,5 @@
     <ProjectReference Include="../../tools/queue-migration-check/Bower.QueueMigrationCheck.csproj" />
     <ProjectReference Include="..\..\src\Bower.Pipeline\Bower.Pipeline.csproj" />
     <ProjectReference Include="..\..\src\Bower.Dcr\Bower.Dcr.csproj" />
-    <ProjectReference Include="..\..\src\Bower.Source.Journald\Bower.Source.Journald.csproj" />
-    <ProjectReference Include="..\..\src\Bower.Source.Kubernetes\Bower.Source.Kubernetes.csproj" />
   </ItemGroup>
 </Project>

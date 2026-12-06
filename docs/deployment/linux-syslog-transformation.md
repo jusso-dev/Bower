@@ -136,7 +136,7 @@ flowchart LR
 
 - **Best for:** Fastest, zero-certificate, zero-secret rollout on Azure VMs and Azure Arc Linux servers.
 - **How it works:** Bower runs locally on the Linux host as the unprivileged `bower` account. Local `rsyslog` forwards security programs over loopback RELP (`127.0.0.1:20514`, zero TLS certs). Bower uploads to Sentinel using the host's Managed Identity (MSI).
-- **Prefer local journald or file tail instead of rsyslog?** You can also read `systemd-journald` directly with [`linux-journald-ssh`](../../packs/linux-journald-ssh) ([systemd journald](journald-source.md)) or tail `/var/log/auth.log` with [`linux-authlog-ssh`](../../packs/linux-authlog-ssh) ([Local files](file-tail-source.md)), or hand off to an existing AMA agent via `--output ama-syslog` ([Quick start: Azure Monitor Agent](../getting-started/azure-monitor-agent.md)).
+- **Prefer local journald or file tail instead of rsyslog?** You can forward `journalctl -o json` output into [`linux-journald-ssh`](../../packs/linux-journald-ssh), tail `/var/log/auth.log` with [`linux-authlog-ssh`](../../packs/linux-authlog-ssh) ([Local files](file-tail-source.md)), or hand off to an existing AMA agent via `--output ama-syslog` ([Quick start: Azure Monitor Agent](../getting-started/azure-monitor-agent.md)).
 
 ### Option 2: Centralised Bower syslog gateway (`--mode gateway-relp`)
 

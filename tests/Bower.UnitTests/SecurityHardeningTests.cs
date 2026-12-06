@@ -10,7 +10,6 @@ using Bower.Packs;
 using Bower.Persistence;
 using Bower.PolicyEngine;
 using Bower.Redaction;
-using Bower.Source.Kubernetes;
 
 namespace Bower.UnitTests;
 
@@ -62,21 +61,6 @@ public sealed class SecurityHardeningTests
         }
 
         Assert.Throws<PackVerificationException>(() => PackArchive.Load(archivePath, [publicPem]));
-    }
-
-    [Fact]
-    public void KubernetesDnsLabel_RejectsInvalidLowercaseInitialStrings()
-    {
-        Assert.True(KubernetesLogSourceOptions.IsValidDnsLabel("default"));
-        Assert.True(KubernetesLogSourceOptions.IsValidDnsLabel("prod-1"));
-        Assert.True(KubernetesLogSourceOptions.IsValidDnsLabel("123"));
-
-        Assert.False(KubernetesLogSourceOptions.IsValidDnsLabel("prod*"));
-        Assert.False(KubernetesLogSourceOptions.IsValidDnsLabel("a/../../../etc"));
-        Assert.False(KubernetesLogSourceOptions.IsValidDnsLabel("default?limit=999"));
-        Assert.False(KubernetesLogSourceOptions.IsValidDnsLabel("a_b"));
-        Assert.False(KubernetesLogSourceOptions.IsValidDnsLabel("a-"));
-        Assert.False(KubernetesLogSourceOptions.IsValidDnsLabel("A"));
     }
 
     [Fact]

@@ -1,7 +1,7 @@
 # Endpoint controls and fleet operations
 
 Open **Controls** (`/controls`) to govern collector endpoints, onboard development teams,
-direct host and cloud agents, and run bounded bulk actions across an environment.
+and run bounded bulk actions across an environment.
 Every mutating action is protected by Entra app-role RBAC, enforces four-eyes approval
 where changes affect trust boundaries, and writes an audit record in the same SQLite
 transaction.
@@ -62,20 +62,6 @@ guardrails across an environment or for a specific collector:
 - Collectors also poll `GET /api/collectors/{id}/endpoint-config/deployment` (signed
   `bower.collector-endpoint-config/v1`). When the verified config sets `intakePaused`,
   the collector maintains a configured pause independently of command pauses. Both must be cleared for intake to resume.
-
-## Agent endpoint registry and controls
-
-Docker sidecars, AWS host agents, and cloud forwarders can register and heartbeat to
-`POST /api/agents/heartbeat` using `Bower.Collector` authentication. Each agent is bound
-to its first-seen principal object ID and starts in `Pending` (paused) until approved:
-
-- **Approve / Pause / Resume / Revoke** (`POST /api/agents/{id}/approve`, `/pause`,
-  `/resume`, `/revoke`): `Bower.Approver` approves; `Bower.Operator`+ pauses or resumes;
-  `Bower.Administrator` revokes.
-- **Reassign target collector** (`POST /api/agents/{id}/target`, `Bower.Administrator`):
-  directs an agent to a new collector URL (strictly HTTPS or loopback HTTP, no embedded
-  credentials or query parameters). The new `desiredCollectorUrl` and `paused` state are
-  returned on the agent's next heartbeat.
 
 ## Signed collector intake, drain, and DLQ commands
 

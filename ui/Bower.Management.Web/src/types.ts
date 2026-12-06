@@ -886,24 +886,6 @@ export interface CollectorEndpointConfigEnvPreview {
   envContent: string;
 }
 
-export interface AgentEndpointRecord {
-  id: string;
-  agentType: string;
-  hostname: string;
-  environment: string;
-  version: string;
-  collectorUrl: string;
-  desiredCollectorUrl: string | null;
-  status: string;
-  desiredPaused: boolean;
-  principalObjectId: string;
-  firstSeenAt: string;
-  lastSeenAt: string;
-  eventsForwarded: number;
-  eventsDropped: number;
-  lastErrorCode: string | null;
-}
-
 export interface FleetBulkItemResult {
   collectorId: string;
   outcome: string;

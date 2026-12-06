@@ -84,10 +84,9 @@ public sealed record PipelineTapFrame(
     string? RedactedPayload);
 
 /// <summary>
-/// Response for <c>POST /api/pipelines/collectors/{id}/tap</c>. In outbound-only deployments
-/// returns <c>mode: "cli"</c> with the exact <c>bower tap</c> command to run locally on the
-/// collector host; when an allow-listed tap client is configured returns <c>mode: "live"</c>
-/// with bounded, already-redacted frames.
+/// Response for <c>POST /api/pipelines/collectors/{id}/tap</c>. Collectors are outbound-only,
+/// so management returns <c>mode: "cli"</c> with the exact <c>bower tap</c> command to run
+/// locally on the collector host.
 /// </summary>
 public sealed record PipelineTapResponse(
     string CollectorId,
@@ -96,16 +95,3 @@ public sealed record PipelineTapResponse(
     string Note,
     IReadOnlyList<PipelineTapFrame> Frames,
     DateTimeOffset CapturedAt);
-
-/// <summary>
-/// Optional server-side client for fetching bounded, post-redaction tap frames from an
-/// administrator-allowlisted collector endpoint. Default deployments keep collectors outbound-only
-/// and do not configure a direct tap client.
-/// </summary>
-public interface ICollectorTapClient
-{
-    Task<IReadOnlyList<PipelineTapFrame>?> TrySampleAsync(
-        string collectorId,
-        PipelineTapRequest request,
-        CancellationToken cancellationToken);
-}

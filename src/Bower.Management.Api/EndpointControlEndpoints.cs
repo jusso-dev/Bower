@@ -11,7 +11,6 @@ internal static class EndpointControlEndpoints
     {
         MapProducerScopes(api);
         MapEndpointConfigs(api);
-        MapAgents(api);
         MapFleetBulk(api);
     }
 
@@ -81,43 +80,6 @@ internal static class EndpointControlEndpoints
         MapSignedDeployment(api, "/collectors/{id}/endpoint-config/deployment", notFound: false,
             (store, id, principal, signer, now, ct) => store.BuildSignedEndpointConfigDeploymentAsync(id, principal, signer, now, ct));
     }
-
-    private static void MapAgents(RouteGroupBuilder api)
-    {
-        api.MapGet("/agents",
-                async (string? environment, ManagementStore store, CancellationToken ct) =>
-                    Results.Ok(await store.ListAgentsAsync(environment, ct)))
-            .RequireAuthorization("View");
-
-        api.MapPost("/agents/heartbeat",
-                (AgentHeartbeatRequest request, ClaimsPrincipal user, ManagementStore store, TimeProvider clock, CancellationToken ct) =>
-                    HandleAsync(async () => Results.Ok(await store.HeartbeatAgentAsync(
-                        request, ManagementApplication.ObjectId(user), clock.GetUtcNow(), ct))))
-            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
-            .RequireAuthorization("Collector");
-
-        MapAgentAction(api, "approve", "Approve");
-        MapAgentAction(api, "suspend", "Administer");
-        MapAgentAction(api, "reinstate", "Administer");
-        MapAgentAction(api, "revoke", "Administer");
-        MapAgentAction(api, "pause", "Operate");
-        MapAgentAction(api, "resume", "Operate");
-
-        api.MapPost("/agents/{id}/target",
-                (string id, AgentTargetRequest request, ClaimsPrincipal user, ManagementStore store, TimeProvider clock, CancellationToken ct) =>
-                    HandleOptionalAsync(() => store.AssignAgentTargetAsync(
-                        id, request.CollectorUrl, request.Reason, ManagementApplication.ObjectId(user), ManagementApplication.DisplayName(user), clock.GetUtcNow(), ct)))
-            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
-            .RequireAuthorization("Administer");
-    }
-
-    private static void MapAgentAction(RouteGroupBuilder api, string action, string policy) =>
-        api.MapPost($"/agents/{{id}}/{action}",
-                (string id, ApprovalRequest request, ClaimsPrincipal user, ManagementStore store, TimeProvider clock, CancellationToken ct) =>
-                    HandleOptionalAsync(() => store.DecideAgentAsync(
-                        id, action, request.Reason, ManagementApplication.ObjectId(user), ManagementApplication.DisplayName(user), clock.GetUtcNow(), ct)))
-            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
-            .RequireAuthorization(policy);
 
     private static void MapFleetBulk(RouteGroupBuilder api)
     {
