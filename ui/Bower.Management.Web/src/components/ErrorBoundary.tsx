@@ -17,7 +17,7 @@ export class ErrorBoundary extends React.Component<
   override render() {
     if (this.state.hasError) {
       return (
-        <main className="page-shell" role="alert">
+        <main className="page" role="alert">
           <section className="sheet sheet-body">
             <h1>Something went wrong</h1>
             <p>

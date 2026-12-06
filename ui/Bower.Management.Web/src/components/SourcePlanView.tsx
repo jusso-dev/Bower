@@ -1,36 +1,8 @@
-import { Copy } from "lucide-react";
-import { useState } from "react";
 import { shortHash } from "../lib/format";
 import type { SourceSetupPlan, SourceSetupPreview } from "../types";
+import { CopyButton } from "./ui";
 
-/** Copies text to the clipboard (never browser storage) and says so politely. */
-export function CopyButton({ text, label }: { text: string; label: string }) {
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  return (
-    <span className="copy-button">
-      <button
-        className="button button--secondary"
-        type="button"
-        onClick={() => {
-          if (!navigator.clipboard) {
-            setState("failed");
-            return;
-          }
-          navigator.clipboard.writeText(text).then(
-            () => setState("copied"),
-            () => setState("failed")
-          );
-        }}
-      >
-        <Copy aria-hidden="true" />
-        {label}
-      </button>
-      <span className="form-help" role="status" aria-live="polite">
-        {state === "copied" ? "Copied." : state === "failed" ? "Copy is not available here: select the text and copy it." : ""}
-      </span>
-    </span>
-  );
-}
+export { CopyButton };
 
 function CodeBlock({ label, text }: { label: string; text: string }) {
   // Scrollable regions are focusable so keyboard users can scroll them.

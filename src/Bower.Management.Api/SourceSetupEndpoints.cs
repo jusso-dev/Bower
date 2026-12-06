@@ -101,10 +101,7 @@ internal static class SourceSetupEndpoints
 
                     if (!signer.Configured)
                     {
-                        return Results.Json(
-                            new ErrorResponse("Source setup signing is not configured."),
-                            ManagementJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                        return ApiResults.ServiceUnavailable("Source setup signing is not configured.");
                     }
 
                     await store.RecordAuditAsync(
@@ -155,7 +152,7 @@ internal static class SourceSetupEndpoints
         }
         catch (ArgumentException)
         {
-            return ReasonRequired();
+            return ApiResults.ReasonRequired();
         }
         catch (CollectorStateException)
         {
@@ -176,7 +173,7 @@ internal static class SourceSetupEndpoints
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        if (!IsRequestId(id))
+        if (!ApiResults.IsHexId(id))
         {
             return Results.NotFound();
         }
@@ -197,7 +194,7 @@ internal static class SourceSetupEndpoints
         }
         catch (ArgumentException)
         {
-            return ReasonRequired();
+            return ApiResults.ReasonRequired();
         }
         catch (SourceSetupConflictException exception)
         {
@@ -293,7 +290,7 @@ internal static class SourceSetupEndpoints
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        if (!IsRequestId(id) || await store.GetSourceSetupAsync(id, cancellationToken) is not { } row)
+        if (!ApiResults.IsHexId(id) || await store.GetSourceSetupAsync(id, cancellationToken) is not { } row)
         {
             return null;
         }
@@ -474,14 +471,4 @@ internal static class SourceSetupEndpoints
     }
 
     private static bool Healthy(string status) => string.Equals(status, "healthy", StringComparison.OrdinalIgnoreCase);
-
-    private static IResult ReasonRequired() =>
-        Results.ValidationProblem(
-            new Dictionary<string, string[]>
-            {
-                ["reason"] = ["A reason of 1–500 characters is required."]
-            });
-
-    private static bool IsRequestId(string? value) =>
-        value is { Length: 32 } && ManagementStore.IsLowerHex(value);
 }

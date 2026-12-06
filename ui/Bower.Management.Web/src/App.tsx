@@ -22,27 +22,36 @@ import {
   SlidersHorizontal,
   X
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "./auth";
 import { Brand } from "./components/ui";
 import { HomePage } from "./pages/HomePage";
-import { HelpPage } from "./pages/HelpPage";
-import { OverviewPage } from "./pages/OverviewPage";
-import { CollectorsPage, CollectorDetailPage } from "./pages/CollectorsPage";
-import { PipelinesPage } from "./pages/PipelinesPage";
-import { ApprovalsPage } from "./pages/ApprovalsPage";
-import { AccessPage } from "./pages/AccessPage";
-import { AuditPage } from "./pages/AuditPage";
-import { JobsPage } from "./pages/JobsPage";
-import { PrivacyProfilesPage } from "./pages/PrivacyProfilesPage";
-import { PoliciesPage } from "./pages/PoliciesPage";
-import { SetupPage } from "./pages/SetupPage";
-import { EnrolmentPage } from "./pages/EnrolmentPage";
-import { SourcesPage } from "./pages/SourcesPage";
-import { PacksPage } from "./pages/PacksPage";
-import { EndpointControlsPage } from "./pages/EndpointControlsPage";
+import { AccessProvider } from "./hooks/useAccess";
 import { useConsoleView } from "./hooks/useConsoleView";
+
+const HelpPage = lazy(() => import("./pages/HelpPage").then((m) => ({ default: m.HelpPage })));
+const OverviewPage = lazy(() => import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
+const CollectorsPage = lazy(() => import("./pages/CollectorsPage").then((m) => ({ default: m.CollectorsPage })));
+const CollectorDetailPage = lazy(() =>
+  import("./pages/CollectorsPage").then((m) => ({ default: m.CollectorDetailPage }))
+);
+const PipelinesPage = lazy(() => import("./pages/PipelinesPage").then((m) => ({ default: m.PipelinesPage })));
+const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })));
+const AccessPage = lazy(() => import("./pages/AccessPage").then((m) => ({ default: m.AccessPage })));
+const AuditPage = lazy(() => import("./pages/AuditPage").then((m) => ({ default: m.AuditPage })));
+const JobsPage = lazy(() => import("./pages/JobsPage").then((m) => ({ default: m.JobsPage })));
+const PrivacyProfilesPage = lazy(() =>
+  import("./pages/PrivacyProfilesPage").then((m) => ({ default: m.PrivacyProfilesPage }))
+);
+const PoliciesPage = lazy(() => import("./pages/PoliciesPage").then((m) => ({ default: m.PoliciesPage })));
+const SetupPage = lazy(() => import("./pages/SetupPage").then((m) => ({ default: m.SetupPage })));
+const EnrolmentPage = lazy(() => import("./pages/EnrolmentPage").then((m) => ({ default: m.EnrolmentPage })));
+const SourcesPage = lazy(() => import("./pages/SourcesPage").then((m) => ({ default: m.SourcesPage })));
+const PacksPage = lazy(() => import("./pages/PacksPage").then((m) => ({ default: m.PacksPage })));
+const EndpointControlsPage = lazy(() =>
+  import("./pages/EndpointControlsPage").then((m) => ({ default: m.EndpointControlsPage }))
+);
 
 const navItems = [
   { to: "/", label: "Home", icon: House },
@@ -180,28 +189,37 @@ export function App() {
             <button className="button button--primary" type="button" disabled={!view.access} onClick={view.toggle}>Show this technical page</button>
           </section>
         ) : (
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/alerts" element={<HomePage view="alerts" />} />
-          <Route path="/reports" element={<HomePage view="reports" />} />
-          <Route path="/overview" element={<OverviewPage />} />
-          <Route path="/setup" element={<SetupPage />} />
-          <Route path="/collectors" element={<CollectorsPage />} />
-          <Route path="/collectors/:id" element={<CollectorDetailPage />} />
-          <Route path="/controls" element={<EndpointControlsPage />} />
-          <Route path="/sources" element={<SourcesPage />} />
-          <Route path="/packs" element={<PacksPage />} />
-          <Route path="/pipelines" element={<PipelinesPage />} />
-          <Route path="/approvals" element={<ApprovalsPage />} />
-          <Route path="/enrolment" element={<EnrolmentPage />} />
-          <Route path="/policies" element={<PoliciesPage />} />
-          <Route path="/privacy-profiles" element={<PrivacyProfilesPage />} />
-          <Route path="/jobs" element={<JobsPage />} />
-          <Route path="/access" element={<AccessPage />} />
-          <Route path="/audit" element={<AuditPage />} />
-          <Route path="/help" element={<HelpPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+          <AccessProvider
+            data={view.access}
+            loading={view.loading}
+            error={view.error ? "Could not check your permissions." : null}
+            reload={view.retry}
+          >
+            <Suspense fallback={<p role="status" aria-label="Loading">Loading page…</p>}>
+              <Routes>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/alerts" element={<HomePage view="alerts" />} />
+                <Route path="/reports" element={<HomePage view="reports" />} />
+                <Route path="/overview" element={<OverviewPage />} />
+                <Route path="/setup" element={<SetupPage />} />
+                <Route path="/collectors" element={<CollectorsPage />} />
+                <Route path="/collectors/:id" element={<CollectorDetailPage />} />
+                <Route path="/controls" element={<EndpointControlsPage />} />
+                <Route path="/sources" element={<SourcesPage />} />
+                <Route path="/packs" element={<PacksPage />} />
+                <Route path="/pipelines" element={<PipelinesPage />} />
+                <Route path="/approvals" element={<ApprovalsPage />} />
+                <Route path="/enrolment" element={<EnrolmentPage />} />
+                <Route path="/policies" element={<PoliciesPage />} />
+                <Route path="/privacy-profiles" element={<PrivacyProfilesPage />} />
+                <Route path="/jobs" element={<JobsPage />} />
+                <Route path="/access" element={<AccessPage />} />
+                <Route path="/audit" element={<AuditPage />} />
+                <Route path="/help" element={<HelpPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </AccessProvider>
         )}
       </main>
     </div>

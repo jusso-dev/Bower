@@ -50,10 +50,8 @@ internal static class OfflineSiteEndpoints
                 {
                     if (!trustKeys.IsConfigured)
                     {
-                        return Results.Json(
-                            new ErrorResponse("Offline bundle import is not enabled (configure BOWER_OFFLINE_IMPORT_TRUSTED_KEYS)."),
-                            ManagementJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                        return ApiResults.ServiceUnavailable(
+                            "Offline bundle import is not enabled (configure BOWER_OFFLINE_IMPORT_TRUSTED_KEYS).");
                     }
 
                     if (!AirGappedBundle.VerifyOfflineSiteReport(signedReport, trustKeys.PublicKeyPems))

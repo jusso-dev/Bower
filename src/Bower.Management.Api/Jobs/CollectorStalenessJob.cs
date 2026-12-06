@@ -32,13 +32,13 @@ public sealed partial class CollectorStalenessJob(
     }
 
     [LoggerMessage(
-        EventId = 2102,
+        EventId = 2111,
         Level = LogLevel.Information,
         Message = "{Count} collector command(s) expired without a result.")]
     private static partial void LogCommandsExpired(ILogger logger, int count);
 
     [LoggerMessage(
-        EventId = 2101,
+        EventId = 2110,
         Level = LogLevel.Warning,
         Message = "{Count} collector(s) stopped reporting and were marked stale.")]
     private static partial void LogMarkedStale(ILogger logger, int count);

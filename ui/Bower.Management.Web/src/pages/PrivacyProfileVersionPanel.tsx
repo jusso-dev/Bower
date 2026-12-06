@@ -4,7 +4,7 @@ import { useApi } from "../api";
 import { ResourceState, VersionStatusBadge } from "../components/ui";
 import { useResource } from "../hooks/useResource";
 import { collapseUnchanged, diffLines, maxDiffLines } from "../lib/diff";
-import { formatDate } from "../lib/format";
+import { downloadBlob, formatDate } from "../lib/format";
 import type { Access, Collector, PrivacyProfileVersionDetail } from "../types";
 
 export const versionDetailHeadingId = "privacy-version-detail-title";
@@ -14,12 +14,10 @@ const reviewerRoles = ["Bower.Approver", "Bower.Administrator"];
 // Exports the exact reviewed bytes, for hosts that load a packaged privacy profile
 // (Azure Functions collector, AWS Lambda host, signed packs).
 function downloadContent(version: PrivacyProfileVersionDetail) {
-  const url = URL.createObjectURL(new Blob([version.content], { type: "application/yaml" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${version.profileId}-${version.version}.yaml`;
-  link.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(
+    new Blob([version.content], { type: "application/yaml" }),
+    `${version.profileId}-${version.version}.yaml`
+  );
 }
 
 function versionPath(id: string) {

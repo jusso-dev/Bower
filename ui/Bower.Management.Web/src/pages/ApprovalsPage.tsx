@@ -8,9 +8,10 @@ import {
   EmptyState,
   ResourceState
 } from "../components/ui";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
-import type { Access, Approval, Collector } from "../types";
+import type { Approval, Collector } from "../types";
 import { SourceSetupApprovals } from "./SourceSetupApprovals";
 import { PackInstallApprovals } from "./PackInstallApprovals";
 
@@ -19,13 +20,10 @@ export function ApprovalsPage() {
   const [refresh, setRefresh] = useState(0);
   const pending = useResource<Collector[]>("/api/collectors?status=Pending", refresh);
   const history = useResource<Approval[]>("/api/approvals", refresh);
-  const access = useResource<Access>("/api/access/me");
+  const access = useAccess();
+  const canApprove = access.canApprove;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const canApprove =
-    access.data?.roles.some(
-      (role) => role === "Bower.Approver" || role === "Bower.Administrator"
-    ) ?? false;
 
   async function decide(
     formElement: HTMLFormElement,

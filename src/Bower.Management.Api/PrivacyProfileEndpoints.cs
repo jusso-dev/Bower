@@ -50,7 +50,7 @@ internal static class PrivacyProfileEndpoints
         api.MapGet(
                 "/privacy-profiles/versions/{id}",
                 async (string id, ManagementStore store, CancellationToken cancellationToken) =>
-                    IsVersionId(id) && await store.GetPrivacyProfileVersionAsync(id, cancellationToken) is { } detail
+                    ApiResults.IsHexId(id) && await store.GetPrivacyProfileVersionAsync(id, cancellationToken) is { } detail
                         ? Results.Ok(detail)
                         : Results.NotFound())
             .RequireAuthorization("View");
@@ -113,7 +113,7 @@ internal static class PrivacyProfileEndpoints
                 "/collectors/{id}/privacy-profile",
                 (string id, PrivacyProfileAssignmentRequest request, ClaimsPrincipal user, ManagementStore store,
                     TimeProvider clock, CancellationToken cancellationToken) =>
-                    IsVersionId(request.VersionId)
+                    ApiResults.IsHexId(request.VersionId)
                         ? AssignAsync(id, request.VersionId, request.Reason, user, store, clock, cancellationToken)
                         : Task.FromResult<IResult>(Results.BadRequest(new ErrorResponse("Privacy profile version was not found."))))
             .RequireAuthorization("Administer");
@@ -156,10 +156,7 @@ internal static class PrivacyProfileEndpoints
 
                     if (!signer.Configured)
                     {
-                        return Results.Json(
-                            new ErrorResponse("Managed privacy profile signing is not configured."),
-                            ManagementJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                        return ApiResults.ServiceUnavailable("Managed privacy profile signing is not configured.");
                     }
 
                     // Assigned or an explicit, signed clear. issuedAt is the assignment time, so
@@ -202,7 +199,7 @@ internal static class PrivacyProfileEndpoints
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        if (!IsVersionId(id))
+        if (!ApiResults.IsHexId(id))
         {
             return Results.NotFound();
         }
@@ -221,7 +218,7 @@ internal static class PrivacyProfileEndpoints
         }
         catch (ArgumentException)
         {
-            return ReasonRequired();
+            return ApiResults.ReasonRequired();
         }
         catch (PrivacyProfileConflictException exception)
         {
@@ -252,7 +249,7 @@ internal static class PrivacyProfileEndpoints
         }
         catch (ArgumentException)
         {
-            return ReasonRequired();
+            return ApiResults.ReasonRequired();
         }
         catch (PrivacyProfileValidationException exception)
         {
@@ -263,14 +260,4 @@ internal static class PrivacyProfileEndpoints
             return Results.Conflict(new ErrorResponse(exception.Message));
         }
     }
-
-    private static IResult ReasonRequired() =>
-        Results.ValidationProblem(
-            new Dictionary<string, string[]>
-            {
-                ["reason"] = ["A reason of 1–500 characters is required."]
-            });
-
-    private static bool IsVersionId(string? value) =>
-        value is { Length: 32 } && ManagementStore.IsLowerHex(value);
 }

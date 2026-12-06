@@ -11,10 +11,10 @@ import {
   StatusBadge,
   VersionStatusBadge
 } from "../components/ui";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
 import type {
-  Access,
   Collector,
   PrivacyProfileAssignment,
   PrivacyProfileVersionDetail,
@@ -23,8 +23,6 @@ import type {
 import { PrivacyProfileEditor, starterProfile } from "./PrivacyProfileEditor";
 import { PrivacyProfileVersionPanel, versionDetailHeadingId } from "./PrivacyProfileVersionPanel";
 import { GuidedPrivacyEditor } from "./GuidedPrivacyEditor";
-
-const authorRoles = ["Bower.Operator", "Bower.Approver", "Bower.Administrator"];
 
 function focusDetailHeading() {
   window.setTimeout(() => document.getElementById(versionDetailHeadingId)?.focus(), 0);
@@ -52,7 +50,7 @@ export function PrivacyProfilesPage() {
     refresh
   );
   const collectors = useResource<Collector[]>("/api/collectors", refresh);
-  const access = useResource<Access>("/api/access/me");
+  const access = useAccess();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("version");
   const [editor, setEditor] = useState<{ content: string; basedOn: string | null } | null>(
@@ -64,7 +62,7 @@ export function PrivacyProfilesPage() {
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
-  const canAuthor = access.data?.roles.some((role) => authorRoles.includes(role)) ?? false;
+  const canAuthor = access.canOperate;
 
   function select(id: string) {
     setParams({ version: id });

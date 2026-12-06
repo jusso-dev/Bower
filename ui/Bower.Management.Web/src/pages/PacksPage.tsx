@@ -3,10 +3,10 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { EmptyState, Page, ResourceState } from "../components/ui";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
 import type {
-  Access,
   PackGalleryItem,
   PackGalleryResponse,
   PackInstallRequestRecord
@@ -17,21 +17,13 @@ export function PacksPage() {
   const [refresh, setRefresh] = useState(0);
   const gallery = useResource<PackGalleryResponse>("/api/packs", refresh);
   const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests", refresh);
-  const access = useResource<Access>("/api/access/me");
+  const { canOperate } = useAccess();
   const [installingKey, setInstallingKey] = useState<string | null>(null);
   const [targetEnvironment, setTargetEnvironment] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<PackInstallRequestRecord | null>(null);
-
-  const canOperate =
-    access.data?.roles.some(
-      (role) =>
-        role === "Bower.Operator" ||
-        role === "Bower.Approver" ||
-        role === "Bower.Administrator"
-    ) ?? false;
 
   function startInstall(pack: PackGalleryItem, defaultGroup: string) {
     setInstallingKey(`${pack.id}@${pack.version}`);
@@ -142,7 +134,7 @@ export function PacksPage() {
                         <article className="approval-item" key={key}>
                           <div>
                             <div className="button-row">
-                              <span className="badge badge--healthy">
+                              <span className="status-badge status-badge--active">
                                 <ShieldCheck aria-hidden="true" /> Signed & verified
                               </span>
                               <span>v{pack.version}</span>
@@ -289,7 +281,7 @@ export function PacksPage() {
                     {refused.map((pack) => (
                       <article className="approval-item" key={pack.fileName}>
                         <div>
-                          <span className="badge badge--unhealthy">
+                          <span className="status-badge status-badge--revoked">
                             <ShieldAlert aria-hidden="true" /> Refused — untrusted
                           </span>
                           <h3>{pack.fileName}</h3>
@@ -319,7 +311,7 @@ export function PacksPage() {
                 detail="Choose a verified pack above and click Install to group to create a four-eyes approval request."
               />
             ) : (
-              <div className="table-wrap">
+              <div className="responsive-table">
                 <table>
                   <thead>
                     <tr>
@@ -339,12 +331,12 @@ export function PacksPage() {
                         <td>{item.targetEnvironment ?? item.targetCollectorId}</td>
                         <td>
                           <span
-                            className={`badge ${
+                            className={`status-badge ${
                               item.status === "approved"
-                                ? "badge--healthy"
+                                ? "status-badge--approved"
                                 : item.status === "rejected"
-                                  ? "badge--unhealthy"
-                                  : "badge--pending"
+                                  ? "status-badge--rejected"
+                                  : "status-badge--pending"
                             }`}
                           >
                             {item.status}

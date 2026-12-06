@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useAuth } from "./auth";
+import { downloadBlob } from "./lib/format";
 import { bowerConfig } from "./runtimeConfig";
 
 const baseUrl = bowerConfig.apiBaseUrl;
@@ -80,12 +81,7 @@ export function useApiDownload() {
       if (!response.ok) {
         throw new ApiError(`Download failed with status ${response.status}.`, response.status);
       }
-      const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = fileName;
-      link.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(await response.blob(), fileName);
     },
     [getAccessToken]
   );

@@ -1,19 +1,17 @@
 import { RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
 import { useCallback, useState } from "react";
 import { ApiError, useApi } from "../api";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
 import type {
-  Access,
   DurableIngestDeadLetterResponse,
   DurableIngestReplayResponse
 } from "../types";
 
-const operateRoles = ["Bower.Operator", "Bower.Approver", "Bower.Administrator"];
-
 export function DurableIngestDlqPanel() {
   const api = useApi();
-  const access = useResource<Access>("/api/access/me");
+  const { canOperate: canReplay } = useAccess();
   const dlq = useResource<DurableIngestDeadLetterResponse>("/api/durable-ingest/dead-letters");
   const [selected, setSelected] = useState<number[]>([]);
   const [reasonFilter, setReasonFilter] = useState("");
@@ -21,10 +19,6 @@ export function DurableIngestDlqPanel() {
   const [replaying, setReplaying] = useState(false);
   const [feedback, setFeedback] = useState<{ heading: string; detail: string } | null>(null);
   const [replayError, setReplayError] = useState<string | null>(null);
-
-  const canReplay = Boolean(
-    access.data?.roles.some((role) => operateRoles.includes(role))
-  );
 
   const toggleSequence = useCallback((sequenceNumber: number) => {
     setSelected((current) =>
@@ -104,7 +98,7 @@ export function DurableIngestDlqPanel() {
         </button>
       </div>
 
-      <dl className="metrics-grid">
+      <dl className="metric-strip">
         <div>
           <dt>Active queue depth</dt>
           <dd>{snapshot.activeMessages.toLocaleString()}</dd>
@@ -148,14 +142,14 @@ export function DurableIngestDlqPanel() {
         </div>
       )}
       {replayError && (
-        <div className="alert alert--error" role="alert">
+        <div className="alert alert--danger" role="alert">
           <ShieldAlert aria-hidden="true" size={16} /> <span>{replayError}</span>
         </div>
       )}
 
       {visibleItems.length > 0 ? (
         <>
-          <div className="table-wrap">
+          <div className="responsive-table">
             <table>
               <thead>
                 <tr>

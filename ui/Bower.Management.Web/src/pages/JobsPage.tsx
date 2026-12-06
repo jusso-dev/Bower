@@ -2,9 +2,10 @@ import { Play, Timer } from "lucide-react";
 import { useState } from "react";
 import { useApi } from "../api";
 import { EmptyState, JobStateLabel, Page, ResourceState } from "../components/ui";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
-import type { Access, BackgroundJob, Collector } from "../types";
+import type { BackgroundJob, Collector } from "../types";
 
 const jobDescriptions: Record<string, string> = {
   "collector-staleness":
@@ -34,12 +35,11 @@ export function JobsPage() {
   const [refresh, setRefresh] = useState(0);
   const jobs = useResource<BackgroundJob[]>("/api/jobs", refresh);
   const collectors = useResource<Collector[]>("/api/collectors", refresh);
-  const access = useResource<Access>("/api/access/me");
+  const { canAdminister: canRun } = useAccess();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
-  const canRun = access.data?.roles.includes("Bower.Administrator") ?? false;
 
   async function runNow(id: string) {
     setBusyId(id);

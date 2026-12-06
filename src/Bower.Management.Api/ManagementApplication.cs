@@ -824,10 +824,7 @@ public static class ManagementApplication
 
         if (!signer.Configured)
         {
-            return Results.Json(
-                new ErrorResponse("Collector command signing is not configured."),
-                ManagementJsonContext.Default.ErrorResponse,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ApiResults.ServiceUnavailable("Collector command signing is not configured.");
         }
 
         try
@@ -894,11 +891,7 @@ public static class ManagementApplication
         }
         catch (ArgumentException)
         {
-            return Results.ValidationProblem(
-                new Dictionary<string, string[]>
-                {
-                    ["reason"] = ["A reason of 1–500 characters is required."]
-                });
+            return ApiResults.ReasonRequired();
         }
         catch (CollectorStateException)
         {

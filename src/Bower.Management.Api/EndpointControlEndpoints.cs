@@ -88,7 +88,7 @@ internal static class EndpointControlEndpoints
                 {
                     if (!signer.Configured)
                     {
-                        return Task.FromResult(ErrorJson("Collector command signing is not configured.", StatusCodes.Status503ServiceUnavailable));
+                        return Task.FromResult(ApiResults.ServiceUnavailable("Collector command signing is not configured."));
                     }
 
                     if (CollectorCommandTypes.RequiresAdministrator(request.Command) && !user.IsInRole(BowerRoles.Administrator))
@@ -142,7 +142,7 @@ internal static class EndpointControlEndpoints
         api.MapGet(route,
                 (string id, ClaimsPrincipal user, ManagementCommandSigner signer, ManagementStore store, TimeProvider clock, CancellationToken ct) =>
                     !signer.Configured
-                        ? Task.FromResult(ErrorJson("Collector signing key is not configured.", StatusCodes.Status503ServiceUnavailable))
+                        ? Task.FromResult(ApiResults.ServiceUnavailable("Collector signing key is not configured."))
                         : HandleAsync(async () =>
                         {
                             T? payload = await build(store, id, ManagementApplication.ObjectId(user), signer, clock.GetUtcNow(), ct);
@@ -161,7 +161,7 @@ internal static class EndpointControlEndpoints
         }
         catch (SelfApprovalException exception)
         {
-            return ErrorJson(exception.Message, StatusCodes.Status403Forbidden);
+            return ApiResults.Error(exception.Message, StatusCodes.Status403Forbidden);
         }
         catch (CollectorIdentityConflictException)
         {
@@ -176,7 +176,4 @@ internal static class EndpointControlEndpoints
             return Results.BadRequest(new ErrorResponse(exception.Message));
         }
     }
-
-    private static IResult ErrorJson(string message, int statusCode) =>
-        Results.Json(new ErrorResponse(message), ManagementJsonContext.Default.ErrorResponse, statusCode: statusCode);
 }

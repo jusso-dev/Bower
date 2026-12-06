@@ -5,9 +5,10 @@ import { useApi } from "../api";
 import { GlossaryText } from "../components/glossary";
 import { TrafficLight } from "../components/guided";
 import { EmptyState, Page, ResourceState } from "../components/ui";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
-import type { Access, Home, HomeAttention, HomeFix, HomeSentinelProof } from "../types";
+import type { Home, HomeAttention, HomeFix, HomeSentinelProof } from "../types";
 
 /** The home view refreshes in place, like the setup wizard's progress. */
 const refreshMilliseconds = 60_000;
@@ -28,20 +29,12 @@ const pageNames: Record<string, string> = {
 export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "reports" }) {
   const api = useApi();
   const { data, loading, error, refreshError, revalidate } = useResource<Home>("/api/home");
-  const access = useResource<Access>("/api/access/me");
+  const { canOperate } = useAccess();
   const [mutingId, setMutingId] = useState<string | null>(null);
   const [muteDuration, setMuteDuration] = useState(240);
   const [muteReason, setMuteReason] = useState("");
   const [muteBusy, setMuteBusy] = useState(false);
   const [muteError, setMuteError] = useState<string | null>(null);
-
-  const canOperate =
-    access.data?.roles.some(
-      (role) =>
-        role === "Bower.Operator" ||
-        role === "Bower.Approver" ||
-        role === "Bower.Administrator"
-    ) ?? false;
 
   useEffect(() => {
     const timer = window.setInterval(() => void revalidate(), refreshMilliseconds);
@@ -174,7 +167,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                           {item.muted && (
                             <>
                               {" "}
-                              <span className="badge badge--pending">
+                              <span className="status-badge status-badge--pending">
                                 <BellOff aria-hidden="true" /> Muted
                                 {item.mutedUntil ? ` until ${formatDate(item.mutedUntil)}` : ""}
                               </span>

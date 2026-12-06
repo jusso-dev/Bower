@@ -6,10 +6,10 @@ import { CheckList, GuidedStep, PlainStatus, Stepper, type StepperItem } from ".
 import { initialSourceValues, SourceForm, visibleSourceValues } from "../components/SourceForm";
 import { SourcePlanView, SourcePreviewView } from "../components/SourcePlanView";
 import { EmptyState, Page, ResourceState } from "../components/ui";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate, shortHash } from "../lib/format";
 import type {
-  Access,
   Collector,
   GuidedState,
   PipelineTapResponse,
@@ -22,16 +22,14 @@ import type {
 /** Waiting states poll the server's check; nothing here decides whether a source works. */
 const POLL_MILLISECONDS = 15000;
 
-const operateRoles = ["Bower.Operator", "Bower.Approver", "Bower.Administrator"];
-
 export function SourcesPage() {
   const [params, setParams] = useSearchParams();
   const requestId = params.get("request");
   const [refresh, setRefresh] = useState(0);
   const types = useResource<SourceTypeDefinition[]>("/api/sources/types");
   const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests", refresh);
-  const access = useResource<Access>("/api/access/me");
-  const canOperate = access.data?.roles.some((role) => operateRoles.includes(role)) ?? false;
+  const access = useAccess();
+  const canOperate = access.canOperate;
 
   return (
     <Page

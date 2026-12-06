@@ -297,10 +297,7 @@ public static class HomeStatus
     private static bool Is(string? value, string expected) =>
         string.Equals(value, expected, StringComparison.OrdinalIgnoreCase);
 
-    // The same operational set the fleet overview uses.
-    private static bool DeliveryOperational(string? status) => status?.ToLowerInvariant()
-        is "healthy" or "waiting" or "pending" or "idle" or "api-accepted" or "spooled";
+    private static bool DeliveryOperational(string? status) => ManagementStore.DeliveryOperational(status);
 
-    private static long SaturatingAdd(long total, long value) =>
-        value <= 0 ? total : value > long.MaxValue - total ? long.MaxValue : total + value;
+    private static long SaturatingAdd(long total, long value) => ManagementStore.SaturatingAdd(total, value);
 }

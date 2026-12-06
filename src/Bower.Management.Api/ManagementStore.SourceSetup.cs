@@ -277,7 +277,7 @@ public sealed partial class ManagementStore
             reader.GetString(8),
             reader.GetString(9),
             Parse(reader.GetString(10)),
-            ReadOptionalString(reader, "reviewer_name"),
-            ParseOptional(reader, "reviewed_at"),
-            ReadOptionalString(reader, "review_reason"));
+            reader.NullStr("reviewer_name"),
+            reader.NullDate("reviewed_at"),
+            reader.NullStr("review_reason"));
 }

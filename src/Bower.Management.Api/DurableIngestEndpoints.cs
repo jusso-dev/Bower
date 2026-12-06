@@ -38,10 +38,7 @@ internal static partial class DurableIngestEndpoints
                     }
                     catch (DurableIngestUnavailableException exception)
                     {
-                        return Results.Json(
-                            new ErrorResponse(exception.Message),
-                            ManagementJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                        return ApiResults.ServiceUnavailable(exception.Message);
                     }
                 })
             .RequireAuthorization("View");
@@ -58,10 +55,7 @@ internal static partial class DurableIngestEndpoints
                 {
                     if (!client.Configured)
                     {
-                        return Results.Json(
-                            new ErrorResponse("Durable Azure ingest collector is not configured."),
-                            ManagementJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                        return ApiResults.ServiceUnavailable("Durable Azure ingest collector is not configured.");
                     }
 
                     string justification = request.Justification?.Trim() ?? string.Empty;
@@ -119,10 +113,8 @@ internal static partial class DurableIngestEndpoints
                     }
                     catch (Exception)
                     {
-                        return Results.Json(
-                            new ErrorResponse("Audit store unavailable; dead-letter replay refused before dispatch."),
-                            ManagementJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                        return ApiResults.ServiceUnavailable(
+                            "Audit store unavailable; dead-letter replay refused before dispatch.");
                     }
 
                     try
@@ -149,10 +141,7 @@ internal static partial class DurableIngestEndpoints
                             actorName,
                             clock.GetUtcNow(),
                             redactedJustification);
-                        return Results.Json(
-                            new ErrorResponse(exception.Message),
-                            ManagementJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                        return ApiResults.ServiceUnavailable(exception.Message);
                     }
                 })
             .WithMetadata(new RequestSizeLimitAttribute(ReplayBodyLimit))

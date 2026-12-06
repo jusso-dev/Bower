@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useApi } from "../api";
 import { Page, ResourceState } from "../components/ui";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
 import type {
@@ -26,9 +27,12 @@ const BULK_COMMANDS = [
 
 export function EndpointControlsPage() {
   const api = useApi();
+  const { canApprove, canAdminister } = useAccess();
   const [tab, setTab] = useState<ControlTab>("scopes");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scopeDecisionReason, setScopeDecisionReason] = useState("");
+  const [cfgDecisionReason, setCfgDecisionReason] = useState("");
 
   const scopes = useResource<ProducerScopeRecord[]>("/api/producer-scopes");
   const configs = useResource<CollectorEndpointConfigRecord[]>("/api/endpoint-configs");
@@ -118,7 +122,7 @@ export function EndpointControlsPage() {
             Administrator role must approve before collectors pull the signed scope list.
           </p>
           <form
-            className="form-grid"
+            className="parser-form"
             onSubmit={(event) => {
               event.preventDefault();
               void runAction(async () => {
@@ -183,12 +187,26 @@ export function EndpointControlsPage() {
           </form>
 
           <h3 className="section-gap">Scope requests & active grants</h3>
+          {(canApprove || canAdminister) && (
+            <div className="parser-form">
+              <label>
+                Decision reason (required for approve, reject, or revoke)
+                <input
+                  value={scopeDecisionReason}
+                  onChange={(e) => setScopeDecisionReason(e.target.value)}
+                  placeholder="Reviewed ticket / change reference"
+                  maxLength={500}
+                />
+              </label>
+            </div>
+          )}
           <ResourceState loading={scopes.loading} error={scopes.error} data={scopes.data}>
             {(items) =>
               items.length === 0 ? (
                 <p>No managed producer scopes yet.</p>
               ) : (
-                <table className="data-table">
+                <div className="responsive-table">
+                <table>
                   <thead>
                     <tr>
                       <th>Scope</th>
@@ -212,53 +230,71 @@ export function EndpointControlsPage() {
                           {item.authorName} · {formatDate(item.createdAt)}
                         </td>
                         <td className="button-row">
-                          {item.status === "Pending" && (
+                          {item.status === "Pending" && canApprove && (
                             <>
                               <button
                                 className="button button--primary"
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const reason = scopeDecisionReason.trim();
+                                  if (!reason) {
+                                    setError("Enter a decision reason before approving.");
+                                    return;
+                                  }
                                   void runAction(async () => {
                                     await api(`/api/producer-scopes/${encodeURIComponent(item.id)}/approve`, {
                                       method: "POST",
-                                      body: JSON.stringify({ reason: "Approved via console" })
+                                      body: JSON.stringify({ reason })
                                     });
+                                    setScopeDecisionReason("");
                                     scopes.reload();
-                                  }, `Approved scope for ${item.applicationName}.`)
-                                }
+                                  }, `Approved scope for ${item.applicationName}.`);
+                                }}
                               >
                                 Approve
                               </button>
                               <button
                                 className="button button--secondary"
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const reason = scopeDecisionReason.trim();
+                                  if (!reason) {
+                                    setError("Enter a decision reason before rejecting.");
+                                    return;
+                                  }
                                   void runAction(async () => {
                                     await api(`/api/producer-scopes/${encodeURIComponent(item.id)}/reject`, {
                                       method: "POST",
-                                      body: JSON.stringify({ reason: "Rejected via console" })
+                                      body: JSON.stringify({ reason })
                                     });
+                                    setScopeDecisionReason("");
                                     scopes.reload();
-                                  }, `Rejected scope for ${item.applicationName}.`)
-                                }
+                                  }, `Rejected scope for ${item.applicationName}.`);
+                                }}
                               >
                                 Reject
                               </button>
                             </>
                           )}
-                          {item.status === "Approved" && (
+                          {item.status === "Approved" && canAdminister && (
                             <button
                               className="button button--secondary"
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                const reason = scopeDecisionReason.trim();
+                                if (!reason) {
+                                  setError("Enter a decision reason before revoking.");
+                                  return;
+                                }
                                 void runAction(async () => {
                                   await api(`/api/producer-scopes/${encodeURIComponent(item.id)}/revoke`, {
                                     method: "POST",
-                                    body: JSON.stringify({ reason: "Revoked via console" })
+                                    body: JSON.stringify({ reason })
                                   });
+                                  setScopeDecisionReason("");
                                   scopes.reload();
-                                }, `Revoked scope for ${item.applicationName}.`)
-                              }
+                                }, `Revoked scope for ${item.applicationName}.`);
+                              }}
                             >
                               Revoke
                             </button>
@@ -282,6 +318,7 @@ export function EndpointControlsPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )
             }
           </ResourceState>
@@ -315,7 +352,7 @@ export function EndpointControlsPage() {
         <section className="sheet sheet-body section-gap" aria-label="Managed collector endpoint configuration">
           <h2>Propose collector endpoint & AMA output configuration</h2>
           <form
-            className="form-grid"
+            className="parser-form"
             onSubmit={(event) => {
               event.preventDefault();
               void runAction(async () => {
@@ -417,12 +454,26 @@ export function EndpointControlsPage() {
           </form>
 
           <h3 className="section-gap">Endpoint configuration history</h3>
+          {canApprove && (
+            <div className="parser-form">
+              <label>
+                Config decision reason (required for approve or reject)
+                <input
+                  value={cfgDecisionReason}
+                  onChange={(e) => setCfgDecisionReason(e.target.value)}
+                  placeholder="Reviewed ticket / change reference"
+                  maxLength={500}
+                />
+              </label>
+            </div>
+          )}
           <ResourceState loading={configs.loading} error={configs.error} data={configs.data}>
             {(items) =>
               items.length === 0 ? (
                 <p>No managed endpoint configurations yet.</p>
               ) : (
-                <table className="data-table">
+                <div className="responsive-table">
+                <table>
                   <thead>
                     <tr>
                       <th>Target</th>
@@ -442,35 +493,47 @@ export function EndpointControlsPage() {
                         </td>
                         <td>{item.status}</td>
                         <td className="button-row">
-                          {item.status === "Pending" && (
+                          {item.status === "Pending" && canApprove && (
                             <>
                               <button
                                 className="button button--primary"
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const reason = cfgDecisionReason.trim();
+                                  if (!reason) {
+                                    setError("Enter a decision reason before approving.");
+                                    return;
+                                  }
                                   void runAction(async () => {
                                     await api(`/api/endpoint-configs/${encodeURIComponent(item.id)}/approve`, {
                                       method: "POST",
-                                      body: JSON.stringify({ reason: "Approved via console" })
+                                      body: JSON.stringify({ reason })
                                     });
+                                    setCfgDecisionReason("");
                                     configs.reload();
-                                  }, `Approved endpoint config ${item.id}.`)
-                                }
+                                  }, `Approved endpoint config ${item.id}.`);
+                                }}
                               >
                                 Approve
                               </button>
                               <button
                                 className="button button--secondary"
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const reason = cfgDecisionReason.trim();
+                                  if (!reason) {
+                                    setError("Enter a decision reason before rejecting.");
+                                    return;
+                                  }
                                   void runAction(async () => {
                                     await api(`/api/endpoint-configs/${encodeURIComponent(item.id)}/reject`, {
                                       method: "POST",
-                                      body: JSON.stringify({ reason: "Rejected via console" })
+                                      body: JSON.stringify({ reason })
                                     });
+                                    setCfgDecisionReason("");
                                     configs.reload();
-                                  }, `Rejected endpoint config ${item.id}.`)
-                                }
+                                  }, `Rejected endpoint config ${item.id}.`);
+                                }}
                               >
                                 Reject
                               </button>
@@ -495,6 +558,7 @@ export function EndpointControlsPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )
             }
           </ResourceState>
@@ -513,7 +577,7 @@ export function EndpointControlsPage() {
       {tab === "bulk" && (
         <section className="sheet sheet-body section-gap" aria-label="Fleet bulk actions">
           <h2>Fleet & environment bulk controls</h2>
-          <div className="form-grid">
+          <div className="parser-form">
             <label>
               Target environment
               <input value={bulkEnv} onChange={(e) => setBulkEnv(e.target.value)} required />

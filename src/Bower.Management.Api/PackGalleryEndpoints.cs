@@ -156,7 +156,7 @@ internal static class PackGalleryEndpoints
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(id) || id.Length != 32 || !id.All(Uri.IsHexDigit))
+        if (!ApiResults.IsHexId(id))
         {
             return Results.NotFound();
         }

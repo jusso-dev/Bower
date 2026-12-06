@@ -1,4 +1,5 @@
 import { type ChangeEvent, useState } from "react";
+import { downloadBlob } from "../lib/format";
 import { useApi } from "../api";
 import { EmptyState } from "../components/ui";
 import type { CustomLogGeneration, CustomLogParserConfiguration, CustomLogPreview } from "../types";
@@ -97,14 +98,10 @@ export function CustomLogWorkbench() {
       null,
       2
     );
-    const url = URL.createObjectURL(
-      new Blob([packageDocument], { type: "application/json" })
+    downloadBlob(
+      new Blob([packageDocument], { type: "application/json" }),
+      "bower-custom-log-parser.json"
     );
-    const anchor = window.document.createElement("a");
-    anchor.href = url;
-    anchor.download = "bower-custom-log-parser.json";
-    anchor.click();
-    URL.revokeObjectURL(url);
   }
 
   const canGenerate =

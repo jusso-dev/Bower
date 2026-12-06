@@ -31,7 +31,7 @@ public sealed partial class CollectorInactivityJob(
     }
 
     [LoggerMessage(
-        EventId = 2102,
+        EventId = 2120,
         Level = LogLevel.Warning,
         Message = "{Count} collector(s) inactive for {Days} days were suspended.")]
     private static partial void LogSuspended(ILogger logger, int count, int days);

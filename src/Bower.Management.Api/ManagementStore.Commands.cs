@@ -26,9 +26,8 @@ public sealed partial class ManagementStore
     private static readonly string[] ResultStatuses =
         [CollectorCommandStatus.Succeeded, CollectorCommandStatus.Failed, CollectorCommandStatus.Rejected];
 
-    private static async Task InitializeHeartbeatV2Async(SqliteConnection connection, CancellationToken cancellationToken)
-    {
-        await ExecuteAsync(
+    private static Task InitializeHeartbeatV2Async(SqliteConnection connection, CancellationToken cancellationToken) =>
+        ExecuteAsync(
             connection,
             """
             CREATE TABLE IF NOT EXISTS collector_commands (
@@ -53,24 +52,6 @@ public sealed partial class ManagementStore
                 ON collector_commands(collector_id, status, issued_at);
             """,
             cancellationToken);
-        (string Column, string Definition)[] columns =
-        [
-            ("heartbeat_schema_version", "INTEGER NOT NULL DEFAULT 1"),
-            ("heartbeat_interval_seconds", "INTEGER NULL"),
-            ("oldest_undelivered_age_seconds", "INTEGER NULL"),
-            ("last_successful_delivery_at", "TEXT NULL"),
-            ("last_canary_command_id", "TEXT NULL"),
-            ("last_canary_event_id", "TEXT NULL"),
-            ("last_canary_at", "TEXT NULL"),
-            ("last_canary_outcome", "TEXT NULL"),
-            ("command_capabilities", "TEXT NULL"),
-            ("delivery_failing_since", "TEXT NULL")
-        ];
-        foreach ((string column, string definition) in columns)
-        {
-            await AddColumnIfMissingAsync(connection, "collectors", column, definition, cancellationToken);
-        }
-    }
 
     /// <summary>
     /// Issues one signed command to an active collector that advertised it on its last
@@ -467,7 +448,7 @@ public sealed partial class ManagementStore
         } && (heartbeat.LastCanary is null || IsCommandIdentifier(heartbeat.LastCanary.CommandId));
 
     private static bool IsCommandIdentifier(string value) =>
-        value.Length == 32 && value.All(character => char.IsAsciiDigit(character) || character is >= 'a' and <= 'f');
+        value.Length == 32 && IsLowerHex(value);
 
     private static string[] SplitCapabilities(string? value) =>
         value is null ? [] : value.Split(',', StringSplitOptions.RemoveEmptyEntries);
@@ -479,11 +460,11 @@ public sealed partial class ManagementStore
 
     private static CanaryReport? ReadCanary(SqliteDataReader reader)
     {
-        string? commandId = ReadOptionalString(reader, "last_canary_command_id");
-        string? at = ReadOptionalString(reader, "last_canary_at");
-        string? outcome = ReadOptionalString(reader, "last_canary_outcome");
+        string? commandId = reader.NullStr("last_canary_command_id");
+        string? at = reader.NullStr("last_canary_at");
+        string? outcome = reader.NullStr("last_canary_outcome");
         return commandId is null || at is null || outcome is null
             ? null
-            : new CanaryReport(commandId, ReadOptionalString(reader, "last_canary_event_id"), Parse(at), outcome);
+            : new CanaryReport(commandId, reader.NullStr("last_canary_event_id"), Parse(at), outcome);
     }
 }

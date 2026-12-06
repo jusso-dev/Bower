@@ -1,13 +1,13 @@
 import { GitBranch } from "lucide-react";
 import { PipelineFlowDiagram } from "../components/PipelineFlowDiagram";
 import { Page, EmptyState, ResourceState } from "../components/ui";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
-import type { Access, PipelineTemplate } from "../types";
+import type { PipelineTemplate } from "../types";
 import { CustomLogWorkbench } from "./CustomLogWorkbench";
 
 export function PipelinesPage() {
-  const access = useResource<Access>("/api/access/me");
-  const canEdit = access.data?.roles.some(role => ["Bower.Operator", "Bower.Approver", "Bower.Administrator"].includes(role)) ?? false;
+  const { canOperate: canEdit } = useAccess();
   const { data, loading, error } = useResource<PipelineTemplate[]>(
     "/api/pipelines/templates"
   );

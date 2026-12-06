@@ -1,9 +1,42 @@
-import { Activity, CheckCircle2, CircleDashed, XCircle } from "lucide-react";
+import { Activity, CheckCircle2, CircleDashed, Copy, XCircle } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { guideForPath } from "./helpGuides";
-import { type ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { formatDate, shortHash } from "../lib/format";
 import type { Collector, PrivacyProfileVersionStatus } from "../types";
+
+/** Copies text to the clipboard (never browser storage) and says so politely. */
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  return (
+    <span className="copy-button">
+      <button
+        className="button button--secondary"
+        type="button"
+        onClick={() => {
+          if (!navigator.clipboard) {
+            setState("failed");
+            return;
+          }
+          navigator.clipboard.writeText(text).then(
+            () => setState("copied"),
+            () => setState("failed")
+          );
+        }}
+      >
+        <Copy aria-hidden="true" />
+        {label}
+      </button>
+      <span className="form-help" role="status" aria-live="polite">
+        {state === "copied"
+          ? "Copied."
+          : state === "failed"
+            ? "Copy is not available here: select the text and copy it."
+            : ""}
+      </span>
+    </span>
+  );
+}
 
 export function Brand() {
   return (

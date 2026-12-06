@@ -24,6 +24,16 @@ export default defineConfig({
     // hidden map (written to dist, not referenced by the bundle) when debugging.
     sourcemap: process.env.BOWER_SOURCEMAP === "true" ? "hidden" : false,
     outDir: "dist",
-    emptyOutDir: true
+    emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "msal", test: /[\\/]node_modules[\\/]@azure[\\/]msal-/ },
+            { name: "react-vendor", test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/ }
+          ]
+        }
+      }
+    }
   }
 });

@@ -14,6 +14,36 @@ public sealed partial class ManagementStore(string databasePath)
         Pooling = true
     }.ToString();
 
+    private const int CurrentSchemaVersion = 1;
+
+    private static readonly (string Table, string Column, string Definition)[] LegacyAdditiveColumns =
+    [
+        ("collectors", "reported_environment", "TEXT NULL"),
+        ("collectors", "desired_policy_hash", "TEXT NULL"),
+        ("collectors", "ledger_sequence", "INTEGER NULL"),
+        ("collectors", "ledger_hash", "TEXT NULL"),
+        ("collectors", "dead_lettered", "INTEGER NOT NULL DEFAULT 0"),
+        ("collectors", "desired_privacy_profile_version_id", "TEXT NULL"),
+        ("collectors", "reported_privacy_profile_hash", "TEXT NULL"),
+        ("collectors", "heartbeat_schema_version", "INTEGER NOT NULL DEFAULT 1"),
+        ("collectors", "heartbeat_interval_seconds", "INTEGER NULL"),
+        ("collectors", "oldest_undelivered_age_seconds", "INTEGER NULL"),
+        ("collectors", "last_successful_delivery_at", "TEXT NULL"),
+        ("collectors", "last_canary_command_id", "TEXT NULL"),
+        ("collectors", "last_canary_event_id", "TEXT NULL"),
+        ("collectors", "last_canary_at", "TEXT NULL"),
+        ("collectors", "last_canary_outcome", "TEXT NULL"),
+        ("collectors", "command_capabilities", "TEXT NULL"),
+        ("collectors", "delivery_failing_since", "TEXT NULL"),
+        ("collectors", "redactions_observed_since", "TEXT NULL"),
+        ("collectors", "is_offline_site", "INTEGER NOT NULL DEFAULT 0"),
+        ("collectors", "last_bundle_sequence", "INTEGER NULL"),
+        ("collectors", "last_bundle_hash", "TEXT NULL"),
+        ("management_audit", "initiated_by_object_id", "TEXT NULL"),
+        ("management_audit", "initiated_by_name", "TEXT NULL"),
+        ("management_audit", "justification", "TEXT NULL")
+    ];
+
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
         string? directory = Path.GetDirectoryName(Path.GetFullPath(databasePath));
@@ -24,7 +54,21 @@ public sealed partial class ManagementStore(string databasePath)
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await ExecuteAsync(connection, "PRAGMA journal_mode=WAL;", cancellationToken);
-        await ExecuteAsync(connection, "PRAGMA foreign_keys=ON;", cancellationToken);
+
+        string? versionText = await ScalarAsync(connection, null, "PRAGMA user_version;", [], cancellationToken);
+        if (int.TryParse(versionText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int schemaVersion)
+            && schemaVersion >= CurrentSchemaVersion)
+        {
+            return;
+        }
+
+        bool hadLegacySchema = await ScalarAsync(
+            connection,
+            null,
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'collectors';",
+            [],
+            cancellationToken) is not null;
+
         await ExecuteAsync(
             connection,
             """
@@ -40,7 +84,28 @@ public sealed partial class ManagementStore(string databasePath)
                 configuration_hash TEXT NOT NULL,
                 policy_hash TEXT NOT NULL,
                 queue_depth INTEGER NOT NULL DEFAULT 0,
-                delivery_status TEXT NOT NULL DEFAULT 'unknown'
+                delivery_status TEXT NOT NULL DEFAULT 'unknown',
+                reported_environment TEXT NULL,
+                desired_policy_hash TEXT NULL,
+                ledger_sequence INTEGER NULL,
+                ledger_hash TEXT NULL,
+                dead_lettered INTEGER NOT NULL DEFAULT 0,
+                desired_privacy_profile_version_id TEXT NULL,
+                reported_privacy_profile_hash TEXT NULL,
+                heartbeat_schema_version INTEGER NOT NULL DEFAULT 1,
+                heartbeat_interval_seconds INTEGER NULL,
+                oldest_undelivered_age_seconds INTEGER NULL,
+                last_successful_delivery_at TEXT NULL,
+                last_canary_command_id TEXT NULL,
+                last_canary_event_id TEXT NULL,
+                last_canary_at TEXT NULL,
+                last_canary_outcome TEXT NULL,
+                command_capabilities TEXT NULL,
+                delivery_failing_since TEXT NULL,
+                redactions_observed_since TEXT NULL,
+                is_offline_site INTEGER NOT NULL DEFAULT 0,
+                last_bundle_sequence INTEGER NULL,
+                last_bundle_hash TEXT NULL
             );
             CREATE TABLE IF NOT EXISTS collector_sources (
                 collector_id TEXT NOT NULL,
@@ -89,7 +154,10 @@ public sealed partial class ManagementStore(string databasePath)
                 target_id TEXT NOT NULL,
                 actor_object_id TEXT NOT NULL,
                 actor_name TEXT NOT NULL,
-                occurred_at TEXT NOT NULL
+                occurred_at TEXT NOT NULL,
+                initiated_by_object_id TEXT NULL,
+                initiated_by_name TEXT NULL,
+                justification TEXT NULL
             );
             CREATE TABLE IF NOT EXISTS privacy_profile_versions (
                 id TEXT PRIMARY KEY,
@@ -121,35 +189,25 @@ public sealed partial class ManagementStore(string databasePath)
             );
             """,
             cancellationToken);
-        // Additive migrations for databases created by earlier versions.
-        await AddColumnIfMissingAsync(connection, "collectors", "reported_environment", "TEXT NULL", cancellationToken);
-        await AddColumnIfMissingAsync(connection, "collectors", "desired_policy_hash", "TEXT NULL", cancellationToken);
-        await AddColumnIfMissingAsync(connection, "collectors", "ledger_sequence", "INTEGER NULL", cancellationToken);
-        await AddColumnIfMissingAsync(connection, "collectors", "ledger_hash", "TEXT NULL", cancellationToken);
-        await AddColumnIfMissingAsync(connection, "collectors", "dead_lettered", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
-        await AddColumnIfMissingAsync(
-            connection, "collectors", "desired_privacy_profile_version_id", "TEXT NULL", cancellationToken);
-        await AddColumnIfMissingAsync(
-            connection, "collectors", "reported_privacy_profile_hash", "TEXT NULL", cancellationToken);
         await InitializeHeartbeatV2Async(connection, cancellationToken);
-        // Who asked for an action Bower itself performed (for example a setup canary result).
-        await AddColumnIfMissingAsync(
-            connection, "management_audit", "initiated_by_object_id", "TEXT NULL", cancellationToken);
-        await AddColumnIfMissingAsync(
-            connection, "management_audit", "initiated_by_name", "TEXT NULL", cancellationToken);
-        await AddColumnIfMissingAsync(
-            connection, "management_audit", "justification", "TEXT NULL", cancellationToken);
         await InitializeSetupAsync(connection, cancellationToken);
         await InitializeEnrolmentAsync(connection, cancellationToken);
-        await AddColumnIfMissingAsync(
-            connection, "collectors", "redactions_observed_since", "TEXT NULL", cancellationToken);
         await InitializeHomeAsync(connection, cancellationToken);
         await InitializeSourceSetupAsync(connection, cancellationToken);
-        await InitializeOfflineSitesAsync(connection, cancellationToken);
         await InitializePipelinesAsync(connection, cancellationToken);
         await InitializePackInstallsAsync(connection, cancellationToken);
         await InitializeAlertsAsync(connection, cancellationToken);
         await InitializeEndpointControlsAsync(connection, cancellationToken);
+
+        if (hadLegacySchema)
+        {
+            foreach ((string table, string column, string definition) in LegacyAdditiveColumns)
+            {
+                await AddColumnIfMissingAsync(connection, table, column, definition, cancellationToken);
+            }
+        }
+
+        await ExecuteAsync(connection, $"PRAGMA user_version = {CurrentSchemaVersion};", cancellationToken);
     }
 
     public async Task<CollectorRecord> RegisterAsync(
@@ -629,22 +687,16 @@ public sealed partial class ManagementStore(string databasePath)
 
     // Operational progress is distinct from a Sentinel destination-query claim.
     // Keep normal waiting/pending states out of the fleet error count.
-    private static bool DeliveryOperational(string? status) => status?.ToLowerInvariant()
+    internal static bool DeliveryOperational(string? status) => status?.ToLowerInvariant()
         is "healthy" or "waiting" or "pending" or "idle" or "api-accepted" or "spooled";
+
+    internal static long SaturatingAdd(long total, long value) =>
+        value <= 0 ? total : value > long.MaxValue - total ? long.MaxValue : total + value;
 
     // Existing databases can contain invalid counters from older collectors. Keep
     // overview available without allowing negative rows to cancel valid counts.
-    private static long SaturatingCount(IEnumerable<long> values)
-    {
-        long total = 0;
-        foreach (long value in values)
-        {
-            if (value <= 0) continue;
-            if (value > long.MaxValue - total) return long.MaxValue;
-            total += value;
-        }
-        return total;
-    }
+    private static long SaturatingCount(IEnumerable<long> values) =>
+        values.Aggregate(0L, SaturatingAdd);
 
     private sealed record CollectorRow(
         string Id,
@@ -761,9 +813,6 @@ public sealed partial class ManagementStore(string databasePath)
         await QueryListAsync(
             connection, null, "SELECT * FROM collector_jobs WHERE collector_id = $id ORDER BY job_id;",
             [("$id", collectorId)], MapJob, cancellationToken);
-
-    private static DateTimeOffset? ParseOptional(SqliteDataReader reader, string column) =>
-        reader.NullDate(column);
 
     private static async Task ReplaceJobsAsync(
         SqliteConnection connection,
@@ -899,55 +948,46 @@ public sealed partial class ManagementStore(string databasePath)
     /// Marks active collectors that have not reported since <paramref name="staleBefore"/>
     /// as stale and audits each transition once. A later heartbeat restores its status.
     /// </summary>
-    public async Task<int> MarkStaleAsync(
+    public Task<int> MarkStaleAsync(
         DateTimeOffset staleBefore,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        List<string> stale = [];
-        await using (SqliteCommand select = connection.CreateCommand())
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(async (connection, transaction) =>
         {
-            select.Transaction = transaction;
-            select.CommandText =
+            List<string> stale = await QueryListAsync(
+                connection,
+                transaction,
                 """
                 SELECT id FROM collectors
                 WHERE status IN ('Active', 'Approved')
                   AND last_seen_at < $stale_before
                   AND delivery_status <> 'stale'
                 ORDER BY id;
-                """;
-            select.Parameters.AddWithValue("$stale_before", Format(staleBefore));
-            await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+                """,
+                [("$stale_before", Format(staleBefore))],
+                r => r.GetString(0),
+                cancellationToken);
+            foreach (string collectorId in stale)
             {
-                stale.Add(reader.GetString(0));
+                await CommandAsync(
+                    connection,
+                    transaction,
+                    "UPDATE collectors SET delivery_status = 'stale' WHERE id = $id;",
+                    [("$id", collectorId)],
+                    cancellationToken);
+                await InsertAuditAsync(
+                    connection,
+                    transaction,
+                    "collector.stale",
+                    collectorId,
+                    SystemActorId,
+                    SystemActorName,
+                    now,
+                    cancellationToken);
             }
-        }
 
-        foreach (string collectorId in stale)
-        {
-            await CommandAsync(
-                connection,
-                transaction,
-                "UPDATE collectors SET delivery_status = 'stale' WHERE id = $id;",
-                [("$id", collectorId)],
-                cancellationToken);
-            await InsertAuditAsync(
-                connection,
-                transaction,
-                "collector.stale",
-                collectorId,
-                SystemActorId,
-                SystemActorName,
-                now,
-                cancellationToken);
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-        return stale.Count;
-    }
+            return stale.Count;
+        }, cancellationToken);
 
     /// <summary>
     /// Sets the policy bundle hash a collector is expected to run. Heartbeats then show the
@@ -997,47 +1037,38 @@ public sealed partial class ManagementStore(string databasePath)
     /// window, so a forgotten machine identity cannot resume sending unnoticed. An
     /// administrator reinstates it explicitly.
     /// </summary>
-    public async Task<int> SuspendInactiveAsync(
+    public Task<int> SuspendInactiveAsync(
         DateTimeOffset inactiveBefore,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        List<string> inactive = [];
-        await using (SqliteCommand select = connection.CreateCommand())
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(async (connection, transaction) =>
         {
-            select.Transaction = transaction;
-            select.CommandText =
+            List<string> inactive = await QueryListAsync(
+                connection,
+                transaction,
                 """
                 SELECT id FROM collectors
                 WHERE status IN ('Active', 'Approved') AND last_seen_at < $before
                 ORDER BY id;
-                """;
-            select.Parameters.AddWithValue("$before", Format(inactiveBefore));
-            await using SqliteDataReader reader = await select.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                inactive.Add(reader.GetString(0));
-            }
-        }
-
-        foreach (string collectorId in inactive)
-        {
-            await CommandAsync(
-                connection,
-                transaction,
-                "UPDATE collectors SET status = 'Suspended' WHERE id = $id;",
-                [("$id", collectorId)],
+                """,
+                [("$before", Format(inactiveBefore))],
+                r => r.GetString(0),
                 cancellationToken);
-            await InsertAuditAsync(
-                connection, transaction, "collector.suspended-inactive", collectorId,
-                SystemActorId, SystemActorName, now, cancellationToken);
-        }
+            foreach (string collectorId in inactive)
+            {
+                await CommandAsync(
+                    connection,
+                    transaction,
+                    "UPDATE collectors SET status = 'Suspended' WHERE id = $id;",
+                    [("$id", collectorId)],
+                    cancellationToken);
+                await InsertAuditAsync(
+                    connection, transaction, "collector.suspended-inactive", collectorId,
+                    SystemActorId, SystemActorName, now, cancellationToken);
+            }
 
-        await transaction.CommitAsync(cancellationToken);
-        return inactive.Count;
-    }
+            return inactive.Count;
+        }, cancellationToken);
 
     private static async Task<bool> LedgerRegressedAsync(
         SqliteConnection connection,
@@ -1056,9 +1087,6 @@ public sealed partial class ManagementStore(string databasePath)
             && (ledger.Sequence < w.Sequence
                 || (ledger.Sequence == w.Sequence && !string.Equals(ledger.Hash, w.Hash, StringComparison.Ordinal)));
     }
-
-    private static string? ReadOptionalString(SqliteDataReader reader, string column) =>
-        reader.NullStr(column);
 
     private static async Task AddColumnIfMissingAsync(
         SqliteConnection connection,
@@ -1301,7 +1329,7 @@ public sealed partial class ManagementStore(string databasePath)
 
     private static async Task<string?> ScalarAsync(
         SqliteConnection connection,
-        SqliteTransaction transaction,
+        SqliteTransaction? transaction,
         string sql,
         IReadOnlyList<(string Name, object? Value)> parameters,
         CancellationToken cancellationToken)

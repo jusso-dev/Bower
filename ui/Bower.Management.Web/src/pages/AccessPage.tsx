@@ -1,9 +1,8 @@
 import { Page, ResourceState } from "../components/ui";
-import { useResource } from "../hooks/useResource";
-import type { Access } from "../types";
+import { useAccess } from "../hooks/useAccess";
 
 export function AccessPage() {
-  const { data, loading, error } = useResource<Access>("/api/access/me");
+  const { data, loading, error } = useAccess();
   const roles = [
     ["Bower.Viewer", "Read fleet, health, approvals and audit records."],
     ["Bower.Operator", "Operate collectors and investigate delivery conditions."],

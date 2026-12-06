@@ -8,13 +8,6 @@ public sealed class OfflineBundleChainException(string message) : InvalidOperati
 
 public sealed partial class ManagementStore
 {
-    private static async Task InitializeOfflineSitesAsync(SqliteConnection connection, CancellationToken cancellationToken)
-    {
-        await AddColumnIfMissingAsync(connection, "collectors", "is_offline_site", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
-        await AddColumnIfMissingAsync(connection, "collectors", "last_bundle_sequence", "INTEGER NULL", cancellationToken);
-        await AddColumnIfMissingAsync(connection, "collectors", "last_bundle_hash", "TEXT NULL", cancellationToken);
-    }
-
     public async Task<IReadOnlySet<string>> OfflineSiteCollectorsAsync(CancellationToken cancellationToken) =>
         (await QueryListAsync("SELECT id FROM collectors WHERE is_offline_site = 1;", [], r => r.GetString(0), cancellationToken))
             .ToHashSet(StringComparer.Ordinal);

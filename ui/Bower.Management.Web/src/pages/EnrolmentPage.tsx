@@ -1,10 +1,11 @@
 import { KeyRound, Ticket } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useApi } from "../api";
-import { EmptyState, Page, ResourceState } from "../components/ui";
+import { CopyButton, EmptyState, Page, ResourceState } from "../components/ui";
+import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
-import type { Access, CollectorCredential, EnrolmentToken, IssuedEnrolmentToken } from "../types";
+import type { CollectorCredential, EnrolmentToken, IssuedEnrolmentToken } from "../types";
 
 type Revocation = { kind: "token"; id: string } | { kind: "credential"; id: string; collectorId: string };
 
@@ -17,14 +18,13 @@ export function EnrolmentPage() {
   const [refresh, setRefresh] = useState(0);
   const tokens = useResource<EnrolmentToken[]>("/api/enrolment-tokens", refresh);
   const credentials = useResource<CollectorCredential[]>("/api/collector-credentials", refresh);
-  const access = useResource<Access>("/api/access/me");
+  const { canAdminister } = useAccess();
   const [issued, setIssued] = useState<IssuedEnrolmentToken | null>(null);
   const [revoking, setRevoking] = useState<Revocation | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
-  const canAdminister = access.data?.roles.includes("Bower.Administrator") ?? false;
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -130,13 +130,7 @@ export function EnrolmentPage() {
               {issued.token}
             </pre>
             <div className="button-row">
-              <button
-                className="button button--secondary"
-                type="button"
-                onClick={() => void navigator.clipboard?.writeText(issued.token)}
-              >
-                Copy token
-              </button>
+              <CopyButton text={issued.token} label="Copy token" />
               <button className="button button--primary" type="button" onClick={() => setIssued(null)}>
                 Done
               </button>

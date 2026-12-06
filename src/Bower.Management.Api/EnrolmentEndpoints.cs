@@ -83,7 +83,7 @@ public static class EnrolmentEndpoints
                     }
                     catch (ArgumentException)
                     {
-                        return ReasonRequired();
+                        return ApiResults.ReasonRequired();
                     }
                     catch (CollectorStateException)
                     {
@@ -219,7 +219,7 @@ public static class EnrolmentEndpoints
                     }
                     catch (ArgumentException)
                     {
-                        return ReasonRequired();
+                        return ApiResults.ReasonRequired();
                     }
                     catch (CollectorStateException)
                     {
@@ -228,11 +228,4 @@ public static class EnrolmentEndpoints
                 })
             .RequireAuthorization("Administer");
     }
-
-    private static IResult ReasonRequired() =>
-        Results.ValidationProblem(
-            new Dictionary<string, string[]>
-            {
-                ["reason"] = ["A reason of 1–500 characters is required."]
-            });
 }
