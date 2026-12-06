@@ -1,5 +1,7 @@
 # Retained resource samples
 
+> **Archival note:** Bulk raw `*-samples.jsonl` time-series dumps were pruned from the repository working tree to keep the repo lean. Their SHA-256 digests, scope files, and aggregate metrics remain in `*-scope.json`, `*-export-summary.json`, and `../summary.json`, and the raw series can be restored from git history (commit `286e317`) before running the offline verification script below.
+
 The Linux `final-hour-outage` files are unchanged exports from the owned host:
 
 - `linux-final-hour-outage-scope.json` binds run, plan, boot and sampler worker hash.

@@ -1,5 +1,7 @@
 # Sanitized identity evidence
 
+> **Archival note:** Bulk raw `*.jsonl` and `*.ids` dumps were pruned from the repository working tree to keep the repo lean. Their SHA-256 digests, counts, and verification outcomes remain recorded in `../summary.json`, and the full raw files can be restored from git history (commit `286e317`) before running the offline verification script below.
+
 These files preserve exact reconciliation inputs and queried destination rows
 without embedding thousands of rows in the summary. They contain synthetic
 `winevt-` and `a13-n…x…` identities, copy counts and timestamps. They contain no
