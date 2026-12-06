@@ -286,6 +286,36 @@ class KafkaBridgeContractTests(unittest.TestCase):
             self.assertEqual(results[43].status, "partition_halted")
             self.assertEqual(committed, {})
 
+    def test_later_offset_acquiring_lock_first_cannot_skip_known_partition_position(self):
+        committed: dict[tuple[str, int], int] = {}
+
+        def fail_42_opener(req, timeout=15.0):
+            payload = json.loads(req.data.decode("utf-8"))
+            if payload["labels"]["kafka.offset"] == "42":
+                raise HTTPError(req.full_url, 503, "Service Unavailable", {}, None)
+            return _FakeResponse(202)
+
+        with tempfile.TemporaryDirectory() as directory:
+            token_file = Path(directory) / "ingest.token"
+            token_file.write_text("synthetic-test-token\n", encoding="utf-8")
+            bridge = KafkaHttpBridge(
+                collector_url="https://collector.example.gov.au:4319/v1/events",
+                token_file=token_file,
+                allowed_topics=["security.auth.events"],
+                initial_offsets={("security.auth.events", 0): 42},
+                opener=fail_42_opener,
+            )
+
+            # Offset 43 arrives and acquires the lock before offset 42 -> rejected as out_of_order, nothing committed.
+            r43 = bridge.process_record(_sample_record(offset=43), lambda t, p, o: committed.update({(t, p): o}))
+            self.assertEqual(r43.status, "out_of_order")
+            self.assertEqual(committed, {})
+
+            # Offset 42 then arrives and fails with 503 -> partition halts, offset 42 is never lost.
+            r42 = bridge.process_record(_sample_record(offset=42), lambda t, p, o: committed.update({(t, p): o}))
+            self.assertEqual(r42.status, "retryable")
+            self.assertEqual(committed, {})
+
     def test_redirects_are_refused_and_never_commit_offsets(self):
         handler = _NoRedirectHandler()
         req = Request("https://collector.example.gov.au:4319/v1/events", method="POST")

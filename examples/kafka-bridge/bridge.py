@@ -47,7 +47,7 @@ class KafkaRecord:
 
 @dataclass(frozen=True)
 class BridgeResult:
-    # "committed", "retryable", "rejected", "skipped_unlisted", "partition_halted"
+    # "committed", "retryable", "rejected", "skipped_unlisted", "partition_halted", "out_of_order"
     status: str
     http_status: int | None
     event_id: str | None
@@ -166,7 +166,14 @@ def build_bower_envelope(record: KafkaRecord) -> dict:
 
 
 class KafkaHttpBridge:
-    """Forward allow-listed Kafka records to Bower /v1/events with in-order commit-after-accept."""
+    """Forward allow-listed Kafka records to Bower /v1/events with in-order commit-after-accept.
+
+    Callers should feed each `(topic, partition)` sequentially in ascending offset
+    order from a single partition consumer loop and wait for each result before
+    advancing. Supplying `initial_offsets` (the partition's committed starting
+    offset) additionally enforces strict contiguous offset order even if records
+    arrive out of order across threads.
+    """
 
     def __init__(
         self,
@@ -174,6 +181,7 @@ class KafkaHttpBridge:
         collector_url: str,
         token_file: Path,
         allowed_topics: Iterable[str],
+        initial_offsets: dict[tuple[str, int], int] | None = None,
         timeout: float = 15.0,
         opener=None,
     ) -> None:
@@ -186,6 +194,8 @@ class KafkaHttpBridge:
         self._partition_locks: dict[tuple[str, int], threading.Lock] = {}
         # Maps (topic, partition) -> earliest unaccepted offset blocking later commits.
         self._halted_partitions: dict[tuple[str, int], int] = {}
+        # Maps (topic, partition) -> next contiguous offset permitted to commit.
+        self._expected_offsets: dict[tuple[str, int], int] = dict(initial_offsets or {})
 
     def _lock_for(self, key: tuple[str, int]) -> threading.Lock:
         with self._locks_guard:
@@ -213,6 +223,11 @@ class KafkaHttpBridge:
             if blocked_offset is not None and record.offset > blocked_offset:
                 # Never allow a later offset to advance the partition commit past an unaccepted record.
                 return BridgeResult(status="partition_halted", http_status=None, event_id=None)
+
+            expected = self._expected_offsets.get(key)
+            if expected is not None and record.offset > expected:
+                # Reject out-of-order jumps past a known partition cursor.
+                return BridgeResult(status="out_of_order", http_status=None, event_id=None)
 
             try:
                 envelope = build_bower_envelope(record)
@@ -247,6 +262,8 @@ class KafkaHttpBridge:
             if status in (200, 202):
                 # Commit ONLY after Bower durably queued the event (202 newly queued, 200 exact duplicate).
                 commit_offset(record.topic, record.partition, record.offset + 1)
+                if expected is not None:
+                    self._expected_offsets[key] = max(expected, record.offset + 1)
                 if blocked_offset is not None and record.offset == blocked_offset:
                     del self._halted_partitions[key]
                 return BridgeResult(status="committed", http_status=status, event_id=event_id)
