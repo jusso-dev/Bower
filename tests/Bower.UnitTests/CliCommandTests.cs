@@ -181,7 +181,7 @@ public sealed class CliCommandTests
         const string rule = "/subscriptions/s/resourceGroups/g/providers/Microsoft.Insights/dataCollectionRules/r";
         const string workspace = "/subscriptions/s/resourceGroups/g/providers/Microsoft.OperationalInsights/workspaces/w";
         RecordingHandler handler = new();
-        ArmReader arm = new(new HttpClient(handler), new StaticCredential());
+        ArmReader arm = new(new HttpClient(handler), new StaticCredential("token"));
 
         Assert.NotNull(await AzureResources.GetRuleAsync(arm, rule));
         Assert.NotNull(await AzureResources.GetWorkspaceAsync(arm, workspace));

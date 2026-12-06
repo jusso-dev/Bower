@@ -14,6 +14,8 @@ public sealed partial class ManagementStore(string databasePath)
         Pooling = true
     }.ToString();
 
+    // Bump this version whenever adding tables, columns, or indexes so existing
+    // databases re-run InitializeAsync instead of returning early at user_version.
     private const int CurrentSchemaVersion = 1;
 
     private static readonly (string Table, string Column, string Definition)[] LegacyAdditiveColumns =
