@@ -302,6 +302,11 @@ const sidebars: SidebarsConfig = {
         },
         {
           "type": "doc",
+          "id": "deployment/kafka-source",
+          "label": "Kafka (HTTP bridge)"
+        },
+        {
+          "type": "doc",
           "id": "deployment/microsoft-cloud-sources",
           "label": "Microsoft cloud sources"
         },
