@@ -228,7 +228,8 @@ public sealed class SyntheticAustralianCorpusTests
         Assert.True(File.Exists(script), $"Missing synthetic corpus generator at {script}");
 
         // Verify the generator script runs if python3 is present on PATH (Linux/macOS CI).
-        ProcessStartInfo psi = new("python3", $"\"{script}\" --seed 20261206 --count 2")
+        // Count 6 exercises every ACMA fictional mobile, landline, and synthetic street template.
+        ProcessStartInfo psi = new("python3", $"\"{script}\" --seed 20261206 --count 6")
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,

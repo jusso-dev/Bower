@@ -60,8 +60,10 @@ python3 -m unittest discover -s lab/aws/tests -v
   driver licence, ACMA fictional Australian phone numbers, synthetic street addresses,
   BSB + account, Visa test prefix, AWS/GitHub/JWT secrets) alongside near-miss negative
   controls and intact canary fields. `SyntheticAustralianCorpusTests` proves 100%
-  positive redaction, zero raw leaks on disk in SQLite `.db`/`.db-wal` files, intact
-  canaries, and zero near-miss false positives (under the 1% target).
+  positive redaction, zero raw leaks on disk in SQLite `.db`/`.db-wal`/`.db-shm` files,
+  intact canaries, and 0% false positives across its selected fixture controls (including
+  a custom lab detector), and separately validates the seeded `generate_synthetic_corpus.py`
+  output against C# `ChecksumAlgorithms` and `JsonEventRedactor`.
 - **Thresholds:** [`tests/scorecard/local-thresholds.json`](https://github.com/jusso-dev/Bower/blob/main/tests/scorecard/local-thresholds.json)
   pins zero acknowledged loss, zero duplicate delivered events, zero wire or on-disk
   redaction leaks (scanning SQLite `.db` and `-wal` files byte-for-byte), zero denied

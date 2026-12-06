@@ -77,6 +77,14 @@ def is_valid_tfn(digits: str) -> bool:
     return sum((ord(c) - 48) * w for c, w in zip(digits, TFN_WEIGHTS)) % 11 == 0
 
 
+def is_valid_acn(digits: str) -> bool:
+    if len(digits) != 9 or not digits.isdigit():
+        return False
+    total = sum((ord(c) - 48) * (8 - i) for i, c in enumerate(digits[:8]))
+    expected = (10 - (total % 10)) % 10
+    return (ord(digits[8]) - 48) == expected
+
+
 def is_valid_abn(digits: str) -> bool:
     if len(digits) != 11 or not digits.isdigit() or digits[0] == "0":
         return False
@@ -108,11 +116,11 @@ def _generate_tfn(rng: random.Random) -> tuple[str, str]:
             digits = "".join(str(d) for d in first8) + str(last)
             if is_valid_tfn(digits):
                 formatted = f"{digits[:3]} {digits[3:6]} {digits[6:]}"
-                bad_last = (last + 1) % 10
-                bad_digits = digits[:8] + str(bad_last)
-                if not is_valid_tfn(bad_digits):
-                    bad_formatted = f"{bad_digits[:3]} {bad_digits[3:6]} {bad_digits[6:]}"
-                    return formatted, bad_formatted
+                for delta in range(1, 10):
+                    bad_digits = digits[:8] + str((last + delta) % 10)
+                    if not is_valid_tfn(bad_digits) and not is_valid_acn(bad_digits):
+                        bad_formatted = f"{bad_digits[:3]} {bad_digits[3:6]} {bad_digits[6:]}"
+                        return formatted, bad_formatted
 
 
 def _generate_medicare(rng: random.Random) -> tuple[str, str]:
@@ -139,11 +147,16 @@ def _generate_abn(rng: random.Random) -> tuple[str, str]:
                     digits = f"{first}{second}" + "".join(str(d) for d in tail9)
                     if is_valid_abn(digits):
                         formatted = f"{digits[:2]} {digits[2:5]} {digits[5:8]} {digits[8:]}"
-                        bad_last = (tail9[-1] + 1) % 10
-                        bad_digits = digits[:10] + str(bad_last)
-                        if not is_valid_abn(bad_digits):
-                            bad_formatted = f"{bad_digits[:2]} {bad_digits[2:5]} {bad_digits[5:8]} {bad_digits[8:]}"
-                            return formatted, bad_formatted
+                        for delta in range(1, 10):
+                            bad_digits = digits[:10] + str((tail9[-1] + delta) % 10)
+                            bad_tail9 = bad_digits[2:]
+                            if (
+                                not is_valid_abn(bad_digits)
+                                and not is_valid_acn(bad_tail9)
+                                and not is_valid_tfn(bad_tail9)
+                            ):
+                                bad_formatted = f"{bad_digits[:2]} {bad_digits[2:5]} {bad_digits[5:8]} {bad_digits[8:]}"
+                                return formatted, bad_formatted
 
 
 def _generate_ihi(rng: random.Random) -> tuple[str, str]:

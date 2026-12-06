@@ -60,12 +60,36 @@ const string permissionEvent =
        {"member":"user:alice@example.test","permission":"roles/owner","direction":"revoke","conditionPresent":true}]}}}
     """;
 
+const string auPhoneNationalEvent =
+    """
+    {"schemaVersion":"1.0.0","eventId":"evt-au-1","eventType":"authentication_failure","note":"callback 02 5550 0100"}
+    """;
+
+const string auPhoneParenthesisedEvent =
+    """
+    {"schemaVersion":"1.0.0","eventId":"evt-au-2","eventType":"authentication_failure","note":"callback (02) 5550 0101"}
+    """;
+
+const string auPhoneInternationalEvent =
+    """
+    {"schemaVersion":"1.0.0","eventId":"evt-au-3","eventType":"authentication_failure","note":"callback +61 2 5550 0102"}
+    """;
+
+const string auPhoneBenignNumericEvent =
+    """
+    {"schemaVersion":"1.0.0","eventId":"evt-au-4","eventType":"authentication_failure","note":"order ORD-10042 short 02 555 010 ref 102 5550 0100"}
+    """;
+
 // Warmup
 for (int i = 0; i < 200; i++)
 {
     _ = engine.RedactJson(cleanEvent);
     _ = engine.RedactJson(dirtyEvent);
     _ = engine.RedactJson(permissionEvent);
+    _ = engine.RedactJson(auPhoneNationalEvent);
+    _ = engine.RedactJson(auPhoneParenthesisedEvent);
+    _ = engine.RedactJson(auPhoneInternationalEvent);
+    _ = engine.RedactJson(auPhoneBenignNumericEvent);
 }
 
 static (double opsPerSec, double meanUs) Measure(PrivacyEngine engine, string payload, int iterations)
@@ -120,6 +144,10 @@ string identifierEvent = "{\"eventId\":\"evt-6\",\"note\":\"" +
 (double cleanOps, double cleanUs) = Measure(engine, cleanEvent, iterations);
 (double dirtyOps, double dirtyUs) = Measure(engine, dirtyEvent, iterations);
 (double permissionOps, double permissionUs) = Measure(engine, permissionEvent, iterations);
+(double auNationalOps, double auNationalUs) = Measure(engine, auPhoneNationalEvent, iterations);
+(double auParenOps, double auParenUs) = Measure(engine, auPhoneParenthesisedEvent, iterations);
+(double auIntlOps, double auIntlUs) = Measure(engine, auPhoneInternationalEvent, iterations);
+(double auBenignOps, double auBenignUs) = Measure(engine, auPhoneBenignNumericEvent, iterations);
 (double wideOps, double wideUs) = Measure(engine, wideEvent, 500);
 (double denseOps, double denseUs) = Measure(engine, denseEvent, 3);
 (double licenceOps, double licenceUs) = Measure(engine, licenceEvent, 20);
@@ -159,6 +187,10 @@ Console.WriteLine($"  iterations: {iterations}");
 Console.WriteLine($"  clean event: {cleanOps:F0} ops/s  mean {cleanUs:F1} µs  alloc {cleanAllocated} B/op");
 Console.WriteLine($"  dirty event: {dirtyOps:F0} ops/s  mean {dirtyUs:F1} µs");
 Console.WriteLine($"  cloud permission event: {permissionOps:F0} ops/s  mean {permissionUs:F1} µs");
+Console.WriteLine($"  au phone national:      {auNationalOps:F0} ops/s  mean {auNationalUs:F1} µs");
+Console.WriteLine($"  au phone parenthesised: {auParenOps:F0} ops/s  mean {auParenUs:F1} µs");
+Console.WriteLine($"  au phone international: {auIntlOps:F0} ops/s  mean {auIntlUs:F1} µs");
+Console.WriteLine($"  au phone benign digits: {auBenignOps:F0} ops/s  mean {auBenignUs:F1} µs");
 Console.WriteLine($"  wide event (200 fields): {wideOps:F0} ops/s  mean {wideUs:F1} µs");
 Console.WriteLine($"  dense value (20k emails, {denseEvent.Length / 1024} KiB): mean {denseUs / 1000:F1} ms");
 Console.WriteLine($"  licence value (10k licence tokens, {licenceEvent.Length / 1024} KiB): mean {licenceUs / 1000:F1} ms");
