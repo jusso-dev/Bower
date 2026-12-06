@@ -40,7 +40,10 @@ public sealed class KafkaBridgeContractTests
         Assert.Equal("SASL_SSL", config.GetProperty("consumer.override.security.protocol").GetString());
         Assert.Equal("false", config.GetProperty("consumer.override.enable.auto.commit").GetString());
         Assert.StartsWith("https://", config.GetProperty("http.api.url").GetString(), StringComparison.Ordinal);
-        Assert.Equal("200,202", config.GetProperty("expected.status.codes").GetString());
+        Assert.False(config.TryGetProperty("expected.status.codes", out _), "Confluent HTTP Sink does not support expected.status.codes.");
+        Assert.Equal("1", config.GetProperty("batch.max.size").GetString());
+        Assert.Equal("json", config.GetProperty("request.body.format").GetString());
+        Assert.Equal("false", config.GetProperty("batch.json.as.array").GetString());
         Assert.Equal("fail", config.GetProperty("behavior.on.error").GetString());
         Assert.Equal("none", config.GetProperty("errors.tolerance").GetString());
         Assert.Equal("false", config.GetProperty("errors.log.include.messages").GetString());
@@ -56,8 +59,8 @@ public sealed class KafkaBridgeContractTests
         await using WebApplication app = await StartCollectorAsync(directory, cancellation);
         using HttpClient client = app.GetTestClient();
 
-        string deterministicId = DeriveKafkaEventId("security.auth.events", partition: 1, offset: 42);
-        SecurityEventEnvelope bridged = BuildKafkaEnvelope(deterministicId, "security.auth.events", 1, 42, "192.0.2.25");
+        string deterministicId = DeriveKafkaEventId("security.auth.events", "topic-uuid-1", partition: 1, offset: 42);
+        SecurityEventEnvelope bridged = BuildKafkaEnvelope(deterministicId, "security.auth.events", "topic-uuid-1", 1, 42, "192.0.2.25");
 
         // 1. Initial delivery succeeds with 202 (collector durably queued the event).
         using (HttpResponseMessage first = await SendAsync(client, bridged, cancellation))
@@ -71,8 +74,8 @@ public sealed class KafkaBridgeContractTests
             Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         }
 
-        // 3. Mutated payload reusing the same (topic, partition, offset) identity fails closed with 409 Conflict.
-        SecurityEventEnvelope conflicting = BuildKafkaEnvelope(deterministicId, "security.auth.events", 1, 42, "192.0.2.99");
+        // 3. Mutated payload reusing the same (topic, topicId, partition, offset) identity fails closed with 409 Conflict.
+        SecurityEventEnvelope conflicting = BuildKafkaEnvelope(deterministicId, "security.auth.events", "topic-uuid-1", 1, 42, "192.0.2.99");
         using (HttpResponseMessage conflict = await SendAsync(client, conflicting, cancellation))
         {
             Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
@@ -80,11 +83,20 @@ public sealed class KafkaBridgeContractTests
             Assert.Contains("event-identity-conflict", body, StringComparison.Ordinal);
         }
 
+        // 4. Recreated topic incarnation (new topicId, same partition/offset, different content) derives a distinct identity and succeeds with 202.
+        string recreatedId = DeriveKafkaEventId("security.auth.events", "topic-uuid-2", partition: 1, offset: 42);
+        SecurityEventEnvelope recreated = BuildKafkaEnvelope(recreatedId, "security.auth.events", "topic-uuid-2", 1, 42, "192.0.2.99");
+        using (HttpResponseMessage second = await SendAsync(client, recreated, cancellation))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, second.StatusCode);
+        }
+
         IReadOnlyList<QueuedEvent> leased = await app.Services
             .GetRequiredService<IDurableEventStore>()
             .LeaseAsync(10, TimeSpan.FromMinutes(1), cancellation);
-        QueuedEvent single = Assert.Single(leased);
-        Assert.Equal(deterministicId, single.EventId);
+        Assert.Equal(2, leased.Count);
+        Assert.Contains(leased, e => e.EventId == deterministicId);
+        Assert.Contains(leased, e => e.EventId == recreatedId);
     }
 
     [Fact]
@@ -96,8 +108,8 @@ public sealed class KafkaBridgeContractTests
         using HttpClient client = app.GetTestClient();
 
         // Unknown event type from an allowed Kafka topic must stay denied (default deny).
-        string unknownId = DeriveKafkaEventId("security.auth.events", partition: 0, offset: 1);
-        SecurityEventEnvelope unknown = BuildKafkaEnvelope(unknownId, "security.auth.events", 0, 1, "192.0.2.25") with
+        string unknownId = DeriveKafkaEventId("security.auth.events", "topic-uuid-1", partition: 0, offset: 1);
+        SecurityEventEnvelope unknown = BuildKafkaEnvelope(unknownId, "security.auth.events", "topic-uuid-1", 0, 1, "192.0.2.25") with
         {
             EventType = "unapproved_debug_trace"
         };
@@ -107,9 +119,9 @@ public sealed class KafkaBridgeContractTests
         }
 
         // Accepted Kafka event carrying a synthetic secret must be redacted before SQLite persistence.
-        string acceptedId = DeriveKafkaEventId("security.auth.events", partition: 0, offset: 2);
+        string acceptedId = DeriveKafkaEventId("security.auth.events", "topic-uuid-1", partition: 0, offset: 2);
         string syntheticSecret = "ghp_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8";
-        SecurityEventEnvelope withSecret = BuildKafkaEnvelope(acceptedId, "security.auth.events", 0, 2, "192.0.2.25") with
+        SecurityEventEnvelope withSecret = BuildKafkaEnvelope(acceptedId, "security.auth.events", "topic-uuid-1", 0, 2, "192.0.2.25") with
         {
             EventOutcomeReason = $"invalid token {syntheticSecret}",
             Attributes = new Dictionary<string, JsonElement>
@@ -131,15 +143,16 @@ public sealed class KafkaBridgeContractTests
         Assert.All(leased, e => Assert.DoesNotContain(syntheticSecret, e.Payload, StringComparison.Ordinal));
     }
 
-    private static string DeriveKafkaEventId(string topic, int partition, long offset)
+    private static string DeriveKafkaEventId(string topic, string topicId, int partition, long offset)
     {
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{topic}\0{partition}\0{offset}"));
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{topic}\0{topicId}\0{partition}\0{offset}"));
         return $"kafka-{Convert.ToHexStringLower(hash)[..32]}";
     }
 
     private static SecurityEventEnvelope BuildKafkaEnvelope(
         string eventId,
         string topic,
+        string topicId,
         int partition,
         long offset,
         string sourceIp)
@@ -149,10 +162,12 @@ public sealed class KafkaBridgeContractTests
             eventId: eventId);
         return baseEvent with
         {
+            EventOriginalId = eventId,
             Source = new SourceContext { IpAddress = sourceIp },
             Labels = new Dictionary<string, string>
             {
                 ["kafka.topic"] = topic,
+                ["kafka.topicId"] = topicId,
                 ["kafka.partition"] = partition.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ["kafka.offset"] = offset.ToString(System.Globalization.CultureInfo.InvariantCulture)
             }

@@ -9,12 +9,20 @@ native `librdkafka` to the collector binary (see
 
 - `kafka-connect-http-sink.json`: hardened Kafka Connect HTTP sink template using
   an explicit topic allow-list (no `topics.regex`), `SASL_SSL`, file-backed
-  secrets (`${file:...}`), `enable.auto.commit=false`, `expected.status.codes=200,202`,
-  and `behavior.on.error=fail`.
+  secrets (`${file:...}`), `enable.auto.commit=false`, `batch.max.size=1`,
+  `request.body.format=json`, `batch.json.as.array=false`, and
+  `behavior.on.error=fail`. Confluent's HTTP sink treats any `2xx` response as
+  success (Bower `/v1/events` returns `202` newly queued or `200` exact
+  duplicate); do not place a proxy in front of `/v1/events` that synthesises
+  other `2xx` responses. Because this template declares no Single Message
+  Transform, upstream producers or an SMT must populate the deterministic
+  `eventId` and `labels.kafka.*` fields before HTTP delivery.
 - `bridge.py`: stdlib-only Python reference implementation of the bridge contract:
   explicit topic allow-list validation, deterministic `eventId` derivation from
-  `(topic, partition, offset)`, secret-file bearer token loading, and offset
-  commit strictly after HTTP `202 Accepted` (or `200 OK` on an exact duplicate replay).
+  `(topic, topic_id, partition, offset)`, secret-file bearer token loading,
+  automatic HTTP redirect refusal, `Retry-After` preservation, in-order
+  partition halting so later offsets never commit past an unaccepted record,
+  and offset commit strictly after HTTP `202 Accepted` or `200 OK`.
 - `test_bridge.py`: offline unit and crash-replay contract tests.
 
 ## Run the tests

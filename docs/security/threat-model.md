@@ -98,11 +98,14 @@ evidence.
 - Kafka-to-HTTP bridge intake (trust boundary between a Kafka consumer group and
   collector `/v1/events`, #93): Bower does not embed a Kafka client or write back to
   Kafka. Bridges must enforce an explicit topic allow-list (never wildcards), use
-  `SASL_SSL` plus HTTPS with file-backed credentials and raw-payload error logging
-  disabled, bind to a dedicated producer scope, derive deterministic `eventId` values
-  from `(topic, partition, offset)` so crash replays deduplicate, and commit offsets
-  only after HTTP `202` (or `200` on an exact idempotent duplicate). Default-deny
-  policy selection and pre-persistence redaction still apply to every bridged record.
+  `SASL_SSL` plus HTTPS (with HTTP redirects refused) using file-backed credentials
+  and raw-payload error logging disabled, bind to a dedicated producer scope, derive
+  deterministic `eventId` values from `(topic, topic_id, partition, offset)` so
+  recreated topics do not collide and crash replays deduplicate while the collector
+  retains the acknowledged event, halt the partition on any unaccepted record, and
+  commit offsets only after HTTP `202` (or `200` on an exact idempotent duplicate).
+  Default-deny policy selection and pre-persistence redaction still apply to every
+  bridged record.
 - Destination redirection: endpoint/DCR values are explicit and endpoint requires
   HTTPS. Signed configuration and Azure resource validation remain required.
 - Syslog listeners (new network trust boundary, `BOWER_SYSLOG_CONFIG`): bind loopback

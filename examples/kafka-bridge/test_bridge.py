@@ -1,13 +1,18 @@
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from urllib.error import HTTPError
+from urllib.request import Request
 
 from bridge import (
     KafkaHttpBridge,
     KafkaRecord,
+    _NoRedirectHandler,
     deterministic_event_id,
+    parse_retry_after,
     validate_collector_url,
     validate_topic_allowlist,
 )
@@ -29,11 +34,12 @@ class _FakeResponse:
         return False
 
 
-def _sample_record(topic="security.auth.events", partition=0, offset=42):
+def _sample_record(topic="security.auth.events", partition=0, offset=42, topic_id="topic-uuid-1", ip="192.0.2.25"):
     return KafkaRecord(
         topic=topic,
         partition=partition,
         offset=offset,
+        topic_id=topic_id,
         payload={
             "schemaVersion": "1.0.0",
             "timeGenerated": "2026-12-06T00:00:00Z",
@@ -49,8 +55,8 @@ def _sample_record(topic="security.auth.events", partition=0, offset=42):
                 "instance": "auth-01",
             },
             "actor": {"type": "user", "username": "alice@example.gov.au"},
-            "source": {"ipAddress": "192.0.2.25"},
-            "request": {"correlationId": "corr-kafka-42"},
+            "source": {"ipAddress": ip},
+            "request": {"correlationId": f"corr-kafka-{offset}"},
         },
     )
 
@@ -79,16 +85,57 @@ class KafkaBridgeContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_collector_url("http://collector.example.gov.au:4319/v1/events")
 
-    def test_deterministic_event_ids_are_stable_and_unique(self):
-        first = deterministic_event_id("security.auth.events", 2, 100)
-        second = deterministic_event_id("security.auth.events", 2, 100)
-        other_offset = deterministic_event_id("security.auth.events", 2, 101)
-        other_partition = deterministic_event_id("security.auth.events", 3, 100)
-        self.assertEqual(first, second)
+    def test_deterministic_event_ids_distinguish_recreated_topic_incarnations(self):
+        first = deterministic_event_id("security.auth.events", 2, 0, topic_id="incarnation-a")
+        replay = deterministic_event_id("security.auth.events", 2, 0, topic_id="incarnation-a")
+        recreated = deterministic_event_id("security.auth.events", 2, 0, topic_id="incarnation-b")
+        other_offset = deterministic_event_id("security.auth.events", 2, 1, topic_id="incarnation-a")
+        other_partition = deterministic_event_id("security.auth.events", 3, 0, topic_id="incarnation-a")
+        self.assertEqual(first, replay)
+        self.assertNotEqual(first, recreated)
         self.assertNotEqual(first, other_offset)
         self.assertNotEqual(first, other_partition)
         self.assertTrue(first.startswith("kafka-"))
         self.assertLessEqual(len(first), 128)
+
+    def test_recreated_topic_same_coordinates_different_content_does_not_conflict(self):
+        stored_by_id: dict[str, dict] = {}
+        committed: list[tuple[str, int, int]] = []
+
+        def collector_opener(req, timeout=15.0):
+            payload = json.loads(req.data.decode("utf-8"))
+            event_id = payload["eventId"]
+            if event_id in stored_by_id:
+                if stored_by_id[event_id] != payload:
+                    raise HTTPError(req.full_url, 409, "Conflict", {}, None)
+                return _FakeResponse(200)
+            stored_by_id[event_id] = payload
+            return _FakeResponse(202)
+
+        with tempfile.TemporaryDirectory() as directory:
+            token_file = Path(directory) / "ingest.token"
+            token_file.write_text("synthetic-test-token\n", encoding="utf-8")
+            bridge = KafkaHttpBridge(
+                collector_url="https://collector.example.gov.au:4319/v1/events",
+                token_file=token_file,
+                allowed_topics=["security.auth.events"],
+                opener=collector_opener,
+            )
+
+            first = _sample_record(offset=0, topic_id="topic-uuid-old", ip="192.0.2.10")
+            r1 = bridge.process_record(first, lambda t, p, o: committed.append((t, p, o)))
+            self.assertEqual((r1.status, r1.http_status), ("committed", 202))
+
+            # Exact replay of old incarnation returns 200 OK and deduplicates.
+            r_replay = bridge.process_record(first, lambda t, p, o: committed.append((t, p, o)))
+            self.assertEqual((r_replay.status, r_replay.http_status), ("committed", 200))
+
+            # Topic deleted and recreated with new topic_id restarting at offset 0 with new content.
+            recreated = _sample_record(offset=0, topic_id="topic-uuid-new", ip="192.0.2.99")
+            r2 = bridge.process_record(recreated, lambda t, p, o: committed.append((t, p, o)))
+            self.assertEqual((r2.status, r2.http_status), ("committed", 202))
+            self.assertNotEqual(r1.event_id, r2.event_id)
+            self.assertEqual(len(stored_by_id), 2)
 
     def test_crash_between_enqueue_and_commit_replays_identical_id_and_deduplicates(self):
         stored_by_id: dict[str, dict] = {}
@@ -98,7 +145,6 @@ class KafkaBridgeContractTests(unittest.TestCase):
             payload = json.loads(req.data.decode("utf-8"))
             event_id = payload["eventId"]
             if event_id in stored_by_id:
-                # Identical replay returns 200 OK without creating a duplicate row.
                 if stored_by_id[event_id] != payload:
                     raise HTTPError(req.full_url, 409, "Conflict", {}, None)
                 return _FakeResponse(200)
@@ -122,24 +168,26 @@ class KafkaBridgeContractTests(unittest.TestCase):
             )
             record = _sample_record()
 
-            # 1. Collector durably enqueues (202), then bridge crashes before offset commit.
             with self.assertRaisesRegex(RuntimeError, "simulated worker crash"):
                 bridge.process_record(record, crashing_commit)
             self.assertEqual(len(stored_by_id), 1)
             self.assertEqual(committed, {})
 
-            # 2. Restarted consumer re-reads the uncommitted offset; identical deterministic ID deduplicates (200 OK).
             result = bridge.process_record(record, healthy_commit)
             self.assertEqual(result.status, "committed")
             self.assertEqual(result.http_status, 200)
             self.assertEqual(len(stored_by_id), 1)
             self.assertEqual(committed, {("security.auth.events", 0): 43})
 
-    def test_unlisted_topic_and_backpressure_never_commit_offsets(self):
-        committed: list[tuple[str, int, int]] = []
+    def test_later_offset_cannot_commit_past_unaccepted_record_and_retry_after_is_preserved(self):
+        committed: dict[tuple[str, int], int] = {}
+        fail_42 = True
 
-        def backpressure_opener(req, timeout=15.0):
-            raise HTTPError(req.full_url, 503, "Service Unavailable", {}, None)
+        def flaky_opener(req, timeout=15.0):
+            payload = json.loads(req.data.decode("utf-8"))
+            if payload["labels"]["kafka.offset"] == "42" and fail_42:
+                raise HTTPError(req.full_url, 503, "Service Unavailable", {"Retry-After": "60"}, None)
+            return _FakeResponse(202)
 
         with tempfile.TemporaryDirectory() as directory:
             token_file = Path(directory) / "ingest.token"
@@ -148,32 +196,96 @@ class KafkaBridgeContractTests(unittest.TestCase):
                 collector_url="https://collector.example.gov.au:4319/v1/events",
                 token_file=token_file,
                 allowed_topics=["security.auth.events"],
-                opener=backpressure_opener,
+                opener=flaky_opener,
             )
 
+            # Offset 42 hits 503 with Retry-After: 60 -> uncommitted, Retry-After preserved.
+            r42 = bridge.process_record(_sample_record(offset=42), lambda t, p, o: committed.update({(t, p): o}))
+            self.assertEqual(r42.status, "retryable")
+            self.assertEqual(r42.http_status, 503)
+            self.assertEqual(r42.retry_after_seconds, 60.0)
+            self.assertEqual(committed, {})
+
+            # Offset 43 on the same partition must NOT advance the commit past unaccepted offset 42.
+            r43_blocked = bridge.process_record(
+                _sample_record(offset=43),
+                lambda t, p, o: committed.update({(t, p): o}),
+            )
+            self.assertEqual(r43_blocked.status, "partition_halted")
+            self.assertEqual(committed, {})
+
+            # Once offset 42 recovers and commits, offset 43 can proceed cleanly.
+            fail_42 = False
+            r42_ok = bridge.process_record(_sample_record(offset=42), lambda t, p, o: committed.update({(t, p): o}))
+            self.assertEqual(r42_ok.status, "committed")
+            self.assertEqual(committed, {("security.auth.events", 0): 43})
+
+            r43_ok = bridge.process_record(_sample_record(offset=43), lambda t, p, o: committed.update({(t, p): o}))
+            self.assertEqual(r43_ok.status, "committed")
+            self.assertEqual(committed, {("security.auth.events", 0): 44})
+
+    def test_redirects_are_refused_and_never_commit_offsets(self):
+        handler = _NoRedirectHandler()
+        req = Request("https://collector.example.gov.au:4319/v1/events", method="POST")
+        with self.assertRaises(HTTPError) as ctx:
+            handler.redirect_request(req, None, 302, "Found", {}, "http://untrusted.example/steal")
+        self.assertEqual(ctx.exception.code, 302)
+        ctx.exception.close()
+
+        committed: list[tuple[str, int, int]] = []
+
+        def redirect_opener(request, timeout=15.0):
+            raise HTTPError(request.full_url, 302, "Redirect refused", {}, None)
+
+        with tempfile.TemporaryDirectory() as directory:
+            token_file = Path(directory) / "ingest.token"
+            token_file.write_text("synthetic-test-token\n", encoding="utf-8")
+            bridge = KafkaHttpBridge(
+                collector_url="https://collector.example.gov.au:4319/v1/events",
+                token_file=token_file,
+                allowed_topics=["security.auth.events"],
+                opener=redirect_opener,
+            )
+            result = bridge.process_record(_sample_record(), lambda t, p, o: committed.append((t, p, o)))
+            self.assertEqual(result.status, "rejected")
+            self.assertEqual(result.http_status, 302)
+            self.assertEqual(committed, [])
+
+    def test_parse_retry_after_supports_http_date(self):
+        now = datetime(2026, 12, 6, 0, 0, 0, tzinfo=timezone.utc)
+        header_date = format_datetime(now + timedelta(seconds=45), usegmt=True)
+        self.assertEqual(parse_retry_after({"Retry-After": header_date}, now=now), 45.0)
+
+    def test_unlisted_topic_never_commits_offsets(self):
+        committed: list[tuple[str, int, int]] = []
+        with tempfile.TemporaryDirectory() as directory:
+            token_file = Path(directory) / "ingest.token"
+            token_file.write_text("synthetic-test-token\n", encoding="utf-8")
+            bridge = KafkaHttpBridge(
+                collector_url="https://collector.example.gov.au:4319/v1/events",
+                token_file=token_file,
+                allowed_topics=["security.auth.events"],
+                opener=lambda req, timeout=15.0: _FakeResponse(202),
+            )
             skipped = bridge.process_record(
                 _sample_record(topic="unlisted.debug.logs"),
                 lambda t, p, o: committed.append((t, p, o)),
             )
             self.assertEqual(skipped.status, "skipped_unlisted")
-
-            retryable = bridge.process_record(
-                _sample_record(topic="security.auth.events"),
-                lambda t, p, o: committed.append((t, p, o)),
-            )
-            self.assertEqual(retryable.status, "retryable")
-            self.assertEqual(retryable.http_status, 503)
             self.assertEqual(committed, [])
 
     def test_kafka_connect_sample_enforces_hardened_contract(self):
         config = json.loads((HERE / "kafka-connect-http-sink.json").read_text(encoding="utf-8"))["config"]
         self.assertIn("topics", config)
         self.assertNotIn("topics.regex", config)
+        self.assertNotIn("expected.status.codes", config)
         validate_topic_allowlist(config["topics"].split(","))
         self.assertEqual(config["consumer.override.security.protocol"], "SASL_SSL")
         self.assertEqual(config["consumer.override.enable.auto.commit"], "false")
         self.assertTrue(config["http.api.url"].startswith("https://"))
-        self.assertEqual(config["expected.status.codes"], "200,202")
+        self.assertEqual(config["batch.max.size"], "1")
+        self.assertEqual(config["request.body.format"], "json")
+        self.assertEqual(config["batch.json.as.array"], "false")
         self.assertEqual(config["behavior.on.error"], "fail")
         self.assertEqual(config["errors.tolerance"], "none")
         self.assertEqual(config["errors.log.include.messages"], "false")

@@ -3,26 +3,34 @@
 Demonstrates Option (3) from issue #93 without adding native librdkafka to the
 Bower collector:
   - Explicit topic allow-list (wildcards and regex patterns are rejected).
-  - Deterministic event IDs derived from (topic, partition, offset).
+  - Deterministic event IDs derived from (topic, topic_id, partition, offset) so
+    recreated topics never collide with an earlier topic incarnation while crash
+    replays of the same record still deduplicate.
   - Secret-file bearer token loading (never logged or passed on argv).
-  - Strict at-least-once offset commit: offsets commit ONLY after Bower answers
-    HTTP 202 Accepted (meaning the event is redacted, policy-approved, and
-    durably stored in SQLite).
+  - Automatic HTTP redirects disabled so bearer tokens are never forwarded to
+    another origin and 3xx responses never falsely advance offsets.
+  - Strict in-order at-least-once offset commit: offsets commit ONLY after Bower
+    answers HTTP 202 (newly queued) or HTTP 200 (exact duplicate), and a
+    partition halts on any unaccepted offset so a later record cannot commit
+    past an unaccepted earlier offset.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 from pathlib import Path
 import re
-from typing import Callable, Iterable, Mapping
+from typing import Callable, Iterable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 TOPIC_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
+TOPIC_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 PERMANENT_HTTP_STATUSES = frozenset({400, 401, 403, 409, 413, 422})
 
@@ -33,13 +41,51 @@ class KafkaRecord:
     partition: int
     offset: int
     payload: dict
+    topic_id: str = "default"
 
 
 @dataclass(frozen=True)
 class BridgeResult:
-    status: str  # "committed", "retryable", "rejected", "skipped_unlisted"
+    # "committed", "retryable", "rejected", "skipped_unlisted", "partition_halted"
+    status: str
     http_status: int | None
     event_id: str | None
+    retry_after_seconds: float | None = None
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    """Refuse all 3xx redirects so bearer credentials are never forwarded."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise HTTPError(req.full_url, code, f"Redirect refused ({msg})", headers, fp)
+
+
+def make_no_redirect_opener():
+    opener = build_opener(_NoRedirectHandler())
+
+    def _open(req: Request, timeout: float = 15.0):
+        return opener.open(req, timeout=timeout)
+
+    return _open
+
+
+def parse_retry_after(headers, *, now: datetime | None = None) -> float | None:
+    if headers is None:
+        return None
+    raw = headers.get("Retry-After")
+    if not raw:
+        return None
+    value = raw.strip()
+    if value.isdigit():
+        return float(int(value))
+    try:
+        target = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if target.tzinfo is None:
+        target = target.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    return max(0.0, (target - current).total_seconds())
 
 
 def validate_topic_allowlist(topics: Iterable[str]) -> frozenset[str]:
@@ -54,13 +100,27 @@ def validate_topic_allowlist(topics: Iterable[str]) -> frozenset[str]:
     return frozenset(allowed)
 
 
-def deterministic_event_id(topic: str, partition: int, offset: int) -> str:
-    """Derive a retry-stable Bower eventId from Kafka coordinates (topic, partition, offset)."""
+def deterministic_event_id(
+    topic: str,
+    partition: int,
+    offset: int,
+    *,
+    topic_id: str = "default",
+) -> str:
+    """Derive a retry-stable Bower eventId from (topic, topic_id, partition, offset).
+
+    `topic_id` distinguishes topic incarnations (for example Kafka KIP-516 topic UUID)
+    so deleting and recreating a topic that restarts offsets at 0 never collides with
+    an earlier incarnation's retained identity.
+    """
     if not TOPIC_NAME_RE.match(topic):
         raise ValueError(f"Invalid Kafka topic name: {topic!r}")
+    if not TOPIC_ID_RE.match(topic_id):
+        raise ValueError(f"Invalid Kafka topic incarnation id: {topic_id!r}")
     if partition < 0 or offset < 0:
         raise ValueError("Kafka partition and offset must be non-negative integers.")
-    digest = hashlib.sha256(f"{topic}\0{partition}\0{offset}".encode("utf-8")).hexdigest()[:32]
+    raw = f"{topic}\0{topic_id}\0{partition}\0{offset}".encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()[:32]
     return f"kafka-{digest}"
 
 
@@ -85,13 +145,19 @@ def build_bower_envelope(record: KafkaRecord) -> dict:
     envelope = json.loads(json.dumps(record.payload))
     if not isinstance(envelope, dict):
         raise ValueError("Kafka record payload must be a JSON object.")
-    envelope["eventId"] = deterministic_event_id(record.topic, record.partition, record.offset)
+    envelope["eventId"] = deterministic_event_id(
+        record.topic,
+        record.partition,
+        record.offset,
+        topic_id=record.topic_id,
+    )
     labels = envelope.get("labels")
     if labels is None:
         labels = {}
     elif not isinstance(labels, dict):
         raise ValueError("Envelope labels must be a JSON object when present.")
     labels["kafka.topic"] = record.topic
+    labels["kafka.topicId"] = record.topic_id
     labels["kafka.partition"] = str(record.partition)
     labels["kafka.offset"] = str(record.offset)
     envelope["labels"] = labels
@@ -99,7 +165,7 @@ def build_bower_envelope(record: KafkaRecord) -> dict:
 
 
 class KafkaHttpBridge:
-    """Forward allow-listed Kafka records to Bower /v1/events with commit-after-202 semantics."""
+    """Forward allow-listed Kafka records to Bower /v1/events with in-order commit-after-accept."""
 
     def __init__(
         self,
@@ -108,13 +174,15 @@ class KafkaHttpBridge:
         token_file: Path,
         allowed_topics: Iterable[str],
         timeout: float = 15.0,
-        opener=urlopen,
+        opener=None,
     ) -> None:
         self.collector_url = validate_collector_url(collector_url)
         self._token = load_secret_file(token_file)
         self.allowed_topics = validate_topic_allowlist(allowed_topics)
         self.timeout = timeout
-        self._opener = opener
+        self._opener = opener if opener is not None else make_no_redirect_opener()
+        # Maps (topic, partition) -> earliest unaccepted offset blocking later commits.
+        self._halted_partitions: dict[tuple[str, int], int] = {}
 
     def process_record(
         self,
@@ -123,6 +191,12 @@ class KafkaHttpBridge:
     ) -> BridgeResult:
         if record.topic not in self.allowed_topics:
             return BridgeResult(status="skipped_unlisted", http_status=None, event_id=None)
+
+        key = (record.topic, record.partition)
+        blocked_offset = self._halted_partitions.get(key)
+        if blocked_offset is not None and record.offset > blocked_offset:
+            # Never allow a later offset to advance the partition commit past an unaccepted record.
+            return BridgeResult(status="partition_halted", http_status=None, event_id=None)
 
         envelope = build_bower_envelope(record)
         event_id = envelope["eventId"]
@@ -137,21 +211,41 @@ class KafkaHttpBridge:
             },
         )
 
+        retry_after: float | None = None
         try:
             with self._opener(request, timeout=self.timeout) as response:
                 status = getattr(response, "status", response.getcode())
         except HTTPError as err:
             status = err.code
+            retry_after = parse_retry_after(err.headers)
             err.close()
         except (URLError, TimeoutError, OSError):
+            self._halted_partitions[key] = record.offset if blocked_offset is None else min(blocked_offset, record.offset)
             return BridgeResult(status="retryable", http_status=None, event_id=event_id)
 
         if status in (200, 202):
             # Commit ONLY after Bower durably queued the event (202 newly queued, 200 exact duplicate).
             commit_offset(record.topic, record.partition, record.offset + 1)
+            if blocked_offset is not None and record.offset == blocked_offset:
+                del self._halted_partitions[key]
             return BridgeResult(status="committed", http_status=status, event_id=event_id)
+
+        self._halted_partitions[key] = record.offset if blocked_offset is None else min(blocked_offset, record.offset)
+        if 300 <= status < 400:
+            # Redirects are refused: never follow redirects or advance offsets.
+            return BridgeResult(status="rejected", http_status=status, event_id=event_id)
         if status in RETRYABLE_HTTP_STATUSES:
-            return BridgeResult(status="retryable", http_status=status, event_id=event_id)
+            return BridgeResult(
+                status="retryable",
+                http_status=status,
+                event_id=event_id,
+                retry_after_seconds=retry_after,
+            )
         if status in PERMANENT_HTTP_STATUSES:
             return BridgeResult(status="rejected", http_status=status, event_id=event_id)
-        return BridgeResult(status="retryable", http_status=status, event_id=event_id)
+        return BridgeResult(
+            status="retryable",
+            http_status=status,
+            event_id=event_id,
+            retry_after_seconds=retry_after,
+        )

@@ -17,8 +17,11 @@ platform RID):
   complete. Committing the Kafka offset after `202` preserves at-least-once
   delivery without losing events on a crash between consume and enqueue.
 - **Same deduplication:** deriving a deterministic `eventId` from
-  `(topic, partition, offset)` lets Bower's durable queue deduplicate replays
-  when a bridge crashes after `202` and before the Kafka offset commit.
+  `(topic, topic_id, partition, offset)` (using Kafka's KIP-516 topic UUID or
+  incarnation identifier so a deleted and recreated topic never collides with
+  an earlier incarnation) lets Bower's durable queue deduplicate crash replays
+  while the collector retains the acknowledged event (`BOWER_QUEUE_RETENTION_HOURS`,
+  or earlier under storage pressure).
 - **Default-deny stays enforced:** connecting a topic never accepts its events.
   Every record still passes schema validation, producer scopes, pre-persistence
   redaction and default-deny policy evaluation.
@@ -36,14 +39,18 @@ Any bridge feeding `/v1/events` from Kafka must hold these five properties:
 1. **Explicit topic allow-list:** enumerate security topics explicitly
    (`security.auth.events,security.admin.events`). Never configure `topics.regex`
    or wildcard subscriptions.
-2. **Deterministic event IDs:** compute `eventId` deterministically from
-   `(topic, partition, offset)` — for example
-   `kafka-<first-32-hex-chars-of-SHA256(topic + NUL + partition + NUL + offset)>`
-   — and record the coordinates in `labels.kafka.topic`,
-   `labels.kafka.partition` and `labels.kafka.offset`.
-3. **Commit offsets only on HTTP `202` / `200`:** disable Kafka auto-commit
-   (`enable.auto.commit=false`), accept `202` (newly durably queued) and `200`
-   (exact idempotent duplicate replay), retry on `429` and `503` (honouring
+2. **Deterministic event IDs with topic incarnation:** compute `eventId`
+   deterministically from `(topic, topic_id, partition, offset)` — for example
+   `kafka-<first-32-hex-chars-of-SHA256(topic + NUL + topic_id + NUL + partition + NUL + offset)>`
+   where `topic_id` distinguishes recreated topics — and record the coordinates
+   in `labels.kafka.topic`, `labels.kafka.topicId`, `labels.kafka.partition`
+   and `labels.kafka.offset`.
+3. **In-order offset commit only after collector acceptance:** disable Kafka
+   auto-commit (`enable.auto.commit=false`), refuse HTTP redirects so bearer
+   tokens are never forwarded or downgraded to `GET`, commit offsets only after
+   Bower answers `202` (newly durably queued) or `200` (exact idempotent
+   duplicate replay), halt the partition on any unaccepted record so a later
+   offset cannot commit past it, retry on `429` and `503` (honouring
    `Retry-After`), and fail closed (`behavior.on.error=fail`,
    `errors.tolerance=none`) on unrecoverable errors (`400`, `401`, `403`, `409`,
    `413`, `422`) instead of silently dropping events.
@@ -65,13 +72,19 @@ executable reference bridge contract under
 - [`kafka-connect-http-sink.json`](../../examples/kafka-bridge/kafka-connect-http-sink.json):
   explicit `topics` allow-list, `SASL_SSL`, file-based secret provider
   `${file:/etc/bower/kafka-secrets.properties:...}`, `enable.auto.commit=false`,
-  `expected.status.codes=200,202`, `behavior.on.error=fail` and raw-message error
-  logging disabled.
+  `batch.max.size=1`, `request.body.format=json`, `batch.json.as.array=false`,
+  `behavior.on.error=fail` and raw-message error logging disabled. Confluent's
+  HTTP Sink treats any `2xx` response as success (Bower `/v1/events` returns
+  only `202` or `200` for accepted events; do not put an intermediary in front
+  of `/v1/events` that synthesises other `2xx` codes). Upstream producers or a
+  Kafka Connect Single Message Transform (SMT) must populate the deterministic
+  `eventId` and `labels.kafka.*` fields before delivery.
 - [`bridge.py`](../../examples/kafka-bridge/bridge.py) and
   [`test_bridge.py`](../../examples/kafka-bridge/test_bridge.py): stdlib-only
   reference contract exercising allow-list enforcement, deterministic
-  `(topic, partition, offset)` IDs, crash-between-enqueue-and-commit replay,
-  and backpressure handling.
+  `(topic, topic_id, partition, offset)` IDs across recreated topics, HTTP
+  redirect refusal, `Retry-After` preservation, in-order partition halting, and
+  crash-between-enqueue-and-commit replay.
 
 Run both the Python contract tests and the .NET collector integration tests
 (`KafkaBridgeContractTests`):
