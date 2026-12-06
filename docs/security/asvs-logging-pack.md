@@ -67,14 +67,16 @@ labels instead of new schema fields:
 | Outcome | `eventResult`, `eventOutcomeReason`, `request.statusCode` | `EventResult`, `EventOutcomeReason` | Reason is a short code, never free text from the user |
 | Severity | `eventSeverity` | `EventSeverity` | |
 
-**Why labels for user agent and route.** The envelope is `additionalProperties: false`,
-and a new `request.userAgent` member would be an additive schema change. But a new Sentinel
-column would also need `SentinelSchema.Default`, the Bicep table, the DCR and every deployed
-workspace to change together. Labels already exist (64 string values of 256 characters at
-most) and already land in the `Labels` dynamic column, so the pack needs no schema, table or
-DCR change. If a future envelope version adds `request.userAgent` and `request.route`, these
-labels map one to one. The route label holds the template (`/api/invoices/{id}`), not the
-concrete path, so it groups well and carries no identifiers.
+**Decision: keep user agent and route in labels for envelope 1.0.0 (#208).** The envelope
+is `additionalProperties: false`, and a new `request.userAgent` member would be an additive
+schema change. Promoting either field to a top-level Sentinel column would also require
+`SentinelSchema.Default`, the Bicep table, the DCR and every deployed workspace to change
+together. Labels already exist (64 string values of 256 characters at most) and already
+land in the `Labels` dynamic column, so the pack needs no schema, table or DCR change.
+They remain in `labels.userAgent` and `labels.route` for the entire 1.x envelope line and
+will only be reconsidered if a future breaking envelope 2.0.0 is planned. The route label
+holds the template (`/api/invoices/{id}`), not the concrete path, so it groups well and
+carries no identifiers.
 
 ## Event catalogue
 
@@ -312,5 +314,6 @@ For Australian government readers. This adds to, and doesn't repeat, the
   [ASP.NET Core instrumentation](../developer-integration/aspnetcore.md). Other languages send
   envelopes over HTTP using the lightweight helpers in the
   [framework guides](../developer-integration/asvs-logging-frameworks.md).
-- User agent and route are labels, not first-class columns. Query them as `Labels.userAgent`
-  and `Labels.route`.
+- **Schema decision (#208):** `labels.userAgent` and `labels.route` stay as labels for the
+  1.x envelope contract so `SentinelSchema.Default`, Bicep templates and deployed DCRs
+  remain unchanged. Query them as `Labels.userAgent` and `Labels.route`.
