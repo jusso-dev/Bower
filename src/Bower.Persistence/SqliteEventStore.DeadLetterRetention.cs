@@ -215,7 +215,7 @@ public sealed partial class SqliteEventStore
         }
 
         long through = await QueueLedger.MarkPurgedAsync(connection, transaction, eventIds, purgedAtText, cancellationToken);
-        await QueueLedger.CompactAsync(connection, transaction, purgedAtText, Math.Max(through, evidenceSequence), cancellationToken);
+        await QueueLedger.CompactAsync(connection, transaction, Math.Max(through, evidenceSequence), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return new DeadLetterPurgeEvidence(

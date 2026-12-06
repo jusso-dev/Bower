@@ -75,13 +75,6 @@ public sealed class PrivacyPolicy
     public bool EmitMetadata { get; init; } = true;
 
     /// <summary>
-    /// When true (default), high-risk findings should surface as a separate
-    /// <c>sensitive_data_detected</c> security event for the SOC. The processor
-    /// owns enqueue; this flag documents intent for hosts wiring PrivacyEngine.
-    /// </summary>
-    public bool EmitSecurityEventOnFindings { get; init; } = true;
-
-    /// <summary>
     /// Rejects settings that would make redaction throw at runtime or silently keep data.
     /// Engines and applicators call this on construction, so a bad policy fails at
     /// start-up instead of quarantining every event.

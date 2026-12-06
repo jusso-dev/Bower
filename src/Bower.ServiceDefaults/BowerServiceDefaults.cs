@@ -21,8 +21,7 @@ namespace Bower.ServiceDefaults;
 /// (<see cref="RequestLogCategories"/>), which carry paths, query strings and URIs. It never
 /// adds request or response bodies, headers or query strings. HTTP client resilience and service discovery are not applied here: Bower
 /// owns retries through the durable queue, and the management client's one-time enrolment
-/// token must not be retried by a generic handler. Use
-/// <see cref="AddBowerHttpClientDefaults"/> for a named client that explicitly wants them.
+/// token must not be retried by a generic handler.
 /// </remarks>
 public static class BowerServiceDefaults
 {
@@ -87,19 +86,6 @@ public static class BowerServiceDefaults
                 .AddProcessor(new MetadataOnlyActivityProcessor()))
             .UseOtlpExporter();
 
-        return builder;
-    }
-
-    /// <summary>
-    /// Standard resilience and service discovery for one named HTTP client. Opt-in per client;
-    /// never apply it to clients that send single-use credentials or own their retry policy.
-    /// </summary>
-    public static IHttpClientBuilder AddBowerHttpClientDefaults(this IHttpClientBuilder builder)
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        builder.Services.AddServiceDiscoveryCore();
-        builder.AddServiceDiscovery();
-        builder.AddStandardResilienceHandler();
         return builder;
     }
 }

@@ -97,17 +97,15 @@ public sealed class CanonicalIdentifierTokenTests
     }
 
     /// <summary>
-    /// 22,000 tokens, each followed by a TFN, fill a 1 MiB value. Checking every match against
-    /// every token cost about 484 million comparisons; one binary search per match costs about 16.
+    /// 22,000 tokens, each followed by a TFN, fill a 1 MiB value. Local outward expansion
+    /// checks only the immediate bounding token (at most 36 chars) per match.
     /// </summary>
     [Fact]
-    public void ContainmentCheck_IsOneBinarySearchPerMatch()
+    public void ContainmentCheck_RemovesOnlyMatchesInsideTokens()
     {
         const string unit = "10040680-c19c-4eec-8ca0-056e33f7f420 123456782 ";
         const int repeats = 22_000;
         string value = string.Concat(Enumerable.Repeat(unit, repeats));
-        List<(int Start, int End)> tokens = CanonicalIdentifierTokens.Find(value);
-        Assert.Equal(repeats, tokens.Count);
         List<DetectionMatch> matches = StructuredMatches(value);
         int checkedCount = matches.Count;
 
@@ -115,10 +113,8 @@ public sealed class CanonicalIdentifierTokenTests
         List<DetectionMatch> outside = matches.FindAll(match => match.Start % unit.Length >= 37);
         Assert.True(outside.Count >= repeats && checkedCount - outside.Count >= repeats);
 
-        int examined = CanonicalIdentifierTokens.RemoveContained(tokens, matches, 0);
+        CanonicalIdentifierTokens.RemoveContainedLocal(value, matches, 0);
 
-        // A binary search over 22,000 tokens is about 16 comparisons; a scan of them is 22,000.
-        Assert.True(examined <= checkedCount * 32, $"{examined} comparisons for {checkedCount} matches");
         Assert.Equal(outside, matches);
     }
 
@@ -130,8 +126,6 @@ public sealed class CanonicalIdentifierTokenTests
     public void RemoveContained_KeepsEarlierMatchesAndUsesExactTokenEdges()
     {
         const string text = "x 10040680-c19c-4eec-8ca0-056e33f7f420 y";
-        List<(int Start, int End)> tokens = CanonicalIdentifierTokens.Find(text);
-        Assert.Equal([(2, 38)], tokens);
         static DetectionMatch Match(int start, int end) => new("au.tfn", "test", start, end - start, true);
         DetectionMatch earlier = Match(2, 10);
         DetectionMatch wholeToken = Match(2, 38);
@@ -140,10 +134,10 @@ public sealed class CanonicalIdentifierTokenTests
         DetectionMatch endsAtTheEnd = Match(30, 38);
         List<DetectionMatch> matches = [earlier, wholeToken, pastTheEnd, beforeTheStart, endsAtTheEnd];
 
-        CanonicalIdentifierTokens.RemoveContained(tokens, matches, from: 1);
+        CanonicalIdentifierTokens.RemoveContainedLocal(text, matches, from: 1);
 
         Assert.Equal([earlier, pastTheEnd, beforeTheStart], matches);
-        Assert.Equal(0, CanonicalIdentifierTokens.RemoveContained(tokens, matches, from: matches.Count));
+        CanonicalIdentifierTokens.RemoveContainedLocal(text, matches, from: matches.Count);
         Assert.Equal(3, matches.Count);
     }
 
@@ -221,7 +215,7 @@ public sealed class CanonicalIdentifierTokenTests
     [MemberData(nameof(NearIdentifiers))]
     public void NearCanonicalShapes_GetNoExemption(string value)
     {
-        Assert.Empty(CanonicalIdentifierTokens.Find(value));
+        Assert.False(CanonicalIdentifierTokens.IsCanonicalIdentifier(value));
         string redacted = new PrivacyEngine().RedactJson($$"""{"eventId":"{{value}}"}""").RedactedJson!;
         Assert.NotEqual(value, JsonNode.Parse(redacted)!["eventId"]!.GetValue<string>());
     }
@@ -276,11 +270,17 @@ public sealed class CanonicalIdentifierTokenTests
     }
 
     [Fact]
-    public void Find_ReturnsBoundedTokensOnly()
+    public void RemoveContainedLocal_ExemptsBoundedTokensOnly()
     {
         string text = "a " + TfnFirstGroupUuid + ", {DD97C1D25D12D2E202C1E010D70D55F4} é" + TfnFirstGroupUuid + " x" + TfnFirstGroupUuid;
-        List<(int Start, int End)> tokens = CanonicalIdentifierTokens.Find(text);
-        Assert.Equal([(2, 38), (41, 73), (76, 112)], tokens);
+        static DetectionMatch Match(int start, int len) => new("au.tfn", "test", start, len, true);
+        DetectionMatch inFirst = Match(2, 8);
+        DetectionMatch inBraced = Match(41, 8);
+        DetectionMatch inAfterAccent = Match(76, 8);
+        DetectionMatch inPrefixed = Match(114, 8);
+        List<DetectionMatch> matches = [inFirst, inBraced, inAfterAccent, inPrefixed];
+        CanonicalIdentifierTokens.RemoveContainedLocal(text, matches, 0);
+        Assert.Equal([inPrefixed], matches);
         Assert.False(CanonicalIdentifierTokens.IsCanonicalIdentifier("10040680-c19c-4eec-8ca0-056e33f7f42-"));
         Assert.False(CanonicalIdentifierTokens.IsCanonicalIdentifier("dd97c1d25d12d2e202c1e010d70d55f"));
         Assert.False(CanonicalIdentifierTokens.IsCanonicalIdentifier("GB82WEST12345698765432aaaaaaaaaa"));

@@ -1038,7 +1038,6 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         await QueueLedger.CompactAsync(
             connection,
             transaction,
-            clock.GetUtcNow().ToString(TimestampFormat, CultureInfo.InvariantCulture),
             through,
             cancellationToken);
         await transaction.CommitAsync(cancellationToken);

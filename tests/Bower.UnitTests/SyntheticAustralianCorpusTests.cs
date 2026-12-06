@@ -45,8 +45,7 @@ public sealed class SyntheticAustralianCorpusTests
             {
                 [labCaseDetector.Id] = PrivacyAction.Remove
             },
-            EmitMetadata = true,
-            EmitSecurityEventOnFindings = true
+            EmitMetadata = true
         };
     }
 

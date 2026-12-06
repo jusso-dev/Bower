@@ -33,7 +33,6 @@
     <ProjectReference Include="../../src/Bower.Sdk/Bower.Sdk.csproj" />
     <ProjectReference Include="../../src/Bower.Source.SqlServer/Bower.Source.SqlServer.csproj" />
     <ProjectReference Include="../../src/Bower.Source.Aws/Bower.Source.Aws.csproj" />
-    <ProjectReference Include="../../src/Bower.Ocsf/Bower.Ocsf.csproj" />
     <ProjectReference Include="../../src/Bower.Detection/Bower.Detection.csproj" />
     <ProjectReference Include="../../src/Bower.ServiceDefaults/Bower.ServiceDefaults.csproj" />
     <ProjectReference Include="../../tools/Bower.DevSinks/Bower.DevSinks.csproj" />
@@ -174,10 +173,7 @@
   <ItemGroup>
     <ProjectReference Include="../../tools/queue-migration-check/Bower.QueueMigrationCheck.csproj" />
     <ProjectReference Include="..\..\src\Bower.Pipeline\Bower.Pipeline.csproj" />
-    <ProjectReference Include="..\..\src\Bower.Analytics\Bower.Analytics.csproj" />
-    <ProjectReference Include="..\..\src\Bower.Source.Ama\Bower.Source.Ama.csproj" />
     <ProjectReference Include="..\..\src\Bower.Dcr\Bower.Dcr.csproj" />
-    <ProjectReference Include="..\..\src\Bower.Agent.Aws\Bower.Agent.Aws.csproj" />
     <ProjectReference Include="..\..\src\Bower.Source.Journald\Bower.Source.Journald.csproj" />
     <ProjectReference Include="..\..\src\Bower.Source.Kubernetes\Bower.Source.Kubernetes.csproj" />
   </ItemGroup>

@@ -25,23 +25,6 @@ public sealed class PolicyApplicator
         }
     }
 
-    public string Apply(string original, DetectionMatch match, PrivacyAction action)
-    {
-        string span = original.Substring(match.Start, match.Length);
-        return action switch
-        {
-            PrivacyAction.Allow => span,
-            PrivacyAction.AlertOnly => span,
-            PrivacyAction.Remove => string.Empty,
-            PrivacyAction.Replace => policy.ReplacementText,
-            PrivacyAction.Mask => Mask(span, match.DetectorId),
-            PrivacyAction.Sha256 => Sha256(span),
-            PrivacyAction.Hmac => string.IsNullOrWhiteSpace(span) ? span : hmacHasher!.Hash(span, policy.HmacKeyId),
-            PrivacyAction.Encrypt => Encrypt(span) ?? string.Empty,
-            _ => policy.ReplacementText
-        };
-    }
-
     /// <summary>Zero-allocation hot-path splice directly into <paramref name="builder"/>.</summary>
     internal void AppendApplied(StringBuilder builder, ReadOnlySpan<char> span, string detectorId, PrivacyAction action)
     {
@@ -150,22 +133,33 @@ public sealed class PolicyApplicator
         for (int i = 0; i < value.Length; i++)
         {
             char c = value[i];
+            char digit;
             if (c is >= '0' and <= '9')
             {
-                if (total < 4)
-                {
-                    last4[total] = c;
-                }
-                else
-                {
-                    last4[0] = last4[1];
-                    last4[1] = last4[2];
-                    last4[2] = last4[3];
-                    last4[3] = c;
-                }
-
-                total++;
+                digit = c;
             }
+            else if (char.IsDigit(c))
+            {
+                digit = (char)('0' + (int)char.GetNumericValue(c));
+            }
+            else
+            {
+                continue;
+            }
+
+            if (total < 4)
+            {
+                last4[total] = digit;
+            }
+            else
+            {
+                last4[0] = last4[1];
+                last4[1] = last4[2];
+                last4[2] = last4[3];
+                last4[3] = digit;
+            }
+
+            total++;
         }
 
         return total;
@@ -246,53 +240,13 @@ public sealed class PolicyApplicator
     }
 
     /// <summary>
-    /// Masks in UTF-16 units but never splits a surrogate pair: a kept prefix or suffix
-    /// that would end inside a pair shrinks by one unit and the pair is masked instead.
-    /// An unpaired surrogate would serialise as U+FFFD, so two masks differing only in
-    /// that surrogate would collide (for example as duplicate JSON property names).
+    /// Masks in UTF-16 units without splitting surrogate pairs; delegates to <see cref="AppendMasked"/>
+    /// so span-level and whole-field masking share one implementation.
     /// </summary>
     private static string Mask(string value, string detectorId)
     {
-        if (detectorId == DetectorIds.Email)
-        {
-            int at = value.IndexOf('@');
-            if (at > 0)
-            {
-                int head = char.IsHighSurrogate(value[0]) ? 0 : 1;
-                return string.Concat(value.AsSpan(0, head), "***", value.AsSpan(at));
-            }
-        }
-
-        if (detectorId == DetectorIds.CreditCard)
-        {
-            string cardDigits = Validation.ChecksumAlgorithms.DigitsOnly(value);
-            if (cardDigits.Length >= 4)
-            {
-                return "****-****-****-" + cardDigits[^4..];
-            }
-        }
-
-        if (detectorId is DetectorIds.Tfn or DetectorIds.Medicare
-            or DetectorIds.Ihi or DetectorIds.Crn or DetectorIds.Abn or DetectorIds.Acn
-            or DetectorIds.BsbAccount)
-        {
-            string digits = Validation.ChecksumAlgorithms.DigitsOnly(value);
-            if (digits.Length >= 4)
-            {
-                return new string('*', Math.Max(0, digits.Length - 4)) + digits[^4..];
-            }
-        }
-
-        if (value.Length <= 4)
-        {
-            return "****";
-        }
-
-        int prefix = char.IsHighSurrogate(value[1]) ? 1 : 2;
-        int suffix = char.IsLowSurrogate(value[^2]) ? 1 : 2;
-        return string.Concat(
-            value.AsSpan(0, prefix),
-            new string('*', value.Length - prefix - suffix),
-            value.AsSpan(value.Length - suffix));
+        StringBuilder builder = new(Math.Max(value.Length, 19));
+        AppendMasked(builder, value.AsSpan(), detectorId);
+        return builder.ToString();
     }
 }

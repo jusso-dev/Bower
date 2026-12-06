@@ -117,21 +117,10 @@ internal static class QueueLedger
         string eventId,
         string payload,
         string receivedAt,
-        CancellationToken cancellationToken,
-        bool assignIncarnation = true)
+        CancellationToken cancellationToken)
     {
         (long sequence, string previous) = await HeadAsync(connection, transaction, cancellationToken);
-        long next = sequence + 1;
-        await AppendPreparedAsync(connection, transaction, next, previous, eventId, payload, receivedAt, cancellationToken);
-        if (assignIncarnation)
-        {
-            await using SqliteCommand update = connection.CreateCommand();
-            update.Transaction = transaction;
-            update.CommandText = "UPDATE queue_events_v5 SET enqueue_sequence = $sequence WHERE event_id = $event_id;";
-            update.Parameters.AddWithValue("$sequence", next);
-            update.Parameters.AddWithValue("$event_id", eventId);
-            await update.ExecuteNonQueryAsync(cancellationToken);
-        }
+        await AppendPreparedAsync(connection, transaction, sequence + 1, previous, eventId, payload, receivedAt, cancellationToken);
     }
 
     internal static async Task AppendPreparedAsync(
@@ -183,7 +172,7 @@ internal static class QueueLedger
 
         foreach ((string eventId, string payload, string receivedAt) in missing)
         {
-            await AppendAsync(connection, transaction, eventId, payload, receivedAt, cancellationToken, assignIncarnation: false);
+            await AppendAsync(connection, transaction, eventId, payload, receivedAt, cancellationToken);
         }
 
     }
@@ -228,9 +217,8 @@ internal static class QueueLedger
     /// unresolved prefix can make it much larger than the purge batch. Entries after it are
     /// left for a later purge; a run split there is merged when that purge scans it.
     /// </summary>
-    internal static async Task<int> CompactAsync(SqliteConnection connection, SqliteTransaction transaction, string now, long through, CancellationToken cancellationToken)
+    internal static async Task<int> CompactAsync(SqliteConnection connection, SqliteTransaction transaction, long through, CancellationToken cancellationToken)
     {
-        _ = now;
         await using (SqliteCommand last = connection.CreateCommand())
         {
             last.Transaction = transaction;

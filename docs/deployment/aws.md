@@ -183,5 +183,5 @@ HMAC key; by default email addresses are masked and secrets redacted.
   [AWS Emulator](../operations/aws-emulator-testing.md) and runs the agent and S3 output
   against them; they have not been deployed to AWS by the Bower test suite.
 - Security Hub's OCSF `Findings Imported V2` events are not mapped yet and are dropped.
-- VPC flow logs and Route 53 resolver logs are parsed by `Bower.Source.Aws` but not
-  forwarded by the agent; they are high-volume network telemetry, not semantic events.
+- VPC flow logs and Route 53 resolver logs are out of scope; they are high-volume network
+  telemetry, not semantic security events.

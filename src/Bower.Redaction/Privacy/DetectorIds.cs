@@ -4,11 +4,15 @@ namespace Bower.Redaction.Privacy;
 public static class DetectorIds
 {
     /// <summary>Every stable detector id, for validating configuration.</summary>
-    public static IReadOnlyList<string> All { get; } = typeof(DetectorIds)
-        .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
-        .Where(field => field.IsLiteral && field.FieldType == typeof(string))
-        .Select(field => (string)field.GetRawConstantValue()!)
-        .ToArray();
+    public static IReadOnlyList<string> All { get; } =
+    [
+        FieldNameSecret, FieldRule, FieldLength,
+        Tfn, Crn, Medicare, Ihi, Passport, DriverLicence, Abn, Acn, Dva,
+        CreditCard, BsbAccount, Iban, SwiftBic, PayId,
+        Email, PhoneAu, PhoneInternational, DateOfBirth, Address, Gps, IpAddress, Hostname, Username,
+        Aws, Azure, Entra, Gcp, Jwt, OAuth, ApiKey, Kubernetes, Docker, Database, EnvVar,
+        CryptoMaterial, SecurityMarking
+    ];
 
     public const string FieldNameSecret = "field-name-secret";
 

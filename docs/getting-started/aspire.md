@@ -128,8 +128,7 @@ and full URLs are dropped. Framework request logs (`Microsoft.AspNetCore`,
 
 Generic HTTP resilience and service discovery are **not** applied to Bower's clients:
 Bower retries through its durable queue, and the management client's single-use enrolment
-token must not be retried by a generic handler. `AddBowerHttpClientDefaults()` exists for
-a named client that explicitly opts in; no Bower client does today.
+token must not be retried by a generic handler.
 
 ## Integration test
 

@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -197,6 +196,11 @@ public static partial class CollectorSettingsFile
     /// <summary>Checks platform trust rules; use <see cref="Load"/> to bind verification to the bytes read.</summary>
     public static void VerifyTrusted(string path)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            using FileStream verified = LinuxSettingsFile.Open(Path.GetFullPath(path));
+            return;
+        }
         if (OperatingSystem.IsWindows())
         {
             using FileStream verified = WindowsSettingsFile.Open(Path.GetFullPath(path));
@@ -212,14 +216,6 @@ public static partial class CollectorSettingsFile
             if ((File.GetUnixFileMode(item) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0)
             {
                 throw new InvalidOperationException($"{Variable}: {item} must not be group- or world-writable.");
-            }
-            if (OperatingSystem.IsLinux())
-            {
-                uint owner = UnixOwner(item);
-                if (owner != 0 && owner != GetEffectiveUserId())
-                {
-                    throw new InvalidOperationException($"{Variable}: {item} must be owned by root or the collector's account.");
-                }
             }
         }
     }
@@ -276,27 +272,6 @@ public static partial class CollectorSettingsFile
         sid.IsWellKnown(WellKnownSidType.LocalSystemSid)
         || sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)
         || sid.Value == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"; // TrustedInstaller
-
-    /// <summary>Owner uid with Linux <c>statx</c> (fixed layout on every architecture), not following links.</summary>
-    [SupportedOSPlatform("linux")]
-    private static unsafe uint UnixOwner(string path)
-    {
-        const int AtFdCwd = -100;
-        const int AtSymlinkNoFollow = 0x100;
-        const uint StatxUid = 0x8;
-        byte* buffer = stackalloc byte[256];
-        if (Statx(AtFdCwd, path, AtSymlinkNoFollow, StatxUid, buffer) != 0 || (*(uint*)buffer & StatxUid) == 0)
-        {
-            throw new InvalidOperationException($"{Variable}: cannot read the owner of {path}.");
-        }
-        return *(uint*)(buffer + 20);
-    }
-
-    [LibraryImport("libc", EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static unsafe partial int Statx(int directory, string path, int flags, uint mask, byte* buffer);
-
-    [LibraryImport("libc", EntryPoint = "geteuid")]
-    private static partial uint GetEffectiveUserId();
 
     [GeneratedRegex("^(BOWER|AZURE)_[A-Z0-9_]{1,128}$", RegexOptions.CultureInvariant)]
     private static partial Regex Name();

@@ -5,9 +5,7 @@ public enum AwsTelemetrySourceKind
     CloudTrail,
     GuardDuty,
     SecurityHub,
-    CloudWatchLogs,
-    VpcFlowLogs,
-    Route53Resolver
+    CloudWatchLogs
 }
 
 public sealed record AwsSourceOptions

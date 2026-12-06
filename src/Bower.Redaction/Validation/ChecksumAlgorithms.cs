@@ -220,18 +220,4 @@ public static class ChecksumAlgorithms
 
         return new string(buffer[..count]);
     }
-
-    public static int CountDigits(ReadOnlySpan<char> value)
-    {
-        int count = 0;
-        foreach (char c in value)
-        {
-            if (c is >= '0' and <= '9')
-            {
-                count++;
-            }
-        }
-
-        return count;
-    }
 }

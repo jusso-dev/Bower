@@ -426,8 +426,7 @@ var engine = new PrivacyEngine(policy, customDetectors);
 ## Tests
 
 - Unit tests under `tests/Bower.UnitTests` cover checksums and major detectors.
-- Existing `JsonEventRedactor` / `SensitiveDataDetector` tests remain green via
-  compatibility facades.
+- Existing `JsonEventRedactor` tests remain green via the compatibility facade.
 
 ## Related
 

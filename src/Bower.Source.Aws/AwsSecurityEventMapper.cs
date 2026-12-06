@@ -111,8 +111,6 @@ public sealed partial class AwsSecurityEventMapper
             AwsTelemetrySourceKind.GuardDuty => MapGuardDuty(element, observedAt),
             AwsTelemetrySourceKind.SecurityHub => MapSecurityHub(element, observedAt),
             AwsTelemetrySourceKind.CloudWatchLogs => MapCloudWatch(element, observedAt),
-            AwsTelemetrySourceKind.VpcFlowLogs => MapGenericNetwork(element, observedAt, "vpc_flow"),
-            AwsTelemetrySourceKind.Route53Resolver => MapGenericNetwork(element, observedAt, "route53_resolver"),
             _ => throw new InvalidOperationException($"Unsupported AWS source kind '{options.Kind}'.")
         };
     }
@@ -216,7 +214,7 @@ public sealed partial class AwsSecurityEventMapper
             ?? observedAt;
         double? severityNumber = ReadDouble(element, "severity");
         EventSeverity severity = MapGuardDutySeverity(severityNumber);
-        string? accountId = ReadNestedString(element, "accountId")
+        string? accountId = ReadString(element, "accountId")
             ?? ReadNestedString(element, "resource", "accountId")
             ?? options.AccountId;
         string? region = ReadString(element, "region") ?? options.Region;
@@ -325,44 +323,7 @@ public sealed partial class AwsSecurityEventMapper
             new Dictionary<string, string>
             {
                 ["aws.source"] = "cloudwatch-logs",
-                ["aws.messagePreview"] = Truncate(message, 256)
-            },
-            element);
-    }
-
-    private SecurityEventEnvelope MapGenericNetwork(
-        JsonElement element,
-        DateTimeOffset observedAt,
-        string eventType)
-    {
-        string id = ReadString(element, "id")
-            ?? DeterministicId(eventType, element.GetRawText());
-        DateTimeOffset timeGenerated = ReadTime(element, "eventTime")
-            ?? ReadTime(element, "start")
-            ?? observedAt;
-        string? sourceIp = ReadString(element, "srcAddr")
-            ?? ReadString(element, "sourceIPAddress")
-            ?? ReadString(element, "query_name");
-
-        return BuildEnvelope(
-            id,
-            timeGenerated,
-            observedAt,
-            SecurityEventCategories.ApiSecurity,
-            eventType,
-            eventType,
-            EventResult.Unknown,
-            null,
-            null,
-            ActorType.Unknown,
-            "network",
-            eventType,
-            sourceIp,
-            options.Region,
-            options.AccountId,
-            new Dictionary<string, string>
-            {
-                ["aws.source"] = eventType
+                ["aws.messagePreview"] = Clip(message, 256) ?? string.Empty
             },
             element);
     }
@@ -501,14 +462,8 @@ public sealed partial class AwsSecurityEventMapper
 
     private static string DeterministicId(string prefix, string material)
     {
-        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material)))
-            .ToLowerInvariant();
+        string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
         return $"{prefix}-{hash[..24]}";
-    }
-
-    private static string Truncate(string value, int max)
-    {
-        return value.Length <= max ? value : value[..max];
     }
 
     private static string? Clip(string? value, int max) =>
@@ -552,11 +507,6 @@ public sealed partial class AwsSecurityEventMapper
         }
 
         return ReadString(parentElement, child);
-    }
-
-    private static string? ReadNestedString(JsonElement element, string name)
-    {
-        return ReadString(element, name);
     }
 
     private static DateTimeOffset? ReadTime(JsonElement element, string name)
