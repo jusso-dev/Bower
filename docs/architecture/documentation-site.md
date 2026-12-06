@@ -48,6 +48,8 @@ uv venv .venv-docs
 uv pip install --python .venv-docs/bin/python --require-hashes -r tools/docs/requirements.txt
 .venv-docs/bin/python tools/docs/generate_glossary.py --check
 .venv-docs/bin/python tools/docs/generate_cli_reference.py --check
+.venv-docs/bin/python tools/docs/generate_config_and_api_reference.py --check
+.venv-docs/bin/python tools/docs/check_spelling.py
 .venv-docs/bin/python -m unittest discover -s tools/docs/tests -p 'test_*.py'
 
 cd website
@@ -56,6 +58,7 @@ npm start            # live preview at http://localhost:3000/Bower/
 npm run build        # fails on any broken link, anchor, Markdown link or image
 cd ..
 .venv-docs/bin/python tools/docs/check_links.py website/build
+.venv-docs/bin/python tools/docs/check_external_links.py website/build --dry-run
 
 cd tools/docs && npm ci && npx playwright install chromium && npm test
 ```
@@ -106,6 +109,11 @@ static HTML. Diagrams and search need JavaScript.
 | --- | --- |
 | Broken links, anchors, Markdown links and images | `npm run build` (Docusaurus fails the build) |
 | Links and anchors in the built HTML | `tools/docs/check_links.py` |
+| Scheduled external-link audit (weekly + manual) | `tools/docs/check_external_links.py` |
+| Australian English spelling and project word list | `tools/docs/check_spelling.py`, `tools/docs/wordlist.txt` |
+| Generated CLI, API, config and glossary staleness | `tools/docs/generate_*.py --check` |
+| Docs-required pull request policy (or `documentation` waiver) | `.github/workflows/docs-policy.yml`, `tools/ci/check_docs_updated.py` |
+| Release console screenshot refresh (synthetic preview data) | `.github/workflows/docs-screenshots.yml` |
 | Every page in the sidebars once | `tools/docs/tests/test_build_tools.py` |
 | Source links rewrite correctly | `tools/docs/tests/test_build_tools.py` |
 | Accessibility (axe) on 17 pages, light and dark | `tools/docs/tests/site.spec.js` |
@@ -117,6 +125,7 @@ static HTML. Diagrams and search need JavaScript.
 
 ## Remaining documentation work
 
-Issue #139 also tracks generated API and configuration reference, scheduled external-link
-checks, refreshing screenshots at release, a docs-required policy, spelling checks and
-real-user validation. The screenshot capture is scripted but not yet run by CI.
+Automated checks, generated references (CLI, API, configuration and glossary), scheduled
+external-link audits, Australian English spelling validation, the docs-required pull
+request check and release console screenshot capture are all in CI. Real-user validation of
+the getting-started guide with non-technical participants remains tracked under #107.

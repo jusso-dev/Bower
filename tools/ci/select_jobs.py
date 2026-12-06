@@ -49,7 +49,8 @@ DOC_CONTRACT_INPUTS = ("docs/", "tools/docs/", "tools/compliance/")
 DOC_CONTRACT_FILES = {"README.md", "PRODUCT.md", "SECURITY.md"}
 # Workflows the CI jobs never run: each is linted by workflow-lint and runs on its own.
 SEPARATE_WORKFLOWS = {
-    ".github/workflows/docs.yml", ".github/workflows/images.yml",
+    ".github/workflows/docs.yml", ".github/workflows/docs-policy.yml",
+    ".github/workflows/docs-screenshots.yml", ".github/workflows/images.yml",
     ".github/workflows/asvs-examples.yml", ".github/workflows/sentinel-solution.yml",
     ".github/workflows/dependabot-auto-merge.yml",
 }
@@ -70,7 +71,8 @@ def select(paths, full=False):
         # before the unknown-file fallback, but never ignore Markdown under source/tests.
         if path.startswith(("website/", "plans/", "reports/", ".github/ISSUE_TEMPLATE/")) or path in {
             "LICENSE", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "DESIGN.md", ".gitignore",
-            ".github/CODEOWNERS", ".github/pull_request_template.md", ".github/dependabot.yml",
+            ".github/CODEOWNERS", ".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md",
+            ".github/dependabot.yml",
         } or path in SEPARATE_WORKFLOWS:
             continue
         if path.startswith((".github/workflows/", "tools/ci/")):

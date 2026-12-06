@@ -230,11 +230,11 @@ Strict and fail closed, with stable codes:
 - Before a TLS handshake begins, `handshakeStartTimeoutSeconds` limits the wait
   for its first byte. Once it starts, `frameTimeoutSeconds` bounds the handshake.
   A sender that opens TCP but delays TLS longer than this limit will be disconnected;
-  test lazy TLS senders and reconnect behavior before rollout.
+  test lazy TLS senders and reconnect behaviour before rollout.
   Older collectors reject unknown fields: omit `handshakeStartTimeoutSeconds` when
   using its 60-second default. Setting a non-default value requires an updated
   collector that supports the field; guided setup omits it at the default. Older
-  collectors retain their existing pre-handshake behavior when the field is absent.
+  collectors retain their existing pre-handshake behaviour when the field is absent.
 - Time between frames on an established connection is governed by `idleTimeoutSeconds`. The default, 0, never closes a
   healthy idle connection: a sender that never reads its socket (rsyslog) cannot see the
   close and loses what it writes next. With a non-zero value Bower half-closes at expiry
@@ -397,4 +397,4 @@ idle connection closure and per-event reconnect configurations. The
 documents an interrupted follow-up campaign and a proposed sender and collector
 configuration; its results and evidence export are incomplete. A passing measured
 traffic window does not establish durable application acknowledgements or qualify
-another appliance's buffering and replay behavior.
+another appliance's buffering and replay behaviour.

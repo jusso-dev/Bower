@@ -9,7 +9,7 @@ container and installer checks.
 | Change | Routine validation |
 | --- | --- |
 | Documentation (`docs/`, `tools/docs/`, `tools/compliance/`, README, PRODUCT, SECURITY) | Release build and unit tests (citation, CLI reference and Sentinel table contracts read these files); documentation build, links, browser/accessibility tests in the separate Documentation workflow |
-| Site styling, plans, reports, contributor notes, Dependabot config, the Documentation, Images or ASVS examples workflow | Workflow lint only (the separate workflows run themselves) |
+| Site styling, plans, reports, contributor notes, Dependabot config, the Documentation, Documentation policy, Console screenshots, Images or ASVS examples workflow | Workflow lint only (the separate workflows run themselves) |
 | Examples | Release build and unit tests, and the infrastructure jobs that run the cloud agent quick starts |
 | Package versions (`Directory.Packages.props`) | Everything except the native platform matrix and installers; those also run when the CLI or collector lock file changes |
 | Console | Lint, audit, unit/build checks and browser tests against the management API |

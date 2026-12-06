@@ -37,7 +37,7 @@ pseudonymises `actor.username` with HMAC before persistence. Unmatched syslog me
 and raw `message` fields are never forwarded.
 
 `linux-ssh-gateway` 1.1.0 exposes one signed JSON parser (index 0). The source
-contract is normalized SSH/PAM JSON, with stable original ID, offset timestamp,
+contract is normalised SSH/PAM JSON, with stable original ID, offset timestamp,
 username, source IP and exact result `failure`. It produces only
 `authentication_failure`, action `authentication.attempt`, result `failure`,
 application `ssh-gateway`, environment `production`. Unknown actions stay denied.

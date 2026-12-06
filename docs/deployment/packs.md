@@ -177,7 +177,7 @@ The SSH gateway 1.1.0 mapping expects an upstream SSH/PAM normalizer's JSON reco
 ```
 
 Send a current timestamp and an original ID stable across retries. This is an
-explicit normalized JSON adapter, not a parser for arbitrary `sshd` text, a file
+explicit normalised JSON adapter, not a parser for arbitrary `sshd` text, a file
 tailer, or a generic raw-log endpoint. Only `result: failure` maps to
 `authentication_failure`. The signed mapping fixes application `ssh-gateway`,
 environment `production`, action `authentication.attempt`, and result `failure`.
@@ -232,7 +232,7 @@ Raw samples run the parser's transforms with the `{{now}}` time as evaluation ti
 transform failure is decision `quarantine`, so an adversarial record can be pinned with
 `"expect":"quarantine"`. Build executes mapping, privacy, selection and detection
 expectations before signing. Actual host tests separately establish queue, authentication, scope,
-rate, replay, restart, cancellation and backpressure behavior. These tests use
+rate, replay, restart, cancellation and backpressure behaviour. These tests use
 synthetic local input; they are not destination query evidence.
 
 ## Supported Sigma subset and upgrade impact

@@ -15,9 +15,9 @@ not deduplication keys. Two attempts with different stable IDs persist independe
 An original ID must identify one immutable fact within its source namespace.
 
 Both event-ID and fingerprint uniqueness remain enforced. A collision is only an
-identical replay when both the stable fingerprint and normalized source content
+identical replay when both the stable fingerprint and normalised source content
 match. Reusing an event ID across source namespaces is an identity conflict. Object key order is
-normalized recursively; unknown source fields and number text are retained.
+normalised recursively; unknown source fields and number text are retained.
 Collector-owned `collector`, `security`, `timeObserved` and top-level
 `attributes.bowerDetections` decoration is excluded. Pack upgrades can change
 detection metadata without making a source replay conflict; retained evidence is
@@ -43,7 +43,7 @@ schema without changing the file; earlier builds did not. Startup transactionall
 `queue_events_v5`, adds `enqueue_sequence` and `lease_generation`, creates retention
 checkpoint storage and records schema version 5. The legacy `queue_events` name
 becomes a read-only view. Old binaries cannot insert, lease, settle, replay or purge
-through it; their old index initialization also fails rather than silently writing.
+through it; their old index initialisation also fails rather than silently writing.
 
 Existing valid envelope fingerprints are recomputed without changing payload or
 ledger bytes. Opaque legacy queue clients retain their explicit fingerprint. A
@@ -66,7 +66,7 @@ incomplete (including limits, unsupported schema or unreadable database). JSON
 contains completion/status, scanned/opaque row counts and colliding event-ID
 pairs only. No payload, original source ID, fingerprint or parser error is
 printed. The check opens SQLite read-only, uses a single read transaction, and
-never initializes, migrates, checkpoints or changes DB/WAL/schema contents. SQLite
+never initialises, migrates, checkpoints or changes DB/WAL/schema contents. SQLite
 may use its normal shared-memory read locks; this is not a forensic no-filesystem-
 activity tool. Never use SQLite `immutable` mode to skip a committed WAL.
 
@@ -79,7 +79,7 @@ This is an identity check, not a ledger verification or guarantee that the full
 upgrade will succeed. Keep writers stopped between the check and upgrade.
 
 If collisions appear, preserve the backup and keep the v4 queue intact. Investigate
-the reported IDs in the authorized source system: distinguish a resend of one
+the reported IDs in the authorised source system: distinguish a resend of one
 fact from producers reusing source identities. Record the reconciliation decision
 and evidence. Drain/acknowledge through the supported old runtime and normal
 retention where appropriate, or seek a separately reviewed data-preserving
@@ -122,7 +122,7 @@ between the output cancellation deadline and lease expiry for queue settlement.
 Invalid combinations fail collector startup, including when delivery is disabled.
 Nondefault delivery profiles append both values to the reported configuration hash;
 the default profile preserves existing configuration hashes.
-Configuration identity does not identify software behavior: record the binary
+Configuration identity does not identify software behaviour: record the binary
 version and artifact hash separately. No database migration or lease-token change
 is involved.
 
@@ -141,7 +141,7 @@ Restart regressions cover both partial-output paths. With no acknowledged output
 the adapter still propagates cancellation to the worker's deadline handling.
 
 Cancellation is cooperative. The worker awaits the adapter rather than abandoning
-an upload task and launching overlapping attempts. Adapters must honor cancellation;
+an upload task and launching overlapping attempts. Adapters must honour cancellation;
 a blocked filesystem or an adapter that ignores the token cannot be made responsive
 by this setting. A request may reach the destination before its response is lost or
 cancelled: replay remains at least once, not exactly once. Reconcile by event identity
@@ -299,7 +299,7 @@ sweep's keyset passes it, and it remains readable until fetched. A row becoming
 visible behind the replay position needs a subsequent sweep whose lower bound
 still includes it. Advancing forward pages cannot discard a pending interval, but
 arbitrarily delayed or backdated commits can fall outside subsequent intervals.
-Choose overlap for the source's timestamp/commit behavior and polling throughput;
+Choose overlap for the source's timestamp/commit behaviour and polling throughput;
 use an operator-controlled replay for older rows. Timestamp and sequence must
 identify immutable, deterministically ordered facts. Overlap intentionally repeats
 rows; the sink must durably deduplicate stable fingerprints.
@@ -325,10 +325,10 @@ EF Core LINQ projects bounded fields on SQL Server before `ToListAsync`.
 columns and combined value columns independently to `MaximumRecordBytes` each.
 Oversized identity columns return only a marker and stop polling without advancing.
 Oversized value columns return null plus a marker: `OmitValues` emits the marked
-bounded audit fact, while `Fail` stops without advancing. The final serialized row
+bounded audit fact, while `Fail` stops without advancing. The final serialised row
 limit still applies, including escaping. Row count times configured record size is
 at most 64 MiB; the projected string data is at most twice that bound, plus CLR and
-serialization overhead. No unrestricted value is first materialized then discarded.
+serialisation overhead. No unrestricted value is first materialised then discarded.
 
 Tests cover the actual EF-generated SQL, in-memory keyset pages, persisted restart,
 full forward backlogs with late commits, interleaved tied-timestamp replay, crashes

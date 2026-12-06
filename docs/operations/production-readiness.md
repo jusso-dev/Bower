@@ -94,7 +94,7 @@ startup. See [deadline semantics and regression coverage](queue-v5-durability.md
    Run restart/reboot, storage pressure, destination failure, upgrade, credential
    rotation and sustained-load scenarios. Capture reports and screenshots that
    identify which observations are live and which render recorded evidence.
-5. Use an independently authorized query identity to reconcile destination events
+5. Use an independently authorised query identity to reconcile destination events
    after the declared ingestion window. Any inaccessible evidence, missing event,
    unexplained duplicate or privacy leak leaves its gate open. An upload 2xx alone
    cannot pass this step. Document the inherent at-least-once delivery boundary.
@@ -119,7 +119,7 @@ The Bicep correction and an exact-case regression now cover this difference.
 The syslog campaign also found two events lost before collector acceptance after an
 idle TLS connection closed. A sender reconnect profile passed subsequent tests, but
 this does not add durable application acknowledgements to syslog. Preserve the loss
-finding and qualify each actual appliance/sender and its replay behavior. The
+finding and qualify each actual appliance/sender and its replay behaviour. The
 short campaign does not close the capacity, disk-pressure, key-rotation, upgrade,
 release-signing, restore or operational-alert gates in the table above.
 
@@ -137,7 +137,7 @@ Increasing the bounded journal input allowance alone did not remove the loss.
 The final persistent mutual-TLS connection, with a 3,600-second listener idle
 timeout, accepted and delivered all 59,400 campaign events. This comparison does
 not establish the exact mechanism of the earlier loss or qualify long idle gaps,
-transport resets, power loss or another appliance's retention/replay behavior.
+transport resets, power loss or another appliance's retention/replay behaviour.
 
 Windows delivered all 59,400 distinct campaign identities, with four extra rows
 at the outage boundary and after recovery. The strict assessment remains failed;
@@ -147,5 +147,5 @@ outage-aware lookback still need qualification.
 
 The packages remain unsigned development artifacts. Release-signing identities
 are not configured. Populated upgrades, key rotation, storage pressure, restore,
-operational alerts and a sustained soak remain open; this pilot does not authorize
+operational alerts and a sustained soak remain open; this pilot does not authorise
 changing the production-readiness status.

@@ -76,7 +76,7 @@ Before planning, provide:
    The deployment identity needs permission to create role assignments on that
    DCR and secret and to join the private-endpoint subnet and DNS zone.
 3. A reviewed JSON array of exact producer tuples for producer `default`, using
-   [producer scopes](../security/producer-scopes.md). This authorization metadata
+   [producer scopes](../security/producer-scopes.md). This authorisation metadata
    is not a secret, but is visible in deployment history. The default `[]`
    admits no events. Changes take effect on restart.
 4. An existing private-endpoint subnet and `privatelink.azurewebsites.net` private

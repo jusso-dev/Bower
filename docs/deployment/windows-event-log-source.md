@@ -155,7 +155,7 @@ not selected, even when they carry a valid address. Use the configuration exampl
 ## Bookmarks, restart and backpressure
 
 Version 2 checkpoints store the receiving channel's native bookmark position.
-On upgrade, a recognized version 1 checkpoint triggers one replay of all retained
+On upgrade, a recognised version 1 checkpoint triggers one replay of all retained
 events, even with `readExisting: false`. Old origin IDs are never interpreted as
 receiving positions. Existing durable event IDs suppress duplicates; keep the
 queue database during upgrade. The rewind baseline is saved before replay; subsequent
@@ -190,7 +190,7 @@ one host's log: for restores onto another WEC host, follow the order in
   suppression changes advance with the cursor; an uncommitted read is retried.
   Suppressions committed by an older version before its bookmark advanced cannot be
   retroactively reconciled. Custom or separate cursor stores retain the older non-atomic
-  behavior, where replay may count a suppression again. The new path has unit tests;
+  behaviour, where replay may count a suppression again. The new path has unit tests;
   abrupt process termination, native Windows and live re-soak validation remain open.
 - **First start.** Without a bookmark the subscription starts at the newest event in
   the channel unless `readExisting` is set.

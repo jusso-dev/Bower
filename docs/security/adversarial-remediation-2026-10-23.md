@@ -9,7 +9,7 @@ Baseline: `473c6ec6ffb9c195d49c54caae1267bd069c548f`. All 26 remediations implem
 | AZ-03 | Identity or DCR configuration failures dead-letter valid records | Implemented; local gates passed |
 | SEC-01 | Secrets survive change values and request URLs | Implemented; local gates passed |
 | SEC-02 | Documented management Entra audience mismatches v2 tokens | Implemented; local gates passed |
-| SEC-05 | Producer authentication does not authorize application or tenant identity | Implemented; local gates passed |
+| SEC-05 | Producer authentication does not authorise application or tenant identity | Implemented; local gates passed |
 | DUR-01 | SDK reports dropped events as accepted and hides sender failure | Implemented; local gates passed |
 | DUR-02 | Fingerprint merges distinct security events | Implemented; local gates passed |
 | DUR-03 | SQL timestamp cursor stalls on a saturated timestamp | Implemented; local gates passed |
@@ -36,7 +36,7 @@ Release gates: byte-level privacy; exact event acknowledgement; outage storage/b
 
 ## Regression evidence map
 
-These tests establish local/simulated behavior only. Final gate results must bind
+These tests establish local/simulated behaviour only. Final gate results must bind
 to the combined commit, runtime versions and production defaults. Focused child
 results do not replace integration validation. The Rust tests named below were part of
 this record; the Rust collector was retired in November 2026.
@@ -66,7 +66,7 @@ this record; the Rust collector was retired in November 2026.
   Rust adversarial/compatibility tests and bidirectional queue fixtures cover
   identity conflicts, fenced settlement, retention incarnations, compacted
   history, DB/WAL admission bounds and populated v4-to-v5 migration rollback.
-  SQL tests inspect generated server projection and keyset behavior locally.
+  SQL tests inspect generated server projection and keyset behaviour locally.
   `SqlServerReplayTests` also covers fair bounded overlap across restart, and
   `QueueMigrationPreflightTests` verifies read-only collision reports and unchanged
   DB/WAL bytes before a failed-closed upgrade.
@@ -150,7 +150,7 @@ no second reviewer approval is claimed. Full replies and disposition transcript:
 `~/.council/20261023-221225-bower-implementation/transcript.md`.
 
 This is a local remediation result, not a production release certification. Live
-Entra acquisition, correct/wrong-DCR authorization, LAW field-preservation query,
+Entra acquisition, correct/wrong-DCR authorisation, LAW field-preservation query,
 SQL Server exercise and conditional historical reconciliation remain external
 acceptance gates above. Generic file/REST/Windows Event Log adapters, additional
 language SDKs and collector SQL polling orchestration remain roadmap work; no

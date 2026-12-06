@@ -392,7 +392,7 @@ qualified rules are enabled. The DCR diagnostic setting is optional and is not c
 by default. Set `enableDcrErrorLogs=true` explicitly when validating DCR error logs;
 those logs can incur ingestion charges. `dcr-errors` stays disabled even when
 `enabled=true` unless `enableUnqualifiedDcrErrorQuery=true` is separately supplied.
-Use that opt-in only after validating both absent-table and first-error behavior.
+Use that opt-in only after validating both absent-table and first-error behaviour.
 
 An incremental redeployment with `enableDcrErrorLogs=false` does **not** remove a
 diagnostic setting created by an earlier deployment. To stop its ingestion charges,
@@ -413,7 +413,7 @@ yet sending. **Rollback:** redeploy with `enabled=false`, or delete the rules
 | "One-minute frequency is not supported for this query" | Azure limits one-minute rules | Use `PT5M` (the template no longer offers `PT1M`) |
 | "WindowSize of 2880 minutes is not supported for one minute alert rules" | Same | Same |
 | Sentinel: "When queryPeriod ≥ 2 days, queryFrequency should be ≥ 1 hour" | Sentinel limit | Keep `queryPeriod` at `P1D`, or use `PT1H` frequency |
-| `dcr-errors` validation error for `DCRLogErrors` | Table may appear only after the first error | Deployment validation is skipped, but this does not establish that runtime queries work without the table. Keep this rule unqualified until both absent-table and first-error behavior are verified. |
+| `dcr-errors` validation error for `DCRLogErrors` | Table may appear only after the first error | Deployment validation is skipped, but this does not establish that runtime queries work without the table. Keep this rule unqualified until both absent-table and first-error behaviour are verified. |
 | `dcr-columns-dropped` fires constantly | `Count` aggregation counts one sample per request | Use the template (aggregation `Maximum`) |
 | Alerts never resolve | Azure resolves only after about three healthy evaluations | Expect 12–20 minutes after recovery (measured) |
 
@@ -1038,9 +1038,9 @@ fields, not that a collector reports those values in each fault.
 
 - **DCR error alert blocked:** the query references `DCRLogErrors` directly. Skipping
   deployment validation does not make an absent table queryable at runtime. Verify
-  both absent-table behavior and first-error detection in an isolated Azure workspace
+  both absent-table behaviour and first-error detection in an isolated Azure workspace
   before relying on this rule; the previous live drill does not establish both cases.
-- Delivery failure metadata normalizes untrusted relay rejection text to
+- Delivery failure metadata normalises untrusted relay rejection text to
   `relay-rejected:unknown` and unknown adapter codes to a bounded generic code.
   Retry classification is unchanged; obtain detailed diagnosis from the trusted
   destination. Existing queue rows written before this change are not rewritten.

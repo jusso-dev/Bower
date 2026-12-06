@@ -9,7 +9,7 @@ evidence.
 ## Threats and current controls
 
 - Malicious JSON, log/newline injection and oversized records: strict JSON object
-  parsing, depth 32, 1 MiB ingress limit, structured serialization and JSONL
+  parsing, depth 32, 1 MiB ingress limit, structured serialisation and JSONL
   records written from parsed envelopes. Enum fields (`eventResult`,
   `eventSeverity`, `actor.type`, `security.decision`) accept a declared member name
   (any case) or a declared ordinal only; undefined ordinals, numeric strings and
@@ -88,7 +88,7 @@ evidence.
   the Function identity holds queue-scoped Data Sender and Data Receiver plus
   DCR-scoped Monitoring Metrics Publisher only (compromise of the delivery identity
   cannot write outside the one granted DCR). The Table Storage identity record stores
-  SHA-256 hashes only (`eventId` hash, canonical `EventIdentity`, normalized redacted
+  SHA-256 hashes only (`eventId` hash, canonical `EventIdentity`, normalised redacted
   content hash — never raw `eventId` or payloads) over OAuth (`allowSharedKeyAccess: false`),
   and fails closed with 503 if unavailable. Operator DLQ endpoints (`/v1/dead-letters`,
   `/v1/dead-letters/replay`) reject `Bower.Producer` tokens, return metadata only (never
@@ -256,7 +256,7 @@ evidence.
     naming the collector id its pin maps to (`403` or `collector-mismatch` otherwise), so a
     compromised downstream cannot inject events as another collector.
   - Data on the relay: payloads are stored byte for byte without re-redaction. The relay
-    does not parse raw source data; it deserializes the post-redaction envelope to validate
+    does not parse raw source data; it deserialises the post-redaction envelope to validate
     its identity, accepting policy decision and content fingerprint before enqueueing.
     The relay therefore holds only post-redaction data. Its queue, ledger, retention and
     capacity limits are those of any collector; batches are bounded (500 events, 8 MiB, 8 concurrent).
@@ -442,7 +442,7 @@ Treat pseudonymised identifiers as potentially personal information.
 
 Guided privacy editing validates both the original and generated YAML with the
 collector's strict loader. It preserves advanced configuration outside the form,
-requires operator authorization and uses the existing two-person version review
+requires operator authorisation and uses the existing two-person version review
 and audited assignment flow. Its preview accepts only a server-owned synthetic
 event and applies built-in protection after the candidate profile, so form choices
 cannot expose an unprotected preview. No user-supplied sample paths are read.
@@ -494,7 +494,7 @@ visible alongside successful eventual-delivery checks.
   against `BOWER_MANAGEMENT_COMMAND_TRUSTED_KEYS`, enforcing NIST P-256 curve OID,
   collector ID binding, canonical SHA-256 digest equality, and validity windows with
   5-minute skew bounds. Unverified or mismatched payloads are ignored without modifying
-  active authorization or intake state.
+  active authorisation or intake state.
 - **Agent endpoint isolation:** agents registering via `POST /api/agents/heartbeat` are
   bound to their first-seen principal object ID and remain paused in `Pending` until
   approved. Target collector URLs are restricted to HTTPS (or loopback HTTP) with no

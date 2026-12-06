@@ -912,7 +912,7 @@ conditions and retain the source log until the cause is resolved.
 An operational redaction or pack-detection failure likewise returns the bounded
 reason `redaction-unavailable` and follows the same retry path without persisting
 the event. Malformed input and policy rejection remain distinct. The authenticated
-operator tap (`bower tap --stage redacted`, when enabled and authorized) can show
+operator tap (`bower tap --stage redacted`, when enabled and authorised) can show
 the bounded reason, stage and action without an event body; WEC status otherwise
 reports generic retries/backpressure. The tap is transient and bounded, and can
 drop records; it is not a durable alert. These early refusals do not enqueue a
@@ -933,7 +933,7 @@ escalate before it expires. Preserve the upstream records, correct the cause usi
 trusted configuration, then verify the bookmark resumes and reconcile source and
 destination identities before declaring recovery. Rows already accepted under an altered identity cannot be
 automatically reconstructed or repaired; investigate and replay from the source
-where retained, with independent destination reconciliation. The behavior is not
+where retained, with independent destination reconciliation. The behaviour is not
 evidence of lossless UDP or of a completed Sentinel alert qualification.
 
 ## 11. Known limits

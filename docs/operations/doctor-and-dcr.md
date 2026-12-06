@@ -88,7 +88,7 @@ object or array: the transformation reads its members, so a plain string would l
 every derived column empty), and the privacy engine truncates strings above
 `maximumFieldLength` (default 32,768) at intake so the limit is rarely reached.
 
-Each payload is re-serialized once with `Utf8JsonReader`/`Utf8JsonWriter` (no DOM),
+Each payload is re-serialised once with `Utf8JsonReader`/`Utf8JsonWriter` (no DOM),
 and sizes are measured on exactly the bytes uploaded. A payload that can never be
 uploaded (not one JSON object, deeper than 64 levels, a repeated top-level property,
 invalid escapes) is dead-lettered alone as `payload-invalid-json`; a payload whose
