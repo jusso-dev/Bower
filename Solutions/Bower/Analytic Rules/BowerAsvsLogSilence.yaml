@@ -9,7 +9,7 @@ requiredDataConnectors:
   - connectorId: BowerLogsIngestion
     dataTypes:
       - BowerSecurity_CL
-queryFrequency: 15m
+queryFrequency: 1h
 queryPeriod: 7d
 triggerOperator: gt
 triggerThreshold: 0

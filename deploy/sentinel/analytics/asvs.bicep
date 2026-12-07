@@ -140,7 +140,8 @@ resource alertRules 'Microsoft.SecurityInsights/alertRules@2025-09-01' = [for ru
     enabled: enableRules
     severity: rule.severity
     query: rule.query
-    queryFrequency: rule.key == 'bower-asvs-log-silence' ? 'PT15M' : 'PT5M'
+    // Sentinel requires queryFrequency >= PT1H whenever queryPeriod >= P2D (log-silence uses P7D).
+    queryFrequency: rule.key == 'bower-asvs-log-silence' ? 'PT1H' : 'PT5M'
     queryPeriod: rule.period
     triggerOperator: 'GreaterThan'
     triggerThreshold: 0

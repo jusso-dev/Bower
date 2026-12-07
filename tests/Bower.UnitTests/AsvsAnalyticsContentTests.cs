@@ -148,6 +148,8 @@ public sealed partial class AsvsAnalyticsContentTests
         Assert.Contains($"let recordThreshold = {Default("exportRecordThreshold")};", Read("rules", "asvs", "mass-export.kql"), StringComparison.Ordinal);
         Assert.Contains($"let exportThreshold = {Default("exportCountThreshold")};", Read("rules", "asvs", "mass-export.kql"), StringComparison.Ordinal);
         Assert.Contains($"let silence = {Default("silenceMinutes")}m;", Read("rules", "asvs", "log-silence.kql"), StringComparison.Ordinal);
+        // Sentinel rejects Scheduled rules with queryPeriod >= P2D when queryFrequency < PT1H.
+        Assert.Contains("queryFrequency: rule.key == 'bower-asvs-log-silence' ? 'PT1H' : 'PT5M'", bicep, StringComparison.Ordinal);
     }
 
     [GeneratedRegex(@"\b(?<column>[A-Z][A-Za-z]+)\b")]
