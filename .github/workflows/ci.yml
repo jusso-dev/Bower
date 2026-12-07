@@ -113,6 +113,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: uvx zizmor==1.31.1 --format github --min-severity high .github
 
+  formal-proofs:
+    # Run the Z3 formal verification models on every PR and push; fails the build on any sat/error.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Z3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+      - name: Run Z3 formal proofs
+        run: bash tests/formal/run_z3_proofs.sh
+
   build-test:
     needs: [changes, version]
     if: needs.changes.outputs.dotnet == 'true'
@@ -876,7 +891,7 @@ jobs:
   ci-success:
     name: ci-success
     if: always()
-    needs: [changes, version, workflow-lint, build-test, linux-arm64, windows-event-log, infrastructure, monitoring-windows, powershell, ui, e2e, docker, docker-arm64, publish, publish-macos, package-linux, package-windows, install-linux, install-windows]
+    needs: [changes, version, workflow-lint, formal-proofs, build-test, linux-arm64, windows-event-log, infrastructure, monitoring-windows, powershell, ui, e2e, docker, docker-arm64, publish, publish-macos, package-linux, package-windows, install-linux, install-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected check to pass
@@ -888,7 +903,7 @@ jobs:
           results = json.loads(os.environ['RESULTS'])
           failed = {name: job['result'] for name, job in results.items()
                     if job['result'] not in ('success', 'skipped')}
-          for required in ('changes', 'version', 'workflow-lint'):
+          for required in ('changes', 'version', 'workflow-lint', 'formal-proofs'):
               if results[required]['result'] != 'success':
                   failed[required] = results[required]['result']
           selected = results['changes'].get('outputs', {})

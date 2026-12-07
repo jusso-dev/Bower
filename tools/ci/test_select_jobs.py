@@ -219,7 +219,7 @@ class MergeGateTests(unittest.TestCase):
         workflow = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         script = workflow.read_text(encoding="utf-8").split("python3 - <<'PYTHON'\n", 1)[1]
         script = textwrap.dedent(script.split("          PYTHON", 1)[0])
-        jobs = ("changes", "version", "workflow-lint", "build-test", "linux-arm64", "infrastructure",
+        jobs = ("changes", "version", "workflow-lint", "formal-proofs", "build-test", "linux-arm64", "infrastructure",
                 "monitoring-windows", "powershell", "ui", "e2e", "windows-event-log", "docker",
                 "docker-arm64", "publish", "publish-macos", "package-linux", "package-windows",
                 "install-linux", "install-windows")
@@ -244,7 +244,7 @@ class MergeGateTests(unittest.TestCase):
             self.assertNotEqual(0, self.gate({"version": state}))
 
     def test_selection_and_lint_must_run(self):
-        for job in ("changes", "workflow-lint"):
+        for job in ("changes", "workflow-lint", "formal-proofs"):
             self.assertNotEqual(0, self.gate({job: "skipped"}))
 
     def test_gate_groups_match_the_selector(self):
