@@ -14,10 +14,21 @@ import sys
 import threading
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-USER_AGENT = "Bower-Docs-Link-Checker/1.0 (+https://github.com/jusso-dev/Bower)"
+# Keep URLs out of the User-Agent: some government WAFs (cyber.gov.au) silently drop
+# requests whose User-Agent contains one, which surfaces as a read timeout.
+USER_AGENT = "Bower-Docs-Link-Checker/1.0 (jusso-dev/Bower)"
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# Links into this repository on the default branch, and into the published site itself,
+# are verified against the checkout and build output instead of over HTTP. GitHub
+# rate-limits the hundreds of edit/blob links the site carries (HTTP 429).
+OWN_REPO_PREFIX = "https://github.com/jusso-dev/Bower/"
+OWN_REPO_FILE_VIEWS = ("blob", "tree", "edit", "raw")
+OWN_REPO_BRANCH = "main"
+OWN_SITE_PREFIX = "https://jusso-dev.github.io/Bower/"
 
 SKIPPED_EXACT_HOSTS = frozenset({
     "localhost",
@@ -52,7 +63,8 @@ DOCUMENTATION_NETS = (
     ipaddress.ip_network("2001:db8::/32"),
 )
 
-RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+RATE_LIMITED_STATUS = 429
+RETRYABLE_STATUSES = frozenset({408, RATE_LIMITED_STATUS, 500, 502, 503, 504})
 HEAD_FALLBACK_STATUSES = frozenset({400, 403, 405, 501})
 
 
@@ -121,6 +133,21 @@ def make_safe_opener(ignore_prefixes: tuple[str, ...] = ()):
 def normalise_probe_url(url: str) -> str:
     parsed = urlsplit(url)
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ""))
+
+
+def local_target(url: str, site_root: Path, repo_root: Path) -> list[Path] | None:
+    """Return candidate local paths backing ``url`` (valid if any exists), or None to probe it."""
+    path = unquote(urlsplit(url).path)
+    if url.startswith(OWN_SITE_PREFIX):
+        rel = path[len(urlsplit(OWN_SITE_PREFIX).path):].strip("/")
+        base = site_root / rel
+        return [base, base / "index.html", base.with_name(base.name + ".html")] if rel else [site_root / "index.html"]
+    if url.startswith(OWN_REPO_PREFIX):
+        parts = path[len(urlsplit(OWN_REPO_PREFIX).path):].split("/")
+        if len(parts) >= 3 and parts[0] in OWN_REPO_FILE_VIEWS and parts[1] == OWN_REPO_BRANCH:
+            rel = "/".join(part for part in parts[2:] if part)
+            return [repo_root / rel] if rel else [repo_root]
+    return None
 
 
 def collect_external_links(
@@ -262,17 +289,33 @@ def check_site(
     per_host_delay: float = 0.05,
     dry_run: bool = False,
     opener=None,
-) -> tuple[int, list[tuple[str, str, list[str]]]]:
+    repo_root: Path = REPO_ROOT,
+) -> tuple[int, list[tuple[str, str, list[str]]], list[tuple[str, str, list[str]]]]:
+    """Return (total, failures, rate_limited).
+
+    ``rate_limited`` holds links the host kept answering with HTTP 429. Throttling says
+    nothing about whether the link resolves, so callers report these without failing.
+    """
     links = collect_external_links(root, ignore_prefixes=ignore_prefixes)
     if dry_run:
-        return len(links), []
+        return len(links), [], []
+
+    failures: list[tuple[str, str, list[str]]] = []
+    rate_limited: list[tuple[str, str, list[str]]] = []
+    remote: dict[str, list[str]] = {}
+    site_root = root.resolve()
+    for url, pages in links.items():
+        candidates = local_target(url, site_root, repo_root)
+        if candidates is None:
+            remote[url] = pages
+        elif not any(candidate.exists() for candidate in candidates):
+            failures.append((url, "not found in the checkout or built site", pages))
 
     open_fn = opener if opener is not None else make_safe_opener(ignore_prefixes=ignore_prefixes)
     host_locks = {
         (urlsplit(url).hostname or "").lower(): threading.Lock()
-        for url in links
+        for url in remote
     }
-    failures: list[tuple[str, str, list[str]]] = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
         futures = {
             executor.submit(
@@ -285,15 +328,20 @@ def check_site(
                 host_locks=host_locks,
                 per_host_delay=per_host_delay,
             ): (url, pages)
-            for url, pages in links.items()
+            for url, pages in remote.items()
         }
         for future in as_completed(futures):
             url, pages = futures[future]
             ok, detail = future.result()
-            if not ok:
+            if ok:
+                continue
+            if detail.startswith(f"HTTP {RATE_LIMITED_STATUS}"):
+                rate_limited.append((url, detail, pages))
+            else:
                 failures.append((url, detail, pages))
     failures.sort(key=lambda item: item[0])
-    return len(links), failures
+    rate_limited.sort(key=lambda item: item[0])
+    return len(links), failures, rate_limited
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -309,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ignore_prefixes = load_ignore_prefixes(args.ignore_file)
     try:
-        total, failures = check_site(
+        total, failures, rate_limited = check_site(
             args.site_dir,
             ignore_prefixes=ignore_prefixes,
             timeout=args.timeout,
@@ -324,14 +372,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(f"Discovered {total} unique external URL(s) in {args.site_dir}.")
         return 0
-    if failures:
-        for url, detail, pages in failures:
+    for label, entries in (("RATE-LIMITED", rate_limited), ("BROKEN", failures)):
+        for url, detail, pages in entries:
             sample = ", ".join(pages[:3])
             extra = f" (+{len(pages) - 3} more)" if len(pages) > 3 else ""
-            print(f"BROKEN {url} ({detail}) — referenced from {sample}{extra}", file=sys.stderr)
+            print(f"{label} {url} ({detail}) — referenced from {sample}{extra}", file=sys.stderr)
+    if rate_limited:
+        print(f"{len(rate_limited)} external URL(s) stayed rate-limited and were not verified.", file=sys.stderr)
+    if failures:
         print(f"{len(failures)} of {total} external URL(s) failed.", file=sys.stderr)
         return 1
-    print(f"Checked {total} unique external URL(s) in {args.site_dir}: all reachable.")
+    print(f"Checked {total} unique external URL(s) in {args.site_dir}: none broken.")
     return 0
 
 

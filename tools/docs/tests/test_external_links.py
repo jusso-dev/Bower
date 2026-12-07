@@ -157,14 +157,81 @@ class ExternalLinkCheckTests(unittest.TestCase):
                 '<a href="https://docs.python.org/missing">Missing</a>',
                 encoding="utf-8",
             )
-            total, failures = mod.check_site(root, retries=0, workers=2, opener=fake_opener)
+            total, failures, rate_limited = mod.check_site(root, retries=0, workers=2, opener=fake_opener)
 
         self.assertEqual(total, 3)
         self.assertEqual(len(failures), 1)
+        self.assertEqual(rate_limited, [])
         self.assertEqual(failures[0][0], "https://docs.python.org/missing")
         self.assertEqual(failures[0][1], "HTTP 404")
         self.assertIn(("HEAD", "https://docs.python.org/head-blocked"), seen)
         self.assertIn(("GET", "https://docs.python.org/head-blocked"), seen)
+
+    def test_user_agent_contains_no_url(self):
+        # cyber.gov.au's WAF silently drops requests whose User-Agent carries a URL.
+        mod = load_external_links()
+        self.assertNotIn("://", mod.USER_AGENT)
+
+    def test_own_repo_and_site_links_are_checked_locally(self):
+        mod = load_external_links()
+        probed: list[str] = []
+
+        def fake_opener(req, timeout=15.0):
+            probed.append(req.full_url)
+            return _FakeResponse(200)
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            repo = base / "repo"
+            site = base / "site"
+            (repo / "docs" / "guide").mkdir(parents=True)
+            (repo / "docs" / "guide" / "a b.md").write_text("x", encoding="utf-8")
+            (site / "guide").mkdir(parents=True)
+            (site / "guide" / "index.html").write_text(
+                '<a href="https://github.com/jusso-dev/Bower/edit/main/docs/guide/a%20b.md">Edit</a>'
+                '<a href="https://github.com/jusso-dev/Bower/tree/main/docs/guide">Tree</a>'
+                '<a href="https://github.com/jusso-dev/Bower/blob/main/docs/gone.md">Gone</a>'
+                '<link rel="canonical" href="https://jusso-dev.github.io/Bower/guide/">'
+                '<a href="https://jusso-dev.github.io/Bower/">Home</a>'
+                '<a href="https://jusso-dev.github.io/Bower/missing/">Missing page</a>'
+                '<a href="https://github.com/jusso-dev/Bower/pull/1">PR</a>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text("", encoding="utf-8")
+            (site / "404.html").write_text(
+                '<link rel="canonical" href="https://jusso-dev.github.io/Bower/404.html/">', encoding="utf-8"
+            )
+            total, failures, rate_limited = mod.check_site(
+                site, retries=0, workers=1, opener=fake_opener, repo_root=repo
+            )
+
+        self.assertEqual(total, 8)
+        self.assertEqual(rate_limited, [])
+        self.assertEqual(probed, ["https://github.com/jusso-dev/Bower/pull/1"])
+        self.assertEqual(
+            [url for url, _, _ in failures],
+            [
+                "https://github.com/jusso-dev/Bower/blob/main/docs/gone.md",
+                "https://jusso-dev.github.io/Bower/missing/",
+            ],
+        )
+
+    def test_persistent_rate_limiting_is_reported_without_failing(self):
+        mod = load_external_links()
+
+        def throttled(req, timeout=15.0):
+            if req.full_url.endswith("/throttled"):
+                raise HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "300"}, None)
+            raise HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "index.html").write_text(
+                '<a href="https://docs.python.org/throttled">Throttled</a>', encoding="utf-8"
+            )
+            total, failures, rate_limited = mod.check_site(root, retries=2, workers=1, opener=throttled)
+            self.assertEqual(failures, [])
+            self.assertEqual([url for url, _, _ in rate_limited], ["https://docs.python.org/throttled"])
 
 
 if __name__ == "__main__":
