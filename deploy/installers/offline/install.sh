@@ -106,13 +106,44 @@ fi
 
 # Install the package for this host after checking the bundle's checksums.
 (cd "$here" && sha256sum --check --strict --quiet SHA256SUMS) || die "package checksum mismatch"
+
+# Resolve the target package exclusively from the verified SHA256SUMS manifest and reject
+# extra matching packages in packages/ so an unlisted package can never be installed.
+select_verified_package() {
+  local ext="$1"
+  local -a manifest_matches=()
+  local -a disk_matches=()
+  local _hash rel
+
+  while read -r _hash rel; do
+    [ -n "$rel" ] || continue
+    case "$rel" in
+      packages/*."$ext")
+        [[ "$rel" != *".."* ]] || die "invalid package path in SHA256SUMS: $rel"
+        manifest_matches+=("$rel")
+        ;;
+    esac
+  done <"$here/SHA256SUMS"
+
+  [ "${#manifest_matches[@]}" -eq 1 ] || die "expected exactly 1 .$ext package in SHA256SUMS (found ${#manifest_matches[@]})"
+
+  while IFS= read -r -d '' found; do
+    disk_matches+=("$found")
+  done < <(find "$here/packages" -maxdepth 1 -type f -name "*.$ext" -print0)
+
+  [ "${#disk_matches[@]}" -eq 1 ] || die "unexpected extra .$ext package in packages/ (found ${#disk_matches[@]})"
+  [ "${disk_matches[0]}" = "$here/${manifest_matches[0]}" ] || die "selected .$ext package does not match verified SHA256SUMS manifest"
+
+  (cd "$here" && grep -F "  ${manifest_matches[0]}" SHA256SUMS | sha256sum --check --strict --quiet) \
+    || die "selected package checksum mismatch"
+  printf '%s' "$here/${manifest_matches[0]}"
+}
+
 if command -v dpkg >/dev/null 2>&1 && [ -f /etc/debian_version ]; then
-  package="$(find "$here/packages" -name 'bower-collector_*.deb' | head -n 1)"
-  [ -n "$package" ] || die "no deb package in packages/"
+  package="$(select_verified_package deb)"
   dpkg -i "$package" >/dev/null
 elif command -v rpm >/dev/null 2>&1; then
-  package="$(find "$here/packages" -name 'bower-collector-*.rpm' | head -n 1)"
-  [ -n "$package" ] || die "no rpm package in packages/"
+  package="$(select_verified_package rpm)"
   rpm -U --replacepkgs --quiet "$package"
 else
   die "neither dpkg nor rpm is available"

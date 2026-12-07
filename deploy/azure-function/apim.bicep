@@ -194,6 +194,7 @@ var internalPolicyXml = '''
         </return-response>
       </when>
     </choose>
+    <validate-content unspecified-content-type-action="ignore" max-size="1048576" size-exceeded-action="prevent" />
     <validate-azure-ad-token tenant-id="__TENANT_ID__" header-name="Authorization" failed-validation-httpcode="401" failed-validation-error-message="Unauthorized" output-token-variable-name="bowerToken">
       <audiences>
         <audience>__AUDIENCE__</audience>
@@ -303,6 +304,7 @@ resource partnerApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05
         </return-response>
       </when>
     </choose>
+    <validate-content unspecified-content-type-action="ignore" max-size="1048576" size-exceeded-action="prevent" />
     <set-backend-service backend-id="bower-function" />
   </inbound>
   <backend>
@@ -366,6 +368,7 @@ __IP_ENTRIES__
     </choose>
     <rate-limit-by-key calls="__CALLS__" renewal-period="__RENEWAL__" counter-key="@(context.Subscription.Id)" remaining-calls-header-name="X-RateLimit-Remaining" retry-after-header-name="Retry-After" />
     <set-header name="Ocp-Apim-Subscription-Key" exists-action="delete" />
+    <set-query-parameter name="subscription-key" exists-action="delete" />
     <set-header name="Authorization" exists-action="delete" />
     <authentication-managed-identity resource="api://__AUDIENCE__" client-id="__UAMI_CLIENT_ID__" />
   </inbound>

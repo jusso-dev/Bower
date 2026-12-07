@@ -37,7 +37,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('x64', 'arm64')][string] $Architecture,
     [Parameter(Mandatory)][ValidatePattern('^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})(-(dev|rc)\.(0|[1-9]\d{0,4}))?$')][string] $Version,
     [Parameter(Mandatory)][ValidateRange(0, 65535)][int] $BuildNumber,
-    [Parameter(Mandatory)][string] $OutputDirectory
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [switch] $RequireSigning
 )
 
 Set-StrictMode -Version 3.0
@@ -92,14 +93,31 @@ foreach ($file in 'collector\Bower.Collector.exe', 'collector\e_sqlite3.dll', 'c
 }
 
 $signing = [bool]$env:BOWER_SIGN_PFX_FILE
+if ($RequireSigning -and -not $signing) {
+    throw 'Signing is required (-RequireSigning) but BOWER_SIGN_PFX_FILE is not set.'
+}
 $certificate = $null
 $signtool = ''
 $stage = $null
 try {
     if ($signing) {
         $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]'UserKeySet, PersistKeySet'
-        $certificate = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
-            $env:BOWER_SIGN_PFX_FILE, ($env:BOWER_SIGN_PFX_PASSWORD ?? ''), $flags)
+        $signingPassword = if ($null -ne $env:BOWER_SIGN_PFX_PASSWORD) { $env:BOWER_SIGN_PFX_PASSWORD } else { '' }
+        try {
+            $certificate = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
+                $env:BOWER_SIGN_PFX_FILE, $signingPassword, $flags)
+        }
+        catch [System.Security.Cryptography.CryptographicException] {
+            if (-not $RequireSigning -and [string]::IsNullOrEmpty($signingPassword)) {
+                Write-Warning 'BOWER_SIGN_PFX_PASSWORD is not set for a password-protected PFX; building unsigned packages because -RequireSigning is not set.'
+                $signing = $false
+            }
+            else {
+                throw
+            }
+        }
+    }
+    if ($signing) {
         $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', 'CurrentUser')
         $store.Open('ReadWrite')
         $store.Add($certificate)

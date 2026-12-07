@@ -664,8 +664,8 @@ jobs:
           echo "$NFPM_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" nfpm
           echo "$RUNNER_TEMP" >>"$GITHUB_PATH"
-      - name: Load the package signing key (main, release tags and main dispatch)
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      - name: Load the package signing key (main and release tags)
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         env:
           GPG_KEY: ${{ secrets.BOWER_PACKAGE_GPG_KEY }}
           REF_TYPE: ${{ github.ref_type }}
@@ -681,8 +681,8 @@ jobs:
           umask 077
           printf '%s\n' "$GPG_KEY" >"$RUNNER_TEMP/package-signing.asc"
           echo "BOWER_GPG_KEY_FILE=$RUNNER_TEMP/package-signing.asc" >>"$GITHUB_ENV"
-      - name: Build deb, rpm and offline bundles (signed on main, release tags and main dispatch)
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      - name: Build deb, rpm and offline bundles (signed on main and release tags)
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         env:
           NFPM_PASSPHRASE: ${{ secrets.BOWER_PACKAGE_GPG_PASSPHRASE }}
           BOWER_VERSION: ${{ needs.version.outputs.version }}
@@ -694,7 +694,7 @@ jobs:
           # for the install-linux upgrade and downgrade-refusal test. Unsigned.
           BOWER_GPG_KEY_FILE='' deploy/installers/linux/build.sh artefacts/bower-linux-x64 amd64 "$BOWER_CORE-dev.0" dist-upgrade-test
       - name: Build deb, rpm and offline bundles (unsigned on PRs and branches)
-        if: ${{ !((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+        if: ${{ !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) }}
         env:
           BOWER_VERSION: ${{ needs.version.outputs.version }}
           BOWER_CORE: ${{ needs.version.outputs.core }}
@@ -740,8 +740,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           wix extension add --global "WixToolset.Util.wixext/$env:WIX_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Load the code-signing certificate (main, release tags and main dispatch)
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      - name: Load the code-signing certificate (main and release tags)
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         env:
           SIGNING_PFX: ${{ secrets.BOWER_WINDOWS_SIGNING_PFX }}
           REF_TYPE: ${{ github.ref_type }}
@@ -757,17 +757,20 @@ jobs:
           $path = Join-Path $env:RUNNER_TEMP 'signing.pfx'
           [System.IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:SIGNING_PFX))
           "BOWER_SIGN_PFX_FILE=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Build MSI and offline bundles (signed on main, release tags and main dispatch)
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      - name: Build MSI and offline bundles (signed on main and release tags)
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         env:
           BOWER_SIGN_PFX_PASSWORD: ${{ secrets.BOWER_WINDOWS_SIGNING_PFX_PASSWORD }}
           BOWER_VERSION: ${{ needs.version.outputs.version }}
           BOWER_BUILD: ${{ needs.version.outputs.build }}
           BOWER_CORE: ${{ needs.version.outputs.core }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
+          $requireSigning = ($env:REF_TYPE -eq 'tag')
           foreach ($arch in 'x64', 'arm64') {
             ./deploy/installers/windows/build.ps1 -ArtefactDirectory "artefacts/bower-win-$arch" `
-              -Architecture $arch -Version $env:BOWER_VERSION -BuildNumber $env:BOWER_BUILD -OutputDirectory dist
+              -Architecture $arch -Version $env:BOWER_VERSION -BuildNumber $env:BOWER_BUILD -OutputDirectory dist `
+              -RequireSigning:$requireSigning
           }
           # Test only, never released: the same binaries as an older MSI (<core>-dev.0,
           # ProductVersion MAJOR.MINOR.0) for the install-windows upgrade and downgrade test.
@@ -779,7 +782,7 @@ jobs:
           ./deploy/installers/windows/build.ps1 -ArtefactDirectory artefacts/bower-win-x64 `
             -Architecture x64 -Version "$env:BOWER_CORE-dev.0" -BuildNumber 65535 -OutputDirectory dist-upgrade-test/later-build
       - name: Build MSI and offline bundles (unsigned on PRs and branches)
-        if: ${{ !((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+        if: ${{ !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) }}
         env:
           BOWER_VERSION: ${{ needs.version.outputs.version }}
           BOWER_BUILD: ${{ needs.version.outputs.build }}

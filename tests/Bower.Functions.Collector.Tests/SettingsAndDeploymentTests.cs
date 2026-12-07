@@ -245,7 +245,9 @@ public sealed class SettingsAndDeploymentTests
         Assert.Contains("<rate-limit-by-key", apim, StringComparison.Ordinal);
         Assert.Contains("retry-after-header-name=\"Retry-After\"", apim, StringComparison.Ordinal);
         Assert.Contains("<set-header name=\"Ocp-Apim-Subscription-Key\" exists-action=\"delete\" />", apim, StringComparison.Ordinal);
+        Assert.Contains("<set-query-parameter name=\"subscription-key\" exists-action=\"delete\" />", apim, StringComparison.Ordinal);
         Assert.Contains("<set-header name=\"Authorization\" exists-action=\"delete\" />", apim, StringComparison.Ordinal);
+        Assert.Equal(2, CountOf(apim, "<validate-content unspecified-content-type-action=\"ignore\" max-size=\"1048576\" size-exceeded-action=\"prevent\" />"));
         Assert.Contains("<authentication-managed-identity", apim, StringComparison.Ordinal);
         Assert.Contains("Outbound VNet integration requires apimSku=StandardV2", apim, StringComparison.Ordinal);
         // Never leak subscription keys or expose operator dead-letter routes on the producer gateway.

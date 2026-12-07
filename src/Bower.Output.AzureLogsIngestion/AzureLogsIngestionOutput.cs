@@ -33,13 +33,18 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         // One controller per output (one DCR stream), or one per delivery with
         // ConcurrencyScope.Delivery. MaximumConcurrency is its ceiling.
         concurrency = new AdaptiveConcurrencyController(options.MaximumConcurrency);
-        clientOptions ??= new LogsIngestionClientOptions();
-        // Bound HTTP connection pool lifetime so long-running collectors recycle sockets cleanly
-        // and follow DNS/VIP changes without accumulating stale handles.
-        clientOptions.Transport ??= new HttpClientTransport(new HttpClient(new SocketsHttpHandler
+        if (clientOptions is null)
         {
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-        }));
+            // Bound HTTP connection pool lifetime so long-running collectors recycle sockets cleanly
+            // and follow DNS/VIP changes without accumulating stale handles.
+            clientOptions = new LogsIngestionClientOptions
+            {
+                Transport = new HttpClientTransport(new HttpClient(new SocketsHttpHandler
+                {
+                    PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+                }))
+            };
+        }
         // Long server delays belong in the durable queue, never an in-memory SDK sleep.
         clientOptions.RetryPolicy = new DurableRetryPolicy(clientOptions.Retry);
         clientOptions.AddPolicy(new ConcurrencyObserverPolicy(clock), HttpPipelinePosition.PerRetry);
