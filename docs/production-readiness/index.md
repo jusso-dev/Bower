@@ -1,14 +1,31 @@
 # Production readiness
 
-**Status (11 November 2026): not production-ready.** The scoped rollout is Windows WEF/WEC
-(`ForwardedEvents`) and firewall syslog → Bower collector → Microsoft Sentinel through the
+**Status (7 December 2026): host-collector rollout (WEF/WEC + firewall syslog) not yet production-ready; serverless Azure Functions + APIM Basic v2 path live-tenant-qualified for its tested scope.**
+The scoped host rollout is Windows WEF/WEC (`ForwardedEvents`) and firewall syslog → Bower collector → Microsoft Sentinel through the
 Logs Ingestion API. All seven readiness gaps have a guide and live evidence. The 72-hour
 re-soak (`8f615b8`) failed on **both** collectors: growth and an unexplained DCR alert on both,
-and the WEC's exact-delivery check is blocked by a missing native export window. WEC latency
-now passes, consistent with #178's group commit but not isolated from the change from
-credit-limited `t3` to `m6i.large` hosts. The earlier 24-hour soak also failed. Release check 7
-stays open. Release packages are unsigned; signing is deferred. The C# collector is the only
+and the WEC's exact-delivery check is blocked by a missing native export window. Post-soak
+investigation fixed the identified resource-growth contributors (Workstation GC on native
+packages, unified SQLite pool on WEC, bounded SQLite cache and post-retention WAL truncation,
+read-only suppression probe, bounded HTTP connection lifetime) and DCR HTTP status-code
+visibility with unit tests, but **release check 7 stays open until a fresh re-soak passes**.
+The earlier 24-hour soak also failed. Release signing workflows now fail closed on `v*.*.*`
+tags and sign container images with keyless Cosign OIDC, but release packages remain **unsigned**
+until the GPG and Authenticode signing secrets are provisioned in GitHub. The C# collector is the only
 implementation; the Rust collector was retired in November 2026.
+
+**Serverless Azure Functions + APIM qualification (7 December 2026):** Live tenant testing in
+Australia East ([`functions-apim-20261207-092054`](../evidence/functions-apim-20261207-092054/README.md))
+qualified `Bower.Functions.Collector` (durable Service Bus Standard mode, `.NET 11` Flex
+Consumption) behind **APIM Basic v2** for Pattern A (Entra pass-through) and Pattern B (mTLS +
+subscription key + IP filter + per-partner UAMI token exchange), seeded redaction including all
+December pentest bypass forms (`0` raw markers in Sentinel, `18/18` `sensitive_data_detected`
+alerts), spoofing and bypass refusals, APIM `429` with `Retry-After`, a 15+ minute DCE outage
+with audited `Bower.Management.Api` DLQ replay (`151/151` accepted events arrived, `0` missing,
+`0` duplicates; `1` of `152` attempts returned a transient `503` unretried by the harness),
+and a 30-minute `50 EPS` load run (`90,000/90,000` accepted `202`, `0` HTTP errors, `89,934`
+steady-state + `66` trailing-cache DLQ replayed = `90,000/90,000` distinct in Sentinel).
+VNet-isolated Private Endpoints (`StandardV2` APIM + Service Bus Premium) remain untested live.
 
 Each guide is the step-by-step operator procedure for its gap, for the environments that
 apply (Linux packages, Windows MSI and WEC hosts, Docker, Kubernetes, AWS, Azure VMs and

@@ -33,7 +33,18 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         // One controller per output (one DCR stream), or one per delivery with
         // ConcurrencyScope.Delivery. MaximumConcurrency is its ceiling.
         concurrency = new AdaptiveConcurrencyController(options.MaximumConcurrency);
-        clientOptions ??= new LogsIngestionClientOptions();
+        if (clientOptions is null)
+        {
+            // Bound HTTP connection pool lifetime so long-running collectors recycle sockets cleanly
+            // and follow DNS/VIP changes without accumulating stale handles.
+            clientOptions = new LogsIngestionClientOptions
+            {
+                Transport = new HttpClientTransport(new HttpClient(new SocketsHttpHandler
+                {
+                    PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+                }))
+            };
+        }
         // Long server delays belong in the durable queue, never an in-memory SDK sleep.
         clientOptions.RetryPolicy = new DurableRetryPolicy(clientOptions.Retry);
         clientOptions.AddPolicy(new ConcurrencyObserverPolicy(clock), HttpPipelinePosition.PerRetry);
@@ -125,42 +136,49 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         {
             try
             {
-                for (int index = 0; index < batches.Count; index++)
+                try
                 {
-                    // Back-pressure: wait for a slot under the adaptive limit, in batch order.
-                    await scope.Controller.AcquireAsync(cancellationToken);
-                    if (scope.PausedUntil(clock.GetUtcNow()) is { } until)
+                    for (int index = 0; index < batches.Count; index++)
                     {
-                        scope.Controller.Release();
-                        // Never sent: keep the records retryable behind the destination circuit.
-                        foreach (PreparedRecord record in batches.Skip(index).SelectMany(batch => batch))
+                        // Back-pressure: wait for a slot under the adaptive limit, in batch order.
+                        await scope.Controller.AcquireAsync(cancellationToken);
+                        if (scope.PausedUntil(clock.GetUtcNow()) is { } until)
                         {
-                            uploadFailures.Add(new DeliveryFailure(record.EventId, "destination-azure-paused", true, until));
+                            scope.Controller.Release();
+                            // Never sent: keep the records retryable behind the destination circuit.
+                            foreach (PreparedRecord record in batches.Skip(index).SelectMany(batch => batch))
+                            {
+                                uploadFailures.Add(new DeliveryFailure(record.EventId, "destination-azure-paused", true, until));
+                            }
+
+                            break;
                         }
 
-                        break;
+                        uploads.Add(UploadSlotAsync(batches[index], cancellationToken));
                     }
+                }
+                finally
+                {
+                    // Observe every started upload, even when cancellation stopped the loop.
+                    await Task.WhenAll(uploads).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                }
 
-                    uploads.Add(UploadSlotAsync(batches[index], cancellationToken));
+                await Task.WhenAll(uploads);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !acknowledged.IsEmpty)
+            {
+                // Every upload has stopped. Preserve successful owned batches when a later
+                // request or slot wait was cancelled; do not replay known acknowledgements.
+                HashSet<string> settled = new(acknowledged.Concat(uploadFailures.Select(item => item.EventId)), StringComparer.Ordinal);
+                foreach (PreparedRecord record in records.Where(item => !settled.Contains(item.EventId)))
+                {
+                    uploadFailures.Add(new DeliveryFailure(record.EventId, "destination-azure-cancelled", true, null));
                 }
             }
-            finally
-            {
-                // Observe every started upload, even when cancellation stopped the loop.
-                await Task.WhenAll(uploads).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            }
-
-            await Task.WhenAll(uploads);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !acknowledged.IsEmpty)
+        finally
         {
-            // Every upload has stopped. Preserve successful owned batches when a later
-            // request or slot wait was cancelled; do not replay known acknowledgements.
-            HashSet<string> settled = new(acknowledged.Concat(uploadFailures.Select(item => item.EventId)), StringComparer.Ordinal);
-            foreach (PreparedRecord record in records.Where(item => !settled.Contains(item.EventId)))
-            {
-                uploadFailures.Add(new DeliveryFailure(record.EventId, "destination-azure-cancelled", true, null));
-            }
+            DeliveryScope.Current.Value = null;
         }
 
         HashSet<string> accepted = new(acknowledged, StringComparer.Ordinal);

@@ -1300,7 +1300,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;";
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -1333,7 +1333,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;";
         await command.ExecuteNonQueryAsync(cancellationToken);
         await using SqliteTransaction transaction = await BeginWriteAsync(connection, true, cancellationToken);
         command.Transaction = transaction;
@@ -1363,6 +1363,7 @@ public sealed partial class SqliteEventStore : IDurableEventStore
             PRAGMA foreign_keys = ON;
             PRAGMA wal_autocheckpoint = 1;
             PRAGMA journal_size_limit = {journalLimit};
+            PRAGMA cache_size = -1024;
             PRAGMA cache_spill = OFF;
             """;
         await pragmas.ExecuteNonQueryAsync(cancellationToken);

@@ -339,7 +339,29 @@ public sealed class AdaptiveConcurrencyTests
         OutputConcurrencySnapshot snapshot = output.GetConcurrencySnapshot()!;
         Assert.Equal(1, snapshot.Pauses);
         Assert.Equal(1, snapshot.Throttles);
+        Assert.Equal(429, snapshot.LastErrorStatusCode);
+        Assert.Equal(clock.UtcNow, snapshot.LastErrorAtUtc);
         Assert.Equal(clock.UtcNow.AddMilliseconds(1), snapshot.ProcessLocalPausedUntil);
+    }
+
+    [Fact]
+    public async Task Output_RecordsTransientRetriedHttpErrorInSnapshotEvenWhenUploadRecovers()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        ManualTimestamps clock = new();
+        ScriptedEndpoint endpoint = new((_, attempt) => attempt == 1
+            ? (HttpStatusCode.ServiceUnavailable, null)
+            : (HttpStatusCode.NoContent, null));
+        AzureLogsIngestionOutput output = CreateOutput(endpoint, maximumConcurrency: 2, retries: 1, clock: clock);
+
+        DeliveryResult result = await output.DeliverAsync(Events("recover", 1), token);
+
+        Assert.Equal(["recover-0"], result.AcknowledgedEventIds);
+        Assert.Empty(result.Failures);
+        OutputConcurrencySnapshot snapshot = output.GetConcurrencySnapshot()!;
+        Assert.Equal(1, snapshot.ServerErrors);
+        Assert.Equal(503, snapshot.LastErrorStatusCode);
+        Assert.Equal(clock.GetUtcNow(), snapshot.LastErrorAtUtc);
     }
 
     [Fact]

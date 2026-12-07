@@ -362,6 +362,29 @@ public sealed class QueueDeliveryWorkerTests
         Assert.Equal("relay-rejected:unknown", await command.ExecuteScalarAsync(cancellationToken));
     }
 
+    [Theory]
+    [InlineData("destination-azure-http-429:retry-after-capped", "destination-azure-http-429")]
+    [InlineData("destination-azure-http-503", "destination-azure-http-503")]
+    [InlineData("destination-azure-paused", "destination-azure-paused")]
+    [InlineData("destination-azure-unavailable", "destination-azure-unavailable")]
+    public async Task DeliveryTelemetry_PreservesBoundedAzureHttpFailureCodes(string returnedCode, string expectedLoggedCode)
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (SqliteEventStore store, FakeClock clock) = await CreateStoreAsync(directory, cancellationToken);
+        await EnqueueAsync(store, clock, ["ev-1"], cancellationToken);
+        FakeOutput output = new(events => new DeliveryResult([], [.. events.Select(item =>
+            new DeliveryFailure(item.EventId, returnedCode, true, null))], null));
+        DeliveryActivity activity = new();
+        RecordingLogger logger = new();
+        QueueDeliveryWorker worker = new(store, output, clock, new QueueDeliveryOptions(), logger, activity);
+
+        await worker.DeliverOnceAsync(cancellationToken);
+
+        Assert.Equal(expectedLoggedCode, activity.LastFailure?.Code);
+        Assert.Contains(logger.Messages, line => line.Contains(expectedLoggedCode, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task UnknownDestinationFailure_StaysRetryableWithoutPersistingItsUntrustedCode()
     {

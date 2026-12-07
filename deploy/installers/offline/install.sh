@@ -15,6 +15,7 @@
 #
 # Usage: sudo ./install.sh [--endpoint URL] [--collector-id ID] [--environment NAME]
 #          [--token-file FILE] [--pack-key FILE] [--command-key FILE] [--wait SECONDS]
+#          [--require-signature] [--gpg-key FILE]
 # Exit codes: 0 installed (and enrolled, Pending approval, when a token was given),
 #             2 usage, 3 management refused the token, 4 enrolment not confirmed in time.
 set -euo pipefail
@@ -25,6 +26,8 @@ seed="$here/seed"
 token_file="$seed/enrolment-token"
 pack_key="$seed/pack-trusted.pem"
 command_key="$seed/command-trusted.pem"
+gpg_key="$seed/package-signing.pub"
+require_signature=false
 endpoint=""
 collector_id=""
 environment=""
@@ -33,7 +36,7 @@ token_target=/var/lib/bower/enrolment/enrolment-token
 env_file=/etc/bower/bower.env
 
 die() { echo "bower install: $*" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -43,6 +46,8 @@ while [ "$#" -gt 0 ]; do
     --token-file) token_file="${2:?}"; shift 2 ;;
     --pack-key) pack_key="${2:?}"; shift 2 ;;
     --command-key) command_key="${2:?}"; shift 2 ;;
+    --gpg-key) gpg_key="${2:?}"; shift 2 ;;
+    --require-signature) require_signature=true; shift ;;
     --wait) wait_seconds="${2:?}"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "unknown option: $1" >&2; usage ;;
@@ -83,15 +88,62 @@ if [ -f "$token_file" ]; then
   [ -n "${settings[BOWER_MANAGEMENT_ENDPOINT]:-}" ] || die "an enrolment token needs --endpoint or BOWER_MANAGEMENT_ENDPOINT" 2
 fi
 
+# Verify package signature when --require-signature is set, then check SHA256SUMS.
+if [ "$require_signature" = true ]; then
+  [ ! -f "$here/UNSIGNED.txt" ] || die "refusing unsigned bundle (--require-signature)"
+  [ -f "$here/SHA256SUMS.asc" ] || die "missing SHA256SUMS.asc signature (--require-signature)"
+  [ -f "$gpg_key" ] || die "missing public GPG key for signature verification: $gpg_key (--gpg-key)"
+  command -v gpg >/dev/null 2>&1 || die "gpg is required to verify bundle signatures"
+  verify_gnupg="$(mktemp -d)"
+  chmod 0700 "$verify_gnupg"
+  if ! gpg --homedir "$verify_gnupg" --batch --import "$gpg_key" >/dev/null 2>&1 \
+    || ! gpg --homedir "$verify_gnupg" --batch --verify "$here/SHA256SUMS.asc" "$here/SHA256SUMS" >/dev/null 2>&1; then
+    rm -rf "$verify_gnupg"
+    die "GPG signature verification failed for SHA256SUMS.asc"
+  fi
+  rm -rf "$verify_gnupg"
+fi
+
 # Install the package for this host after checking the bundle's checksums.
 (cd "$here" && sha256sum --check --strict --quiet SHA256SUMS) || die "package checksum mismatch"
+
+# Resolve the target package exclusively from the verified SHA256SUMS manifest and reject
+# extra matching packages in packages/ so an unlisted package can never be installed.
+select_verified_package() {
+  local ext="$1"
+  local -a manifest_matches=()
+  local -a disk_matches=()
+  local _hash rel
+
+  while read -r _hash rel; do
+    [ -n "$rel" ] || continue
+    case "$rel" in
+      packages/*."$ext")
+        [[ "$rel" != *".."* ]] || die "invalid package path in SHA256SUMS: $rel"
+        manifest_matches+=("$rel")
+        ;;
+    esac
+  done <"$here/SHA256SUMS"
+
+  [ "${#manifest_matches[@]}" -eq 1 ] || die "expected exactly 1 .$ext package in SHA256SUMS (found ${#manifest_matches[@]})"
+
+  while IFS= read -r -d '' found; do
+    disk_matches+=("$found")
+  done < <(find "$here/packages" -maxdepth 1 -type f -name "*.$ext" -print0)
+
+  [ "${#disk_matches[@]}" -eq 1 ] || die "unexpected extra .$ext package in packages/ (found ${#disk_matches[@]})"
+  [ "${disk_matches[0]}" = "$here/${manifest_matches[0]}" ] || die "selected .$ext package does not match verified SHA256SUMS manifest"
+
+  (cd "$here" && grep -F "  ${manifest_matches[0]}" SHA256SUMS | sha256sum --check --strict --quiet) \
+    || die "selected package checksum mismatch"
+  printf '%s' "$here/${manifest_matches[0]}"
+}
+
 if command -v dpkg >/dev/null 2>&1 && [ -f /etc/debian_version ]; then
-  package="$(find "$here/packages" -name 'bower-collector_*.deb' | head -n 1)"
-  [ -n "$package" ] || die "no deb package in packages/"
+  package="$(select_verified_package deb)"
   dpkg -i "$package" >/dev/null
 elif command -v rpm >/dev/null 2>&1; then
-  package="$(find "$here/packages" -name 'bower-collector-*.rpm' | head -n 1)"
-  [ -n "$package" ] || die "no rpm package in packages/"
+  package="$(select_verified_package rpm)"
   rpm -U --replacepkgs --quiet "$package"
 else
   die "neither dpkg nor rpm is available"

@@ -143,6 +143,9 @@ param httpPerInstanceConcurrency int = 16
 ])
 param storageSku string = 'Standard_ZRS'
 
+@description('Optional resource tags applied to deployed resources.')
+param tags object = {}
+
 var australianRegions = [
   'australiaeast'
   'australiasoutheast'
@@ -178,6 +181,7 @@ var serviceBusDataReceiverRole = subscriptionResourceId('Microsoft.Authorization
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   name: storageName
   location: regionGuard
+  tags: tags
   kind: 'StorageV2'
   sku: {
     name: storageSku
@@ -225,6 +229,7 @@ resource identityTable 'Microsoft.Storage/storageAccounts/tableServices/tables@2
 resource serviceBus 'Microsoft.ServiceBus/namespaces@2024-01-01' = if (enableDurableQueue) {
   name: serviceBusName
   location: regionGuard
+  tags: tags
   sku: privateEndpointTierGuard == 'Premium'
     ? {
         name: 'Premium'
@@ -283,6 +288,7 @@ resource serviceBusDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01
 resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
   name: '${namePrefix}-fn-plan-${suffix}'
   location: regionGuard
+  tags: tags
   kind: 'functionapp'
   sku: {
     tier: 'FlexConsumption'
@@ -296,6 +302,7 @@ resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
 resource insights 'Microsoft.Insights/components@2020-02-02' = if (enableApplicationInsights) {
   name: '${namePrefix}-fn-ai-${suffix}'
   location: regionGuard
+  tags: tags
   kind: 'web'
   properties: {
     Application_Type: 'web'
@@ -355,6 +362,7 @@ var insightsSettings = enableApplicationInsights
 resource site 'Microsoft.Web/sites@2024-04-01' = {
   name: functionAppName
   location: regionGuard
+  tags: tags
   kind: 'functionapp,linux'
   identity: useUserAssigned
     ? {

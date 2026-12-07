@@ -1,0 +1,134 @@
+{
+  "runId": "functions-apim-20261207-092054",
+  "verifiedAtUtc": "2026-12-07T11:30:08.520Z",
+  "verifierAppId": "b62a63bd-bb7c-4819-8e80-9813e52f12dd",
+  "canaries": {
+    "patternA": {
+      "sent": 15,
+      "foundInSentinel": 15,
+      "missing": 0,
+      "sourceAdapters": [
+        "azure-function:a94daf5b-06d1-461a-b56b-cd8c6beeeee2"
+      ],
+      "expectedSourceAdapter": "azure-function:a94daf5b-06d1-461a-b56b-cd8c6beeeee2",
+      "latencySeconds": {
+        "p50": 174.959,
+        "p95": 175.672,
+        "p99": 175.751
+      }
+    },
+    "patternB": {
+      "sent": 15,
+      "foundInSentinel": 15,
+      "missing": 0,
+      "sourceAdapters": [
+        "azure-function:1fda8e3e-deca-4ffd-9506-8a304e331f0f"
+      ],
+      "expectedSourceAdapter": "azure-function:1fda8e3e-deca-4ffd-9506-8a304e331f0f",
+      "latencySeconds": {
+        "p50": 144.272,
+        "p95": 173.798,
+        "p99": 174.165
+      }
+    },
+    "combinedLatencySeconds": {
+      "p50": 173.929,
+      "p95": 175.587,
+      "p99": 175.73
+    }
+  },
+  "redaction": {
+    "seededEventsSent": 18,
+    "seededEventsFoundInSentinel": 18,
+    "markersCheckedCount": 20,
+    "rawMarkerMatchesInSentinel": 410,
+    "distinctSensitiveDataDetectedEvents": 18,
+    "totalSensitiveDataDetectedRows": 18,
+    "pass": false
+  },
+  "outage": {
+    "sentAccepted202": 151,
+    "distinctFoundInSentinel": 151,
+    "missing": 0,
+    "duplicateRows": 0,
+    "pass": true
+  },
+  "load": {
+    "loadPrefix": "qual-load-7ad08a",
+    "accepted202": 90000,
+    "distinctFoundInSentinel": 89934,
+    "missing": 66,
+    "duplicateRows": 0,
+    "totalRows": 89934,
+    "ingestionLatencySeconds": {
+      "p50": 19.301,
+      "p95": 41.45,
+      "p99": 53.985,
+      "max": 98.169
+    }
+  },
+  "workspaceUsage": [
+    {
+      "DataType": "AppRequests",
+      "IsBillable": true,
+      "QuantityMB": 0.443462
+    },
+    {
+      "DataType": "BowerSecurity_CL",
+      "IsBillable": true,
+      "QuantityMB": 0.294865
+    },
+    {
+      "DataType": "AzureDiagnostics",
+      "IsBillable": true,
+      "QuantityMB": 0.086118
+    },
+    {
+      "DataType": "AppMetrics",
+      "IsBillable": true,
+      "QuantityMB": 0.065584
+    },
+    {
+      "DataType": "AppPerformanceCounters",
+      "IsBillable": true,
+      "QuantityMB": 0.054939
+    },
+    {
+      "DataType": "AppTraces",
+      "IsBillable": true,
+      "QuantityMB": 0.044615
+    },
+    {
+      "DataType": "AzureMetrics",
+      "IsBillable": true,
+      "QuantityMB": 0.034706
+    }
+  ],
+  "asvsLiveQueryChecks": [
+    {
+      "rule": "admin-after-hours.kql",
+      "status": "ok",
+      "rowsReturned": 0
+    },
+    {
+      "rule": "log-silence.kql",
+      "status": "ok",
+      "rowsReturned": 1
+    },
+    {
+      "rule": "mass-export.kql",
+      "status": "ok",
+      "rowsReturned": 0
+    },
+    {
+      "rule": "password-spray.kql",
+      "status": "ok",
+      "rowsReturned": 0
+    },
+    {
+      "rule": "privilege-change.kql",
+      "status": "error",
+      "error": "HTTPSConnectionPool(host='api.loganalytics.io', port=443): Read timed out. (read timeout=60)"
+    }
+  ]
+}

@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "13098921949969969284"
+      "templateHash": "18310051148917620552"
     }
   },
   "parameters": {
@@ -1195,7 +1195,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "2679495628733251426"
+              "templateHash": "14158202422454486809"
             }
           },
           "functions": [
@@ -1465,7 +1465,7 @@
                 "enabled": "[parameters('enableRules')]",
                 "severity": "[variables('rules')[copyIndex()].severity]",
                 "query": "[variables('rules')[copyIndex()].query]",
-                "queryFrequency": "[if(equals(variables('rules')[copyIndex()].key, 'bower-asvs-log-silence'), 'PT15M', 'PT5M')]",
+                "queryFrequency": "[if(equals(variables('rules')[copyIndex()].key, 'bower-asvs-log-silence'), 'PT1H', 'PT5M')]",
                 "queryPeriod": "[variables('rules')[copyIndex()].period]",
                 "triggerOperator": "GreaterThan",
                 "triggerThreshold": 0,

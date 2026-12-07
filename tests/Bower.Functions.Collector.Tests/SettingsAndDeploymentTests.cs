@@ -228,6 +228,33 @@ public sealed class SettingsAndDeploymentTests
         Assert.DoesNotContain("b24988ac-6180-42a0-ab88-20f7382dd24c", bicep + role, StringComparison.Ordinal); // Contributor
     }
 
+    [Fact]
+    public void Apim_bicep_enforces_patterns_a_and_b_and_excludes_dead_letter_routes()
+    {
+        string apim = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "deploy", "azure-function", "apim.bicep"));
+
+        Assert.Contains("param location string = 'australiaeast'", apim, StringComparison.Ordinal);
+        Assert.Contains("allowNonAustralianRegions", apim, StringComparison.Ordinal);
+        Assert.Contains("enableClientCertificate: true", apim, StringComparison.Ordinal);
+        Assert.Contains("validateCertificateChain: true", apim, StringComparison.Ordinal);
+        Assert.Contains("validateCertificateName: true", apim, StringComparison.Ordinal);
+        Assert.Contains("<validate-azure-ad-token", apim, StringComparison.Ordinal);
+        Assert.Contains("<value>Bower.Producer</value>", apim, StringComparison.Ordinal);
+        Assert.Contains("<ip-filter action=\"allow\">", apim, StringComparison.Ordinal);
+        Assert.Contains("context.Request.Certificate", apim, StringComparison.Ordinal);
+        Assert.Contains("<rate-limit-by-key", apim, StringComparison.Ordinal);
+        Assert.Contains("retry-after-header-name=\"Retry-After\"", apim, StringComparison.Ordinal);
+        Assert.Contains("<set-header name=\"Ocp-Apim-Subscription-Key\" exists-action=\"delete\" />", apim, StringComparison.Ordinal);
+        Assert.Contains("<set-query-parameter name=\"subscription-key\" exists-action=\"delete\" />", apim, StringComparison.Ordinal);
+        Assert.Contains("<set-header name=\"Authorization\" exists-action=\"delete\" />", apim, StringComparison.Ordinal);
+        Assert.Equal(2, CountOf(apim, "<validate-content unspecified-content-type-action=\"ignore\" max-size=\"1048576\" size-exceeded-action=\"prevent\" />"));
+        Assert.Contains("<authentication-managed-identity", apim, StringComparison.Ordinal);
+        Assert.Contains("Outbound VNet integration requires apimSku=StandardV2", apim, StringComparison.Ordinal);
+        // Never leak subscription keys or expose operator dead-letter routes on the producer gateway.
+        Assert.DoesNotContain("listSecrets", apim, StringComparison.Ordinal);
+        Assert.DoesNotContain("urlTemplate: '/dead-letters", apim, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("BOWER_SERVICEBUS_NAMESPACE", "Endpoint=sb://x.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=secret")]
     [InlineData("BOWER_SERVICEBUS_NAMESPACE", "https://bower.servicebus.windows.net")]

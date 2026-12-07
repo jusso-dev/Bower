@@ -143,6 +143,18 @@ public sealed partial class SqliteEventStore
         ArgumentNullException.ThrowIfNull(createSummary);
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
+        // Avoid acquiring a BEGIN IMMEDIATE write transaction every poll interval when no
+        // suppression window has expired; frequent no-op write locks inhibit WAL checkpoints.
+        await using (SqliteCommand probe = connection.CreateCommand())
+        {
+            probe.CommandText = "SELECT 1 FROM suppression_windows WHERE window_end <= $now LIMIT 1;";
+            probe.Parameters.AddWithValue("$now", now.ToUnixTimeSeconds());
+            if (await probe.ExecuteScalarAsync(cancellationToken) is null)
+            {
+                return 0;
+            }
+        }
+
         await using SqliteTransaction transaction = await BeginWriteAsync(connection, false, cancellationToken);
 
         List<SuppressionWindow> expired = [];

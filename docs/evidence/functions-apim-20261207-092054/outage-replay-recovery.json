@@ -1,0 +1,858 @@
+{
+  "startedAtUtc": "2026-12-07T10:50:20.566Z",
+  "batches": [
+    {
+      "batch": 1,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 25,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 2,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 3,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 4,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 5,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 6,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 7,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 8,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 9,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 10,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 11,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 12,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 13,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 14,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 15,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 16,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 17,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 18,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 19,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 20,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 21,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 22,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 23,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 28,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 24,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 25,
+      "status": 200,
+      "replayed": 200,
+      "skipped": 24,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 26,
+      "status": 200,
+      "replayed": 36,
+      "skipped": 0,
+      "outcomeAuditRecorded": true
+    },
+    {
+      "batch": 27,
+      "status": 200,
+      "replayed": 0,
+      "skipped": 0,
+      "outcomeAuditRecorded": true
+    }
+  ],
+  "auditRows": [
+    {
+      "id": "08b1f365f9224f3989bd23340b809aa7",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=0:skipped=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:56:09.133059+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 27"
+    },
+    {
+      "id": "0602c209016e4ce59a53a1d4daff587b",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:56:06.80577+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 27"
+    },
+    {
+      "id": "25d349b873704f4a9e2611bde0d3ff46",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=36:skipped=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:56:06.801837+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 26"
+    },
+    {
+      "id": "51e5488f6fcc4b5b8815b9911647d28d",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:56:02.461075+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 26"
+    },
+    {
+      "id": "ab93313148ad4fcbb70689b8a55b7750",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:56:02.458928+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 25"
+    },
+    {
+      "id": "a19daad15988461bbf84e8789dc3b6fe",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:55:49.309912+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 25"
+    },
+    {
+      "id": "97d7a95af29a4210b388f753d9aae2e8",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:55:49.307788+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 24"
+    },
+    {
+      "id": "48c8fddc316b4429aefc5e0b59e84358",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:55:36.33083+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 24"
+    },
+    {
+      "id": "1539c02010af477f80b1527695291a66",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=28:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:55:36.328762+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 23"
+    },
+    {
+      "id": "70b188c0d4b84063b018d5a6dc4fc544",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:55:21.384763+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 23"
+    },
+    {
+      "id": "3267a5538e844163928449d93b4de79d",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:55:21.382614+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 22"
+    },
+    {
+      "id": "41e3ad26c85c42b28a3d5e7ba8bbe5e0",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:55:08.54022+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 22"
+    },
+    {
+      "id": "fb9f8aee6239439e8458bc54ef982f6d",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:55:08.538422+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 21"
+    },
+    {
+      "id": "9f7b4e4997af49ddbc8653770ee4dfe7",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:56.81928+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 21"
+    },
+    {
+      "id": "974335bf5cb84009bd97e4d25b791755",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:56.817364+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 20"
+    },
+    {
+      "id": "24eb416499384f0d9269215db370d087",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:42.068885+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 20"
+    },
+    {
+      "id": "4290658100a84629af81dc5feafd5d56",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:42.067054+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 19"
+    },
+    {
+      "id": "aacd6989cf5f49bea2820a00ffceb3a5",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:29.253133+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 19"
+    },
+    {
+      "id": "1f197a494fe149e38b434aff202bfcba",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:29.251284+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 18"
+    },
+    {
+      "id": "923cb159de714552ac2d3a1b4a7913bd",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:17.334466+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 18"
+    },
+    {
+      "id": "aa5190746d9c40ecb6025094f3596156",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:17.332409+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 17"
+    },
+    {
+      "id": "cc4cf8c27e9e4639a3709333b79620c9",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:04.280135+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 17"
+    },
+    {
+      "id": "a3bb383c04a241cdb8af4ecc3d73301f",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:54:04.278019+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 16"
+    },
+    {
+      "id": "7d2f62b2add04f95b809c3ea0e51f292",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:53:49.671641+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 16"
+    },
+    {
+      "id": "1b5070e9c99c4450988058dd60d0b088",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:53:49.668163+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 15"
+    },
+    {
+      "id": "9799696bb2c2474dbce07cc151de481d",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:53:34.326994+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 15"
+    },
+    {
+      "id": "077c6f79d375428286cb39db547679c9",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:53:34.323301+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 14"
+    },
+    {
+      "id": "470e4e6cf9454da184cc50264fa35cbd",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:53:20.689375+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 14"
+    },
+    {
+      "id": "2ba53c0065744c87a74f1bff100a65c5",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:53:20.687432+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 13"
+    },
+    {
+      "id": "f097c26fff53491eb65308c482057615",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:53:07.752399+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 13"
+    },
+    {
+      "id": "6efb7f66cd114328b17332d0cf04b593",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:53:07.750086+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 12"
+    },
+    {
+      "id": "5af6a0930d5f4eb0b114837f92b5c2fc",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:55.408344+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 12"
+    },
+    {
+      "id": "5a40614e5a9e4589b39e13db7b4efb64",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:55.406483+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 11"
+    },
+    {
+      "id": "42f8c3a42c0842cca8f556e4a83edbd0",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:43.058+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 11"
+    },
+    {
+      "id": "642dd8e918de46cdb6a65378f47e19a9",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:43.054771+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 10"
+    },
+    {
+      "id": "b4cb54a4eb34490780e214d7ddbcc04b",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:30.32192+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 10"
+    },
+    {
+      "id": "020767f356c748f395193289229d0c30",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:30.317758+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 9"
+    },
+    {
+      "id": "875f67ac02d34a04b4f8dab0fe65c234",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:16.602735+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 9"
+    },
+    {
+      "id": "5e5cfc4371ee4347a4344bda1a1fa9a6",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:16.600654+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 8"
+    },
+    {
+      "id": "c4b2690b648247e3880e387b97894422",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:04.36034+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 8"
+    },
+    {
+      "id": "4cfb55e0bf3b4e138fa6d7c2dfa40f17",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:52:04.358606+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 7"
+    },
+    {
+      "id": "f67c8b666f0948f69fd666dd53de9218",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:51:51.799769+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 7"
+    },
+    {
+      "id": "fd3d3bb3f9824fbe8ca72989c25ad27a",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:51:51.797062+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 6"
+    },
+    {
+      "id": "2bd68b1c6964412ca97b14132ad8eb0f",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:51:37.567534+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 6"
+    },
+    {
+      "id": "39d8306de1af4d8e9e0452968beb2861",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:51:37.564227+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 5"
+    },
+    {
+      "id": "78560dd05e044cad90ec9bd1fcd5aa15",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:51:25.453153+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 5"
+    },
+    {
+      "id": "3e98bb488983492b9ce4eaf2897f23f6",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:51:25.451029+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 4"
+    },
+    {
+      "id": "70c5704a087b4419b84f5367fe3b253b",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:51:12.479826+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 4"
+    },
+    {
+      "id": "75ee8ec5d2494039a9bd4c8aa7523f81",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:51:12.477858+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 3"
+    },
+    {
+      "id": "54610ef139b34c55b5c80c53eb17f02e",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:50:58.482297+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 3"
+    },
+    {
+      "id": "efdc955c389c4b31a037f3d1f969d6cc",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=24:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:50:58.478476+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 2"
+    },
+    {
+      "id": "d2212f6c9cdb4b7596765cce37afeae7",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:50:43.242173+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 2"
+    },
+    {
+      "id": "18ecf6b05a7c4047895acb9373d8b7ba",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=200:skipped=25:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:50:43.237895+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 1"
+    },
+    {
+      "id": "0c08addcd7014955b6d9c87e82bcc304",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:50:29.859537+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCE publicNetworkAccess=Enabled propagated; audited replay batch 1"
+    }
+  ],
+  "totalReplayed": 5036,
+  "finalDeliveryStatus": {
+    "output": "azure-logs-ingestion",
+    "streamName": "Custom-BowerSecurity",
+    "credential": "managed-identity:system-assigned",
+    "durableQueue": true,
+    "ledger": false,
+    "queueName": "bower-events",
+    "serviceBusTier": "standard",
+    "queueDepth": 0,
+    "deadLetterCount": 0,
+    "scheduledCount": 0
+  },
+  "finishedAtUtc": "2026-12-07T10:56:09.510Z"
+}

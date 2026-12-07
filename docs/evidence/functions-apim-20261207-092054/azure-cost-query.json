@@ -1,0 +1,30 @@
+{
+  "eTag": null,
+  "id": "subscriptions/<subscription>/resourcegroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.CostManagement/query/4dd881ce-2d89-4446-b11e-64c309696475",
+  "location": null,
+  "name": "4dd881ce-2d89-4446-b11e-64c309696475",
+  "properties": {
+    "columns": [
+      {
+        "name": "Cost",
+        "type": "Number"
+      },
+      {
+        "name": "ServiceName",
+        "type": "String"
+      },
+      {
+        "name": "MeterSubcategory",
+        "type": "String"
+      },
+      {
+        "name": "Currency",
+        "type": "String"
+      }
+    ],
+    "nextLink": null,
+    "rows": []
+  },
+  "sku": null,
+  "type": "Microsoft.CostManagement/query"
+}

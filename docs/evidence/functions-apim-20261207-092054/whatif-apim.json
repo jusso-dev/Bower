@@ -1,0 +1,919 @@
+{
+  "changes": [
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72",
+        "identity": {
+          "type": "SystemAssigned, UserAssigned",
+          "userAssignedIdentities": {
+            "/subscriptions/<subscription>/resourcegroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-bower-partner-a": {},
+            "/subscriptions/<subscription>/resourcegroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-bower-partner-b": {}
+          }
+        },
+        "location": "australiaeast",
+        "name": "bwfnapim-apim-rdfwgxi4gid72",
+        "properties": {
+          "enableClientCertificate": true,
+          "publisherEmail": "<publisher-email>",
+          "publisherName": "Bower Security Telemetry",
+          "virtualNetworkType": "None"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "sku": {
+          "capacity": 1,
+          "name": "BasicV2"
+        },
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.ApiManagement/service"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-internal",
+        "name": "bower-internal",
+        "properties": {
+          "description": "Pattern A ingest API for internal producers authenticating with Microsoft Entra Bower.Producer tokens.",
+          "displayName": "Bower Ingest (Internal Entra Pass-Through)",
+          "path": "v1",
+          "protocols": [
+            "https"
+          ],
+          "serviceUrl": "https://bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net/v1",
+          "subscriptionRequired": false
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/apis"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-internal",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-internal/operations/get-status",
+        "name": "get-status",
+        "properties": {
+          "displayName": "Collector Status (Metadata Only)",
+          "method": "GET",
+          "urlTemplate": "/status"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/apis/operations"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-internal/operations/get-status",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-internal/operations/post-events",
+        "name": "post-events",
+        "properties": {
+          "displayName": "Ingest Security Event",
+          "method": "POST",
+          "urlTemplate": "/events"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/apis/operations"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-internal/operations/post-events",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-internal/policies/policy",
+        "name": "policy",
+        "properties": {
+          "format": "rawxml",
+          "value": "<policies>\n  <inbound>\n    <base />\n    <choose>\n      <when condition=\"@{\n        var raw = context.Request.Headers.GetValueOrDefault(&quot;Content-Length&quot;, &quot;0&quot;);\n        long len;\n        return long.TryParse(raw, out len) &amp;&amp; len &gt; 1048576;\n      }\">\n        <return-response>\n          <set-status code=\"413\" reason=\"Payload Too Large\" />\n          <set-header name=\"Content-Type\" exists-action=\"override\">\n            <value>application/json; charset=utf-8</value>\n          </set-header>\n          <set-body>{\"error\":\"payload-too-large\"}</set-body>\n        </return-response>\n      </when>\n    </choose>\n    <validate-azure-ad-token tenant-id=\"f4f33fb1-b681-40d1-a854-6f888d45b891\" header-name=\"Authorization\" failed-validation-httpcode=\"401\" failed-validation-error-message=\"Unauthorized\" output-token-variable-name=\"bowerToken\">\n      <audiences>\n        <audience>37d9f039-a29c-4f66-9315-98db5de96d67</audience>\n      </audiences>\n      <required-claims>\n        <claim name=\"roles\" match=\"any\">\n          <value>Bower.Producer</value>\n        </claim>\n      </required-claims>\n    </validate-azure-ad-token>\n    <rate-limit-by-key calls=\"6000\" renewal-period=\"60\" counter-key=\"@(((Jwt)context.Variables[&quot;bowerToken&quot;]).Claims.GetValueOrDefault(&quot;oid&quot;, context.Request.IpAddress))\" remaining-calls-header-name=\"X-RateLimit-Remaining\" retry-after-header-name=\"Retry-After\" />\n    <set-backend-service backend-id=\"bower-function\" />\n  </inbound>\n  <backend>\n    <base />\n  </backend>\n  <outbound>\n    <base />\n  </outbound>\n  <on-error>\n    <base />\n  </on-error>\n</policies>\n"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/apis/policies"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-internal/policies/policy",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-partner",
+        "name": "bower-partner",
+        "properties": {
+          "description": "Pattern B ingest API for external partners behind per-partner mTLS, IP allow-list, rate limits and UAMI token exchange.",
+          "displayName": "Bower Ingest (External Partner Token Exchange)",
+          "path": "partner/v1",
+          "protocols": [
+            "https"
+          ],
+          "serviceUrl": "https://bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net/v1",
+          "subscriptionRequired": true
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/apis"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-partner",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-partner/operations/get-status",
+        "name": "get-status",
+        "properties": {
+          "displayName": "Collector Status (Partner Metadata Only)",
+          "method": "GET",
+          "urlTemplate": "/status"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/apis/operations"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-partner/operations/get-status",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-partner/operations/post-events",
+        "name": "post-events",
+        "properties": {
+          "displayName": "Ingest Security Event (Partner)",
+          "method": "POST",
+          "urlTemplate": "/events"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/apis/operations"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-partner/operations/post-events",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-partner/policies/policy",
+        "name": "policy",
+        "properties": {
+          "format": "rawxml",
+          "value": "<policies>\n  <inbound>\n    <base />\n    <choose>\n      <when condition=\"@{\n        var raw = context.Request.Headers.GetValueOrDefault(&quot;Content-Length&quot;, &quot;0&quot;);\n        long len;\n        return long.TryParse(raw, out len) &amp;&amp; len &gt; 1048576;\n      }\">\n        <return-response>\n          <set-status code=\"413\" reason=\"Payload Too Large\" />\n          <set-header name=\"Content-Type\" exists-action=\"override\">\n            <value>application/json; charset=utf-8</value>\n          </set-header>\n          <set-body>{\"error\":\"payload-too-large\"}</set-body>\n        </return-response>\n      </when>\n    </choose>\n    <set-backend-service backend-id=\"bower-function\" />\n  </inbound>\n  <backend>\n    <base />\n  </backend>\n  <outbound>\n    <base />\n  </outbound>\n  <on-error>\n    <base />\n  </on-error>\n</policies>\n"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/apis/policies"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/apis/bower-partner/policies/policy",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/backends/bower-function",
+        "name": "bower-function",
+        "properties": {
+          "description": "Bower Azure Functions collector (/v1)",
+          "protocol": "http",
+          "tls": {
+            "validateCertificateChain": true,
+            "validateCertificateName": true
+          },
+          "url": "https://bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net/v1"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/backends"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/backends/bower-function",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-a",
+        "name": "partner-partner-a",
+        "properties": {
+          "approvalRequired": false,
+          "description": "Dedicated APIM product for external partner Partner A (Synthetic Valid).",
+          "displayName": "Bower Partner - Partner A (Synthetic Valid)",
+          "state": "published",
+          "subscriptionRequired": true
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/products"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-a",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-a/apis/bower-partner",
+        "name": "bower-partner",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/products/apis"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-a/apis/bower-partner",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-a/policies/policy",
+        "name": "policy",
+        "properties": {
+          "format": "rawxml",
+          "value": "<policies>\n  <inbound>\n    <base />\n    <ip-filter action=\"allow\">\n      <address><operator-egress-ip></address>\n    </ip-filter>\n    <choose>\n      <when condition=\"@{\n        var cert = context.Request.Certificate;\n        var now = DateTime.UtcNow;\n        return cert == null\n          || now &lt; cert.NotBefore.ToUniversalTime()\n          || now &gt; cert.NotAfter.ToUniversalTime()\n          || !string.Equals(cert.Thumbprint, &quot;3F80430ED8ACC82F80715D2C060D0AB5423FE85E&quot;, StringComparison.OrdinalIgnoreCase);\n      }\">\n        <return-response>\n          <set-status code=\"403\" reason=\"Invalid client certificate\" />\n          <set-header name=\"Content-Type\" exists-action=\"override\">\n            <value>application/json; charset=utf-8</value>\n          </set-header>\n          <set-body>{\"error\":\"invalid-client-certificate\"}</set-body>\n        </return-response>\n      </when>\n    </choose>\n    <rate-limit-by-key calls=\"30\" renewal-period=\"60\" counter-key=\"@(context.Subscription.Id)\" remaining-calls-header-name=\"X-RateLimit-Remaining\" retry-after-header-name=\"Retry-After\" />\n    <set-header name=\"Ocp-Apim-Subscription-Key\" exists-action=\"delete\" />\n    <set-header name=\"Authorization\" exists-action=\"delete\" />\n    <authentication-managed-identity resource=\"api://37d9f039-a29c-4f66-9315-98db5de96d67\" client-id=\"19b37e24-eb1e-4921-8c61-3b254fdfc6e7\" />\n  </inbound>\n  <backend>\n    <base />\n  </backend>\n  <outbound>\n    <base />\n  </outbound>\n  <on-error>\n    <base />\n  </on-error>\n</policies>\n"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/products/policies"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-a/policies/policy",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-b",
+        "name": "partner-partner-b",
+        "properties": {
+          "approvalRequired": false,
+          "description": "Dedicated APIM product for external partner Partner B (Synthetic Wrong IP).",
+          "displayName": "Bower Partner - Partner B (Synthetic Wrong IP)",
+          "state": "published",
+          "subscriptionRequired": true
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/products"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-b",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-b/apis/bower-partner",
+        "name": "bower-partner",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/products/apis"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-b/apis/bower-partner",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-b/policies/policy",
+        "name": "policy",
+        "properties": {
+          "format": "rawxml",
+          "value": "<policies>\n  <inbound>\n    <base />\n    <ip-filter action=\"allow\">\n      <address>198.51.100.99</address>\n    </ip-filter>\n    <choose>\n      <when condition=\"@{\n        var cert = context.Request.Certificate;\n        var now = DateTime.UtcNow;\n        return cert == null\n          || now &lt; cert.NotBefore.ToUniversalTime()\n          || now &gt; cert.NotAfter.ToUniversalTime()\n          || !string.Equals(cert.Thumbprint, &quot;117B903AADFD2E758B09E7A2DC70B9257C01BE77&quot;, StringComparison.OrdinalIgnoreCase);\n      }\">\n        <return-response>\n          <set-status code=\"403\" reason=\"Invalid client certificate\" />\n          <set-header name=\"Content-Type\" exists-action=\"override\">\n            <value>application/json; charset=utf-8</value>\n          </set-header>\n          <set-body>{\"error\":\"invalid-client-certificate\"}</set-body>\n        </return-response>\n      </when>\n    </choose>\n    <rate-limit-by-key calls=\"30\" renewal-period=\"60\" counter-key=\"@(context.Subscription.Id)\" remaining-calls-header-name=\"X-RateLimit-Remaining\" retry-after-header-name=\"Retry-After\" />\n    <set-header name=\"Ocp-Apim-Subscription-Key\" exists-action=\"delete\" />\n    <set-header name=\"Authorization\" exists-action=\"delete\" />\n    <authentication-managed-identity resource=\"api://37d9f039-a29c-4f66-9315-98db5de96d67\" client-id=\"cd026c53-4182-4129-9547-b6553e8a2568\" />\n  </inbound>\n  <backend>\n    <base />\n  </backend>\n  <outbound>\n    <base />\n  </outbound>\n  <on-error>\n    <base />\n  </on-error>\n</policies>\n"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/products/policies"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/products/partner-partner-b/policies/policy",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/subscriptions/sub-partner-partner-a",
+        "name": "sub-partner-partner-a",
+        "properties": {
+          "allowTracing": false,
+          "displayName": "Subscription for Partner A (Synthetic Valid)",
+          "scope": "/products/partner-partner-a",
+          "state": "active"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/subscriptions"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/subscriptions/sub-partner-partner-a",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "apiVersion": "2024-05-01",
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/subscriptions/sub-partner-partner-b",
+        "name": "sub-partner-partner-b",
+        "properties": {
+          "allowTracing": false,
+          "displayName": "Subscription for Partner B (Synthetic Wrong IP)",
+          "scope": "/products/partner-partner-b",
+          "state": "active"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.ApiManagement/service/subscriptions"
+      },
+      "before": null,
+      "changeType": "Create",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ApiManagement/service/bwfnapim-apim-rdfwgxi4gid72/subscriptions/sub-partner-partner-b",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/components/bwfnapim-fn-ai-rdfwgxi4gid72",
+        "kind": "web",
+        "location": "australiaeast",
+        "name": "bwfnapim-fn-ai-rdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Insights/components"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/components/bwfnapim-fn-ai-rdfwgxi4gid72",
+        "kind": "web",
+        "location": "australiaeast",
+        "name": "bwfnapim-fn-ai-rdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Insights/components"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/components/bwfnapim-fn-ai-rdfwgxi4gid72",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/dataCollectionEndpoints/bwfnapim-dce",
+        "location": "australiaeast",
+        "name": "bwfnapim-dce",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Insights/dataCollectionEndpoints"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/dataCollectionEndpoints/bwfnapim-dce",
+        "location": "australiaeast",
+        "name": "bwfnapim-dce",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Insights/dataCollectionEndpoints"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/dataCollectionEndpoints/bwfnapim-dce",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/dataCollectionRules/bwfnapim-dcr",
+        "kind": "Direct",
+        "location": "australiaeast",
+        "name": "bwfnapim-dcr",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Insights/dataCollectionRules"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/dataCollectionRules/bwfnapim-dcr",
+        "kind": "Direct",
+        "location": "australiaeast",
+        "name": "bwfnapim-dcr",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Insights/dataCollectionRules"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/dataCollectionRules/bwfnapim-dcr",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/workbooks/c43b5415-b15b-59e1-9f7b-a319f182bfa2",
+        "kind": "shared",
+        "location": "australiaeast",
+        "name": "c43b5415-b15b-59e1-9f7b-a319f182bfa2",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "hidden-title": "Bower Security Operations and Pipeline Health"
+        },
+        "type": "Microsoft.Insights/workbooks"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/workbooks/c43b5415-b15b-59e1-9f7b-a319f182bfa2",
+        "kind": "shared",
+        "location": "australiaeast",
+        "name": "c43b5415-b15b-59e1-9f7b-a319f182bfa2",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "hidden-title": "Bower Security Operations and Pipeline Health"
+        },
+        "type": "Microsoft.Insights/workbooks"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Insights/workbooks/c43b5415-b15b-59e1-9f7b-a319f182bfa2",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-bower-partner-a",
+        "location": "australiaeast",
+        "name": "uami-bower-partner-a",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.ManagedIdentity/userAssignedIdentities"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-bower-partner-a",
+        "location": "australiaeast",
+        "name": "uami-bower-partner-a",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.ManagedIdentity/userAssignedIdentities"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-bower-partner-a",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-bower-partner-b",
+        "location": "australiaeast",
+        "name": "uami-bower-partner-b",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.ManagedIdentity/userAssignedIdentities"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-bower-partner-b",
+        "location": "australiaeast",
+        "name": "uami-bower-partner-b",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.ManagedIdentity/userAssignedIdentities"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-bower-partner-b",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.OperationalInsights/workspaces/law-bower-fnapim-092054",
+        "location": "australiaeast",
+        "name": "law-bower-fnapim-092054",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.OperationalInsights/workspaces"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.OperationalInsights/workspaces/law-bower-fnapim-092054",
+        "location": "australiaeast",
+        "name": "law-bower-fnapim-092054",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.OperationalInsights/workspaces"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.OperationalInsights/workspaces/law-bower-fnapim-092054",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.OperationsManagement/solutions/SecurityInsights(law-bower-fnapim-092054)",
+        "location": "australiaeast",
+        "name": "SecurityInsights(law-bower-fnapim-092054)",
+        "plan": {
+          "name": "SecurityInsights(law-bower-fnapim-092054)",
+          "product": "OMSGallery/SecurityInsights",
+          "publisher": "Microsoft"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.OperationsManagement/solutions"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.OperationsManagement/solutions/SecurityInsights(law-bower-fnapim-092054)",
+        "location": "australiaeast",
+        "name": "SecurityInsights(law-bower-fnapim-092054)",
+        "plan": {
+          "name": "SecurityInsights(law-bower-fnapim-092054)",
+          "product": "OMSGallery/SecurityInsights",
+          "publisher": "Microsoft"
+        },
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "type": "Microsoft.OperationsManagement/solutions"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.OperationsManagement/solutions/SecurityInsights(law-bower-fnapim-092054)",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ServiceBus/namespaces/bwfnapim-sb-rdfwgxi4gid72",
+        "location": "australiaeast",
+        "name": "bwfnapim-sb-rdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "sku": {
+          "name": "Standard",
+          "tier": "Standard"
+        },
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.ServiceBus/namespaces"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ServiceBus/namespaces/bwfnapim-sb-rdfwgxi4gid72",
+        "location": "australiaeast",
+        "name": "bwfnapim-sb-rdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "sku": {
+          "name": "Standard",
+          "tier": "Standard"
+        },
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.ServiceBus/namespaces"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.ServiceBus/namespaces/bwfnapim-sb-rdfwgxi4gid72",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Storage/storageAccounts/bwfnapimfnrdfwgxi4gid72",
+        "kind": "StorageV2",
+        "location": "australiaeast",
+        "name": "bwfnapimfnrdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "sku": {
+          "name": "Standard_ZRS",
+          "tier": "Standard"
+        },
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Storage/storageAccounts"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Storage/storageAccounts/bwfnapimfnrdfwgxi4gid72",
+        "kind": "StorageV2",
+        "location": "australiaeast",
+        "name": "bwfnapimfnrdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "sku": {
+          "name": "Standard_ZRS",
+          "tier": "Standard"
+        },
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Storage/storageAccounts"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Storage/storageAccounts/bwfnapimfnrdfwgxi4gid72",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Web/serverFarms/bwfnapim-fn-plan-rdfwgxi4gid72",
+        "kind": "functionapp",
+        "location": "australiaeast",
+        "name": "bwfnapim-fn-plan-rdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "sku": {
+          "capacity": 0,
+          "family": "FC",
+          "name": "FC1",
+          "size": "FC1",
+          "tier": "FlexConsumption"
+        },
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Web/serverFarms"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Web/serverFarms/bwfnapim-fn-plan-rdfwgxi4gid72",
+        "kind": "functionapp",
+        "location": "australiaeast",
+        "name": "bwfnapim-fn-plan-rdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "sku": {
+          "capacity": 0,
+          "family": "FC",
+          "name": "FC1",
+          "size": "FC1",
+          "tier": "FlexConsumption"
+        },
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Web/serverFarms"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Web/serverFarms/bwfnapim-fn-plan-rdfwgxi4gid72",
+      "symbolicName": null,
+      "unsupportedReason": null
+    },
+    {
+      "after": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Web/sites/bwfnapim-fn-rdfwgxi4gid72",
+        "identity": {
+          "type": "SystemAssigned"
+        },
+        "kind": "functionapp,linux",
+        "location": "australiaeast",
+        "name": "bwfnapim-fn-rdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Web/sites"
+      },
+      "before": {
+        "id": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Web/sites/bwfnapim-fn-rdfwgxi4gid72",
+        "identity": {
+          "type": "SystemAssigned"
+        },
+        "kind": "functionapp,linux",
+        "location": "australiaeast",
+        "name": "bwfnapim-fn-rdfwgxi4gid72",
+        "resourceGroup": "rg-bower-fnapim-20261207-092054",
+        "tags": {
+          "Owner": "justin",
+          "Project": "bower-qualification",
+          "Purpose": "functions-apim-live-test",
+          "RunId": "functions-apim-20261207-092054"
+        },
+        "type": "Microsoft.Web/sites"
+      },
+      "changeType": "Ignore",
+      "delta": null,
+      "deploymentId": null,
+      "extension": null,
+      "identifiers": null,
+      "resourceId": "/subscriptions/<subscription>/resourceGroups/rg-bower-fnapim-20261207-092054/providers/Microsoft.Web/sites/bwfnapim-fn-rdfwgxi4gid72",
+      "symbolicName": null,
+      "unsupportedReason": null
+    }
+  ],
+  "diagnostics": null,
+  "error": null,
+  "potentialChanges": null,
+  "status": "Succeeded"
+}

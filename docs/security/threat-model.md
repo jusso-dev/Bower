@@ -369,7 +369,14 @@ exists. Keep sample roots to logs operators may already read. SQL Server increme
 than `CommitSettleDelay`; transactions open longer than that can still be skipped.
 Applications must use typed contracts and avoid unrestricted attributes. Local DB
 encryption is deployment responsibility. Current collector does not verify
-configuration ownership/mode. Current Azure path is not tenant-tested here.
+configuration ownership/mode. The durable Azure Functions + APIM Basic v2 path
+(Patterns A and B, redaction including December pentest bypass forms, spoofing and
+bypass refusals, 429 rate-limiting, 15+ minute DCE outage with audited DLQ replay,
+and 30-minute 50 EPS load) is live-tenant-qualified in Australia East
+([`functions-apim-20261207-092054`](../evidence/functions-apim-20261207-092054/README.md));
+VNet-isolated Private Endpoint routing (`StandardV2` APIM + Service Bus Premium with
+`publicNetworkAccess: Disabled` on the Function App) has Bicep support but is not yet
+live-tenant-tested.
 
 Command expiry relies on the collector clock (5 minutes of skew tolerated), so keep
 collectors time-synchronised. A collector whose command ledger cannot be read refuses
