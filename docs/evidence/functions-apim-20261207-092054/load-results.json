@@ -1,0 +1,25 @@
+{
+  "runId": "functions-apim-20261207-092054",
+  "loadPrefix": "qual-load-7ad08a",
+  "targetRateEps": 50,
+  "targetDurationSeconds": 1800,
+  "startedAtUtc": "2026-12-07T10:56:30.673Z",
+  "finishedAtUtc": "2026-12-07T11:26:29.851Z",
+  "actualDurationSeconds": 1799.17,
+  "attempted": 90000,
+  "accepted202": 90000,
+  "duplicate200": 0,
+  "non2xxErrors": 0,
+  "statusCounts": {
+    "202": 90000
+  },
+  "achievedEps": 50.02,
+  "acceptedEps": 50.02,
+  "httpLatencyMs": {
+    "p50": 104.548,
+    "p95": 186.655,
+    "p99": 1216.557,
+    "max": 4496.32
+  },
+  "errorSample": []
+}

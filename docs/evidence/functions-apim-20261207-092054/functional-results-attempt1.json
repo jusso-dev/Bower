@@ -1,0 +1,589 @@
+{
+  "runId": "functions-apim-20261207-092054",
+  "startedAtUtc": "2026-12-07T09:46:14.032Z",
+  "health": {
+    "status": 200,
+    "body": {
+      "status": "healthy"
+    }
+  },
+  "status": {
+    "patternA": {
+      "status": 200,
+      "body": {
+        "status": "healthy",
+        "mode": "azure-function",
+        "policy": {
+          "hash": "sha256:762bcab1697155982dd65727ba0b9f8ee5cae4e6c6e56e52301fbd39236c8f66",
+          "policies": [
+            {
+              "id": "BWR-POL-AUTH-FAILURE",
+              "version": "1.0.0"
+            },
+            {
+              "id": "BWR-POL-EVIDENCE-CANARY",
+              "version": "1.0.0"
+            },
+            {
+              "id": "BWR-POL-ROLE-MEMBERSHIP",
+              "version": "1.0.0"
+            },
+            {
+              "id": "BWR-POL-PRIVACY-DETECT",
+              "version": "1.0.0"
+            },
+            {
+              "id": "BWR-POL-SENSITIVE-EXPORT",
+              "version": "1.0.0"
+            }
+          ],
+          "packs": [],
+          "privacyProfile": null
+        },
+        "delivery": {
+          "output": "azure-logs-ingestion",
+          "streamName": "Custom-BowerSecurity",
+          "credential": "managed-identity:system-assigned",
+          "durableQueue": true,
+          "ledger": false,
+          "queueName": "bower-events",
+          "serviceBusTier": "standard",
+          "queueDepth": 0,
+          "deadLetterCount": 0,
+          "scheduledCount": 0
+        },
+        "producerScopes": 3,
+        "eventIdentityConflicts": {
+          "producers": [],
+          "unattributed": 0,
+          "overflow": 0
+        }
+      }
+    },
+    "patternB": {
+      "status": 200,
+      "body": {
+        "status": "healthy",
+        "mode": "azure-function",
+        "policy": {
+          "hash": "sha256:762bcab1697155982dd65727ba0b9f8ee5cae4e6c6e56e52301fbd39236c8f66",
+          "policies": [
+            {
+              "id": "BWR-POL-AUTH-FAILURE",
+              "version": "1.0.0"
+            },
+            {
+              "id": "BWR-POL-EVIDENCE-CANARY",
+              "version": "1.0.0"
+            },
+            {
+              "id": "BWR-POL-ROLE-MEMBERSHIP",
+              "version": "1.0.0"
+            },
+            {
+              "id": "BWR-POL-PRIVACY-DETECT",
+              "version": "1.0.0"
+            },
+            {
+              "id": "BWR-POL-SENSITIVE-EXPORT",
+              "version": "1.0.0"
+            }
+          ],
+          "packs": [],
+          "privacyProfile": null
+        },
+        "delivery": {
+          "output": "azure-logs-ingestion",
+          "streamName": "Custom-BowerSecurity",
+          "credential": "managed-identity:system-assigned",
+          "durableQueue": true,
+          "ledger": false,
+          "queueName": "bower-events",
+          "serviceBusTier": "standard",
+          "queueDepth": 0,
+          "deadLetterCount": 0,
+          "scheduledCount": 0
+        },
+        "producerScopes": 3,
+        "eventIdentityConflicts": {
+          "producers": [],
+          "unattributed": 0,
+          "overflow": 0
+        }
+      }
+    }
+  },
+  "canaries": {
+    "patternA": [
+      {
+        "eventId": "qual-canary-a-000-a4fd2a6c",
+        "sentAtUtc": "2026-12-07T09:46:22.283Z",
+        "httpStatus": 403,
+        "httpMs": 95.3
+      },
+      {
+        "eventId": "qual-canary-a-001-403e5e6d",
+        "sentAtUtc": "2026-12-07T09:46:22.379Z",
+        "httpStatus": 403,
+        "httpMs": 80.8
+      },
+      {
+        "eventId": "qual-canary-a-002-ef65ebf9",
+        "sentAtUtc": "2026-12-07T09:46:22.460Z",
+        "httpStatus": 403,
+        "httpMs": 68.0
+      },
+      {
+        "eventId": "qual-canary-a-003-0dc76c5b",
+        "sentAtUtc": "2026-12-07T09:46:22.528Z",
+        "httpStatus": 403,
+        "httpMs": 86.7
+      },
+      {
+        "eventId": "qual-canary-a-004-cc1cd171",
+        "sentAtUtc": "2026-12-07T09:46:22.614Z",
+        "httpStatus": 403,
+        "httpMs": 45.5
+      },
+      {
+        "eventId": "qual-canary-a-005-b8804fe2",
+        "sentAtUtc": "2026-12-07T09:46:22.660Z",
+        "httpStatus": 403,
+        "httpMs": 55.3
+      },
+      {
+        "eventId": "qual-canary-a-006-7e271f94",
+        "sentAtUtc": "2026-12-07T09:46:22.715Z",
+        "httpStatus": 403,
+        "httpMs": 65.7
+      },
+      {
+        "eventId": "qual-canary-a-007-0a2a93f7",
+        "sentAtUtc": "2026-12-07T09:46:22.781Z",
+        "httpStatus": 403,
+        "httpMs": 47.1
+      },
+      {
+        "eventId": "qual-canary-a-008-a378fc0f",
+        "sentAtUtc": "2026-12-07T09:46:22.828Z",
+        "httpStatus": 403,
+        "httpMs": 47.0
+      },
+      {
+        "eventId": "qual-canary-a-009-d9c73e41",
+        "sentAtUtc": "2026-12-07T09:46:22.875Z",
+        "httpStatus": 403,
+        "httpMs": 48.3
+      },
+      {
+        "eventId": "qual-canary-a-010-998f91e6",
+        "sentAtUtc": "2026-12-07T09:46:22.924Z",
+        "httpStatus": 403,
+        "httpMs": 48.1
+      },
+      {
+        "eventId": "qual-canary-a-011-fd14a8bf",
+        "sentAtUtc": "2026-12-07T09:46:22.972Z",
+        "httpStatus": 403,
+        "httpMs": 46.0
+      },
+      {
+        "eventId": "qual-canary-a-012-76e3f875",
+        "sentAtUtc": "2026-12-07T09:46:23.018Z",
+        "httpStatus": 403,
+        "httpMs": 51.1
+      },
+      {
+        "eventId": "qual-canary-a-013-296a317d",
+        "sentAtUtc": "2026-12-07T09:46:23.069Z",
+        "httpStatus": 403,
+        "httpMs": 71.4
+      },
+      {
+        "eventId": "qual-canary-a-014-600135d6",
+        "sentAtUtc": "2026-12-07T09:46:23.140Z",
+        "httpStatus": 403,
+        "httpMs": 72.3
+      }
+    ],
+    "patternB": [
+      {
+        "eventId": "qual-canary-b-000-cecdc577",
+        "sentAtUtc": "2026-12-07T09:46:23.213Z",
+        "httpStatus": 403,
+        "httpMs": 94.5
+      },
+      {
+        "eventId": "qual-canary-b-001-b0fa3565",
+        "sentAtUtc": "2026-12-07T09:46:23.307Z",
+        "httpStatus": 403,
+        "httpMs": 47.1
+      },
+      {
+        "eventId": "qual-canary-b-002-332a2fbc",
+        "sentAtUtc": "2026-12-07T09:46:23.354Z",
+        "httpStatus": 403,
+        "httpMs": 45.5
+      },
+      {
+        "eventId": "qual-canary-b-003-0fa4ebb4",
+        "sentAtUtc": "2026-12-07T09:46:23.400Z",
+        "httpStatus": 403,
+        "httpMs": 48.3
+      },
+      {
+        "eventId": "qual-canary-b-004-0316be2f",
+        "sentAtUtc": "2026-12-07T09:46:23.448Z",
+        "httpStatus": 403,
+        "httpMs": 52.8
+      },
+      {
+        "eventId": "qual-canary-b-005-cd9dc11e",
+        "sentAtUtc": "2026-12-07T09:46:23.501Z",
+        "httpStatus": 403,
+        "httpMs": 50.9
+      },
+      {
+        "eventId": "qual-canary-b-006-82110113",
+        "sentAtUtc": "2026-12-07T09:46:23.552Z",
+        "httpStatus": 403,
+        "httpMs": 59.1
+      },
+      {
+        "eventId": "qual-canary-b-007-3882f810",
+        "sentAtUtc": "2026-12-07T09:46:23.611Z",
+        "httpStatus": 403,
+        "httpMs": 62.7
+      },
+      {
+        "eventId": "qual-canary-b-008-38362e56",
+        "sentAtUtc": "2026-12-07T09:46:23.674Z",
+        "httpStatus": 403,
+        "httpMs": 49.7
+      },
+      {
+        "eventId": "qual-canary-b-009-6e421fc5",
+        "sentAtUtc": "2026-12-07T09:46:23.723Z",
+        "httpStatus": 403,
+        "httpMs": 49.0
+      },
+      {
+        "eventId": "qual-canary-b-010-a72ef4a2",
+        "sentAtUtc": "2026-12-07T09:46:23.773Z",
+        "httpStatus": 403,
+        "httpMs": 49.5
+      },
+      {
+        "eventId": "qual-canary-b-011-9665d663",
+        "sentAtUtc": "2026-12-07T09:46:23.822Z",
+        "httpStatus": 403,
+        "httpMs": 49.9
+      },
+      {
+        "eventId": "qual-canary-b-012-2eecf06b",
+        "sentAtUtc": "2026-12-07T09:46:23.872Z",
+        "httpStatus": 403,
+        "httpMs": 51.2
+      },
+      {
+        "eventId": "qual-canary-b-013-81d784e0",
+        "sentAtUtc": "2026-12-07T09:46:23.923Z",
+        "httpStatus": 403,
+        "httpMs": 50.3
+      },
+      {
+        "eventId": "qual-canary-b-014-abdc87cf",
+        "sentAtUtc": "2026-12-07T09:46:23.974Z",
+        "httpStatus": 403,
+        "httpMs": 55.0
+      }
+    ]
+  },
+  "redaction": {
+    "cases": [
+      {
+        "case": "std_tfn",
+        "eventId": "qual-redact-std_tfn-3c6ae42b",
+        "httpStatus": 403,
+        "markers": [
+          "123 456 782",
+          "123456782"
+        ]
+      },
+      {
+        "case": "std_medicare",
+        "eventId": "qual-redact-std_medicare-fe9e4cc1",
+        "httpStatus": 403,
+        "markers": [
+          "2103 40006 1",
+          "2103400061"
+        ]
+      },
+      {
+        "case": "std_ihi",
+        "eventId": "qual-redact-std_ihi-8a5c24bd",
+        "httpStatus": 403,
+        "markers": [
+          "8003601234500002"
+        ]
+      },
+      {
+        "case": "std_card",
+        "eventId": "qual-redact-std_card-458444be",
+        "httpStatus": 403,
+        "markers": [
+          "4532 0151 1283 0366",
+          "4532015112830366"
+        ]
+      },
+      {
+        "case": "std_jwt",
+        "eventId": "qual-redact-std_jwt-b288b372",
+        "httpStatus": 403,
+        "markers": [
+          "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        ]
+      },
+      {
+        "case": "std_apikey",
+        "eventId": "qual-redact-std_apikey-05cb8afe",
+        "httpStatus": 403,
+        "markers": [
+          "16C7e42F292c6912E7710c838347Ae178B4a43A"
+        ]
+      },
+      {
+        "case": "bypass_sep_tfn_dot",
+        "eventId": "qual-redact-bypass_sep_tfn_dot-50a05b8a",
+        "httpStatus": 403,
+        "markers": [
+          "123.456.782"
+        ]
+      },
+      {
+        "case": "bypass_sep_tfn_zwj",
+        "eventId": "qual-redact-bypass_sep_tfn_zwj-3dbfcf00",
+        "httpStatus": 403,
+        "markers": [
+          "123\u2060456\u2060009",
+          "123456009"
+        ]
+      },
+      {
+        "case": "bypass_sep_medicare_dot",
+        "eventId": "qual-redact-bypass_sep_medicare_dot-bc2579bd",
+        "httpStatus": 403,
+        "markers": [
+          "2103.40006.1"
+        ]
+      },
+      {
+        "case": "bypass_sep_ihi_display",
+        "eventId": "qual-redact-bypass_sep_ihi_display-66fca7c6",
+        "httpStatus": 403,
+        "markers": [
+          "8003 6012 3450 0002"
+        ]
+      },
+      {
+        "case": "bypass_sep_card_url",
+        "eventId": "qual-redact-bypass_sep_card_url-9ff7f4e5",
+        "httpStatus": 403,
+        "markers": [
+          "4532/0151/1283/0366"
+        ]
+      },
+      {
+        "case": "bypass_sep_ghp_dot",
+        "eventId": "qual-redact-bypass_sep_ghp_dot-098877af",
+        "httpStatus": 403,
+        "markers": [
+          "16C7e42F292c6912E7710c838347Ae178B4a43A"
+        ]
+      },
+      {
+        "case": "bypass_nonstandard_jwt",
+        "eventId": "qual-redact-bypass_nonstandard_jwt-343b1413",
+        "httpStatus": 403,
+        "markers": [
+          "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        ]
+      },
+      {
+        "case": "bypass_cred_assign",
+        "eventId": "qual-redact-bypass_cred_assign-e975d35f",
+        "httpStatus": 403,
+        "markers": [
+          "Sup3rS3cretValue"
+        ]
+      },
+      {
+        "case": "bypass_fullwidth_tfn",
+        "eventId": "qual-redact-bypass_fullwidth_tfn-98199ca6",
+        "httpStatus": 403,
+        "markers": [
+          "\uff11\uff12\uff13\uff14\uff15\uff16\uff10\uff10\uff19",
+          "123456009"
+        ]
+      },
+      {
+        "case": "bypass_split_card",
+        "eventId": "qual-redact-bypass_split_card-3939dbdb",
+        "httpStatus": 403,
+        "markers": [
+          "0151",
+          "1283"
+        ]
+      },
+      {
+        "case": "bypass_exp_tfn",
+        "eventId": "qual-redact-bypass_exp_tfn-83920d4a",
+        "httpStatus": 403,
+        "markers": [
+          "123456782"
+        ]
+      },
+      {
+        "case": "bypass_exp_card",
+        "eventId": "qual-redact-bypass_exp_card-67b0f68c",
+        "httpStatus": 403,
+        "markers": [
+          "4111111111111111"
+        ]
+      }
+    ]
+  },
+  "spoofing": [
+    {
+      "case": "partner_a_spoofs_partner_b",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "case": "partner_a_spoofs_internal_app",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "case": "partner_a_spoofs_unknown_app",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "case": "internal_spoofs_partner_a",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "case": "producer_token_on_get_dead_letters",
+      "expected": "401 or 403",
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "case": "producer_token_on_post_dead_letters_replay",
+      "expected": "401 or 403",
+      "actual": 401,
+      "pass": true
+    }
+  ],
+  "bypass": [
+    {
+      "case": "direct_function_no_token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "case": "direct_function_invalid_token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "case": "apim_internal_no_token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "case": "apim_partner_no_client_cert",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "case": "apim_partner_wrong_client_cert",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "case": "apim_partner_wrong_ip",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "case": "apim_partner_no_sub_key",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    }
+  ],
+  "accessSeparation": [
+    {
+      "case": "verifier_cannot_ingest_dcr",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "case": "producer_cannot_query_workspace",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    }
+  ],
+  "rateLimit": {
+    "partnerLimit": "30 calls / 60s",
+    "requestsSentInBurst": 16,
+    "first429AtRequest": 16,
+    "retryAfterHeader": "1",
+    "statuses": [
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      429
+    ],
+    "pass": true
+  },
+  "operatorDlqCheck": {
+    "status": 200,
+    "body": {
+      "queueName": "bower-events",
+      "activeMessages": 0,
+      "deadLetterMessages": 0,
+      "scheduledMessages": 0,
+      "reasonCounts": [],
+      "items": []
+    }
+  },
+  "finishedAtUtc": "2026-12-07T09:46:28.986Z"
+}

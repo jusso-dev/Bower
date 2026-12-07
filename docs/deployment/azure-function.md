@@ -47,7 +47,10 @@ collector's behaviour is unchanged.
 
 **I'm trying to let internal apps anywhere and external third parties (partners, vendors, SaaS, MSSPs) send high-value security logs into Sentinel without exposing the Function App publicly or handing out Entra credentials to partners.**
 
-Place **Azure API Management (APIM)** in front of `Bower.Functions.Collector` (with public network access disabled on the Function App and traffic routed over Private Link / VNet integration). That gives every producer one stable HTTPS endpoint (`https://ingest.company.com/v1/events`) while keeping strict tenant isolation between internal workloads and external third parties.
+Place **Azure API Management (APIM)** in front of `Bower.Functions.Collector` using [`deploy/azure-function/apim.bicep`](../../deploy/azure-function/apim.bicep). That gives every producer one stable HTTPS endpoint while keeping strict tenant isolation between internal workloads and external third parties.
+
+- **APIM Basic v2 vs Standard v2:** Live tenant qualification ([`functions-apim-20261207-092054`](../evidence/functions-apim-20261207-092054/README.md)) verified that **Basic v2** (`apimSku = 'BasicV2'`) supports Pattern A (`validate-azure-ad-token` pass-through) and Pattern B (`enableClientCertificate: true` mTLS, subscription key, `ip-filter`, `rate-limit-by-key`, and `authentication-managed-identity` with per-partner UAMI) over the default `*.azure-api.net` gateway. **Basic v2 does not support outbound VNet integration**: to disable `publicNetworkAccess` on the Function App and route over Private Endpoints, deploy **`apimSku = 'StandardV2'`** with `vnetSubnetResourceId` (and `serviceBusSku = 'Premium'` + `enablePrivateEndpoints = true` on `main.bicep`).
+- **APIM v2 client certificate note:** APIM v2 tiers do not support uploading private CA root certificates into APIM's CA store, so `context.Request.Certificate.Verify()` fails for private/self-signed partner certificates. Pin each partner's certificate SHA-1 thumbprint and validity window (`NotBefore` / `NotAfter` against `DateTime.UtcNow`; `DateTime.ToUniversalTime()` is not permitted in APIM policy expressions).
 
 ![Bower serverless ingest architecture on Microsoft Azure with Azure API Management, Azure Functions, Microsoft Entra ID, Azure Key Vault, Azure Monitor DCR and Microsoft Sentinel](../images/azure-apim-functions-ingest.svg)
 
@@ -70,14 +73,16 @@ External third parties never receive access to your Entra tenant, never hold cli
    [
      {
        "producer": "<partner-acme-uami-principal-oid>",
-       "applicationName": "partner-acme-gateway",
-       "environment": "production"
+       "application": {
+         "name": "partner-acme-gateway",
+         "environment": "production"
+       }
      }
    ]
    ```
 
-   Because each partner has its own UAMI `oid`, Partner A can never spoof Partner B or an internal application — even if their subscription key is compromised.
-3. **Create a dedicated APIM product and subscription for that partner** with mutual TLS (client certificate stored/rotated via Azure Key Vault), IP allow-listing, per-partner rate limits, header stripping, and `authentication-managed-identity`:
+   Because each partner has its own UAMI `oid`, Partner A can never spoof Partner B or an internal application — even if their subscription key is compromised. Note that `ProducerAuthorization` checks exact tuples (`application` and `source`); omitting `source` in scopes requires events to omit `source` (place variable client IPs in `labels` unless enumerating fixed gateway tuples).
+3. **Create a dedicated APIM product and subscription for that partner** with mutual TLS (client certificate thumbprint pinned and rotated via Azure Key Vault / deployment), IP allow-listing, per-partner rate limits, header stripping, and `authentication-managed-identity` (implemented in [`deploy/azure-function/apim.bicep`](../../deploy/azure-function/apim.bicep)):
 
    ```xml
    <inbound>
@@ -86,14 +91,22 @@ External third parties never receive access to your Entra tenant, never hold cli
        <address-range from="203.0.113.1" to="203.0.113.30" />
      </ip-filter>
      <choose>
-       <when condition="@(context.Request.Certificate == null || !context.Request.Certificate.Verify() || context.Request.Certificate.Thumbprint != &quot;{{partner-acme-thumbprint}}&quot;)">
+       <when condition="@{
+         var cert = context.Request.Certificate;
+         var now = DateTime.UtcNow;
+         return cert == null
+           || now &lt; cert.NotBefore
+           || now &gt; cert.NotAfter
+           || !string.Equals(cert.Thumbprint, &quot;{{partner-acme-thumbprint}}&quot;, StringComparison.OrdinalIgnoreCase);
+       }">
          <return-response>
            <set-status code="403" reason="Invalid client certificate" />
          </return-response>
        </when>
      </choose>
-     <rate-limit-by-key calls="120" renewal-period="60" counter-key="@(context.Subscription.Id)" />
+     <rate-limit-by-key calls="120" renewal-period="60" counter-key="@(context.Subscription.Id)" remaining-calls-header-name="X-RateLimit-Remaining" retry-after-header-name="Retry-After" />
      <set-header name="Ocp-Apim-Subscription-Key" exists-action="delete" />
+     <set-header name="Authorization" exists-action="delete" />
      <authentication-managed-identity
        resource="api://<bower-ingest-client-id>"
        client-id="<partner-acme-uami-client-id>" />

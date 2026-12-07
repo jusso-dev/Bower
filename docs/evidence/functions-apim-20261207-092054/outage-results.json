@@ -1,0 +1,4026 @@
+{
+  "runId": "functions-apim-20261207-092054",
+  "attempt": 2,
+  "method": "set DCE networkAcls.publicNetworkAccess=Disabled via PUT",
+  "eventPrefix": "qual-outage3-",
+  "targetDurationSeconds": 930,
+  "startedAtUtc": "2026-12-07T10:21:08.591Z",
+  "eventsSent": [
+    {
+      "seq": 0,
+      "eventId": "qual-outage3-0000-75eb66a6",
+      "sentAtUtc": "2026-12-07T10:21:40.344Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 1,
+      "eventId": "qual-outage3-0001-4f476a43",
+      "sentAtUtc": "2026-12-07T10:21:46.503Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 2,
+      "eventId": "qual-outage3-0002-fe44e61e",
+      "sentAtUtc": "2026-12-07T10:21:52.648Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 3,
+      "eventId": "qual-outage3-0003-ca43c2ef",
+      "sentAtUtc": "2026-12-07T10:21:58.803Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 4,
+      "eventId": "qual-outage3-0004-1688ec18",
+      "sentAtUtc": "2026-12-07T10:22:04.935Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 5,
+      "eventId": "qual-outage3-0005-77069ca4",
+      "sentAtUtc": "2026-12-07T10:22:11.047Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 6,
+      "eventId": "qual-outage3-0006-4cd05104",
+      "sentAtUtc": "2026-12-07T10:22:17.144Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 7,
+      "eventId": "qual-outage3-0007-44d1b43b",
+      "sentAtUtc": "2026-12-07T10:22:23.287Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 8,
+      "eventId": "qual-outage3-0008-19d3332c",
+      "sentAtUtc": "2026-12-07T10:22:29.394Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 9,
+      "eventId": "qual-outage3-0009-a5535573",
+      "sentAtUtc": "2026-12-07T10:22:35.534Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 10,
+      "eventId": "qual-outage3-0010-b2dfea4e",
+      "sentAtUtc": "2026-12-07T10:22:41.654Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 11,
+      "eventId": "qual-outage3-0011-7c09b32a",
+      "sentAtUtc": "2026-12-07T10:22:47.758Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 12,
+      "eventId": "qual-outage3-0012-6796d242",
+      "sentAtUtc": "2026-12-07T10:22:53.874Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 13,
+      "eventId": "qual-outage3-0013-d538c30f",
+      "sentAtUtc": "2026-12-07T10:23:00.015Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 14,
+      "eventId": "qual-outage3-0014-ec9ff644",
+      "sentAtUtc": "2026-12-07T10:23:06.144Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 15,
+      "eventId": "qual-outage3-0015-6b3e24a5",
+      "sentAtUtc": "2026-12-07T10:23:12.250Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 16,
+      "eventId": "qual-outage3-0016-5cb3435d",
+      "sentAtUtc": "2026-12-07T10:23:18.378Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 17,
+      "eventId": "qual-outage3-0017-640b5681",
+      "sentAtUtc": "2026-12-07T10:23:24.517Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 18,
+      "eventId": "qual-outage3-0018-09af22e9",
+      "sentAtUtc": "2026-12-07T10:23:30.663Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 19,
+      "eventId": "qual-outage3-0019-c20f4528",
+      "sentAtUtc": "2026-12-07T10:23:36.788Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 20,
+      "eventId": "qual-outage3-0020-5bbbf0f9",
+      "sentAtUtc": "2026-12-07T10:23:42.912Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 21,
+      "eventId": "qual-outage3-0021-e1d5ee5e",
+      "sentAtUtc": "2026-12-07T10:23:49.037Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 22,
+      "eventId": "qual-outage3-0022-b07e6f6f",
+      "sentAtUtc": "2026-12-07T10:23:55.134Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 23,
+      "eventId": "qual-outage3-0023-69c0182f",
+      "sentAtUtc": "2026-12-07T10:24:01.272Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 24,
+      "eventId": "qual-outage3-0024-66d08650",
+      "sentAtUtc": "2026-12-07T10:24:07.415Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 25,
+      "eventId": "qual-outage3-0025-d5bde4e4",
+      "sentAtUtc": "2026-12-07T10:24:13.910Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 26,
+      "eventId": "qual-outage3-0026-50c703b1",
+      "sentAtUtc": "2026-12-07T10:24:20.048Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 27,
+      "eventId": "qual-outage3-0027-9da7f5ce",
+      "sentAtUtc": "2026-12-07T10:24:26.207Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 28,
+      "eventId": "qual-outage3-0028-a65344c3",
+      "sentAtUtc": "2026-12-07T10:24:32.302Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 29,
+      "eventId": "qual-outage3-0029-bc2c9d33",
+      "sentAtUtc": "2026-12-07T10:24:38.420Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 30,
+      "eventId": "qual-outage3-0030-7f333988",
+      "sentAtUtc": "2026-12-07T10:24:44.556Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 31,
+      "eventId": "qual-outage3-0031-be717d6b",
+      "sentAtUtc": "2026-12-07T10:24:50.677Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 32,
+      "eventId": "qual-outage3-0032-b9d56662",
+      "sentAtUtc": "2026-12-07T10:24:56.846Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 33,
+      "eventId": "qual-outage3-0033-6ca7d7f5",
+      "sentAtUtc": "2026-12-07T10:25:02.970Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 34,
+      "eventId": "qual-outage3-0034-53a38ee6",
+      "sentAtUtc": "2026-12-07T10:25:09.104Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 35,
+      "eventId": "qual-outage3-0035-3c26cd40",
+      "sentAtUtc": "2026-12-07T10:25:15.247Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 36,
+      "eventId": "qual-outage3-0036-36456a40",
+      "sentAtUtc": "2026-12-07T10:25:21.353Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 37,
+      "eventId": "qual-outage3-0037-6beaf239",
+      "sentAtUtc": "2026-12-07T10:25:27.491Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 38,
+      "eventId": "qual-outage3-0038-3780ac7d",
+      "sentAtUtc": "2026-12-07T10:25:33.618Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 39,
+      "eventId": "qual-outage3-0039-4a406d35",
+      "sentAtUtc": "2026-12-07T10:25:39.767Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 40,
+      "eventId": "qual-outage3-0040-1f249f8b",
+      "sentAtUtc": "2026-12-07T10:25:45.899Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 41,
+      "eventId": "qual-outage3-0041-09733538",
+      "sentAtUtc": "2026-12-07T10:25:51.992Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 42,
+      "eventId": "qual-outage3-0042-41064605",
+      "sentAtUtc": "2026-12-07T10:25:58.103Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 43,
+      "eventId": "qual-outage3-0043-3812f751",
+      "sentAtUtc": "2026-12-07T10:26:04.261Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 44,
+      "eventId": "qual-outage3-0044-607c38bd",
+      "sentAtUtc": "2026-12-07T10:26:10.376Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 45,
+      "eventId": "qual-outage3-0045-2acffd78",
+      "sentAtUtc": "2026-12-07T10:26:16.493Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 46,
+      "eventId": "qual-outage3-0046-87e9077f",
+      "sentAtUtc": "2026-12-07T10:26:22.607Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 47,
+      "eventId": "qual-outage3-0047-2b8023ec",
+      "sentAtUtc": "2026-12-07T10:26:28.707Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 48,
+      "eventId": "qual-outage3-0048-f27e2003",
+      "sentAtUtc": "2026-12-07T10:26:34.839Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 49,
+      "eventId": "qual-outage3-0049-85fd9388",
+      "sentAtUtc": "2026-12-07T10:26:40.966Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 50,
+      "eventId": "qual-outage3-0050-dffe4bf1",
+      "sentAtUtc": "2026-12-07T10:26:47.340Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 51,
+      "eventId": "qual-outage3-0051-329a9049",
+      "sentAtUtc": "2026-12-07T10:26:53.476Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 52,
+      "eventId": "qual-outage3-0052-b712f2c0",
+      "sentAtUtc": "2026-12-07T10:26:59.610Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 53,
+      "eventId": "qual-outage3-0053-e4e80a1e",
+      "sentAtUtc": "2026-12-07T10:27:05.719Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 54,
+      "eventId": "qual-outage3-0054-f6c81353",
+      "sentAtUtc": "2026-12-07T10:27:11.818Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 55,
+      "eventId": "qual-outage3-0055-2a23f44e",
+      "sentAtUtc": "2026-12-07T10:27:17.961Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 56,
+      "eventId": "qual-outage3-0056-2d6e3c89",
+      "sentAtUtc": "2026-12-07T10:27:24.057Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 57,
+      "eventId": "qual-outage3-0057-0867bca6",
+      "sentAtUtc": "2026-12-07T10:27:30.186Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 58,
+      "eventId": "qual-outage3-0058-45be0570",
+      "sentAtUtc": "2026-12-07T10:27:36.311Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 59,
+      "eventId": "qual-outage3-0059-f199cdb1",
+      "sentAtUtc": "2026-12-07T10:27:42.416Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 60,
+      "eventId": "qual-outage3-0060-ef7285e8",
+      "sentAtUtc": "2026-12-07T10:27:48.561Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 61,
+      "eventId": "qual-outage3-0061-cd420360",
+      "sentAtUtc": "2026-12-07T10:27:54.698Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 62,
+      "eventId": "qual-outage3-0062-996d4859",
+      "sentAtUtc": "2026-12-07T10:28:00.801Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 63,
+      "eventId": "qual-outage3-0063-dd24c744",
+      "sentAtUtc": "2026-12-07T10:28:06.928Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 64,
+      "eventId": "qual-outage3-0064-5e00cc8e",
+      "sentAtUtc": "2026-12-07T10:28:13.046Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 65,
+      "eventId": "qual-outage3-0065-2a03fe35",
+      "sentAtUtc": "2026-12-07T10:28:19.165Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 66,
+      "eventId": "qual-outage3-0066-4a21f4ec",
+      "sentAtUtc": "2026-12-07T10:28:25.296Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 67,
+      "eventId": "qual-outage3-0067-c5f91c2d",
+      "sentAtUtc": "2026-12-07T10:28:31.422Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 68,
+      "eventId": "qual-outage3-0068-8120322a",
+      "sentAtUtc": "2026-12-07T10:28:37.594Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 69,
+      "eventId": "qual-outage3-0069-60eba77d",
+      "sentAtUtc": "2026-12-07T10:28:43.701Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 70,
+      "eventId": "qual-outage3-0070-c0b337c2",
+      "sentAtUtc": "2026-12-07T10:28:49.809Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 71,
+      "eventId": "qual-outage3-0071-5e9e44e1",
+      "sentAtUtc": "2026-12-07T10:28:55.922Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 72,
+      "eventId": "qual-outage3-0072-34e5319a",
+      "sentAtUtc": "2026-12-07T10:29:02.053Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 73,
+      "eventId": "qual-outage3-0073-db64ae34",
+      "sentAtUtc": "2026-12-07T10:29:08.172Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 74,
+      "eventId": "qual-outage3-0074-3c717d9c",
+      "sentAtUtc": "2026-12-07T10:29:14.321Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 75,
+      "eventId": "qual-outage3-0075-ac97db27",
+      "sentAtUtc": "2026-12-07T10:29:20.589Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 76,
+      "eventId": "qual-outage3-0076-21763db4",
+      "sentAtUtc": "2026-12-07T10:29:26.721Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 77,
+      "eventId": "qual-outage3-0077-879934cf",
+      "sentAtUtc": "2026-12-07T10:29:32.870Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 78,
+      "eventId": "qual-outage3-0078-4d546130",
+      "sentAtUtc": "2026-12-07T10:29:39.011Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 79,
+      "eventId": "qual-outage3-0079-6b1d7ae9",
+      "sentAtUtc": "2026-12-07T10:29:45.181Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 80,
+      "eventId": "qual-outage3-0080-f1bf46e7",
+      "sentAtUtc": "2026-12-07T10:29:51.334Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 81,
+      "eventId": "qual-outage3-0081-56301641",
+      "sentAtUtc": "2026-12-07T10:29:57.506Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 82,
+      "eventId": "qual-outage3-0082-5af250a1",
+      "sentAtUtc": "2026-12-07T10:30:03.637Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 83,
+      "eventId": "qual-outage3-0083-d3b3873a",
+      "sentAtUtc": "2026-12-07T10:30:09.761Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 84,
+      "eventId": "qual-outage3-0084-f08bdc26",
+      "sentAtUtc": "2026-12-07T10:30:15.898Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 85,
+      "eventId": "qual-outage3-0085-f0bfbc86",
+      "sentAtUtc": "2026-12-07T10:30:22.053Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 86,
+      "eventId": "qual-outage3-0086-57a18a94",
+      "sentAtUtc": "2026-12-07T10:30:28.178Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 87,
+      "eventId": "qual-outage3-0087-9bb20f45",
+      "sentAtUtc": "2026-12-07T10:30:34.323Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 88,
+      "eventId": "qual-outage3-0088-6fdb7595",
+      "sentAtUtc": "2026-12-07T10:30:40.474Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 89,
+      "eventId": "qual-outage3-0089-5ccad031",
+      "sentAtUtc": "2026-12-07T10:30:46.591Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 90,
+      "eventId": "qual-outage3-0090-35c47a9c",
+      "sentAtUtc": "2026-12-07T10:30:52.744Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 91,
+      "eventId": "qual-outage3-0091-e8c88b2b",
+      "sentAtUtc": "2026-12-07T10:30:58.899Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 92,
+      "eventId": "qual-outage3-0092-9f52f560",
+      "sentAtUtc": "2026-12-07T10:31:05.029Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 93,
+      "eventId": "qual-outage3-0093-b83b5484",
+      "sentAtUtc": "2026-12-07T10:31:11.142Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 94,
+      "eventId": "qual-outage3-0094-f3c9d7a1",
+      "sentAtUtc": "2026-12-07T10:31:17.267Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 95,
+      "eventId": "qual-outage3-0095-8bc3cc23",
+      "sentAtUtc": "2026-12-07T10:31:23.412Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 96,
+      "eventId": "qual-outage3-0096-0ac32c50",
+      "sentAtUtc": "2026-12-07T10:31:29.520Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 97,
+      "eventId": "qual-outage3-0097-41e94403",
+      "sentAtUtc": "2026-12-07T10:31:35.714Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 98,
+      "eventId": "qual-outage3-0098-a7f33e1a",
+      "sentAtUtc": "2026-12-07T10:31:41.839Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 99,
+      "eventId": "qual-outage3-0099-bd0f5623",
+      "sentAtUtc": "2026-12-07T10:31:47.956Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 100,
+      "eventId": "qual-outage3-0100-8b5cee55",
+      "sentAtUtc": "2026-12-07T10:31:54.300Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 101,
+      "eventId": "qual-outage3-0101-07074611",
+      "sentAtUtc": "2026-12-07T10:32:00.418Z",
+      "httpStatus": 503
+    },
+    {
+      "seq": 102,
+      "eventId": "qual-outage3-0102-c7870389",
+      "sentAtUtc": "2026-12-07T10:32:06.485Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 103,
+      "eventId": "qual-outage3-0103-0a394911",
+      "sentAtUtc": "2026-12-07T10:32:12.600Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 104,
+      "eventId": "qual-outage3-0104-ebc3f2f2",
+      "sentAtUtc": "2026-12-07T10:32:18.746Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 105,
+      "eventId": "qual-outage3-0105-d494dbc0",
+      "sentAtUtc": "2026-12-07T10:32:24.874Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 106,
+      "eventId": "qual-outage3-0106-fcf3c210",
+      "sentAtUtc": "2026-12-07T10:32:30.968Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 107,
+      "eventId": "qual-outage3-0107-71cfb0bf",
+      "sentAtUtc": "2026-12-07T10:32:37.109Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 108,
+      "eventId": "qual-outage3-0108-c93b4dcd",
+      "sentAtUtc": "2026-12-07T10:32:43.216Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 109,
+      "eventId": "qual-outage3-0109-39f1e449",
+      "sentAtUtc": "2026-12-07T10:32:49.386Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 110,
+      "eventId": "qual-outage3-0110-ff308c04",
+      "sentAtUtc": "2026-12-07T10:32:55.484Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 111,
+      "eventId": "qual-outage3-0111-a8d0342c",
+      "sentAtUtc": "2026-12-07T10:33:01.579Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 112,
+      "eventId": "qual-outage3-0112-bc43d275",
+      "sentAtUtc": "2026-12-07T10:33:07.688Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 113,
+      "eventId": "qual-outage3-0113-2f2704eb",
+      "sentAtUtc": "2026-12-07T10:33:13.792Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 114,
+      "eventId": "qual-outage3-0114-33296986",
+      "sentAtUtc": "2026-12-07T10:33:19.910Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 115,
+      "eventId": "qual-outage3-0115-b2d178dc",
+      "sentAtUtc": "2026-12-07T10:33:26.013Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 116,
+      "eventId": "qual-outage3-0116-94792db0",
+      "sentAtUtc": "2026-12-07T10:33:32.168Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 117,
+      "eventId": "qual-outage3-0117-65f8b54e",
+      "sentAtUtc": "2026-12-07T10:33:38.289Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 118,
+      "eventId": "qual-outage3-0118-703a31e5",
+      "sentAtUtc": "2026-12-07T10:33:44.403Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 119,
+      "eventId": "qual-outage3-0119-872e4a50",
+      "sentAtUtc": "2026-12-07T10:33:50.512Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 120,
+      "eventId": "qual-outage3-0120-94b3ff56",
+      "sentAtUtc": "2026-12-07T10:33:56.622Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 121,
+      "eventId": "qual-outage3-0121-aff9774c",
+      "sentAtUtc": "2026-12-07T10:34:02.741Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 122,
+      "eventId": "qual-outage3-0122-bfddb5a1",
+      "sentAtUtc": "2026-12-07T10:34:08.865Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 123,
+      "eventId": "qual-outage3-0123-cdb771fe",
+      "sentAtUtc": "2026-12-07T10:34:14.979Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 124,
+      "eventId": "qual-outage3-0124-0ae2126a",
+      "sentAtUtc": "2026-12-07T10:34:21.108Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 125,
+      "eventId": "qual-outage3-0125-c27faf7b",
+      "sentAtUtc": "2026-12-07T10:34:27.393Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 126,
+      "eventId": "qual-outage3-0126-5f7feb78",
+      "sentAtUtc": "2026-12-07T10:34:33.583Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 127,
+      "eventId": "qual-outage3-0127-87edc759",
+      "sentAtUtc": "2026-12-07T10:34:39.710Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 128,
+      "eventId": "qual-outage3-0128-486faf76",
+      "sentAtUtc": "2026-12-07T10:34:45.823Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 129,
+      "eventId": "qual-outage3-0129-c9f29f1f",
+      "sentAtUtc": "2026-12-07T10:34:51.936Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 130,
+      "eventId": "qual-outage3-0130-189c1e02",
+      "sentAtUtc": "2026-12-07T10:34:58.089Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 131,
+      "eventId": "qual-outage3-0131-781657d8",
+      "sentAtUtc": "2026-12-07T10:35:04.222Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 132,
+      "eventId": "qual-outage3-0132-0b3fcd54",
+      "sentAtUtc": "2026-12-07T10:35:10.323Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 133,
+      "eventId": "qual-outage3-0133-121e1084",
+      "sentAtUtc": "2026-12-07T10:35:16.464Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 134,
+      "eventId": "qual-outage3-0134-3d5359d9",
+      "sentAtUtc": "2026-12-07T10:35:22.588Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 135,
+      "eventId": "qual-outage3-0135-fcdce191",
+      "sentAtUtc": "2026-12-07T10:35:28.725Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 136,
+      "eventId": "qual-outage3-0136-d5188ff1",
+      "sentAtUtc": "2026-12-07T10:35:34.866Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 137,
+      "eventId": "qual-outage3-0137-e993086c",
+      "sentAtUtc": "2026-12-07T10:35:40.980Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 138,
+      "eventId": "qual-outage3-0138-1c8034dc",
+      "sentAtUtc": "2026-12-07T10:35:47.144Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 139,
+      "eventId": "qual-outage3-0139-a651de8f",
+      "sentAtUtc": "2026-12-07T10:35:53.301Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 140,
+      "eventId": "qual-outage3-0140-e92b1c6a",
+      "sentAtUtc": "2026-12-07T10:35:59.416Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 141,
+      "eventId": "qual-outage3-0141-f5760aa0",
+      "sentAtUtc": "2026-12-07T10:36:05.543Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 142,
+      "eventId": "qual-outage3-0142-c87fccd9",
+      "sentAtUtc": "2026-12-07T10:36:11.657Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 143,
+      "eventId": "qual-outage3-0143-70913680",
+      "sentAtUtc": "2026-12-07T10:36:17.756Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 144,
+      "eventId": "qual-outage3-0144-382816dd",
+      "sentAtUtc": "2026-12-07T10:36:23.875Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 145,
+      "eventId": "qual-outage3-0145-6f73ec4e",
+      "sentAtUtc": "2026-12-07T10:36:29.984Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 146,
+      "eventId": "qual-outage3-0146-89454485",
+      "sentAtUtc": "2026-12-07T10:36:36.112Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 147,
+      "eventId": "qual-outage3-0147-3d38b0ef",
+      "sentAtUtc": "2026-12-07T10:36:42.264Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 148,
+      "eventId": "qual-outage3-0148-5a771001",
+      "sentAtUtc": "2026-12-07T10:36:48.374Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 149,
+      "eventId": "qual-outage3-0149-b82afeae",
+      "sentAtUtc": "2026-12-07T10:36:54.523Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 150,
+      "eventId": "qual-outage3-0150-45888042",
+      "sentAtUtc": "2026-12-07T10:37:01.056Z",
+      "httpStatus": 202
+    },
+    {
+      "seq": 151,
+      "eventId": "qual-outage3-0151-dac575c0",
+      "sentAtUtc": "2026-12-07T10:37:07.176Z",
+      "httpStatus": 202
+    }
+  ],
+  "dlqBeforeReplay": {
+    "queueName": "bower-events",
+    "activeMessages": 11,
+    "deadLetterMessages": 132,
+    "scheduledMessages": 0,
+    "reasonCounts": [
+      {
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "count": 132
+      }
+    ],
+    "items": [
+      {
+        "sequenceNumber": 305,
+        "messageId": "sha256:v2:2275854e7fbf3d4846a48045942a68eeddfed209e05ffd05228f4ef2fc6a23bf",
+        "eventId": "qual-outage3-0008-19d3332c",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:22:29.487+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 306,
+        "messageId": "sha256:v2:dfb2b7e9686adf8f3ef558bdaf3ebf54a8527e8b15a2866a27f05ae511512b61",
+        "eventId": "qual-outage3-0009-a5535573",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:22:35.615+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 307,
+        "messageId": "sha256:v2:fb43388f8b41765be8e4a8bcd683516362bf98f0e1df6b2c19fff1635684167b",
+        "eventId": "qual-outage3-0010-b2dfea4e",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:22:41.711+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 308,
+        "messageId": "sha256:v2:d8c632ffb4a28a67cc81204d355223752c449d139d899c9c8c5f67c8dd29ce50",
+        "eventId": "qual-outage3-0011-7c09b32a",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:22:47.838+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 309,
+        "messageId": "sha256:v2:ff2a8ad22dd4fe925259cddc0758eca069535dfefd8c062d8a44283dfbeb11d7",
+        "eventId": "qual-outage3-0012-6796d242",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:22:53.979+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 310,
+        "messageId": "sha256:v2:338f9db9ed829c729264a109b66e29a84fba39fd859c0688ea4e0fb75ab45029",
+        "eventId": "qual-outage3-0013-d538c30f",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:00.099+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 311,
+        "messageId": "sha256:v2:a2534d69b3ab02187411d011d455c8f63bb214a880836292c83b34692fd82512",
+        "eventId": "qual-outage3-0014-ec9ff644",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:06.208+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 312,
+        "messageId": "sha256:v2:ad3793cdac139749ee7551b90379bdc5842dcab7b6883dd6bfdbb10249a0af56",
+        "eventId": "qual-outage3-0015-6b3e24a5",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:12.337+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 313,
+        "messageId": "sha256:v2:bcea449e86ed7bded65b490e1c8b82805cb058409476bee2c8ea524b8da8c057",
+        "eventId": "qual-outage3-0016-5cb3435d",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:18.464+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 314,
+        "messageId": "sha256:v2:4dfdcd8b1a36bdf5549bdef98552f127b2f7ea4f7317b02c15f28c16c0b3d446",
+        "eventId": "qual-outage3-0017-640b5681",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:24.591+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 315,
+        "messageId": "sha256:v2:b97fc0e07363952d34c0cc2e1a1b7085ea6201c39c3a1da5653f35cec22afc44",
+        "eventId": "qual-outage3-0018-09af22e9",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:30.734+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 316,
+        "messageId": "sha256:v2:f8e1f52e17f36ea7ed548591c9793bc58b12002dec2ac8bd47db689f62f89fd4",
+        "eventId": "qual-outage3-0019-c20f4528",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:36.861+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 317,
+        "messageId": "sha256:v2:d82c8f80a7834c86794c58c40d29a75b89beff46d7c50ca42576c46440e838c9",
+        "eventId": "qual-outage3-0020-5bbbf0f9",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:42.987+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 318,
+        "messageId": "sha256:v2:d1e92a826645398ab8701ecf3cb84f1b454ea486b2c1a348b61b3af7248f2e96",
+        "eventId": "qual-outage3-0021-e1d5ee5e",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:49.098+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 319,
+        "messageId": "sha256:v2:c34fcb48768165135143a8f109426da91d1fcdb7a74f7e45e2c713f2ab4c35c1",
+        "eventId": "qual-outage3-0022-b07e6f6f",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:23:55.224+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 320,
+        "messageId": "sha256:v2:749515f03e75d222acabead5da611965b79054c7a438f741d0271929ef2b9be4",
+        "eventId": "qual-outage3-0023-69c0182f",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:01.349+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 321,
+        "messageId": "sha256:v2:343103c156456e13d192d931cdf1ecafd1ce5d74221e46e717a0ee7c4f2f3ca0",
+        "eventId": "qual-outage3-0024-66d08650",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:07.505+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 322,
+        "messageId": "sha256:v2:aecfd214cd06173928d9149b92f6567619369de7be1eb36f57f232e19d82c5f0",
+        "eventId": "qual-outage3-0025-d5bde4e4",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:13.992+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 323,
+        "messageId": "sha256:v2:b273a5efbe3bb2f3367c224f35c5a5a56dc69b76b438b9c087ddba7743ea59f9",
+        "eventId": "qual-outage3-0026-50c703b1",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:20.149+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 324,
+        "messageId": "sha256:v2:6b5ee53756cb1571c68664ea35f9fb8a657f46ea6ef29e1574a3026d707853bb",
+        "eventId": "qual-outage3-0027-9da7f5ce",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:26.26+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2091
+      },
+      {
+        "sequenceNumber": 325,
+        "messageId": "sha256:v2:683789ded25c9318198bcdb44ff8b78bcac5d6e4f994b725287fcc7b45c8a0fe",
+        "eventId": "qual-outage3-0028-a65344c3",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:32.386+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 326,
+        "messageId": "sha256:v2:d75cc86556c395c66d85ace3835507ae908e6979a7f359554ea5212943d33c16",
+        "eventId": "qual-outage3-0029-bc2c9d33",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:38.513+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 327,
+        "messageId": "sha256:v2:9d735b14a3354afd8ea1d2980e101dc46e9106a9e49c9e343f8b4de0c84c01c7",
+        "eventId": "qual-outage3-0030-7f333988",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:44.624+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 328,
+        "messageId": "sha256:v2:b6e62fce62bc5f7135593c55e32f9f8d3c3d3e871a7047c9dc74d833782b9da5",
+        "eventId": "qual-outage3-0031-be717d6b",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:50.812+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 329,
+        "messageId": "sha256:v2:b0f2cbd316e60682977b341562a7dbf28eade4a0c9c4c43b1b114b9a26c8ace8",
+        "eventId": "qual-outage3-0032-b9d56662",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:24:56.924+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 330,
+        "messageId": "sha256:v2:5a490f3374e85433af4d13250649d079cf812c018c9a3ec994328e888328a9a9",
+        "eventId": "qual-outage3-0033-6ca7d7f5",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:03.051+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 331,
+        "messageId": "sha256:v2:67183d0bda1d772ad4f5df4b6c826d0ae5f0219ac9319b547935d29148f16c54",
+        "eventId": "qual-outage3-0034-53a38ee6",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:09.207+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 332,
+        "messageId": "sha256:v2:40f82e50650839065879e2c53434ba82b24d54c2ab52c91fbd0aefca9579d537",
+        "eventId": "qual-outage3-0035-3c26cd40",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:15.303+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 333,
+        "messageId": "sha256:v2:3beef82b0cf62c2a5053dd4f8e93156cf8414fa54d342f3f9d23fd0add04f95b",
+        "eventId": "qual-outage3-0036-36456a40",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:21.444+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 334,
+        "messageId": "sha256:v2:2540ca168a54e96fb3431efb0c9f493825fb5d108b83c3bd75eb76f98c24a40d",
+        "eventId": "qual-outage3-0037-6beaf239",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:27.572+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 335,
+        "messageId": "sha256:v2:b396bf19d62d17296874271205ccd03bb15d4bf6e892a4d0a7b1ff583b71c649",
+        "eventId": "qual-outage3-0038-3780ac7d",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:33.713+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 336,
+        "messageId": "sha256:v2:740d6178be8f5089cb772f1060ccf073f3ec145d382666808b8770ac7a9ef7e7",
+        "eventId": "qual-outage3-0039-4a406d35",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:39.854+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 337,
+        "messageId": "sha256:v2:458c41e71cf4d8b4059759af42c2d8302c30ec4e893c2110bfb8a20e1438c01b",
+        "eventId": "qual-outage3-0040-1f249f8b",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:45.951+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 338,
+        "messageId": "sha256:v2:94e55201d29ed4e37ef86bbae65f23b1a8bc20841bcd8eb1a112f60ee7839cbe",
+        "eventId": "qual-outage3-0041-09733538",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:52.061+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 339,
+        "messageId": "sha256:v2:b71bd1060da82a34d0d2b2bcef82aa1d281801939e1a82ffdb9498054ca37b61",
+        "eventId": "qual-outage3-0042-41064605",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:25:58.217+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 340,
+        "messageId": "sha256:v2:796700203625f0efa05a7b6f8d9054ae86f7e48ea8bb74fe84b553472f7b188e",
+        "eventId": "qual-outage3-0043-3812f751",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:04.329+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 341,
+        "messageId": "sha256:v2:4c4be5c5d619de9cf9eb14af6da7cd130caaf3921a9a7c756137bc771a1c921c",
+        "eventId": "qual-outage3-0044-607c38bd",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:10.454+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2091
+      },
+      {
+        "sequenceNumber": 342,
+        "messageId": "sha256:v2:72d1ff3f48bbbb84d9161a32471d83ccdbb84c3de7299802d5f4bea469b846b7",
+        "eventId": "qual-outage3-0045-2acffd78",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:16.566+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 343,
+        "messageId": "sha256:v2:a4742e3da2deb962404b325209c653a31bf751b4d4c387bb3e783adb2c7c6671",
+        "eventId": "qual-outage3-0046-87e9077f",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:22.66+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 344,
+        "messageId": "sha256:v2:bbd4b750d2eb4c7456cd2b57e994a029bd0edcf9752ea08e6b46a1afb3c618a1",
+        "eventId": "qual-outage3-0047-2b8023ec",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:28.787+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 345,
+        "messageId": "sha256:v2:174f4a12db2fa58bcd729ea2d5bcaefe4576a062eb61aad862d64aa272c76a6a",
+        "eventId": "qual-outage3-0048-f27e2003",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:34.928+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 346,
+        "messageId": "sha256:v2:155cd6056692226ac961ea8d80eaad35318623ba4fb3c6fdcf101649273ad434",
+        "eventId": "qual-outage3-0049-85fd9388",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:41.054+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 347,
+        "messageId": "sha256:v2:428af8d7f0b98dd1fbd96f9ce7aacfd8c4b0cfa66b94022af56112ed874dbc14",
+        "eventId": "qual-outage3-0050-dffe4bf1",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:47.432+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 348,
+        "messageId": "sha256:v2:3471d65ccbb6ea1164ad9e74955abc0ac1213320670619024d641b3c0dc0bd94",
+        "eventId": "qual-outage3-0051-329a9049",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:53.573+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 349,
+        "messageId": "sha256:v2:48249b4763294a29c64fd75c8da44dff38297b20f9d4fc3279d219d509bdf112",
+        "eventId": "qual-outage3-0052-b712f2c0",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:26:59.674+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 350,
+        "messageId": "sha256:v2:51de67c78c02cdd333da1994b3717d0b587d796c69fda14d0215e7b5c85b66f3",
+        "eventId": "qual-outage3-0053-e4e80a1e",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:27:05.785+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 351,
+        "messageId": "sha256:v2:849e23c8f0916ef2c4a4a838b03b5b844961876ed8099968aca655378020aa88",
+        "eventId": "qual-outage3-0054-f6c81353",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:27:11.912+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 352,
+        "messageId": "sha256:v2:2e06124fcb5f758a07de4a472becafac6df301b784d5de19121331b2a6074aa8",
+        "eventId": "qual-outage3-0055-2a23f44e",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:27:18.008+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 353,
+        "messageId": "sha256:v2:a45d106ba82ade8be77c3586c7e2c43b8ad56af121986dfe4723a7deadcff413",
+        "eventId": "qual-outage3-0056-2d6e3c89",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:27:24.133+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 354,
+        "messageId": "sha256:v2:a7955d9c7008fcfb3908278ec9185d92901f7b9be3cfb985fbcd6c02824bc31f",
+        "eventId": "qual-outage3-0057-0867bca6",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:27:30.26+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 355,
+        "messageId": "sha256:v2:e5f6ccb77783a3441933e7dea1ecc870cc55d46154dde374fd14ca25be66d3a0",
+        "eventId": "qual-outage3-0058-45be0570",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:27:36.37+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 356,
+        "messageId": "sha256:v2:e077c14c166d499468e9d3949003260f139fb2d73cf4dbf1b96adc7ed288997d",
+        "eventId": "qual-outage3-0059-f199cdb1",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:27:42.512+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2091
+      },
+      {
+        "sequenceNumber": 357,
+        "messageId": "sha256:v2:0432bbe54bbe7962906a18b7d13763a81c8165c29cff0b4b83aba7befa922fe2",
+        "eventId": "qual-outage3-0060-ef7285e8",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:27:48.653+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 358,
+        "messageId": "sha256:v2:aff3d03cbb12f2faa4abddf5c886990706da931443f94f3b0b0eaa5e760e2264",
+        "eventId": "qual-outage3-0061-cd420360",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:27:54.764+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 359,
+        "messageId": "sha256:v2:f3d50c61816602ebe7303c2034e48cea86add72393649f4f154a226d39bb28e7",
+        "eventId": "qual-outage3-0062-996d4859",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:00.89+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 360,
+        "messageId": "sha256:v2:42827c47e60d2029879fd3dde65b7febbec5d29f9e4ecf6fbcafcc37d636a8ee",
+        "eventId": "qual-outage3-0063-dd24c744",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:07.002+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2091
+      },
+      {
+        "sequenceNumber": 361,
+        "messageId": "sha256:v2:2a0c19aa32f72247e45ac0e1f6b35117e96a40f86f20a286fcd6ea1a697fd5a3",
+        "eventId": "qual-outage3-0064-5e00cc8e",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:13.112+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 362,
+        "messageId": "sha256:v2:1e2d76e5022c148e68d41a7d1e59be420c63be58514ec95a321fbbd65d2d0d05",
+        "eventId": "qual-outage3-0065-2a03fe35",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:19.24+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 363,
+        "messageId": "sha256:v2:2a71cb97aae55b480bbc1e62a6d158adc244aee5b4864823214fec80c68dc4c6",
+        "eventId": "qual-outage3-0066-4a21f4ec",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:25.38+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 364,
+        "messageId": "sha256:v2:21d2a407ab994cacf35461434a402c3ca7d25a49a176782d035fea7dbdbce0f9",
+        "eventId": "qual-outage3-0067-c5f91c2d",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:31.553+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 365,
+        "messageId": "sha256:v2:c94b0d8039973195a57bc666ab9c33327b5802199c386cc8e7b9bba336326d51",
+        "eventId": "qual-outage3-0068-8120322a",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:37.664+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 366,
+        "messageId": "sha256:v2:d23afd1532c9b69b2632b46943f6e2a152ea6ef3b8aabe67de2c7a9966d7a0d1",
+        "eventId": "qual-outage3-0069-60eba77d",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:43.761+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 367,
+        "messageId": "sha256:v2:dcbfca265ce6bb33eac44f738c9e58438f5b87e6375c745f89e16ea6a92fc7e5",
+        "eventId": "qual-outage3-0070-c0b337c2",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:49.887+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 368,
+        "messageId": "sha256:v2:fcf8546d000a943c3daef930fa46b3bfe04c11e4ca7cf66b9e24cf8b783b59da",
+        "eventId": "qual-outage3-0071-5e9e44e1",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:28:56.014+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 369,
+        "messageId": "sha256:v2:edc8e5f40f3dd0e86f9aaa83491dbba5f53f7cab6651c251736f38a8266d9370",
+        "eventId": "qual-outage3-0072-34e5319a",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:02.125+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 370,
+        "messageId": "sha256:v2:65b5397a6c95d220834c362196a1630e350a6e2a67ecc5a648cf547a800e1bef",
+        "eventId": "qual-outage3-0073-db64ae34",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:08.266+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 371,
+        "messageId": "sha256:v2:173be0bd6377a6c1bea29f9fb58f69fcd1adda08e498d9869717a4e6d7ea8db4",
+        "eventId": "qual-outage3-0074-3c717d9c",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:14.409+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 372,
+        "messageId": "sha256:v2:6be686fabed5e95f4f46e87279b54b0eeefe36ea776f02611cdbd1c52eb9c7d6",
+        "eventId": "qual-outage3-0075-ac97db27",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:20.675+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 373,
+        "messageId": "sha256:v2:5ae35f0f64073a2cb383d7782bceed9702d961b62268d7ba8a55db4437601925",
+        "eventId": "qual-outage3-0076-21763db4",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:26.817+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 374,
+        "messageId": "sha256:v2:5cc276ded85fca92365ea570cca45819f527da1cefdfadaee1c8e3ba6eb8add2",
+        "eventId": "qual-outage3-0077-879934cf",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:32.959+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 375,
+        "messageId": "sha256:v2:ce5d32cf41af5d14f6bd0db8b154b38033be1534f8fdb04243d1d36d284d11bf",
+        "eventId": "qual-outage3-0078-4d546130",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:39.116+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 376,
+        "messageId": "sha256:v2:45f02bd434c4c45526de028231667c199fbf181a709d337cab959fb4cd6a7c0f",
+        "eventId": "qual-outage3-0079-6b1d7ae9",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:45.29+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 377,
+        "messageId": "sha256:v2:7f6d37d5c34182f8510946c2598692e8985e8cabed34615864fb9356bf27d3d4",
+        "eventId": "qual-outage3-0080-f1bf46e7",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:51.464+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 378,
+        "messageId": "sha256:v2:abd9fa8c37de53191a03f2093508ed6c65de4ee6e617bcd123a3f529947a4a57",
+        "eventId": "qual-outage3-0081-56301641",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:29:57.591+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 379,
+        "messageId": "sha256:v2:ff48cd17020278a5fa5372e8e21deb351a2162c53d59052245f6119f09d89539",
+        "eventId": "qual-outage3-0082-5af250a1",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:03.72+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 380,
+        "messageId": "sha256:v2:36bff10740ae28d28e0bb7c6b0bc26bbba466b8b4dd8e30047085131c504de6e",
+        "eventId": "qual-outage3-0083-d3b3873a",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:09.846+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 381,
+        "messageId": "sha256:v2:5473595b3f1f35cee17d9ee3664468ab6600300aa537ae57bfab5abd30a6d868",
+        "eventId": "qual-outage3-0084-f08bdc26",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:16.003+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 382,
+        "messageId": "sha256:v2:2810f01aad542e2950af62fe36d33d2590bacaab674ed3a613cb129833eb133a",
+        "eventId": "qual-outage3-0085-f0bfbc86",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:22.129+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 383,
+        "messageId": "sha256:v2:dd3408884d62769e553da17f03f0f1574f04b2d457e4cf6c5d20e68403080dbb",
+        "eventId": "qual-outage3-0086-57a18a94",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:28.283+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 384,
+        "messageId": "sha256:v2:0f5bfedb3996d5933f4630ced1d80a79c3ec82607ea642d00acc0caf2b3fcede",
+        "eventId": "qual-outage3-0087-9bb20f45",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:34.393+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2088
+      },
+      {
+        "sequenceNumber": 385,
+        "messageId": "sha256:v2:f5787cc7f8199bc85b064a88d51fd9671b2087ebc6ee1781aea990578ef25cd1",
+        "eventId": "qual-outage3-0088-6fdb7595",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:40.553+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 386,
+        "messageId": "sha256:v2:e57c34e1d081aebbebb9214971324c67f5f0735fd30c2a02141e85bcbc2df9b0",
+        "eventId": "qual-outage3-0089-5ccad031",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:46.693+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 387,
+        "messageId": "sha256:v2:71cd8addb27c5332c0fadbeb43ef28867e256f546a85aa771facc0509da2b60b",
+        "eventId": "qual-outage3-0090-35c47a9c",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:52.866+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 388,
+        "messageId": "sha256:v2:476cd11d1465a5b0e82774a3d37fd944e8f3f9b61fa2cbc09cae1ddb78879898",
+        "eventId": "qual-outage3-0091-e8c88b2b",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:30:58.992+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 389,
+        "messageId": "sha256:v2:1ec962f7b3be16ca940f584630732ce6269a2262cf5c2204f965da6a3e91e80c",
+        "eventId": "qual-outage3-0092-9f52f560",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:31:05.102+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 390,
+        "messageId": "sha256:v2:3664555eb4eaf123e611e480524805341533e8c9accf11eb7703b347fd3b499c",
+        "eventId": "qual-outage3-0093-b83b5484",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:31:11.227+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 391,
+        "messageId": "sha256:v2:bb267d17f8d49a4aad5f75de74649f6dd7d208f2e3e7a2828e41f2880adf4e32",
+        "eventId": "qual-outage3-0094-f3c9d7a1",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:31:17.37+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 392,
+        "messageId": "sha256:v2:92ac181cdaba3977e39957067619bfad231445411a899363d8e1bc880db4cbd0",
+        "eventId": "qual-outage3-0095-8bc3cc23",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:31:23.483+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 393,
+        "messageId": "sha256:v2:664bca2891a4548486b352a6617e4e4b8c80507d7352c99020f0d687884d5e37",
+        "eventId": "qual-outage3-0096-0ac32c50",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:31:29.672+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 394,
+        "messageId": "sha256:v2:321f4b1c107a19c377f735fde321aa9678a300aa86c03949b8803a239be71900",
+        "eventId": "qual-outage3-0097-41e94403",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:31:35.784+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 395,
+        "messageId": "sha256:v2:519b8f4640a2a207a30b0d8f209d1cfa025d39a54148dd0d310aa47419e2957a",
+        "eventId": "qual-outage3-0098-a7f33e1a",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:31:41.91+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 396,
+        "messageId": "sha256:v2:beb625bd09009b0809d8d4e36f594998a56ba2a971ef612c69f714cc70c5ef35",
+        "eventId": "qual-outage3-0099-bd0f5623",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:31:48.021+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 397,
+        "messageId": "sha256:v2:7c7ef10bcba1a322ff33d57b54d28017717ad6c977c45fa16acc5add5fa23150",
+        "eventId": "qual-outage3-0100-8b5cee55",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:31:54.365+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2092
+      },
+      {
+        "sequenceNumber": 398,
+        "messageId": "sha256:v2:98bf5a27112672e7dfe57aafb68cd09d7f2f64f0e08cbb1c6488b93f217dc9b7",
+        "eventId": "qual-outage3-0102-c7870389",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:32:06.569+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2091
+      },
+      {
+        "sequenceNumber": 399,
+        "messageId": "sha256:v2:01fccfb42f96227093362468884cc2309d713e075bfe1eb9668a9e2deb02b842",
+        "eventId": "qual-outage3-0103-0a394911",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:32:12.696+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2089
+      },
+      {
+        "sequenceNumber": 400,
+        "messageId": "sha256:v2:04ae541e53fafe01fc4d7da8f27bb542e729dea3f4af88f53dabbce8565edebc",
+        "eventId": "qual-outage3-0104-ebc3f2f2",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:32:18.836+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 401,
+        "messageId": "sha256:v2:8d49db1fcdd536b5cc547445ee7e21564b65405afeec0323a6e7deb8620ed501",
+        "eventId": "qual-outage3-0105-d494dbc0",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:32:24.932+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 402,
+        "messageId": "sha256:v2:7beced9a8bb63d9be91b38f8e56f413711fc5e444fe15611d125f35c2ee8acee",
+        "eventId": "qual-outage3-0106-fcf3c210",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:32:31.074+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 403,
+        "messageId": "sha256:v2:5a7f2be36afa27b1ed58a065c33a7fdfcf8a2e8bf4d45eac40aa565efc42902e",
+        "eventId": "qual-outage3-0107-71cfb0bf",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:32:37.185+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 404,
+        "messageId": "sha256:v2:0842c96f518fae5e6ab88689a467181e7db33b2a473a914321522382b169f54f",
+        "eventId": "qual-outage3-0108-c93b4dcd",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:32:43.313+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 405,
+        "messageId": "sha256:v2:b6326e8e1316f84b1c2dbafbc4ac79982cf1f48bf50f215b1c43c02ed7119f75",
+        "eventId": "qual-outage3-0109-39f1e449",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:32:49.456+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2091
+      },
+      {
+        "sequenceNumber": 406,
+        "messageId": "sha256:v2:f7fd77c52c54c591c01685b81d5e7df3824806df438c01642d7810c387d0a2a9",
+        "eventId": "qual-outage3-0110-ff308c04",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:32:55.535+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 407,
+        "messageId": "sha256:v2:ca623e4208d3c18dbb49ac15e29c6e9709642e15ed09fceaa2da662077e669ca",
+        "eventId": "qual-outage3-0111-a8d0342c",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:01.646+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 408,
+        "messageId": "sha256:v2:ac60ac69a346d64d1ae74e161e3655be87f5d2114e9bd81ec092c8c3fa6dfd7d",
+        "eventId": "qual-outage3-0112-bc43d275",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:07.758+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 409,
+        "messageId": "sha256:v2:62e4e450f67132177f0fdaf3ad013e648f04f31310dffeb14576ae40eb160253",
+        "eventId": "qual-outage3-0113-2f2704eb",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:13.869+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2091
+      },
+      {
+        "sequenceNumber": 410,
+        "messageId": "sha256:v2:ffdc18f8f47979314a33924fae777efa886e2887c87c3e15fec49e82b932c80b",
+        "eventId": "qual-outage3-0114-33296986",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:19.981+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 411,
+        "messageId": "sha256:v2:7fadb95a3a95210df0f26a3537de9e48af063e5334f7daa7386da3608554b225",
+        "eventId": "qual-outage3-0115-b2d178dc",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:26.138+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 412,
+        "messageId": "sha256:v2:6acf754c8781ba48cb395bfc57412556e0d52795db7b31cf316d3d6d8bd91417",
+        "eventId": "qual-outage3-0116-94792db0",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:32.248+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 413,
+        "messageId": "sha256:v2:bba635fcb1e8e186fafa262043e2ca3aae3a7d9a37e04ea2ebcb11176711731a",
+        "eventId": "qual-outage3-0117-65f8b54e",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:38.359+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2091
+      },
+      {
+        "sequenceNumber": 414,
+        "messageId": "sha256:v2:c24c519d02ca3f6a55844e0cefbee676529974b1d70beb52142318f1162fe994",
+        "eventId": "qual-outage3-0118-703a31e5",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:44.469+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 415,
+        "messageId": "sha256:v2:f027ea3be09f1b27a5f3817a76e533dc436dc4ace609fdcf68203c8c731279d2",
+        "eventId": "qual-outage3-0119-872e4a50",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:50.579+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 416,
+        "messageId": "sha256:v2:18a01ac9b0f06a3bf7036bc48b8712d473cc7da90cd37e6f7b3178c07aaf722d",
+        "eventId": "qual-outage3-0120-94b3ff56",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:33:56.706+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 417,
+        "messageId": "sha256:v2:745c439d11c4ad9b72c33d50aa7e3647264012b76501dbde4e7f2f1b1890be71",
+        "eventId": "qual-outage3-0121-aff9774c",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:02.815+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2088
+      },
+      {
+        "sequenceNumber": 418,
+        "messageId": "sha256:v2:ef4f33532be799f3aa0a8570536fb434a8766d51a3c1adc10ca0a5e102d562f9",
+        "eventId": "qual-outage3-0122-bfddb5a1",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:08.926+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 419,
+        "messageId": "sha256:v2:99316e62c01c390d3c6eb6da1454ed0d37908bc28965c47cf063a92f9a226175",
+        "eventId": "qual-outage3-0123-cdb771fe",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:15.053+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 420,
+        "messageId": "sha256:v2:fe83283a19580f53ad936c09dad210474277c3213cdb77afb2073e7c38f3d5e2",
+        "eventId": "qual-outage3-0124-0ae2126a",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:21.163+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 421,
+        "messageId": "sha256:v2:0b81bb7edfbe1d25a777f57ffc601bf39cbe38bdfdee71f9e87c73326a71d56f",
+        "eventId": "qual-outage3-0125-c27faf7b",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:27.509+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 422,
+        "messageId": "sha256:v2:16db1476ad61d1a316cb42fd824abe1320d91ef7f77a3f6230459f386a8e663f",
+        "eventId": "qual-outage3-0126-5f7feb78",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:33.665+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 423,
+        "messageId": "sha256:v2:2f4ff2b2da2a905ebb8f98f2ccb50e207e7c737cb9c69e0c8d5a33c7943ade57",
+        "eventId": "qual-outage3-0127-87edc759",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:39.777+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 424,
+        "messageId": "sha256:v2:2a358817b509e1944cd6c11e925cb14f6f259158f9aa07f2a37ecaa487531a00",
+        "eventId": "qual-outage3-0128-486faf76",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:45.901+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 425,
+        "messageId": "sha256:v2:9828f9ca7e3c52a882e129b995ef42f6954c8a5567ae53582ecb3285d0e442bb",
+        "eventId": "qual-outage3-0129-c9f29f1f",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:52.044+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 426,
+        "messageId": "sha256:v2:7e750a9cd2b0fda98f7904cf7edc6d734156c23a152e4ec86ba9e849fd6e497a",
+        "eventId": "qual-outage3-0130-189c1e02",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:34:58.171+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 427,
+        "messageId": "sha256:v2:b1c18543ffd85da3f66edd2eb9eb28391959a5331ff62794f0e8d4c081bf80b4",
+        "eventId": "qual-outage3-0131-781657d8",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:04.282+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 428,
+        "messageId": "sha256:v2:733eddecee62306081b83e3d12c5705f33a107a867ca543571e763d89c876460",
+        "eventId": "qual-outage3-0132-0b3fcd54",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:10.423+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 429,
+        "messageId": "sha256:v2:ea72249ce3cb80e6e3488c18967b0e1b03ca006c5a375826d9e2ca0c0bdbc57d",
+        "eventId": "qual-outage3-0133-121e1084",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:16.55+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 430,
+        "messageId": "sha256:v2:3fda7de41c83d14595dd2e3ff80d404b556627b83804ce709020c1da1aed975c",
+        "eventId": "qual-outage3-0134-3d5359d9",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:22.675+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 431,
+        "messageId": "sha256:v2:90a51967e50d46d89eca05ca9a49606ec5dc52421b2081fcd1eb29ef47f8f6cf",
+        "eventId": "qual-outage3-0135-fcdce191",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:28.832+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 432,
+        "messageId": "sha256:v2:e15a620273db25fe1e77892f1c5bb8b802ad0bc3733de70e551c867322b3da3d",
+        "eventId": "qual-outage3-0136-d5188ff1",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:34.942+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 433,
+        "messageId": "sha256:v2:ebb115d5fd0a9991328ba7231bbd6184f903b25d984c910a49256424d8c541c3",
+        "eventId": "qual-outage3-0137-e993086c",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:41.099+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2093
+      },
+      {
+        "sequenceNumber": 434,
+        "messageId": "sha256:v2:e35daf095a9f7aef806e3b7453608dbde2f9b9cbd784ff2b0a90743e79c0a0aa",
+        "eventId": "qual-outage3-0138-1c8034dc",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:47.26+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 435,
+        "messageId": "sha256:v2:b0c34c2ac059379b73e1736b8d0d3f08a7e9eaf44a6858f12b421ec95d513559",
+        "eventId": "qual-outage3-0139-a651de8f",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:53.381+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2094
+      },
+      {
+        "sequenceNumber": 436,
+        "messageId": "sha256:v2:d1d26a8dd13dc63b31d124e083f535ce5420a671057c9fe747e26764df8b19bb",
+        "eventId": "qual-outage3-0140-e92b1c6a",
+        "eventType": "authentication_failure",
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "enqueuedAtUtc": "2026-12-07T10:35:59.509+00:00",
+        "deliveryCount": 4,
+        "sizeBytes": 2091
+      }
+    ]
+  },
+  "replayResponse": [
+    {
+      "batch": 1,
+      "status": 200,
+      "body": {
+        "replayed": 143,
+        "skipped": 0,
+        "replayedSequenceNumbers": [
+          305,
+          306,
+          307,
+          308,
+          309,
+          310,
+          311,
+          312,
+          313,
+          314,
+          315,
+          316,
+          317,
+          318,
+          319,
+          320,
+          321,
+          322,
+          323,
+          324,
+          325,
+          326,
+          327,
+          328,
+          329,
+          330,
+          331,
+          332,
+          333,
+          334,
+          335,
+          336,
+          337,
+          338,
+          339,
+          340,
+          341,
+          342,
+          343,
+          344,
+          345,
+          346,
+          347,
+          348,
+          349,
+          350,
+          351,
+          352,
+          353,
+          354,
+          355,
+          356,
+          357,
+          358,
+          359,
+          360,
+          361,
+          362,
+          363,
+          364,
+          365,
+          366,
+          367,
+          368,
+          369,
+          370,
+          371,
+          372,
+          373,
+          374,
+          375,
+          376,
+          377,
+          378,
+          379,
+          380,
+          381,
+          382,
+          383,
+          384,
+          385,
+          386,
+          387,
+          388,
+          389,
+          390,
+          391,
+          392,
+          393,
+          394,
+          395,
+          396,
+          397,
+          398,
+          399,
+          400,
+          401,
+          402,
+          403,
+          404,
+          405,
+          406,
+          407,
+          408,
+          409,
+          410,
+          411,
+          412,
+          413,
+          414,
+          415,
+          416,
+          417,
+          418,
+          419,
+          420,
+          421,
+          422,
+          423,
+          424,
+          425,
+          426,
+          427,
+          428,
+          429,
+          430,
+          431,
+          432,
+          433,
+          434,
+          435,
+          436,
+          437,
+          438,
+          439,
+          440,
+          441,
+          442,
+          443,
+          444,
+          445,
+          446,
+          447
+        ],
+        "auditedAtUtc": "2026-12-07T10:38:41.618827+00:00",
+        "outcomeAuditRecorded": true
+      }
+    },
+    {
+      "batch": 2,
+      "status": 200,
+      "body": {
+        "replayed": 0,
+        "skipped": 0,
+        "replayedSequenceNumbers": [],
+        "auditedAtUtc": "2026-12-07T10:39:00.476862+00:00",
+        "outcomeAuditRecorded": true
+      }
+    }
+  ],
+  "auditRows": [
+    {
+      "id": "ee54709975c0477bbd567ea8e421c81d",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=0:skipped=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:39:02.79816+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCR role restored after 932s outage test (batch 2)"
+    },
+    {
+      "id": "f6b59506f4dd49c9bc49f6825de6ad42",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:39:00.476862+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCR role restored after 932s outage test (batch 2)"
+    },
+    {
+      "id": "063bbc1dafb24dee8ac255c047cff9ad",
+      "action": "durable-ingest.dlq.replay",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:replayed=143:skipped=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:38:55.465108+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCR role restored after 932s outage test (batch 1)"
+    },
+    {
+      "id": "65d8657c06b144729b28c4c8c3c24d98",
+      "action": "durable-ingest.dlq.replay-attempt",
+      "targetType": "durable-ingest-dlq",
+      "targetId": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net:max=200:targeted=0:reason=all",
+      "actorObjectId": "development-user",
+      "actorName": "Local development administrator",
+      "occurredAt": "2026-12-07T10:38:41.618827+00:00",
+      "initiatedByObjectId": null,
+      "initiatedByName": null,
+      "justification": "Live qualification: DCR role restored after 932s outage test (batch 1)"
+    }
+  ],
+  "dceBlockedAtUtc": "2026-12-07T10:21:10.200Z",
+  "outageSendingEndedAtUtc": "2026-12-07T10:37:13.277Z",
+  "actualOutageSeconds": 932.9,
+  "statusAtEndOfOutage": {
+    "status": "healthy",
+    "mode": "azure-function",
+    "policy": {
+      "hash": "sha256:762bcab1697155982dd65727ba0b9f8ee5cae4e6c6e56e52301fbd39236c8f66",
+      "policies": [
+        {
+          "id": "BWR-POL-AUTH-FAILURE",
+          "version": "1.0.0"
+        },
+        {
+          "id": "BWR-POL-EVIDENCE-CANARY",
+          "version": "1.0.0"
+        },
+        {
+          "id": "BWR-POL-ROLE-MEMBERSHIP",
+          "version": "1.0.0"
+        },
+        {
+          "id": "BWR-POL-PRIVACY-DETECT",
+          "version": "1.0.0"
+        },
+        {
+          "id": "BWR-POL-SENSITIVE-EXPORT",
+          "version": "1.0.0"
+        }
+      ],
+      "packs": [],
+      "privacyProfile": null
+    },
+    "delivery": {
+      "output": "azure-logs-ingestion",
+      "streamName": "Custom-BowerSecurity",
+      "credential": "managed-identity:system-assigned",
+      "durableQueue": true,
+      "ledger": false,
+      "queueName": "bower-events",
+      "serviceBusTier": "standard",
+      "queueDepth": 11,
+      "deadLetterCount": 132,
+      "scheduledCount": 0
+    },
+    "producerScopes": 3,
+    "eventIdentityConflicts": {
+      "producers": [],
+      "unattributed": 0,
+      "overflow": 0
+    }
+  },
+  "dceRestoredAtUtc": "2026-12-07T10:37:16.189Z",
+  "managementDlqInspect": {
+    "status": 200,
+    "body": {
+      "configured": true,
+      "collectorHost": "bwfnapim-fn-rdfwgxi4gid72.azurewebsites.net",
+      "queueName": "bower-events",
+      "activeMessages": 0,
+      "deadLetterMessages": 143,
+      "scheduledMessages": 0,
+      "reasonCounts": [
+        {
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "count": 143
+        }
+      ],
+      "items": [
+        {
+          "sequenceNumber": 305,
+          "messageId": "sha256:v2:2275854e7fbf3d4846a48045942a68eeddfed209e05ffd05228f4ef2fc6a23bf",
+          "eventId": "qual-outage3-0008-19d3332c",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:22:29.487+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 306,
+          "messageId": "sha256:v2:dfb2b7e9686adf8f3ef558bdaf3ebf54a8527e8b15a2866a27f05ae511512b61",
+          "eventId": "qual-outage3-0009-a5535573",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:22:35.615+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 307,
+          "messageId": "sha256:v2:fb43388f8b41765be8e4a8bcd683516362bf98f0e1df6b2c19fff1635684167b",
+          "eventId": "qual-outage3-0010-b2dfea4e",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:22:41.711+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 308,
+          "messageId": "sha256:v2:d8c632ffb4a28a67cc81204d355223752c449d139d899c9c8c5f67c8dd29ce50",
+          "eventId": "qual-outage3-0011-7c09b32a",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:22:47.838+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 309,
+          "messageId": "sha256:v2:ff2a8ad22dd4fe925259cddc0758eca069535dfefd8c062d8a44283dfbeb11d7",
+          "eventId": "qual-outage3-0012-6796d242",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:22:53.979+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 310,
+          "messageId": "sha256:v2:338f9db9ed829c729264a109b66e29a84fba39fd859c0688ea4e0fb75ab45029",
+          "eventId": "qual-outage3-0013-d538c30f",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:00.099+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 311,
+          "messageId": "sha256:v2:a2534d69b3ab02187411d011d455c8f63bb214a880836292c83b34692fd82512",
+          "eventId": "qual-outage3-0014-ec9ff644",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:06.208+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 312,
+          "messageId": "sha256:v2:ad3793cdac139749ee7551b90379bdc5842dcab7b6883dd6bfdbb10249a0af56",
+          "eventId": "qual-outage3-0015-6b3e24a5",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:12.337+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 313,
+          "messageId": "sha256:v2:bcea449e86ed7bded65b490e1c8b82805cb058409476bee2c8ea524b8da8c057",
+          "eventId": "qual-outage3-0016-5cb3435d",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:18.464+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 314,
+          "messageId": "sha256:v2:4dfdcd8b1a36bdf5549bdef98552f127b2f7ea4f7317b02c15f28c16c0b3d446",
+          "eventId": "qual-outage3-0017-640b5681",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:24.591+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 315,
+          "messageId": "sha256:v2:b97fc0e07363952d34c0cc2e1a1b7085ea6201c39c3a1da5653f35cec22afc44",
+          "eventId": "qual-outage3-0018-09af22e9",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:30.734+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 316,
+          "messageId": "sha256:v2:f8e1f52e17f36ea7ed548591c9793bc58b12002dec2ac8bd47db689f62f89fd4",
+          "eventId": "qual-outage3-0019-c20f4528",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:36.861+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 317,
+          "messageId": "sha256:v2:d82c8f80a7834c86794c58c40d29a75b89beff46d7c50ca42576c46440e838c9",
+          "eventId": "qual-outage3-0020-5bbbf0f9",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:42.987+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 318,
+          "messageId": "sha256:v2:d1e92a826645398ab8701ecf3cb84f1b454ea486b2c1a348b61b3af7248f2e96",
+          "eventId": "qual-outage3-0021-e1d5ee5e",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:49.098+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 319,
+          "messageId": "sha256:v2:c34fcb48768165135143a8f109426da91d1fcdb7a74f7e45e2c713f2ab4c35c1",
+          "eventId": "qual-outage3-0022-b07e6f6f",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:23:55.224+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 320,
+          "messageId": "sha256:v2:749515f03e75d222acabead5da611965b79054c7a438f741d0271929ef2b9be4",
+          "eventId": "qual-outage3-0023-69c0182f",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:01.349+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 321,
+          "messageId": "sha256:v2:343103c156456e13d192d931cdf1ecafd1ce5d74221e46e717a0ee7c4f2f3ca0",
+          "eventId": "qual-outage3-0024-66d08650",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:07.505+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 322,
+          "messageId": "sha256:v2:aecfd214cd06173928d9149b92f6567619369de7be1eb36f57f232e19d82c5f0",
+          "eventId": "qual-outage3-0025-d5bde4e4",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:13.992+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 323,
+          "messageId": "sha256:v2:b273a5efbe3bb2f3367c224f35c5a5a56dc69b76b438b9c087ddba7743ea59f9",
+          "eventId": "qual-outage3-0026-50c703b1",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:20.149+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 324,
+          "messageId": "sha256:v2:6b5ee53756cb1571c68664ea35f9fb8a657f46ea6ef29e1574a3026d707853bb",
+          "eventId": "qual-outage3-0027-9da7f5ce",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:26.26+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 325,
+          "messageId": "sha256:v2:683789ded25c9318198bcdb44ff8b78bcac5d6e4f994b725287fcc7b45c8a0fe",
+          "eventId": "qual-outage3-0028-a65344c3",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:32.386+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 326,
+          "messageId": "sha256:v2:d75cc86556c395c66d85ace3835507ae908e6979a7f359554ea5212943d33c16",
+          "eventId": "qual-outage3-0029-bc2c9d33",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:38.513+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 327,
+          "messageId": "sha256:v2:9d735b14a3354afd8ea1d2980e101dc46e9106a9e49c9e343f8b4de0c84c01c7",
+          "eventId": "qual-outage3-0030-7f333988",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:44.624+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 328,
+          "messageId": "sha256:v2:b6e62fce62bc5f7135593c55e32f9f8d3c3d3e871a7047c9dc74d833782b9da5",
+          "eventId": "qual-outage3-0031-be717d6b",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:50.812+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 329,
+          "messageId": "sha256:v2:b0f2cbd316e60682977b341562a7dbf28eade4a0c9c4c43b1b114b9a26c8ace8",
+          "eventId": "qual-outage3-0032-b9d56662",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:24:56.924+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 330,
+          "messageId": "sha256:v2:5a490f3374e85433af4d13250649d079cf812c018c9a3ec994328e888328a9a9",
+          "eventId": "qual-outage3-0033-6ca7d7f5",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:03.051+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 331,
+          "messageId": "sha256:v2:67183d0bda1d772ad4f5df4b6c826d0ae5f0219ac9319b547935d29148f16c54",
+          "eventId": "qual-outage3-0034-53a38ee6",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:09.207+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 332,
+          "messageId": "sha256:v2:40f82e50650839065879e2c53434ba82b24d54c2ab52c91fbd0aefca9579d537",
+          "eventId": "qual-outage3-0035-3c26cd40",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:15.303+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 333,
+          "messageId": "sha256:v2:3beef82b0cf62c2a5053dd4f8e93156cf8414fa54d342f3f9d23fd0add04f95b",
+          "eventId": "qual-outage3-0036-36456a40",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:21.444+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 334,
+          "messageId": "sha256:v2:2540ca168a54e96fb3431efb0c9f493825fb5d108b83c3bd75eb76f98c24a40d",
+          "eventId": "qual-outage3-0037-6beaf239",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:27.572+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 335,
+          "messageId": "sha256:v2:b396bf19d62d17296874271205ccd03bb15d4bf6e892a4d0a7b1ff583b71c649",
+          "eventId": "qual-outage3-0038-3780ac7d",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:33.713+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 336,
+          "messageId": "sha256:v2:740d6178be8f5089cb772f1060ccf073f3ec145d382666808b8770ac7a9ef7e7",
+          "eventId": "qual-outage3-0039-4a406d35",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:39.854+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 337,
+          "messageId": "sha256:v2:458c41e71cf4d8b4059759af42c2d8302c30ec4e893c2110bfb8a20e1438c01b",
+          "eventId": "qual-outage3-0040-1f249f8b",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:45.951+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 338,
+          "messageId": "sha256:v2:94e55201d29ed4e37ef86bbae65f23b1a8bc20841bcd8eb1a112f60ee7839cbe",
+          "eventId": "qual-outage3-0041-09733538",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:52.061+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 339,
+          "messageId": "sha256:v2:b71bd1060da82a34d0d2b2bcef82aa1d281801939e1a82ffdb9498054ca37b61",
+          "eventId": "qual-outage3-0042-41064605",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:25:58.217+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 340,
+          "messageId": "sha256:v2:796700203625f0efa05a7b6f8d9054ae86f7e48ea8bb74fe84b553472f7b188e",
+          "eventId": "qual-outage3-0043-3812f751",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:04.329+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 341,
+          "messageId": "sha256:v2:4c4be5c5d619de9cf9eb14af6da7cd130caaf3921a9a7c756137bc771a1c921c",
+          "eventId": "qual-outage3-0044-607c38bd",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:10.454+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 342,
+          "messageId": "sha256:v2:72d1ff3f48bbbb84d9161a32471d83ccdbb84c3de7299802d5f4bea469b846b7",
+          "eventId": "qual-outage3-0045-2acffd78",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:16.566+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 343,
+          "messageId": "sha256:v2:a4742e3da2deb962404b325209c653a31bf751b4d4c387bb3e783adb2c7c6671",
+          "eventId": "qual-outage3-0046-87e9077f",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:22.66+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 344,
+          "messageId": "sha256:v2:bbd4b750d2eb4c7456cd2b57e994a029bd0edcf9752ea08e6b46a1afb3c618a1",
+          "eventId": "qual-outage3-0047-2b8023ec",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:28.787+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 345,
+          "messageId": "sha256:v2:174f4a12db2fa58bcd729ea2d5bcaefe4576a062eb61aad862d64aa272c76a6a",
+          "eventId": "qual-outage3-0048-f27e2003",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:34.928+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 346,
+          "messageId": "sha256:v2:155cd6056692226ac961ea8d80eaad35318623ba4fb3c6fdcf101649273ad434",
+          "eventId": "qual-outage3-0049-85fd9388",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:41.054+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 347,
+          "messageId": "sha256:v2:428af8d7f0b98dd1fbd96f9ce7aacfd8c4b0cfa66b94022af56112ed874dbc14",
+          "eventId": "qual-outage3-0050-dffe4bf1",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:47.432+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 348,
+          "messageId": "sha256:v2:3471d65ccbb6ea1164ad9e74955abc0ac1213320670619024d641b3c0dc0bd94",
+          "eventId": "qual-outage3-0051-329a9049",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:53.573+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 349,
+          "messageId": "sha256:v2:48249b4763294a29c64fd75c8da44dff38297b20f9d4fc3279d219d509bdf112",
+          "eventId": "qual-outage3-0052-b712f2c0",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:26:59.674+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 350,
+          "messageId": "sha256:v2:51de67c78c02cdd333da1994b3717d0b587d796c69fda14d0215e7b5c85b66f3",
+          "eventId": "qual-outage3-0053-e4e80a1e",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:27:05.785+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 351,
+          "messageId": "sha256:v2:849e23c8f0916ef2c4a4a838b03b5b844961876ed8099968aca655378020aa88",
+          "eventId": "qual-outage3-0054-f6c81353",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:27:11.912+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 352,
+          "messageId": "sha256:v2:2e06124fcb5f758a07de4a472becafac6df301b784d5de19121331b2a6074aa8",
+          "eventId": "qual-outage3-0055-2a23f44e",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:27:18.008+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 353,
+          "messageId": "sha256:v2:a45d106ba82ade8be77c3586c7e2c43b8ad56af121986dfe4723a7deadcff413",
+          "eventId": "qual-outage3-0056-2d6e3c89",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:27:24.133+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 354,
+          "messageId": "sha256:v2:a7955d9c7008fcfb3908278ec9185d92901f7b9be3cfb985fbcd6c02824bc31f",
+          "eventId": "qual-outage3-0057-0867bca6",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:27:30.26+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 355,
+          "messageId": "sha256:v2:e5f6ccb77783a3441933e7dea1ecc870cc55d46154dde374fd14ca25be66d3a0",
+          "eventId": "qual-outage3-0058-45be0570",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:27:36.37+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 356,
+          "messageId": "sha256:v2:e077c14c166d499468e9d3949003260f139fb2d73cf4dbf1b96adc7ed288997d",
+          "eventId": "qual-outage3-0059-f199cdb1",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:27:42.512+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 357,
+          "messageId": "sha256:v2:0432bbe54bbe7962906a18b7d13763a81c8165c29cff0b4b83aba7befa922fe2",
+          "eventId": "qual-outage3-0060-ef7285e8",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:27:48.653+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 358,
+          "messageId": "sha256:v2:aff3d03cbb12f2faa4abddf5c886990706da931443f94f3b0b0eaa5e760e2264",
+          "eventId": "qual-outage3-0061-cd420360",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:27:54.764+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 359,
+          "messageId": "sha256:v2:f3d50c61816602ebe7303c2034e48cea86add72393649f4f154a226d39bb28e7",
+          "eventId": "qual-outage3-0062-996d4859",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:00.89+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 360,
+          "messageId": "sha256:v2:42827c47e60d2029879fd3dde65b7febbec5d29f9e4ecf6fbcafcc37d636a8ee",
+          "eventId": "qual-outage3-0063-dd24c744",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:07.002+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 361,
+          "messageId": "sha256:v2:2a0c19aa32f72247e45ac0e1f6b35117e96a40f86f20a286fcd6ea1a697fd5a3",
+          "eventId": "qual-outage3-0064-5e00cc8e",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:13.112+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 362,
+          "messageId": "sha256:v2:1e2d76e5022c148e68d41a7d1e59be420c63be58514ec95a321fbbd65d2d0d05",
+          "eventId": "qual-outage3-0065-2a03fe35",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:19.24+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 363,
+          "messageId": "sha256:v2:2a71cb97aae55b480bbc1e62a6d158adc244aee5b4864823214fec80c68dc4c6",
+          "eventId": "qual-outage3-0066-4a21f4ec",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:25.38+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 364,
+          "messageId": "sha256:v2:21d2a407ab994cacf35461434a402c3ca7d25a49a176782d035fea7dbdbce0f9",
+          "eventId": "qual-outage3-0067-c5f91c2d",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:31.553+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 365,
+          "messageId": "sha256:v2:c94b0d8039973195a57bc666ab9c33327b5802199c386cc8e7b9bba336326d51",
+          "eventId": "qual-outage3-0068-8120322a",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:37.664+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 366,
+          "messageId": "sha256:v2:d23afd1532c9b69b2632b46943f6e2a152ea6ef3b8aabe67de2c7a9966d7a0d1",
+          "eventId": "qual-outage3-0069-60eba77d",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:43.761+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 367,
+          "messageId": "sha256:v2:dcbfca265ce6bb33eac44f738c9e58438f5b87e6375c745f89e16ea6a92fc7e5",
+          "eventId": "qual-outage3-0070-c0b337c2",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:49.887+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 368,
+          "messageId": "sha256:v2:fcf8546d000a943c3daef930fa46b3bfe04c11e4ca7cf66b9e24cf8b783b59da",
+          "eventId": "qual-outage3-0071-5e9e44e1",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:28:56.014+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 369,
+          "messageId": "sha256:v2:edc8e5f40f3dd0e86f9aaa83491dbba5f53f7cab6651c251736f38a8266d9370",
+          "eventId": "qual-outage3-0072-34e5319a",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:02.125+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 370,
+          "messageId": "sha256:v2:65b5397a6c95d220834c362196a1630e350a6e2a67ecc5a648cf547a800e1bef",
+          "eventId": "qual-outage3-0073-db64ae34",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:08.266+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 371,
+          "messageId": "sha256:v2:173be0bd6377a6c1bea29f9fb58f69fcd1adda08e498d9869717a4e6d7ea8db4",
+          "eventId": "qual-outage3-0074-3c717d9c",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:14.409+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 372,
+          "messageId": "sha256:v2:6be686fabed5e95f4f46e87279b54b0eeefe36ea776f02611cdbd1c52eb9c7d6",
+          "eventId": "qual-outage3-0075-ac97db27",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:20.675+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 373,
+          "messageId": "sha256:v2:5ae35f0f64073a2cb383d7782bceed9702d961b62268d7ba8a55db4437601925",
+          "eventId": "qual-outage3-0076-21763db4",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:26.817+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 374,
+          "messageId": "sha256:v2:5cc276ded85fca92365ea570cca45819f527da1cefdfadaee1c8e3ba6eb8add2",
+          "eventId": "qual-outage3-0077-879934cf",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:32.959+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 375,
+          "messageId": "sha256:v2:ce5d32cf41af5d14f6bd0db8b154b38033be1534f8fdb04243d1d36d284d11bf",
+          "eventId": "qual-outage3-0078-4d546130",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:39.116+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 376,
+          "messageId": "sha256:v2:45f02bd434c4c45526de028231667c199fbf181a709d337cab959fb4cd6a7c0f",
+          "eventId": "qual-outage3-0079-6b1d7ae9",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:45.29+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 377,
+          "messageId": "sha256:v2:7f6d37d5c34182f8510946c2598692e8985e8cabed34615864fb9356bf27d3d4",
+          "eventId": "qual-outage3-0080-f1bf46e7",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:51.464+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 378,
+          "messageId": "sha256:v2:abd9fa8c37de53191a03f2093508ed6c65de4ee6e617bcd123a3f529947a4a57",
+          "eventId": "qual-outage3-0081-56301641",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:29:57.591+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 379,
+          "messageId": "sha256:v2:ff48cd17020278a5fa5372e8e21deb351a2162c53d59052245f6119f09d89539",
+          "eventId": "qual-outage3-0082-5af250a1",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:03.72+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 380,
+          "messageId": "sha256:v2:36bff10740ae28d28e0bb7c6b0bc26bbba466b8b4dd8e30047085131c504de6e",
+          "eventId": "qual-outage3-0083-d3b3873a",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:09.846+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 381,
+          "messageId": "sha256:v2:5473595b3f1f35cee17d9ee3664468ab6600300aa537ae57bfab5abd30a6d868",
+          "eventId": "qual-outage3-0084-f08bdc26",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:16.003+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 382,
+          "messageId": "sha256:v2:2810f01aad542e2950af62fe36d33d2590bacaab674ed3a613cb129833eb133a",
+          "eventId": "qual-outage3-0085-f0bfbc86",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:22.129+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 383,
+          "messageId": "sha256:v2:dd3408884d62769e553da17f03f0f1574f04b2d457e4cf6c5d20e68403080dbb",
+          "eventId": "qual-outage3-0086-57a18a94",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:28.283+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 384,
+          "messageId": "sha256:v2:0f5bfedb3996d5933f4630ced1d80a79c3ec82607ea642d00acc0caf2b3fcede",
+          "eventId": "qual-outage3-0087-9bb20f45",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:34.393+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2088
+        },
+        {
+          "sequenceNumber": 385,
+          "messageId": "sha256:v2:f5787cc7f8199bc85b064a88d51fd9671b2087ebc6ee1781aea990578ef25cd1",
+          "eventId": "qual-outage3-0088-6fdb7595",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:40.553+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 386,
+          "messageId": "sha256:v2:e57c34e1d081aebbebb9214971324c67f5f0735fd30c2a02141e85bcbc2df9b0",
+          "eventId": "qual-outage3-0089-5ccad031",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:46.693+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 387,
+          "messageId": "sha256:v2:71cd8addb27c5332c0fadbeb43ef28867e256f546a85aa771facc0509da2b60b",
+          "eventId": "qual-outage3-0090-35c47a9c",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:52.866+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 388,
+          "messageId": "sha256:v2:476cd11d1465a5b0e82774a3d37fd944e8f3f9b61fa2cbc09cae1ddb78879898",
+          "eventId": "qual-outage3-0091-e8c88b2b",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:30:58.992+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 389,
+          "messageId": "sha256:v2:1ec962f7b3be16ca940f584630732ce6269a2262cf5c2204f965da6a3e91e80c",
+          "eventId": "qual-outage3-0092-9f52f560",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:31:05.102+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 390,
+          "messageId": "sha256:v2:3664555eb4eaf123e611e480524805341533e8c9accf11eb7703b347fd3b499c",
+          "eventId": "qual-outage3-0093-b83b5484",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:31:11.227+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 391,
+          "messageId": "sha256:v2:bb267d17f8d49a4aad5f75de74649f6dd7d208f2e3e7a2828e41f2880adf4e32",
+          "eventId": "qual-outage3-0094-f3c9d7a1",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:31:17.37+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 392,
+          "messageId": "sha256:v2:92ac181cdaba3977e39957067619bfad231445411a899363d8e1bc880db4cbd0",
+          "eventId": "qual-outage3-0095-8bc3cc23",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:31:23.483+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 393,
+          "messageId": "sha256:v2:664bca2891a4548486b352a6617e4e4b8c80507d7352c99020f0d687884d5e37",
+          "eventId": "qual-outage3-0096-0ac32c50",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:31:29.672+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 394,
+          "messageId": "sha256:v2:321f4b1c107a19c377f735fde321aa9678a300aa86c03949b8803a239be71900",
+          "eventId": "qual-outage3-0097-41e94403",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:31:35.784+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 395,
+          "messageId": "sha256:v2:519b8f4640a2a207a30b0d8f209d1cfa025d39a54148dd0d310aa47419e2957a",
+          "eventId": "qual-outage3-0098-a7f33e1a",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:31:41.91+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 396,
+          "messageId": "sha256:v2:beb625bd09009b0809d8d4e36f594998a56ba2a971ef612c69f714cc70c5ef35",
+          "eventId": "qual-outage3-0099-bd0f5623",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:31:48.021+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 397,
+          "messageId": "sha256:v2:7c7ef10bcba1a322ff33d57b54d28017717ad6c977c45fa16acc5add5fa23150",
+          "eventId": "qual-outage3-0100-8b5cee55",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:31:54.365+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2092
+        },
+        {
+          "sequenceNumber": 398,
+          "messageId": "sha256:v2:98bf5a27112672e7dfe57aafb68cd09d7f2f64f0e08cbb1c6488b93f217dc9b7",
+          "eventId": "qual-outage3-0102-c7870389",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:32:06.569+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 399,
+          "messageId": "sha256:v2:01fccfb42f96227093362468884cc2309d713e075bfe1eb9668a9e2deb02b842",
+          "eventId": "qual-outage3-0103-0a394911",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:32:12.696+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2089
+        },
+        {
+          "sequenceNumber": 400,
+          "messageId": "sha256:v2:04ae541e53fafe01fc4d7da8f27bb542e729dea3f4af88f53dabbce8565edebc",
+          "eventId": "qual-outage3-0104-ebc3f2f2",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:32:18.836+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 401,
+          "messageId": "sha256:v2:8d49db1fcdd536b5cc547445ee7e21564b65405afeec0323a6e7deb8620ed501",
+          "eventId": "qual-outage3-0105-d494dbc0",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:32:24.932+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 402,
+          "messageId": "sha256:v2:7beced9a8bb63d9be91b38f8e56f413711fc5e444fe15611d125f35c2ee8acee",
+          "eventId": "qual-outage3-0106-fcf3c210",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:32:31.074+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 403,
+          "messageId": "sha256:v2:5a7f2be36afa27b1ed58a065c33a7fdfcf8a2e8bf4d45eac40aa565efc42902e",
+          "eventId": "qual-outage3-0107-71cfb0bf",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:32:37.185+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 404,
+          "messageId": "sha256:v2:0842c96f518fae5e6ab88689a467181e7db33b2a473a914321522382b169f54f",
+          "eventId": "qual-outage3-0108-c93b4dcd",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:32:43.313+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 405,
+          "messageId": "sha256:v2:b6326e8e1316f84b1c2dbafbc4ac79982cf1f48bf50f215b1c43c02ed7119f75",
+          "eventId": "qual-outage3-0109-39f1e449",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:32:49.456+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 406,
+          "messageId": "sha256:v2:f7fd77c52c54c591c01685b81d5e7df3824806df438c01642d7810c387d0a2a9",
+          "eventId": "qual-outage3-0110-ff308c04",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:32:55.535+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 407,
+          "messageId": "sha256:v2:ca623e4208d3c18dbb49ac15e29c6e9709642e15ed09fceaa2da662077e669ca",
+          "eventId": "qual-outage3-0111-a8d0342c",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:01.646+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 408,
+          "messageId": "sha256:v2:ac60ac69a346d64d1ae74e161e3655be87f5d2114e9bd81ec092c8c3fa6dfd7d",
+          "eventId": "qual-outage3-0112-bc43d275",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:07.758+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 409,
+          "messageId": "sha256:v2:62e4e450f67132177f0fdaf3ad013e648f04f31310dffeb14576ae40eb160253",
+          "eventId": "qual-outage3-0113-2f2704eb",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:13.869+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 410,
+          "messageId": "sha256:v2:ffdc18f8f47979314a33924fae777efa886e2887c87c3e15fec49e82b932c80b",
+          "eventId": "qual-outage3-0114-33296986",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:19.981+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 411,
+          "messageId": "sha256:v2:7fadb95a3a95210df0f26a3537de9e48af063e5334f7daa7386da3608554b225",
+          "eventId": "qual-outage3-0115-b2d178dc",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:26.138+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 412,
+          "messageId": "sha256:v2:6acf754c8781ba48cb395bfc57412556e0d52795db7b31cf316d3d6d8bd91417",
+          "eventId": "qual-outage3-0116-94792db0",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:32.248+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 413,
+          "messageId": "sha256:v2:bba635fcb1e8e186fafa262043e2ca3aae3a7d9a37e04ea2ebcb11176711731a",
+          "eventId": "qual-outage3-0117-65f8b54e",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:38.359+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 414,
+          "messageId": "sha256:v2:c24c519d02ca3f6a55844e0cefbee676529974b1d70beb52142318f1162fe994",
+          "eventId": "qual-outage3-0118-703a31e5",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:44.469+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 415,
+          "messageId": "sha256:v2:f027ea3be09f1b27a5f3817a76e533dc436dc4ace609fdcf68203c8c731279d2",
+          "eventId": "qual-outage3-0119-872e4a50",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:50.579+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 416,
+          "messageId": "sha256:v2:18a01ac9b0f06a3bf7036bc48b8712d473cc7da90cd37e6f7b3178c07aaf722d",
+          "eventId": "qual-outage3-0120-94b3ff56",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:33:56.706+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 417,
+          "messageId": "sha256:v2:745c439d11c4ad9b72c33d50aa7e3647264012b76501dbde4e7f2f1b1890be71",
+          "eventId": "qual-outage3-0121-aff9774c",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:02.815+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2088
+        },
+        {
+          "sequenceNumber": 418,
+          "messageId": "sha256:v2:ef4f33532be799f3aa0a8570536fb434a8766d51a3c1adc10ca0a5e102d562f9",
+          "eventId": "qual-outage3-0122-bfddb5a1",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:08.926+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 419,
+          "messageId": "sha256:v2:99316e62c01c390d3c6eb6da1454ed0d37908bc28965c47cf063a92f9a226175",
+          "eventId": "qual-outage3-0123-cdb771fe",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:15.053+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 420,
+          "messageId": "sha256:v2:fe83283a19580f53ad936c09dad210474277c3213cdb77afb2073e7c38f3d5e2",
+          "eventId": "qual-outage3-0124-0ae2126a",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:21.163+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 421,
+          "messageId": "sha256:v2:0b81bb7edfbe1d25a777f57ffc601bf39cbe38bdfdee71f9e87c73326a71d56f",
+          "eventId": "qual-outage3-0125-c27faf7b",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:27.509+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 422,
+          "messageId": "sha256:v2:16db1476ad61d1a316cb42fd824abe1320d91ef7f77a3f6230459f386a8e663f",
+          "eventId": "qual-outage3-0126-5f7feb78",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:33.665+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 423,
+          "messageId": "sha256:v2:2f4ff2b2da2a905ebb8f98f2ccb50e207e7c737cb9c69e0c8d5a33c7943ade57",
+          "eventId": "qual-outage3-0127-87edc759",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:39.777+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 424,
+          "messageId": "sha256:v2:2a358817b509e1944cd6c11e925cb14f6f259158f9aa07f2a37ecaa487531a00",
+          "eventId": "qual-outage3-0128-486faf76",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:45.901+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 425,
+          "messageId": "sha256:v2:9828f9ca7e3c52a882e129b995ef42f6954c8a5567ae53582ecb3285d0e442bb",
+          "eventId": "qual-outage3-0129-c9f29f1f",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:52.044+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 426,
+          "messageId": "sha256:v2:7e750a9cd2b0fda98f7904cf7edc6d734156c23a152e4ec86ba9e849fd6e497a",
+          "eventId": "qual-outage3-0130-189c1e02",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:34:58.171+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 427,
+          "messageId": "sha256:v2:b1c18543ffd85da3f66edd2eb9eb28391959a5331ff62794f0e8d4c081bf80b4",
+          "eventId": "qual-outage3-0131-781657d8",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:04.282+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 428,
+          "messageId": "sha256:v2:733eddecee62306081b83e3d12c5705f33a107a867ca543571e763d89c876460",
+          "eventId": "qual-outage3-0132-0b3fcd54",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:10.423+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 429,
+          "messageId": "sha256:v2:ea72249ce3cb80e6e3488c18967b0e1b03ca006c5a375826d9e2ca0c0bdbc57d",
+          "eventId": "qual-outage3-0133-121e1084",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:16.55+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 430,
+          "messageId": "sha256:v2:3fda7de41c83d14595dd2e3ff80d404b556627b83804ce709020c1da1aed975c",
+          "eventId": "qual-outage3-0134-3d5359d9",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:22.675+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 431,
+          "messageId": "sha256:v2:90a51967e50d46d89eca05ca9a49606ec5dc52421b2081fcd1eb29ef47f8f6cf",
+          "eventId": "qual-outage3-0135-fcdce191",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:28.832+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 432,
+          "messageId": "sha256:v2:e15a620273db25fe1e77892f1c5bb8b802ad0bc3733de70e551c867322b3da3d",
+          "eventId": "qual-outage3-0136-d5188ff1",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:34.942+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 433,
+          "messageId": "sha256:v2:ebb115d5fd0a9991328ba7231bbd6184f903b25d984c910a49256424d8c541c3",
+          "eventId": "qual-outage3-0137-e993086c",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:41.099+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2093
+        },
+        {
+          "sequenceNumber": 434,
+          "messageId": "sha256:v2:e35daf095a9f7aef806e3b7453608dbde2f9b9cbd784ff2b0a90743e79c0a0aa",
+          "eventId": "qual-outage3-0138-1c8034dc",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:47.26+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 435,
+          "messageId": "sha256:v2:b0c34c2ac059379b73e1736b8d0d3f08a7e9eaf44a6858f12b421ec95d513559",
+          "eventId": "qual-outage3-0139-a651de8f",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:53.381+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 436,
+          "messageId": "sha256:v2:d1d26a8dd13dc63b31d124e083f535ce5420a671057c9fe747e26764df8b19bb",
+          "eventId": "qual-outage3-0140-e92b1c6a",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:35:59.509+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 437,
+          "messageId": "sha256:v2:acef8e555f017639f614fa06edb01d771ddaf0a7d406a41317a34598101479aa",
+          "eventId": "qual-outage3-0141-f5760aa0",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:36:05.62+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 438,
+          "messageId": "sha256:v2:17cf8299f1bc122909146a135b5b34bcdd77d175e98fe97b4e7fd29728c15205",
+          "eventId": "qual-outage3-0142-c87fccd9",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:36:11.731+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 439,
+          "messageId": "sha256:v2:8b873222252d8b574bb7c1a7dc02dc382432b84fe794f6f5543e65884e7ba41a",
+          "eventId": "qual-outage3-0143-70913680",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:36:17.827+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 440,
+          "messageId": "sha256:v2:5aa8c7404493583ad7ae2713bcd3c34fae8e0f0492dc04ca295c239d8002a350",
+          "eventId": "qual-outage3-0144-382816dd",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:36:23.937+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2091
+        },
+        {
+          "sequenceNumber": 441,
+          "messageId": "sha256:v2:38b60f296d935a503f83319a528e886d5f4a460fae81515d6bd09da18e2a2365",
+          "eventId": "qual-outage3-0145-6f73ec4e",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:36:30.062+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 442,
+          "messageId": "sha256:v2:7dc4b08f22c30750084aabe792c9c4ba0a655a2eeb35deb5cdf5adff21aa38d1",
+          "eventId": "qual-outage3-0146-89454485",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:36:36.205+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 443,
+          "messageId": "sha256:v2:a8ae5064d88c408f5b8e92127a3740ab0fe9a18503ffa2c4d7e6abafabb9525e",
+          "eventId": "qual-outage3-0147-3d38b0ef",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:36:42.316+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 444,
+          "messageId": "sha256:v2:2c04e520cf8e16eebead8453b9f4f32c8fd2e19924944a101cdfdca3663395e6",
+          "eventId": "qual-outage3-0148-5a771001",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:36:48.472+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 445,
+          "messageId": "sha256:v2:5ca5e605460c3ef69dd45531dbd639c5b8cecc87c1372c4ee942c48138ffbbc6",
+          "eventId": "qual-outage3-0149-b82afeae",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:36:54.616+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 446,
+          "messageId": "sha256:v2:f9cc17abe2bbe01cf87554342d50722ae22ef120562a9fd4ab7c7a5bb09d36bc",
+          "eventId": "qual-outage3-0150-45888042",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:37:01.149+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        },
+        {
+          "sequenceNumber": 447,
+          "messageId": "sha256:v2:7962449150af660eb15dea5651444694433df9dad096fc648712eac7f41020ed",
+          "eventId": "qual-outage3-0151-dac575c0",
+          "eventType": "authentication_failure",
+          "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+          "enqueuedAtUtc": "2026-12-07T10:37:07.228+00:00",
+          "deliveryCount": 4,
+          "sizeBytes": 2094
+        }
+      ]
+    }
+  },
+  "statusAfterReplayDrain": {
+    "status": "healthy",
+    "mode": "azure-function",
+    "policy": {
+      "hash": "sha256:762bcab1697155982dd65727ba0b9f8ee5cae4e6c6e56e52301fbd39236c8f66",
+      "policies": [
+        {
+          "id": "BWR-POL-AUTH-FAILURE",
+          "version": "1.0.0"
+        },
+        {
+          "id": "BWR-POL-EVIDENCE-CANARY",
+          "version": "1.0.0"
+        },
+        {
+          "id": "BWR-POL-ROLE-MEMBERSHIP",
+          "version": "1.0.0"
+        },
+        {
+          "id": "BWR-POL-PRIVACY-DETECT",
+          "version": "1.0.0"
+        },
+        {
+          "id": "BWR-POL-SENSITIVE-EXPORT",
+          "version": "1.0.0"
+        }
+      ],
+      "packs": [],
+      "privacyProfile": null
+    },
+    "delivery": {
+      "output": "azure-logs-ingestion",
+      "streamName": "Custom-BowerSecurity",
+      "credential": "managed-identity:system-assigned",
+      "durableQueue": true,
+      "ledger": false,
+      "queueName": "bower-events",
+      "serviceBusTier": "standard",
+      "queueDepth": 0,
+      "deadLetterCount": 143,
+      "scheduledCount": 0
+    },
+    "producerScopes": 3,
+    "eventIdentityConflicts": {
+      "producers": [],
+      "unattributed": 0,
+      "overflow": 0
+    }
+  },
+  "finishedAtUtc": "2026-12-07T10:42:05.800Z"
+}

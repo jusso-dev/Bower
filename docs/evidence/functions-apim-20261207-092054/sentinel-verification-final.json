@@ -1,0 +1,239 @@
+{
+  "runId": "functions-apim-20261207-092054",
+  "verifiedAtUtc": "2026-12-07T11:33:21.878Z",
+  "loadPostReplay66": {
+    "ExactDistinctEvents": 90000,
+    "TotalRows": 90000,
+    "DuplicateRows": 0,
+    "P50": 19.34089076701239,
+    "P95": 41.58011833505332,
+    "P99": 55.48274772727273,
+    "Max": 2082.48
+  },
+  "redactionPerMarker": [
+    {
+      "marker": "0151",
+      "allRowsMatches": 346,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "123 456 782",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "123.456.782",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "123456009",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "123456782",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "123\u2060456\u2060009",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "1283",
+      "allRowsMatches": 64,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "16C7e42F292c6912E7710c838347Ae178B4a43A",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "2103 40006 1",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "2103.40006.1",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "2103400061",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "4111111111111111",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "4532 0151 1283 0366",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "4532/0151/1283/0366",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "4532015112830366",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "8003 6012 3450 0002",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "8003601234500002",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "Sup3rS3cretValue",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    },
+    {
+      "marker": "\uff11\uff12\uff13\uff14\uff15\uff16\uff10\uff10\uff19",
+      "allRowsMatches": 0,
+      "seededAndPrivacyRowsMatches": 0
+    }
+  ],
+  "redactedRowsInSentinel": [
+    {
+      "EventId": "qual-redact-bypass_cred_assign-62d298db",
+      "Attributes": "{\"note\":\"\"}",
+      "PrivacyDetected": "[\"secret.env-var\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_exp_card-cf73f568",
+      "Attributes": "{\"card\":\"e3\"}",
+      "PrivacyDetected": "[\"fin.credit-card:Visa\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_exp_tfn-3c4f8847",
+      "Attributes": "{\"tfn\":\"*****6782e0\"}",
+      "PrivacyDetected": "[\"au.tfn\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_fullwidth_tfn-244b33dd",
+      "Attributes": "{\"note\":\"*****6009\"}",
+      "PrivacyDetected": "[\"au.tfn\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_nonstandard_jwt-757c69ee",
+      "Attributes": "{\"note\":\"Bearer \"}",
+      "PrivacyDetected": "[\"secret.jwt\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_sep_card_url-79a0a656",
+      "Attributes": "{\"note\":\"https://pay.example.com/v1//confirm\"}",
+      "PrivacyDetected": "[\"fin.credit-card:Visa\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_sep_ghp_dot-b63c1c3c",
+      "Attributes": "{\"note\":\"\"}",
+      "PrivacyDetected": "[\"secret.api-key:GitHub\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_sep_ihi_display-1b54154e",
+      "Attributes": "{\"note\":\"IHI ************0002\"}",
+      "PrivacyDetected": "[\"au.ihi\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_sep_medicare_dot-10e6462a",
+      "Attributes": "{\"note\":\"Medicare ******0061\"}",
+      "PrivacyDetected": "[\"au.medicare\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_sep_tfn_dot-1059fd4a",
+      "Attributes": "{\"note\":\"tfn *****6782\"}",
+      "PrivacyDetected": "[\"au.tfn\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_sep_tfn_zwj-19c66996",
+      "Attributes": "{\"note\":\"TFN *****6009\"}",
+      "PrivacyDetected": "[\"au.tfn\"]"
+    },
+    {
+      "EventId": "qual-redact-bypass_split_card-999f9454",
+      "Attributes": "{\"panParts\":[\"\",\"\",\"\",\"\"]}",
+      "PrivacyDetected": "[\"fin.credit-card:Visa\"]"
+    },
+    {
+      "EventId": "qual-redact-std_apikey-98a74921",
+      "Attributes": "{\"note\":\"token \"}",
+      "PrivacyDetected": "[\"secret.api-key:GitHub\"]"
+    },
+    {
+      "EventId": "qual-redact-std_card-24999536",
+      "Attributes": "{\"note\":\"card \"}",
+      "PrivacyDetected": "[\"fin.credit-card:Visa\"]"
+    },
+    {
+      "EventId": "qual-redact-std_ihi-240ab062",
+      "Attributes": "{\"note\":\"IHI ************0002\"}",
+      "PrivacyDetected": "[\"au.ihi\"]"
+    },
+    {
+      "EventId": "qual-redact-std_jwt-ada8a18c",
+      "Attributes": "{\"note\":\"Bearer \"}",
+      "PrivacyDetected": "[\"secret.entra\"]"
+    },
+    {
+      "EventId": "qual-redact-std_medicare-98bb8c1e",
+      "Attributes": "{\"note\":\"Medicare ******0061\"}",
+      "PrivacyDetected": "[\"au.medicare\"]"
+    },
+    {
+      "EventId": "qual-redact-std_tfn-f1360c5a",
+      "Attributes": "{\"note\":\"TFN *****6782\"}",
+      "PrivacyDetected": "[\"au.tfn\"]"
+    }
+  ],
+  "totalBilledBowerSecurityCL": {
+    "TotalRows": 96047,
+    "BilledBytes": 174882514,
+    "BilledMB": 166.781
+  },
+  "asvsLiveQueryChecks": [
+    {
+      "rule": "admin-after-hours.kql",
+      "status": "ok",
+      "rowsReturned": 0
+    },
+    {
+      "rule": "log-silence.kql",
+      "status": "ok",
+      "rowsReturned": 1
+    },
+    {
+      "rule": "mass-export.kql",
+      "status": "ok",
+      "rowsReturned": 0
+    },
+    {
+      "rule": "password-spray.kql",
+      "status": "ok",
+      "rowsReturned": 0
+    },
+    {
+      "rule": "privilege-change.kql",
+      "status": "ok",
+      "rowsReturned": 0
+    }
+  ]
+}
