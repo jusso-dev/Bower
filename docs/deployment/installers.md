@@ -191,18 +191,19 @@ yourself once you know it is drained (rpm has no purge).
 
 ## Signing in CI
 
-The `package-linux` and `package-windows` jobs sign only when these repository secrets
-exist, and skip signing cleanly (with a notice) when they do not:
+The `package-linux` and `package-windows` jobs sign on pushes to `main`, release tags (`v*.*.*`), and manual `workflow_dispatch` runs on `main`:
 
-| Secret | Used for |
-|---|---|
-| `BOWER_PACKAGE_GPG_KEY` (armored private key), `BOWER_PACKAGE_GPG_PASSPHRASE` | nfpm signs the rpm (`rpm -K`) and the deb (debsigs `origin` signature) |
-| `BOWER_WINDOWS_SIGNING_PFX` (base64 PFX), `BOWER_WINDOWS_SIGNING_PFX_PASSWORD` | `signtool` signs `Bower.Collector.exe`, `bower.exe` and the MSI (SHA-256, RFC 3161 timestamp) |
+- **On release tags (`v*.*.*`)**, missing signing secrets **fail closed** (the workflow refuses to produce unsigned release packages).
+- **On `main` and manual dispatch**, missing secrets emit a notice and write `UNSIGNED.txt` into the offline bundle.
+- **On pull requests and feature branches**, packages are built unsigned without touching signing secrets.
 
-Key material is written to the runner's temporary folder only for the build step and
-deleted afterwards; the PFX is imported into the CurrentUser store so its password never
-reaches a command line. Publishing the public GPG key and a signed apt/dnf repository is
-not part of this change.
+| Artefact | GitHub Actions secret(s) (Settings → Secrets and variables → Actions) | What is signed and verified |
+|---|---|---|
+| Linux `.deb`, `.rpm`, offline bundle | `BOWER_PACKAGE_GPG_KEY` (armored GPG private key), `BOWER_PACKAGE_GPG_PASSPHRASE` (optional passphrase) | `nfpm` signs `.rpm` (`rpm -K`) and `.deb` (`debsigs` `origin`); `build.sh` writes and verifies a detached `SHA256SUMS.asc` inside the offline bundle. Operators can enforce signatures with `./install.sh --require-signature --gpg-key <pub.asc>`. |
+| Windows `.msi`, `Bower.Collector.exe`, `bower.exe` | `BOWER_WINDOWS_SIGNING_PFX` (base64 PKCS#12 `.pfx`), `BOWER_WINDOWS_SIGNING_PFX_PASSWORD` (PFX password) | `signtool` applies SHA-256 Authenticode signatures with an RFC 3161 timestamp (`BOWER_SIGN_TIMESTAMP_URL`, default `http://timestamp.digicert.com`), and `build.ps1` verifies `Get-AuthenticodeSignature` on every signed artefact. Operators enforce signatures with `Install-BowerCollector.ps1 -RequireSignature`. |
+| Container images (`.github/workflows/images.yml`) | None required (keyless Sigstore OIDC via `id-token: write` and `packages: write`) | Every multi-arch image digest published to GHCR is signed with `cosign sign --yes` and attested with SLSA provenance (`actions/attest-build-provenance`) plus BuildKit SBOMs. |
+
+Key material is written to the runner's temporary folder (`umask 077`) only for the build step and deleted in `if: always()`; the PFX is imported into `Cert:\CurrentUser\My` and removed in `finally`, so passwords never reach a command line. Publishing the public GPG key and a signed apt/dnf repository remains separate.
 
 ## CI install tests
 
