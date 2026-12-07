@@ -764,20 +764,38 @@ independently (38 of 38 checks absent), as was the aborted first attempt (38 of 
    replay limitation; see [bookmarks and restart](../deployment/windows-event-log-source.md#bookmarks-restart-and-backpressure).
    The re-soak killed (F06) and rebooted (F07) the WEC with nothing missing or duplicated at
    Sentinel, but it did not check suppressions or generated alerts, so this stays unqualified.
-6. **Resource growth above the registered threshold** (open; found by both soaks). In the
+6. **Resource growth above the registered threshold** (mitigated in code, **re-soak still required**; found by both soaks). In the
    72-hour re-soak: firewall queue DB + WAL +54.8% and threads +19.1% over hours 3–24, and
    memory +199.2% and FDs +55.3% after the last restart; WEC private bytes +210.2%, threads
    +293.9%, queue +26.2% and handles +14.6% over hours 3–24, and memory +49.2%, threads +40.8%
    and handles +23.4% after the last restart. Queue growth flattened in the later window (2.3%
-   and 1.6%). Memory growth could be warm-up after a restart or a slow leak; one run cannot
-   tell. Investigate with heap and handle profiles over a long steady window before the next
-   re-soak. Do not relax the threshold.
-7. **Unexplained `dcr-request-errors` alert** (open). The DCR answered at least one Logs
-   Ingestion request with a code other than 200, 202 or 204 in the rule's 15-minute window
-   before 2026-11-08T21:28:49Z; the alert resolved at 21:48:52Z. The response code was not captured and cannot be now. Both collectors' latency rose in the
-   same hour; nothing was lost or duplicated. The next run should record the DCR metric split
-   by `ResponseCode` (or the DCR error logs) and the collectors' delivery failures with
-   timestamps, so an alert like this can be attributed.
+   and 1.6%). Post-soak code investigation identified five concrete contributors fixed with
+   unit tests: (a) native RPM/DEB/MSI builds ran with default .NET Server GC while Docker builds
+   set `DOTNET_gcServer=0` (`Bower.Collector.csproj`, `bower.service`, `Bower.wxs` now pin
+   Workstation GC); (b) `EfSourceCursorStore` passed `DefaultTimeout = 5` in its SQLite
+   connection string while `SqliteEventStore` omitted it, creating a second duplicate SQLite
+   connection pool to `queue.db` on WEC (aligned so both share one pool); (c) `SqliteEventStore`
+   did not bound `PRAGMA cache_size` or call `PRAGMA shrink_memory` during maintenance, and
+   `QueueRetentionJob` did not truncate the WAL after routine purges; (d) `CloseExpiredSuppressionWindowsAsync`
+   opened a `BEGIN IMMEDIATE` write transaction every 5 seconds even with an empty
+   `suppression_windows` table (now gated by a read-only probe); and (e) `AzureLogsIngestionOutput`
+   did not bound `SocketsHttpHandler.PooledConnectionLifetime` or clear `DeliveryScope.Current`
+   in `finally`. **Check 7 stays open** until a new re-soak proves all slopes under the
+   registered 10% threshold. Do not relax the threshold.
+7. **Unexplained `dcr-request-errors` alert** (root cause of telemetry blindness fixed, **re-soak still required**).
+   The DCR answered at least one Logs Ingestion request with a code other than 200, 202 or 204
+   in the rule's 15-minute window before 2026-11-08T21:28:49Z; the alert resolved at 21:48:52Z.
+   Both collectors' latency rose in the same hour; nothing was lost or duplicated. Code
+   investigation showed why no status code appeared in the evidence: (a) `QueueDeliveryWorker.SafeFailureCode`
+   collapsed every `destination-azure-http-XXX` code other than 401/403 (including 429 and 5xx)
+   to generic `"delivery-failure"` in logs and `collector_health`; and (b) transient 429/5xx
+   responses recovered inside `DurableRetryPolicy`'s in-process SDK retries fired the Azure
+   Monitor DCR metric without surfacing in `/v1/status` or logs. Both gaps are now fixed with
+   unit tests: `SafeFailureCode` preserves bounded `destination-azure-http-XXX` / `destination-azure-paused` /
+   `destination-azure-unavailable` codes, and `OutputConcurrencySnapshot` records
+   `LastErrorStatusCode` and `LastErrorAtUtc` for every non-2xx attempt (including SDK-retried ones).
+   The historical 2026-11-08 alert cannot be attributed retroactively because the DCR was deleted;
+   a fresh re-soak is required to verify zero unexcused alerts and attribute any transient DCR errors.
 
 ## 10. Known limits
 
