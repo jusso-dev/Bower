@@ -148,6 +148,7 @@
         </ServiceInstall>
         <ServiceControl Id="BowerServiceControl" Name="Bower" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
         <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\Bower" Name="Environment" Type="multiString">
+          <MultiStringValue Value="DOTNET_gcServer=0" />
           <MultiStringValue Value="BOWER_LISTEN_URL=http://127.0.0.1:4319" />
           <MultiStringValue Value="BOWER_QUEUE_PATH=[STATEFOLDER]queue.db" />
           <MultiStringValue Value="BOWER_POLICY_DIRECTORY=[POLICYFOLDER]" />

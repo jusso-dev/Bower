@@ -65,6 +65,8 @@ public sealed class AdaptiveConcurrencyController
     private long increases;
     private long pauses;
     private DateTimeOffset? pausedUntil;
+    private int? lastErrorStatusCode;
+    private DateTimeOffset? lastErrorAtUtc;
 
     public AdaptiveConcurrencyController(int maximumLimit)
     {
@@ -185,6 +187,16 @@ public sealed class AdaptiveConcurrencyController
         lock (gate) return pausedUntil > now ? pausedUntil : null;
     }
 
+    /// <summary>Records the HTTP status code of any non-2xx attempt (including SDK-retried ones).</summary>
+    public void RecordHttpError(int statusCode, DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            lastErrorStatusCode = statusCode;
+            lastErrorAtUtc = now;
+        }
+    }
+
     public OutputConcurrencySnapshot Snapshot(string outputId, DateTimeOffset now)
     {
         lock (gate)
@@ -204,7 +216,9 @@ public sealed class AdaptiveConcurrencyController
                 decreases,
                 increases,
                 pauses,
-                pausedUntil > now ? pausedUntil : null);
+                pausedUntil > now ? pausedUntil : null,
+                lastErrorStatusCode,
+                lastErrorAtUtc);
         }
     }
 
@@ -317,6 +331,7 @@ internal sealed class ConcurrencyObserverPolicy(TimeProvider clock) : HttpPipeli
         controller.Complete(attempt, AdaptiveConcurrencyController.Classify(status), clock.GetElapsedTime(started));
         if (status is >= 200 and < 300) return;
         DateTimeOffset now = clock.GetUtcNow();
+        controller.RecordHttpError(status, now);
         if (AzureLogsIngestionOutput.ReadRetryAfter(message.Response, now) is { } retryAfter && retryAfter > now)
         {
             DateTimeOffset maximum = now.Add(AzureLogsIngestionOutput.MaximumDurableRetryDelay);

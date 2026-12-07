@@ -8,6 +8,9 @@
     <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
     <!-- The chiseled runtime image ships without ICU; all comparisons are ordinal. -->
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Match container builds (DOTNET_gcServer=0): Workstation GC avoids per-core heap
+         drift on long-running native RPM/DEB/MSI collectors without hurting 10-100 EPS throughput. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
     <RuntimeIdentifiers>win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
     <!-- LibraryImport for statx/geteuid (settings-file owner check on Linux). -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

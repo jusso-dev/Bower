@@ -75,6 +75,13 @@ public sealed partial class QueueRetentionJob(
             }
 
             await ReleaseFreePagesAsync(store, cancellationToken);
+
+            // Checkpoint the WAL after purging delivered rows so multi-day runs do not
+            // leave an inflated -wal file between daily maintenance runs.
+            if (total > 0)
+            {
+                await store.TruncateWalAsync(cancellationToken);
+            }
         }
     }
 

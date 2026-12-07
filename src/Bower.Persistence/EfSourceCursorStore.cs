@@ -38,13 +38,15 @@ public sealed class EfSourceCursorStore : ISourceCursorStore
             Directory.CreateDirectory(directory);
         }
 
+        // Match SqliteEventStore's connection string exactly so cursor and queue operations
+        // share one SQLite connection pool instead of holding duplicate pools/handles/caches.
+        // busy_timeout = 5000 is applied per connection in OpenAsync.
         connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = this.databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Private,
-            Pooling = true,
-            DefaultTimeout = 5
+            Pooling = true
         }.ToString();
     }
 

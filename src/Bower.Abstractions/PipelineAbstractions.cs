@@ -426,7 +426,9 @@ public sealed record OutputConcurrencySnapshot(
     long Decreases,
     long Increases,
     long Pauses,
-    DateTimeOffset? ProcessLocalPausedUntil);
+    DateTimeOffset? ProcessLocalPausedUntil,
+    int? LastErrorStatusCode = null,
+    DateTimeOffset? LastErrorAtUtc = null);
 
 public sealed record DeliveryResult(
     IReadOnlyList<string> AcknowledgedEventIds,

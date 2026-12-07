@@ -357,17 +357,19 @@ public sealed partial class QueueDeliveryWorker(
         || code.StartsWith("destination-http-401", StringComparison.Ordinal)
         || code.StartsWith("destination-http-403", StringComparison.Ordinal);
 
-    private static string SafeFailureCode(string code) => code switch
+    private static string SafeFailureCode(string code) => Uncapped(code) switch
     {
-        "destination-azure-http-401:retry-after-capped" => "destination-azure-http-401",
-        "destination-azure-http-403:retry-after-capped" => "destination-azure-http-403",
-        "destination-azure-credential-failed" or "destination-azure-http-401" or "destination-azure-http-403"
+        "destination-azure-credential-failed" or "destination-azure-paused" or "destination-azure-unavailable"
+            or "destination-azure-cancelled" or "azure-http-400-isolated"
             or "payload-invalid-json" or "payload-event-id-mismatch" or "payload-too-large"
+            or "preflight-record-too-large" or "preflight-field-too-large" or "preflight-type-mismatch"
+            or "preflight-time-generated-missing"
             or "destination-output-timeout" or "output-adapter-failure" or "output-result-missing"
             or "destination-ama-syslog-unavailable" or "destination-ama-syslog-busy" or "destination-ama-syslog-access-denied"
-            or "destination-ama-syslog-cancelled" => code,
+            or "destination-ama-syslog-cancelled" => Uncapped(code),
+        string uncapped when IsHttpStatusCode(uncapped, "destination-azure-http-") => uncapped,
         _ when IsS3Code(code) => code,
-        _ when IsHttpOutputCode(Uncapped(code)) => Uncapped(code),
+        string uncapped when IsHttpOutputCode(uncapped) => uncapped,
         _ => "delivery-failure"
     };
 
