@@ -135,18 +135,22 @@ def normalise_probe_url(url: str) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ""))
 
 
-def local_target(url: str, site_root: Path, repo_root: Path) -> list[Path] | None:
-    """Return candidate local paths backing ``url`` (valid if any exists), or None to probe it."""
+def resolve_locally(url: str, site_root: Path, repo_root: Path) -> bool | None:
+    """Return whether ``url`` resolves to a local file, or None when it must be probed over HTTP."""
     path = unquote(urlsplit(url).path)
     if url.startswith(OWN_SITE_PREFIX):
+        # GitHub Pages serves files only: a directory without index.html is a 404.
         rel = path[len(urlsplit(OWN_SITE_PREFIX).path):].strip("/")
         base = site_root / rel
-        return [base, base / "index.html", base.with_name(base.name + ".html")] if rel else [site_root / "index.html"]
+        candidates = [base / "index.html"]
+        if rel:
+            candidates += [base, base.with_name(base.name + ".html")]
+        return any(candidate.is_file() for candidate in candidates)
     if url.startswith(OWN_REPO_PREFIX):
         parts = path[len(urlsplit(OWN_REPO_PREFIX).path):].split("/")
         if len(parts) >= 3 and parts[0] in OWN_REPO_FILE_VIEWS and parts[1] == OWN_REPO_BRANCH:
-            rel = "/".join(part for part in parts[2:] if part)
-            return [repo_root / rel] if rel else [repo_root]
+            # tree/ links name directories, so any existing path counts.
+            return (repo_root / "/".join(part for part in parts[2:] if part)).exists()
     return None
 
 
@@ -305,10 +309,10 @@ def check_site(
     remote: dict[str, list[str]] = {}
     site_root = root.resolve()
     for url, pages in links.items():
-        candidates = local_target(url, site_root, repo_root)
-        if candidates is None:
+        resolved = resolve_locally(url, site_root, repo_root)
+        if resolved is None:
             remote[url] = pages
-        elif not any(candidate.exists() for candidate in candidates):
+        elif not resolved:
             failures.append((url, "not found in the checkout or built site", pages))
 
     open_fn = opener if opener is not None else make_safe_opener(ignore_prefixes=ignore_prefixes)

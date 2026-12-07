@@ -187,6 +187,8 @@ class ExternalLinkCheckTests(unittest.TestCase):
             (repo / "docs" / "guide").mkdir(parents=True)
             (repo / "docs" / "guide" / "a b.md").write_text("x", encoding="utf-8")
             (site / "guide").mkdir(parents=True)
+            (site / "nopage").mkdir()
+            (site / "nopage" / "report.html").write_text("", encoding="utf-8")
             (site / "guide" / "index.html").write_text(
                 '<a href="https://github.com/jusso-dev/Bower/edit/main/docs/guide/a%20b.md">Edit</a>'
                 '<a href="https://github.com/jusso-dev/Bower/tree/main/docs/guide">Tree</a>'
@@ -194,6 +196,7 @@ class ExternalLinkCheckTests(unittest.TestCase):
                 '<link rel="canonical" href="https://jusso-dev.github.io/Bower/guide/">'
                 '<a href="https://jusso-dev.github.io/Bower/">Home</a>'
                 '<a href="https://jusso-dev.github.io/Bower/missing/">Missing page</a>'
+                '<a href="https://jusso-dev.github.io/Bower/nopage/">Directory without index</a>'
                 '<a href="https://github.com/jusso-dev/Bower/pull/1">PR</a>',
                 encoding="utf-8",
             )
@@ -205,7 +208,7 @@ class ExternalLinkCheckTests(unittest.TestCase):
                 site, retries=0, workers=1, opener=fake_opener, repo_root=repo
             )
 
-        self.assertEqual(total, 8)
+        self.assertEqual(total, 9)
         self.assertEqual(rate_limited, [])
         self.assertEqual(probed, ["https://github.com/jusso-dev/Bower/pull/1"])
         self.assertEqual(
@@ -213,6 +216,7 @@ class ExternalLinkCheckTests(unittest.TestCase):
             [
                 "https://github.com/jusso-dev/Bower/blob/main/docs/gone.md",
                 "https://jusso-dev.github.io/Bower/missing/",
+                "https://jusso-dev.github.io/Bower/nopage/",
             ],
         )
 
