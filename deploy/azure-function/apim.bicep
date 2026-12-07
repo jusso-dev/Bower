@@ -351,8 +351,8 @@ __IP_ENTRIES__
         var cert = context.Request.Certificate;
         var now = DateTime.UtcNow;
         return cert == null
-          || now &lt; cert.NotBefore.ToUniversalTime()
-          || now &gt; cert.NotAfter.ToUniversalTime()
+          || now &lt; cert.NotBefore
+          || now &gt; cert.NotAfter
           || !string.Equals(cert.Thumbprint, &quot;__THUMBPRINT__&quot;, StringComparison.OrdinalIgnoreCase);
       }">
         <return-response>
