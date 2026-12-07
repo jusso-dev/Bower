@@ -427,8 +427,8 @@ public sealed record OutputConcurrencySnapshot(
     long Increases,
     long Pauses,
     DateTimeOffset? ProcessLocalPausedUntil,
-    int? LastErrorStatusCode = null,
-    DateTimeOffset? LastErrorAtUtc = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? LastErrorStatusCode = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? LastErrorAtUtc = null);
 
 public sealed record DeliveryResult(
     IReadOnlyList<string> AcknowledgedEventIds,
