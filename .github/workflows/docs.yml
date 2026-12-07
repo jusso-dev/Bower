@@ -94,7 +94,7 @@ jobs:
         run: .venv-docs/bin/python tools/docs/check_links.py website/build
       - name: Check external links in the built site (scheduled or manual)
         if: github.event_name == 'schedule' || inputs.check_external_links == true
-        run: .venv-docs/bin/python tools/docs/check_external_links.py website/build
+        run: .venv-docs/bin/python tools/docs/check_external_links.py website/build --ignore-file tools/docs/external-link-ignore.txt
       - name: Browser and accessibility checks
         working-directory: tools/docs
         run: |

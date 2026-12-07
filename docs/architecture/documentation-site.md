@@ -109,7 +109,7 @@ static HTML. Diagrams and search need JavaScript.
 | --- | --- |
 | Broken links, anchors, Markdown links and images | `npm run build` (Docusaurus fails the build) |
 | Links and anchors in the built HTML | `tools/docs/check_links.py` |
-| Scheduled external-link audit (weekly + manual) | `tools/docs/check_external_links.py` |
+| Scheduled external-link audit (weekly + manual). Links to this repository's `main` branch and to the published site are checked against the checkout and build output; links that stay rate-limited (HTTP 429) are reported but do not fail the job. Hosts that block GitHub-hosted runners are listed in `tools/docs/external-link-ignore.txt` | `tools/docs/check_external_links.py` |
 | Australian English spelling and project word list | `tools/docs/check_spelling.py`, `tools/docs/wordlist.txt` |
 | Generated CLI, API, config and glossary staleness | `tools/docs/generate_*.py --check` |
 | Docs-required pull request policy (or `documentation` waiver) | `.github/workflows/docs-policy.yml`, `tools/ci/check_docs_updated.py` |

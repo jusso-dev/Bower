@@ -1,0 +1,6 @@
+# URL prefixes the scheduled external-link audit skips (tools/docs/check_external_links.py --ignore-file).
+# Only list hosts that cannot be reached from GitHub-hosted runners; record why and when.
+
+# cyber.gov.au drops requests from GitHub-hosted runners (read timeout), although the pages
+# load from residential networks. Checked 08-12-2026 (issue #354). Verify these by hand.
+https://www.cyber.gov.au/
