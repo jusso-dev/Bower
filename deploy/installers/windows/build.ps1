@@ -79,13 +79,19 @@ function Invoke-Signing {
     $timestamp = if ($env:BOWER_SIGN_TIMESTAMP_URL) { $env:BOWER_SIGN_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
     & $Tool sign /sha1 $Thumbprint /s My /fd sha256 /tr $timestamp /td sha256 @Path
     if ($LASTEXITCODE -ne 0) { throw "signtool failed with $LASTEXITCODE." }
+    foreach ($item in $Path) {
+        $sig = Get-AuthenticodeSignature -LiteralPath $item
+        if ($sig.SignatureType -ne 'Authenticode' -or $sig.Status -in @('NotSigned', 'HashMismatch')) {
+            throw "Authenticode signature verification failed for ${item}: $($sig.Status)"
+        }
+    }
 }
 
 foreach ($file in 'collector\Bower.Collector.exe', 'collector\e_sqlite3.dll', 'cli\bower.exe') {
     if (-not (Test-Path -LiteralPath (Join-Path $dist $file))) { throw "Missing $file in $dist." }
 }
 
-$signing = [bool]($env:BOWER_SIGN_PFX_FILE -and $env:BOWER_SIGN_PFX_PASSWORD)
+$signing = [bool]$env:BOWER_SIGN_PFX_FILE
 $certificate = $null
 $signtool = ''
 $stage = $null
@@ -93,7 +99,7 @@ try {
     if ($signing) {
         $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]'UserKeySet, PersistKeySet'
         $certificate = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
-            $env:BOWER_SIGN_PFX_FILE, $env:BOWER_SIGN_PFX_PASSWORD, $flags)
+            $env:BOWER_SIGN_PFX_FILE, ($env:BOWER_SIGN_PFX_PASSWORD ?? ''), $flags)
         $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', 'CurrentUser')
         $store.Open('ReadWrite')
         $store.Add($certificate)

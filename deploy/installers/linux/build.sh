@@ -71,5 +71,21 @@ if [ -z "$key_file" ]; then
 fi
 (cd "$stage/$bundle" && find packages -type f -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
 test "$(wc -l <"$stage/$bundle/SHA256SUMS")" -eq 2
+if [ -n "$key_file" ]; then
+  # Produce a detached GPG signature over SHA256SUMS in an isolated keyring so offline
+  # installers can verify bundle integrity with --require-signature before installing.
+  gnupghome="$stage/gnupg"
+  mkdir -m 0700 -p "$gnupghome"
+  gpg --homedir "$gnupghome" --batch --import "$key_file" >/dev/null 2>&1
+  if [ -n "${NFPM_PASSPHRASE:-}" ]; then
+    printf '%s' "$NFPM_PASSPHRASE" | gpg --homedir "$gnupghome" --batch --yes --pinentry-mode loopback \
+      --passphrase-fd 0 --armor --detach-sign --output "$stage/$bundle/SHA256SUMS.asc" "$stage/$bundle/SHA256SUMS"
+  else
+    gpg --homedir "$gnupghome" --batch --yes --armor --detach-sign \
+      --output "$stage/$bundle/SHA256SUMS.asc" "$stage/$bundle/SHA256SUMS"
+  fi
+  gpg --homedir "$gnupghome" --batch --verify "$stage/$bundle/SHA256SUMS.asc" "$stage/$bundle/SHA256SUMS" >/dev/null 2>&1
+  rm -rf "$gnupghome"
+fi
 tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$bundle.tar.gz" "$bundle"
 ls -l "$out"
