@@ -4,20 +4,20 @@
     "net11.0": {
       "AWSSDK.S3": {
         "type": "Direct",
-        "requested": "[4.1.3.1, )",
-        "resolved": "4.1.3.1",
-        "contentHash": "m+F7Sn4lR+MYAX36ezax5IVcjDHAIzlOIncMHqXo1rfLxq+Zt8O7Y2WVGGd6eo71LCeJR/JZiwIr7fGlMe7zFQ==",
+        "requested": "[4.1.4.1, )",
+        "resolved": "4.1.4.1",
+        "contentHash": "7BE9TbQuynQL9JZmqjGQFVSBT7cIIfcD/Da9Sa89aapFlNSfgS1i65wE9MQ4FGlKHjPFxp5n9AN+tPZSHQDXvw==",
         "dependencies": {
-          "AWSSDK.Core": "[4.1.1.3, 5.0.0)"
+          "AWSSDK.Core": "[4.1.2, 5.0.0)"
         }
       },
       "AWSSDK.SecurityToken": {
         "type": "Direct",
-        "requested": "[4.1.2, )",
-        "resolved": "4.1.2",
-        "contentHash": "H+NoKFuYYGm4pTjSb2VSN4nGpKAOgLrwxIroIeYLTxOYdmGHEA2jHkDyI8RR0Tq+DgIsLq4nj+yQXUsNrb4JPw==",
+        "requested": "[4.1.3.1, )",
+        "resolved": "4.1.3.1",
+        "contentHash": "U8lRLW9XwXRnxlH5mkJRvt4rOGhuRCJPeGzC3YGW28k1dskLY9zf5EIIbllhxhkqkQgnrxga3H5g2nXOR0rv9w==",
         "dependencies": {
-          "AWSSDK.Core": "[4.1.1.3, 5.0.0)"
+          "AWSSDK.Core": "[4.1.2, 5.0.0)"
         }
       },
       "Microsoft.NET.ILLink.Tasks": {
@@ -28,11 +28,10 @@
       },
       "AWSSDK.Core": {
         "type": "Transitive",
-        "resolved": "4.1.1.3",
-        "contentHash": "3RoXkLV9Fa9We4ZgafbWoBGhYGEeB9XJUWN7Nr0jTgQoJMhI6aIdv1QPZJ849/kl+udW/yiuRjSiA5VrU+S7bw==",
+        "resolved": "4.1.2",
+        "contentHash": "AGRWhHs2x2m8f7DdghQ28whJ8zPFljwpFFJgNkKzuN3g2aXy3CuFZay/ewGuTSYkEL1lk+U5XgOIvMqaOW++Ag==",
         "dependencies": {
-          "AWSSDK.Extensions.Numerics": "[4.1.0, 5.0.0)",
-          "System.IO.Hashing": "11.0.0"
+          "AWSSDK.Extensions.Numerics": "[4.1.0, 5.0.0)"
         }
       },
       "AWSSDK.Extensions.Numerics": {
@@ -40,15 +39,10 @@
         "resolved": "4.1.0",
         "contentHash": "hhoiXT1aUyVgIiQbQoqG3L1EEneqXDh2GKyH5izUlO6Rzi9GAAi8S6mlLiVwow23+EGg77zHjdmUi+ia3RSUTg=="
       },
-      "System.IO.Hashing": {
-        "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "U+Bv2qCYt6eONi+arSP0QIp4uTO6os6uceBsqiAwruZ+Wo2HrRhO/0tj38M9URJtS+4DhAtT3ka2TGNFYsnhyQ=="
-      },
       "bower.abstractions": {
         "type": "Project",
         "dependencies": {
-          "Bower.Contracts": "[1.0.0, )"
+          "Bower.Contracts": "[1.0.1-dev.0, )"
         }
       },
       "bower.contracts": {
