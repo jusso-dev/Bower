@@ -1,0 +1,27 @@
+title: "Bower Enterprise Hosting — Complete Azure & On-Premises Solution Design"
+running-title: "Bower Enterprise Hosting"
+kicker: "Complete Solution Architecture & Deployment Compendium"
+subtitle: "Microsoft Azure & On-Premises Hosting Reference"
+note: "Combined customer-owned Microsoft Azure and on-premises (RHEL 9 Podman Quadlets, VMware Tanzu TKG, DMZ Relay) architecture, STRIDE threat model, official-icon diagrams, and Day-2 operations."
+version: "1.0.1"
+date: "2026-12-10"
+status: "Release"
+classification: "OFFICIAL"
+platform: "Microsoft Azure · RHEL 9 Podman · VMware Tanzu TKG · Microsoft Sentinel"
+control: |
+  ## Document Control
+
+  | Field | Value |
+  | --- | --- |
+  | Document ID | BOWER-ENT-HOST-001 |
+  | Version | 1.0.1 |
+  | Effective Date | 2026-12-10 |
+  | Audience | Chief Information Security Officers, Enterprise Architects, Cloud & Platform Engineers, IRAP Assessors |
+  | Infrastructure Sources | `deploy/azure/`, `deploy/on-prem/rhel-podman/`, `deploy/on-prem/vmware-tanzu/`, `deploy/bicep/` |
+  | Editable Diagrams | `docs/azure/diagrams/bower-azure.drawio` (7 pages) + `docs/on-prem/diagrams/bower-on-prem.drawio` (3 pages) |
+
+  ## Revision History
+
+  | Version | Date | Summary |
+  | --- | --- | --- |
+  | 1.0.1 | 2026-12-10 | Complete combined Azure and on-premises hosting solution design pack in Kelpie operational brand system. |

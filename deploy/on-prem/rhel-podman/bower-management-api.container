@@ -1,0 +1,37 @@
+[Unit]
+Description=Bower Management API (RHEL Rootless Podman Quadlet)
+After=network-online.target bower-net-network.service
+Wants=network-online.target
+
+[Container]
+ContainerName=bower-management-api
+# Replace with your internal mirror pinned by @sha256 digest (never :latest).
+Image=registry.internal.example/bower/bower-management@sha256:0000000000000000000000000000000000000000000000000000000000000000
+Network=bower-net.network
+User=1654:1654
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+PidsLimit=256
+SecurityLabelType=container_t
+
+EnvironmentFile=/etc/bower/bower-management.env
+
+# Durable local XFS/ext4 storage for management.db (SQLite WAL single writer; :Z SELinux label).
+Volume=/var/lib/bower/management:/var/lib/bower-management:Z
+Tmpfs=/tmp:rw,noexec,nosuid,size=32m
+
+# Optional ECDSA signing keys provisioned via `podman secret create`.
+# Secret=bower_command_signing_key,type=mount,target=/run/secrets/command-signing.pem,uid=1654,gid=1654,mode=0400
+# Secret=bower_profile_signing_key,type=mount,target=/run/secrets/profile-signing.pem,uid=1654,gid=1654,mode=0400
+# Secret=bower_source_signing_key,type=mount,target=/run/secrets/source-signing.pem,uid=1654,gid=1654,mode=0400
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=90
+MemoryMax=1G
+CPUQuota=100%
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,117 @@
+# Default-deny all ingress and egress in bower-system, then open explicit least-privilege paths.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: bower-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-bower-collector
+  namespace: bower-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: bower-collector
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              bower.io/producer: "true"
+      ports:
+        - protocol: TCP
+          port: 4319
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bower-management-api
+      ports:
+        - protocol: TCP
+          port: 4320
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-bower-management-api
+  namespace: bower-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: bower-management-api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bower-web
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bower-collector
+      ports:
+        - protocol: TCP
+          port: 4320
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-bower-web
+  namespace: bower-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: bower-web
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Permit Contour Envoy pods (tanzu-system-ingress) to forward HTTPS-terminated operator traffic.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tanzu-system-ingress
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bower-management-api
+      ports:
+        - protocol: TCP
+          port: 4320

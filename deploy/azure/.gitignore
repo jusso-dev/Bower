@@ -1,0 +1,7 @@
+# Ignore operator-local parameter files, state, and generated secrets
+parameters.bicepparam
+.config.*.json
+.secrets.*.json
+*.pfx
+*.key
+*.pem

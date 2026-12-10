@@ -1,0 +1,27 @@
+title: "Bower On-Premises Hosting Guide — RHEL 9 Containers & VMware Tanzu"
+running-title: "Bower On-Premises Hosting"
+kicker: "On-Premises & Hybrid Deployment Pack"
+subtitle: "RHEL 9 Podman Quadlets, VMware Tanzu TKG & DMZ Relay"
+note: "Enterprise on-premises reference architecture, RHEL 9 rootless Podman Quadlets with SELinux, VMware Tanzu Kustomize overlay with Contour and vSAN, STRIDE controls, and Day-2 runbooks."
+version: "1.0.1"
+date: "2026-12-10"
+status: "Release"
+classification: "OFFICIAL"
+platform: "RHEL 9 Rootless Podman · VMware Tanzu (TKG / vSAN / NSX-T) · Docker Compose · mTLS Relay"
+control: |
+  ## Document Control
+
+  | Field | Value |
+  | --- | --- |
+  | Document ID | BOWER-ONPREM-001 |
+  | Version | 1.0.1 |
+  | Effective Date | 2026-12-10 |
+  | Audience | Linux/RHEL Engineers, VMware Tanzu Platform Teams, Security Operations & Assessors |
+  | Primary Manifests | `deploy/on-prem/rhel-podman/`, `deploy/on-prem/vmware-tanzu/`, `deploy/on-prem/docker-compose/` |
+  | Editable Diagrams | `docs/on-prem/diagrams/bower-on-prem.drawio` (3 pages) |
+
+  ## Revision History
+
+  | Version | Date | Summary |
+  | --- | --- | --- |
+  | 1.0.1 | 2026-12-10 | Initial Kelpie-branded on-premises and hybrid hosting pack covering RHEL 9 Podman Quadlets, VMware Tanzu TKG, mTLS DMZ relays, and Day-2 hardening. |

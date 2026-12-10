@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bower-collector
+  namespace: bower-system
+spec:
+  template:
+    spec:
+      imagePullSecrets:
+        - name: harbor-bower-pull
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bower-management-api
+  namespace: bower-system
+spec:
+  template:
+    spec:
+      imagePullSecrets:
+        - name: harbor-bower-pull
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bower-web
+  namespace: bower-system
+spec:
+  template:
+    spec:
+      imagePullSecrets:
+        - name: harbor-bower-pull

@@ -1,0 +1,7 @@
+[Unit]
+Description=Isolated Podman bridge network for Bower on-premises services
+
+[Network]
+NetworkName=bower-net
+Internal=false
+IPv6=false

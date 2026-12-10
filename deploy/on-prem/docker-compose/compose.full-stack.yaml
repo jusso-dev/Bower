@@ -1,0 +1,111 @@
+# Hardened full-stack Bower deployment for on-premises Linux VMs (Docker Compose).
+# Runs Collector/Relay + Management API + Standalone Management Web Console with
+# read-only root filesystems, dropped capabilities, non-root UIDs, and durable local volumes.
+# Never commit .env or secret files.
+
+services:
+  bower-collector:
+    image: ${BOWER_COLLECTOR_IMAGE:?Pin bower-collector by @sha256 digest}
+    restart: unless-stopped
+    read_only: true
+    user: "1654:1654"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.0
+    environment:
+      BOWER_LISTEN_URL: https://0.0.0.0:4319
+      BOWER_COLLECTOR_ID: ${BOWER_COLLECTOR_ID:?Set a unique collector ID}
+      BOWER_ENVIRONMENT: ${BOWER_ENVIRONMENT:-production}
+      BOWER_QUEUE_PATH: /var/lib/bower/queue.db
+      BOWER_QUEUE_MAX_BYTES: ${BOWER_QUEUE_MAX_BYTES:-5368709120}
+      BOWER_POLICY_DIRECTORY: /app/policies/default
+      BOWER_OUTPUT: ${BOWER_OUTPUT:-azure-logs-ingestion}
+      BOWER_AZURE_CREDENTIAL: ${BOWER_AZURE_CREDENTIAL:-default}
+      BOWER_DCE_ENDPOINT: ${BOWER_DCE_ENDPOINT:-}
+      BOWER_DCR_ID: ${BOWER_DCR_ID:-}
+      BOWER_STREAM_NAME: Custom-BowerSecurity
+      BOWER_INGEST_TOKEN_FILE: /run/bower/ingest-token
+      BOWER_PRODUCER_SCOPES_FILE: /run/bower/producer-scopes.json
+      ASPNETCORE_Kestrel__Certificates__Default__Path: /run/bower/tls-cert.pem
+      ASPNETCORE_Kestrel__Certificates__Default__KeyPath: /run/bower/tls-key.pem
+    volumes:
+      - bower-collector-data:/var/lib/bower
+      - ${BOWER_INGEST_TOKEN_FILE:?Path to ingest token file}:/run/bower/ingest-token:ro
+      - ${BOWER_PRODUCER_SCOPES_FILE:?Path to producer-scopes.json}:/run/bower/producer-scopes.json:ro
+      - ${BOWER_TLS_CERT_FILE:?Path to collector TLS cert}:/run/bower/tls-cert.pem:ro
+      - ${BOWER_TLS_KEY_FILE:?Path to collector TLS key}:/run/bower/tls-key.pem:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    ports:
+      - "${BOWER_COLLECTOR_BIND:-0.0.0.0:4319}:4319"
+    networks: [bower-internal]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  bower-management-api:
+    image: ${BOWER_MANAGEMENT_IMAGE:?Pin bower-management by @sha256 digest}
+    restart: unless-stopped
+    read_only: true
+    user: "1654:1654"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.0
+    environment:
+      BOWER_MANAGEMENT_LISTEN_URL: http://0.0.0.0:4320
+      BOWER_MANAGEMENT_DB_PATH: /var/lib/bower-management/management.db
+      Bower__Entra__TenantId: ${BOWER_ENTRA_TENANT_ID:?Set BOWER_ENTRA_TENANT_ID}
+      Bower__Entra__Audience: ${BOWER_ENTRA_AUDIENCE:?Set BOWER_ENTRA_AUDIENCE}
+      Bower__Console__ClientId: ${BOWER_ENTRA_CLIENT_ID:?Set BOWER_ENTRA_CLIENT_ID}
+      Bower__Console__ApiScope: ${BOWER_ENTRA_API_SCOPE:?Set BOWER_ENTRA_API_SCOPE}
+      Bower__Console__RedirectUri: ${BOWER_ENTRA_REDIRECT_URI:?Set BOWER_ENTRA_REDIRECT_URI}
+      AllowedHosts: bower-management-api;${BOWER_MANAGEMENT_HOST:?Set BOWER_MANAGEMENT_HOST};localhost
+      BOWER_MANAGEMENT_TRUSTED_PROXIES: ${BOWER_MANAGEMENT_TRUSTED_PROXIES:-127.0.0.1,172.16.0.0/12}
+    volumes:
+      - bower-management-data:/var/lib/bower-management
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    networks: [bower-internal]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  bower-web:
+    image: ${BOWER_WEB_IMAGE:?Pin bower-web by @sha256 digest}
+    restart: unless-stopped
+    read_only: true
+    user: "101:101"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.5
+    depends_on:
+      - bower-management-api
+    environment:
+      BOWER_API_UPSTREAM: http://bower-management-api:4320
+      BOWER_AUTH_MODE: entra
+      BOWER_ENTRA_TENANT_ID: ${BOWER_ENTRA_TENANT_ID}
+      BOWER_ENTRA_CLIENT_ID: ${BOWER_ENTRA_CLIENT_ID}
+      BOWER_ENTRA_API_SCOPE: ${BOWER_ENTRA_API_SCOPE}
+      BOWER_ENTRA_REDIRECT_URI: ${BOWER_ENTRA_REDIRECT_URI}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [bower-internal]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  bower-collector-data:
+  bower-management-data:
+
+networks:
+  bower-internal:
+    driver: bridge

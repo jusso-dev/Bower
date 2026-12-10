@@ -1,5 +1,6 @@
-/* Bower documentation theme. Colours follow the README artwork and the console's tokens:
-   a navy canvas with signal-blue accents and amber details. Geist is self-hosted. */
+/* Bower documentation theme — aligned with the Kelpie operational brand system:
+   deep operational navy (#0f172a), action blue (#1d4ed8), warm tan/amber (#b45309),
+   and cool slate surfaces (#f8fafc / #f1f5f9). Geist is self-hosted. */
 @font-face {
   font-family: Geist;
   src: url("../../static/fonts/geist-latin.woff2") format("woff2");
@@ -19,65 +20,65 @@
   --ifm-navbar-height: 4rem;
   --ifm-container-width-xl: 1360px;
 
-  --ifm-color-primary: #08649c;
-  --ifm-color-primary-dark: #075a8c;
-  --ifm-color-primary-darker: #065584;
-  --ifm-color-primary-darkest: #05466d;
-  --ifm-color-primary-light: #096eac;
-  --ifm-color-primary-lighter: #0a73b4;
-  --ifm-color-primary-lightest: #0b82cb;
-  --ifm-background-color: #f7fafc;
+  --ifm-color-primary: #1d4ed8;
+  --ifm-color-primary-dark: #1a46c2;
+  --ifm-color-primary-darker: #1842b7;
+  --ifm-color-primary-darkest: #1e3a8a;
+  --ifm-color-primary-light: #2563eb;
+  --ifm-color-primary-lighter: #3b82f6;
+  --ifm-color-primary-lightest: #60a5fa;
+  --ifm-background-color: #f8fafc;
   --ifm-background-surface-color: #ffffff;
-  --ifm-font-color-base: #15283a;
-  --ifm-color-emphasis-600: #455d70;
-  --ifm-toc-border-color: #cddde8;
-  --ifm-hr-border-color: #cddde8;
-  --ifm-code-background: #eaf0f5;
-  --ifm-navbar-background-color: rgba(247, 250, 252, 0.86);
+  --ifm-font-color-base: #0f172a;
+  --ifm-color-emphasis-600: #475569;
+  --ifm-toc-border-color: #cbd5e1;
+  --ifm-hr-border-color: #cbd5e1;
+  --ifm-code-background: #f1f5f9;
+  --ifm-navbar-background-color: rgba(248, 250, 252, 0.88);
   /* Search placeholder and its Ctrl K hint: AA contrast on the search field. */
-  --ifm-navbar-search-input-placeholder-color: #455d70;
-  --ifm-footer-background-color: #030f1d;
+  --ifm-navbar-search-input-placeholder-color: #475569;
+  --ifm-footer-background-color: #0f172a;
 
-  --bower-gold: #92600e;
+  --bower-gold: #b45309;
   --bower-surface: #ffffff;
-  --bower-soft: #eaf3f9;
-  --bower-rule: #cddde8;
-  --bower-muted: #455d70;
-  --bower-accent: #08649c;
+  --bower-soft: #eff6ff;
+  --bower-rule: #cbd5e1;
+  --bower-muted: #475569;
+  --bower-accent: #1d4ed8;
   --bower-on-accent: #ffffff;
-  --bower-wire: #97b8ce;
-  --bower-glow: rgba(8, 100, 156, 0.12);
-  --docusaurus-highlighted-code-line-bg: rgba(8, 100, 156, 0.1);
+  --bower-wire: #94a3b8;
+  --bower-glow: rgba(29, 78, 216, 0.12);
+  --docusaurus-highlighted-code-line-bg: rgba(29, 78, 216, 0.1);
 }
 
 [data-theme="dark"] {
-  --ifm-color-primary: #53beff;
-  --ifm-color-primary-dark: #33b2ff;
-  --ifm-color-primary-darker: #24acff;
-  --ifm-color-primary-darkest: #0097f2;
-  --ifm-color-primary-light: #73caff;
-  --ifm-color-primary-lighter: #82d0ff;
-  --ifm-color-primary-lightest: #b1e1ff;
-  --ifm-background-color: #030f1d;
-  --ifm-background-surface-color: #0a1b2d;
-  --ifm-font-color-base: #edf4fa;
-  --ifm-color-emphasis-600: #b3c5d6;
-  --ifm-toc-border-color: #29445e;
-  --ifm-hr-border-color: #29445e;
-  --ifm-code-background: #0f2338;
-  --ifm-navbar-background-color: rgba(3, 15, 29, 0.82);
-  --ifm-navbar-search-input-placeholder-color: #b3c5d6;
+  --ifm-color-primary: #60a5fa;
+  --ifm-color-primary-dark: #3b82f6;
+  --ifm-color-primary-darker: #2563eb;
+  --ifm-color-primary-darkest: #1d4ed8;
+  --ifm-color-primary-light: #93c5fd;
+  --ifm-color-primary-lighter: #bfdbfe;
+  --ifm-color-primary-lightest: #dbeafe;
+  --ifm-background-color: #0f172a;
+  --ifm-background-surface-color: #162238;
+  --ifm-font-color-base: #f1f5f9;
+  --ifm-color-emphasis-600: #cbd5e1;
+  --ifm-toc-border-color: #334155;
+  --ifm-hr-border-color: #334155;
+  --ifm-code-background: #1e293b;
+  --ifm-navbar-background-color: rgba(15, 23, 42, 0.86);
+  --ifm-navbar-search-input-placeholder-color: #cbd5e1;
 
-  --bower-gold: #f5be62;
-  --bower-surface: #0a1b2d;
-  --bower-soft: #10273d;
-  --bower-rule: #29445e;
-  --bower-muted: #b3c5d6;
-  --bower-accent: #53beff;
-  --bower-on-accent: #031421;
-  --bower-wire: #4e7a9e;
-  --bower-glow: rgba(83, 190, 255, 0.16);
-  --docusaurus-highlighted-code-line-bg: rgba(83, 190, 255, 0.12);
+  --bower-gold: #f59e0b;
+  --bower-surface: #162238;
+  --bower-soft: #1e293b;
+  --bower-rule: #334155;
+  --bower-muted: #cbd5e1;
+  --bower-accent: #60a5fa;
+  --bower-on-accent: #0f172a;
+  --bower-wire: #64748b;
+  --bower-glow: rgba(96, 165, 250, 0.16);
+  --docusaurus-highlighted-code-line-bg: rgba(96, 165, 250, 0.12);
 }
 
 /* Header: glass bar with a hairline rule, as on maester.dev. */
@@ -121,10 +122,10 @@
 .theme-doc-markdown h1::before {
   content: "";
   display: block;
-  width: 2.25rem;
-  height: 3px;
+  width: 3.5rem;
+  height: 3.5px;
   margin-bottom: 1.1rem;
-  background: var(--bower-gold);
+  background: linear-gradient(90deg, #0f172a 0%, var(--bower-accent) 68%, var(--bower-gold) 100%);
   border-radius: 2px;
 }
 .theme-doc-markdown h2 { font-size: 1.6rem; letter-spacing: -0.03em; margin-top: 2.6rem; }

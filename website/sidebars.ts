@@ -180,6 +180,85 @@ const sidebars: SidebarsConfig = {
     },
     {
       "type": "category",
+      "label": "Azure hosting",
+      "collapsed": false,
+      "items": [
+        {
+          "type": "doc",
+          "id": "azure/index",
+          "label": "Azure overview & quick start"
+        },
+        {
+          "type": "doc",
+          "id": "azure/reference-architecture",
+          "label": "Azure reference architecture"
+        },
+        {
+          "type": "doc",
+          "id": "azure/deployment-guide",
+          "label": "Azure deployment guide"
+        },
+        {
+          "type": "doc",
+          "id": "azure/threat-model",
+          "label": "Azure threat model & RBAC"
+        },
+        {
+          "type": "doc",
+          "id": "azure/entra-authentication",
+          "label": "Microsoft Entra ID authentication"
+        },
+        {
+          "type": "doc",
+          "id": "azure/operations-runbook",
+          "label": "Azure Day-2 operations runbook"
+        },
+        {
+          "type": "doc",
+          "id": "azure/diagrams/README",
+          "label": "Azure architecture diagrams"
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "On-premises hosting",
+      "collapsed": false,
+      "items": [
+        {
+          "type": "doc",
+          "id": "on-prem/index",
+          "label": "On-premises overview & quick start"
+        },
+        {
+          "type": "doc",
+          "id": "on-prem/reference-architecture",
+          "label": "On-premises & hybrid architecture"
+        },
+        {
+          "type": "doc",
+          "id": "on-prem/rhel-containers",
+          "label": "RHEL 9 containers (Podman Quadlets)"
+        },
+        {
+          "type": "doc",
+          "id": "on-prem/vmware-tanzu",
+          "label": "VMware Tanzu (vSphere / TKG)"
+        },
+        {
+          "type": "doc",
+          "id": "on-prem/operations-and-hardening",
+          "label": "On-premises hardening & runbook"
+        },
+        {
+          "type": "doc",
+          "id": "on-prem/diagrams/README",
+          "label": "On-premises architecture diagrams"
+        }
+      ]
+    },
+    {
+      "type": "category",
       "label": "Installation",
       "collapsed": true,
       "items": [

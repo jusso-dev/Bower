@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: bower-collector
+  namespace: bower-system
+spec:
+  selector:
+    app.kubernetes.io/name: bower-collector
+  ports:
+    - name: https
+      port: 4319
+      targetPort: https
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bower-management-api
+  namespace: bower-system
+spec:
+  selector:
+    app.kubernetes.io/name: bower-management-api
+  ports:
+    - name: http
+      port: 4320
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bower-web
+  namespace: bower-system
+spec:
+  selector:
+    app.kubernetes.io/name: bower-web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

@@ -1,0 +1,36 @@
+[Unit]
+Description=Bower Management Web Console (RHEL Rootless Podman Quadlet)
+After=network-online.target bower-management-api.service
+Requires=bower-management-api.service
+
+[Container]
+ContainerName=bower-web
+# Replace with your internal mirror pinned by @sha256 digest (never :latest).
+Image=registry.internal.example/bower/bower-web@sha256:0000000000000000000000000000000000000000000000000000000000000000
+Network=bower-net.network
+User=101:101
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+PidsLimit=128
+SecurityLabelType=container_t
+
+# Bind to loopback only; terminate corporate PKI TLS on host nginx/HAProxy/F5.
+PublishPort=127.0.0.1:8080:8080
+
+EnvironmentFile=/etc/bower/bower-web.env
+Tmpfs=/tmp:rw,noexec,nosuid,size=16m
+
+HealthCmd=wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+HealthInterval=30s
+HealthTimeout=3s
+HealthRetries=3
+
+[Service]
+Restart=always
+RestartSec=5
+MemoryMax=256M
+CPUQuota=50%
+
+[Install]
+WantedBy=default.target

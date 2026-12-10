@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Fail-closed pre-deployment validator for Bower on Microsoft Azure.
+# Rejects :latest images, rejects 0.0.0.0/0 unless opted in, enforces Australian regions
+# by default, compiles Bicep templates, and checks required Azure resource providers.
+#
+# Usage:
+#   ./deploy/azure/preflight.sh --params deploy/azure/parameters.bicepparam [--resource-group rg-bower-prod]
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+params=""
+rg=""
+skip_azure_checks=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --params) params="$2"; shift 2 ;;
+    --resource-group|-g) rg="$2"; shift 2 ;;
+    --offline) skip_azure_checks=1; shift ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+[[ -n "$params" && -f "$params" ]] || { echo "ERROR: Pass --params <path-to-parameters.bicepparam>" >&2; exit 2; }
+
+command -v az >/dev/null || { echo "ERROR: Azure CLI (az) is required." >&2; exit 1; }
+
+echo "[1/5] Checking for forbidden floating :latest tags in $params..."
+if grep -v '^[[:space:]]*//' "$params" | grep -E ":latest['\"]?" >/dev/null 2>&1; then
+  echo "FAIL: Floating ':latest' image tag detected in $params. Pin immutable @sha256 digests." >&2
+  exit 1
+fi
+
+echo "[2/5] Checking for unapproved 0.0.0.0/0 ingress in $params..."
+if grep -v '^[[:space:]]*//' "$params" | grep -E "0\.0\.0\.0/0" >/dev/null 2>&1; then
+  if ! grep -v '^[[:space:]]*//' "$params" | grep -Eq "param[[:space:]]+allowInternetIngress[[:space:]]*=[[:space:]]*true"; then
+    echo "FAIL: 0.0.0.0/0 detected without allowInternetIngress = true." >&2
+    exit 1
+  fi
+fi
+
+echo "[3/5] Checking Australian region residency policy..."
+if ! grep -Eq "param[[:space:]]+allowNonAustralianRegion[[:space:]]*=[[:space:]]*true" "$params"; then
+  loc="$(sed -n "s/^param[[:space:]]*location[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" "$params" | head -1)"
+  case "${loc:-australiaeast}" in
+    australiaeast|australiasoutheast|australiacentral|australiacentral2) ;;
+    *)
+      echo "FAIL: Region '${loc}' is outside Australia. Set allowNonAustralianRegion = true only with written approval." >&2
+      exit 1
+      ;;
+  esac
+fi
+
+echo "[4/5] Compiling Bicep templates and parameter file..."
+az bicep build --file "$here/main.bicep" --stdout >/dev/null
+az bicep build --file "$here/acr.bicep" --stdout >/dev/null
+az bicep build-params --file "$params" --stdout >/dev/null
+
+if [[ "$skip_azure_checks" -eq 1 ]]; then
+  echo "[5/5] Offline mode: skipping live Azure provider checks."
+  echo "PREFLIGHT PASSED (offline)."
+  exit 0
+fi
+
+echo "[5/5] Checking Azure CLI login and required resource providers..."
+az account show --query "{subscription:name, tenantId:tenantId}" -o table >/dev/null
+required_providers=(
+  Microsoft.App
+  Microsoft.ContainerRegistry
+  Microsoft.Insights
+  Microsoft.KeyVault
+  Microsoft.ManagedIdentity
+  Microsoft.Network
+  Microsoft.OperationalInsights
+  Microsoft.Storage
+)
+missing=0
+for ns in "${required_providers[@]}"; do
+  state="$(az provider show --namespace "$ns" --query registrationState -o tsv 2>/dev/null || echo Unregistered)"
+  if [[ "$state" != "Registered" ]]; then
+    echo "  WARN: Provider $ns is $state (register with: az provider register --namespace $ns)" >&2
+    missing=1
+  fi
+done
+if [[ -n "$rg" ]]; then
+  if ! az group show --name "$rg" >/dev/null 2>&1; then
+    echo "  NOTE: Resource group '$rg' does not exist yet (will be created on apply)."
+  fi
+fi
+if [[ "$missing" -ne 0 ]]; then
+  echo "FAIL: Register the missing Azure resource providers before applying." >&2
+  exit 1
+fi
+
+echo "PREFLIGHT PASSED."

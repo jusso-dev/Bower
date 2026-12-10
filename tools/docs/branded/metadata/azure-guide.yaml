@@ -1,0 +1,27 @@
+title: "Bower on Microsoft Azure — Architecture, Deployment & Operations Guide"
+running-title: "Bower on Microsoft Azure"
+kicker: "Azure Reference Architecture & Deployment Pack"
+subtitle: "Zero-Trust Customer-Owned Azure Hosting"
+note: "Reference architecture, Bicep Infrastructure as Code, STRIDE threat model, Entra ID RBAC, official Microsoft Azure icon diagrams, and Day-2 operations runbook."
+version: "1.0.1"
+date: "2026-12-10"
+status: "Release"
+classification: "OFFICIAL"
+platform: "Azure Container Apps · Azure Files NFSv3 · Key Vault · AppGW WAF v2 · Microsoft Sentinel"
+control: |
+  ## Document Control
+
+  | Field | Value |
+  | --- | --- |
+  | Document ID | BOWER-AZ-ARCH-001 |
+  | Version | 1.0.1 |
+  | Effective Date | 2026-12-10 |
+  | Audience | Cloud Architects, Platform Engineers, Security Operations & IRAP Assessors |
+  | Primary IaC Source | `deploy/azure/main.bicep`, `deploy/azure/acr.bicep`, `deploy/bicep/main.bicep` |
+  | Editable Diagrams | `docs/azure/diagrams/bower-azure.drawio` (7 pages, official Microsoft Azure 2 icons) |
+
+  ## Revision History
+
+  | Version | Date | Summary |
+  | --- | --- | --- |
+  | 1.0.1 | 2026-12-10 | Initial Kelpie-branded customer-owned Azure hosting architecture, deployment guide, STRIDE register, Entra auth guide, and Day-2 runbook. |

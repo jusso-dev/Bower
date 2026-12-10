@@ -1,0 +1,29 @@
+# VMware Tanzu Contour HTTPProxy for Bower Management Console & API.
+# Requires Tanzu standard package `contour` (projectcontour.io/v1) and cert-manager TLS secret.
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata:
+  name: bower-console
+  namespace: bower-system
+spec:
+  virtualhost:
+    fqdn: bower.tanzu.internal.example.gov.au
+    tls:
+      secretName: bower-console-tls
+      minimumProtocolVersion: "1.2"
+  routes:
+    - conditions:
+        - prefix: /
+      services:
+        - name: bower-web
+          port: 8080
+      timeoutPolicy:
+        response: 30s
+      responseHeadersPolicy:
+        set:
+          - name: Strict-Transport-Security
+            value: "max-age=31536000; includeSubDomains"
+          - name: X-Content-Type-Options
+            value: "nosniff"
+          - name: X-Frame-Options
+            value: "DENY"

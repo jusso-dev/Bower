@@ -10,6 +10,8 @@ in Microsoft Sentinel.
 
 | I'm trying to… | Start here | What to know up front |
 | --- | --- | --- |
+| **Self-host the full Bower stack on Microsoft Azure** | [Bower on Microsoft Azure](../azure/index.md) · [Azure reference architecture](../azure/reference-architecture.md) · [Azure deployment guide](../azure/deployment-guide.md) | Zero-trust Bicep stack (`deploy/azure/main.bicep`) with internal Container Apps, Premium NFSv3 single-writer SQLite WAL, Key Vault PE, Application Gateway WAF v2, Sentinel DCE/DCR, and 7 official-icon diagrams. |
+| **Self-host Bower on-premises (RHEL 9 containers, VMware Tanzu, Docker Compose)** | [Bower on-premises hosting](../on-prem/index.md) · [RHEL 9 Podman Quadlets](../on-prem/rhel-containers.md) · [VMware Tanzu (TKG)](../on-prem/vmware-tanzu.md) | Production stacks under `deploy/on-prem/` with SELinux `:Z` rootless Quadlets, Tanzu Contour `HTTPProxy` + vSAN RWO PVCs + Harbor + NSX-T NetworkPolicies, and mTLS DMZ relay support. |
 | **Send security events from my own web app or API** | [Send high-value security logs from your app](send-app-logs.md) and [High-value examples](../developer-integration/high-value-examples.md) | Run a collector beside your app (loopback or internal HTTPS) and issue a scoped ingest token per application. |
 | **Transform Linux SSH, `sudo` and account logs for Sentinel** | [Transform Linux syslog](../deployment/linux-syslog-transformation.md) | Supports zero-secret Managed Identity (`local-msi`) on Azure VMs and Arc servers with the signed `linux-syslog-security` pack. |
 | **Install Bower as a service on Linux or Windows hosts** | [Linux and Windows packages](../deployment/installers.md) | deb, rpm, MSI, offline enrolment bundles and Ansible role. |

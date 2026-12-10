@@ -1,0 +1,46 @@
+{
+  "documents": [
+    {
+      "id": "azure-hosting",
+      "name": "Bower-Azure-Deployment-and-Architecture-Guide",
+      "title": "Bower on Microsoft Azure — Architecture, Deployment & Operations Guide",
+      "metadata": "tools/docs/branded/metadata/azure-guide.yaml",
+      "sources": [
+        "docs/azure/reference-architecture.md",
+        "docs/azure/deployment-guide.md",
+        "docs/azure/threat-model.md",
+        "docs/azure/entra-authentication.md",
+        "docs/azure/operations-runbook.md"
+      ]
+    },
+    {
+      "id": "on-prem-hosting",
+      "name": "Bower-On-Premises-Hosting-Guide",
+      "title": "Bower On-Premises Hosting Guide — RHEL 9 Containers & VMware Tanzu",
+      "metadata": "tools/docs/branded/metadata/on-prem-guide.yaml",
+      "sources": [
+        "docs/on-prem/reference-architecture.md",
+        "docs/on-prem/rhel-containers.md",
+        "docs/on-prem/vmware-tanzu.md",
+        "docs/on-prem/operations-and-hardening.md"
+      ]
+    },
+    {
+      "id": "enterprise-hosting-complete",
+      "name": "Bower-Enterprise-Hosting-Complete",
+      "title": "Bower Enterprise Hosting — Complete Azure & On-Premises Solution Design",
+      "metadata": "tools/docs/branded/metadata/enterprise-complete.yaml",
+      "sources": [
+        "docs/azure/reference-architecture.md",
+        "docs/azure/deployment-guide.md",
+        "docs/azure/threat-model.md",
+        "docs/azure/entra-authentication.md",
+        "docs/azure/operations-runbook.md",
+        "docs/on-prem/reference-architecture.md",
+        "docs/on-prem/rhel-containers.md",
+        "docs/on-prem/vmware-tanzu.md",
+        "docs/on-prem/operations-and-hardening.md"
+      ]
+    }
+  ]
+}

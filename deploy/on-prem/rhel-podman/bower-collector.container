@@ -1,0 +1,49 @@
+[Unit]
+Description=Bower Durable Security Telemetry Collector (RHEL Rootless Podman Quadlet)
+After=network-online.target bower-net-network.service
+Wants=network-online.target
+
+[Container]
+ContainerName=bower-collector
+# Replace with your internal Harbor/Quay/ACR mirror pinned by @sha256 digest (never :latest).
+Image=registry.internal.example/bower/bower-collector@sha256:0000000000000000000000000000000000000000000000000000000000000000
+Network=bower-net.network
+User=1654:1654
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+PidsLimit=256
+SecurityLabelType=container_t
+
+# Publish intake TLS listener (and optional mTLS relay port 4443 when running in relay mode).
+PublishPort=4319:4319
+# PublishPort=4443:4443
+
+EnvironmentFile=/etc/bower/bower-collector.env
+
+# Durable local XFS/ext4 storage for SQLite WAL queue (:Z applies private SELinux MCS label).
+Volume=/var/lib/bower/collector:/var/lib/bower:Z
+Volume=/etc/bower/producer-scopes.json:/etc/bower/producer-scopes.json:ro,Z
+Volume=/etc/bower/tls/collector.crt:/var/run/secrets/bower-tls/tls.crt:ro,Z
+Volume=/etc/bower/tls/collector.key:/var/run/secrets/bower-tls/tls.key:ro,Z
+Tmpfs=/tmp:rw,noexec,nosuid,size=64m
+
+# Inject ingest bearer token via Podman secret store (never plaintext in unit files).
+Secret=bower_ingest_token,type=mount,target=/var/run/secrets/bower/ingest-token,uid=1654,gid=1654,mode=0440
+
+HealthCmd=curl -kfsS https://127.0.0.1:4319/health/live || exit 1
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=15s
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=90
+LimitNOFILE=65536
+MemoryMax=1G
+CPUQuota=100%
+
+[Install]
+WantedBy=default.target

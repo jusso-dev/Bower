@@ -1,0 +1,44 @@
+# ACR Tasks BuildKit definition for Bower linux/amd64 container images.
+# Avoids local Docker/QEMU and supports BuildKit FROM --platform=$BUILDPLATFORM syntax.
+#
+# Usage:
+#   az acr run --registry <acrName> --resource-group <rg> \
+#     --file deploy/azure/acr-build.yaml --platform linux/amd64 \
+#     --set TAG=1.0.1-abc1234 --set BOWER_VERSION=1.0.1 .
+version: v1.1.0
+steps:
+  - id: build-collector
+    build: >-
+      -f deploy/docker/Dockerfile
+      --build-arg BOWER_VERSION={{.Values.BOWER_VERSION}}
+      -t {{.Run.Registry}}/bower-collector:{{.Values.TAG}}
+      .
+    env:
+      - DOCKER_BUILDKIT=1
+
+  - id: build-management-api
+    build: >-
+      -f deploy/docker/Dockerfile.management
+      --build-arg BOWER_VERSION={{.Values.BOWER_VERSION}}
+      --build-arg BOWER_ENTRA_TENANT_ID=runtime
+      --build-arg BOWER_ENTRA_CLIENT_ID=runtime
+      --build-arg BOWER_ENTRA_API_SCOPE=runtime
+      --build-arg BOWER_ENTRA_REDIRECT_URI=runtime
+      -t {{.Run.Registry}}/bower-management:{{.Values.TAG}}
+      .
+    env:
+      - DOCKER_BUILDKIT=1
+
+  - id: build-management-web
+    build: >-
+      -f deploy/docker/Dockerfile.web
+      -t {{.Run.Registry}}/bower-web:{{.Values.TAG}}
+      .
+    env:
+      - DOCKER_BUILDKIT=1
+
+  - id: push-images
+    push:
+      - "{{.Run.Registry}}/bower-collector:{{.Values.TAG}}"
+      - "{{.Run.Registry}}/bower-management:{{.Values.TAG}}"
+      - "{{.Run.Registry}}/bower-web:{{.Values.TAG}}"
