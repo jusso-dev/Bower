@@ -363,7 +363,14 @@ jobs:
       - name: Install Pester
         shell: pwsh
         run: |
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          if (-not (Get-PackageProvider -ListAvailable -Name NuGet -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force -ErrorAction Stop | Out-Null
+          }
+          if (-not (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue)) {
+            Register-PSRepository -Default -InstallationPolicy Trusted -ErrorAction Stop
+          } else {
+            Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          }
           for ($attempt = 1; $attempt -le 3; $attempt++) {
             try {
               Install-Module -Name Pester -RequiredVersion 5.9.1 -SkipPublisherCheck -Scope CurrentUser -Force -ErrorAction Stop
@@ -411,7 +418,14 @@ jobs:
       - name: Install Pester and PSScriptAnalyzer
         shell: pwsh
         run: |
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          if (-not (Get-PackageProvider -ListAvailable -Name NuGet -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force -ErrorAction Stop | Out-Null
+          }
+          if (-not (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue)) {
+            Register-PSRepository -Default -InstallationPolicy Trusted -ErrorAction Stop
+          } else {
+            Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          }
           foreach ($module in @(
             @{ Name = 'Pester'; RequiredVersion = '5.9.1'; SkipPublisherCheck = $true },
             @{ Name = 'PSScriptAnalyzer'; RequiredVersion = '1.25.0' }
