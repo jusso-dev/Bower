@@ -1,18 +1,27 @@
 name: Dependabot auto-merge
 
 on:
-  # Dependabot PRs receive a read-only GITHUB_TOKEN on pull_request. This workflow
-  # never checks out PR code, checks the pull request author ID, restricts auto-merge
-  # to single-commit PRs (dependabot/fetch-metadata verifies only commits[0]), and
-  # relies on dependabot/fetch-metadata to verify the PR author and commit signature.
-  pull_request_target: # zizmor: ignore[dangerous-triggers]
+  # GitHub blocks pull_request_target on public repositories by default since
+  # 2 December 2026 (runs end in startup_failure), so this uses pull_request, as
+  # GitHub's Dependabot automation docs recommend. Dependabot-triggered
+  # pull_request runs get a read-only GITHUB_TOKEN unless the permissions key
+  # raises it, which the job below does. The workflow never checks out PR code,
+  # only runs for Dependabot-authored PRs (user ID, not spoofable login) from
+  # branches in this repository, restricts
+  # auto-merge to single-commit PRs (dependabot/fetch-metadata verifies only
+  # commits[0]), and relies on dependabot/fetch-metadata to verify the PR author
+  # and commit signature.
+  pull_request:
 
 permissions: {}
 
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.id == '49699333' && github.event.pull_request.commits == 1
+    if: >-
+      github.event.pull_request.user.id == 49699333 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.commits == 1
     permissions:
       pull-requests: write
       contents: write
