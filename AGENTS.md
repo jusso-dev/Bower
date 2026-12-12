@@ -70,6 +70,9 @@ DOCKER_CONTEXT=orbstack BOWER_ASPIRE_TESTS=1 dotnet test --project tests/Bower.A
 Regenerate NuGet lock files with `dotnet restore --force-evaluate -p:Version=1.0.0`:
 project references stay `[1.0.0, )`, which locked-mode restore accepts for any
 `VERSION`. Without the property every lock file churns to the current version.
+The `lab/**` probe projects are outside `Bower.sln` but have their own lock files
+(`find lab -name packages.lock.json`); regenerate those too whenever
+`Directory.Packages.props` changes, or CI fails with NU1004.
 
 ## Invariants
 
