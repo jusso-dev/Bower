@@ -52,7 +52,7 @@ acceptance and delivery to a stand-in.
 
 ## Prerequisites
 
-- .NET SDK `11.0.100` (pinned in `global.json`; Aspire 17 supports it with
+- .NET SDK `11.0.101` (pinned in `global.json`; Aspire 17 supports it with
   `rollForward: disable`).
 - A container runtime. On a workstation, name the Docker context:
   `export DOCKER_CONTEXT=orbstack` (or `desktop-linux`).
