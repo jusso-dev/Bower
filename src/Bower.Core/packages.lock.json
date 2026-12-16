@@ -54,7 +54,7 @@
       "bower.abstractions": {
         "type": "Project",
         "dependencies": {
-          "Bower.Contracts": "[1.0.0, )"
+          "Bower.Contracts": "[1.0.1-dev.0, )"
         }
       },
       "bower.contracts": {
@@ -63,22 +63,22 @@
       "bower.persistence": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.0, )",
+          "Bower.Abstractions": "[1.0.1-dev.0, )",
           "Microsoft.Data.Sqlite": "[11.0.1, )"
         }
       },
       "bower.policyengine": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.0, )",
-          "YamlDotNet": "[18.1.0, )"
+          "Bower.Abstractions": "[1.0.1-dev.0, )",
+          "YamlDotNet": "[18.1.1, )"
         }
       },
       "bower.redaction": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.0, )",
-          "YamlDotNet": "[18.1.0, )"
+          "Bower.Abstractions": "[1.0.1-dev.0, )",
+          "YamlDotNet": "[18.1.1, )"
         }
       },
       "Microsoft.Data.Sqlite": {
@@ -94,9 +94,9 @@
       },
       "YamlDotNet": {
         "type": "CentralTransitive",
-        "requested": "[18.1.0, )",
-        "resolved": "18.1.0",
-        "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
+        "requested": "[18.1.1, )",
+        "resolved": "18.1.1",
+        "contentHash": "K/mJp2XLo+4WXQqCIQmY1wBg5rUOq/sNcVUqF5jukMswYKVVzOPMVMDTBfTCOvyLIk9CXSVemJBaIMu2aDHQIg=="
       }
     }
   }
