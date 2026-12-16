@@ -1,0 +1,9 @@
+# Ignore operator-local parameter files, build artifacts, and local secret/certificate material
+parameters.bicepparam
+parameters.*.local.bicepparam
+*.local.bicepparam
+*.parameters.json
+artifacts/
+*.pfx
+*.key
+*.pem

@@ -4,6 +4,8 @@ Plan-first Bicep templates and operational automation for self-hosting the full 
 
 See the complete architecture, STRIDE threat model, real-icon diagrams, and Day-2 runbooks under [`docs/azure/`](../../docs/azure/index.md).
 
+> **Looking for a simpler serverless-only setup?** If you only need Azure Functions collection behind APIM with Key Vault and Sentinel DCR (without Container Apps, ACR, NFS, WAF, or the Management Console/API), use [`deploy/azure-serverless/`](../azure-serverless/README.md).
+
 ## Files
 
 | Path | Purpose |

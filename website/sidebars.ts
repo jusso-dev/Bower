@@ -190,6 +190,11 @@ const sidebars: SidebarsConfig = {
         },
         {
           "type": "doc",
+          "id": "azure/serverless-hosting",
+          "label": "Simplified serverless hosting"
+        },
+        {
+          "type": "doc",
           "id": "azure/reference-architecture",
           "label": "Azure reference architecture"
         },

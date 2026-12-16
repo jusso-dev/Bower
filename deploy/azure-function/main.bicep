@@ -555,6 +555,8 @@ module serviceBusPrivateEndpoint 'modules/private-endpoint.bicep' = if (enablePr
 }
 
 output functionAppName string = site.name
+output functionAppHostName string = site.properties.defaultHostName
+output functionAppResourceId string = site.id
 output ingestUrl string = 'https://${site.properties.defaultHostName}/v1/events'
 output healthUrl string = 'https://${site.properties.defaultHostName}/health'
 output statusUrl string = 'https://${site.properties.defaultHostName}/v1/status'

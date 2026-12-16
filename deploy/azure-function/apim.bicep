@@ -435,6 +435,8 @@ resource partnerSubscriptions 'Microsoft.ApiManagement/service/subscriptions@202
 }]
 
 output apimName string = apim.name
+output apimResourceId string = apim.id
+output systemAssignedPrincipalId string = apim.identity.principalId
 output gatewayUrl string = apim.properties.gatewayUrl
 output internalIngestUrl string = '${apim.properties.gatewayUrl}/v1/events'
 output internalStatusUrl string = '${apim.properties.gatewayUrl}/v1/status'

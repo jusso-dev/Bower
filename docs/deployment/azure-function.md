@@ -13,6 +13,8 @@ queue to operate. Keep the [HTTP collector](logs-ingestion-api.md) where you nee
 the durable queue, tamper-evident ledger, offline buffering, management
 heartbeats or AMA spool output.
 
+> **Turnkey single-stack hosting:** If you want one Bicep deployment that wires together the Function App, Azure API Management, Azure Key Vault, optional Service Bus, and the Sentinel DCE/DCR without Container Apps or the Management Console, use the [Simplified Serverless Hosting](../azure/serverless-hosting.md) stack under `deploy/azure-serverless/`.
+
 ## Architecture
 
 ```text

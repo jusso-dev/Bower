@@ -46,6 +46,7 @@ control plane, or runtime AI filter.
 - `packs`: signed content packs (`linux-syslog-security`, `linux-ssh-gateway`, `linux-journald-ssh`, `linux-authlog-ssh`, `windows-security-logon`, `aws-security`, `gcp-security`, `owasp-asvs-app-logging`, `microsoft-intune`, `microsoft-power-platform`, `microsoft-entra-provisioning`).
 - `deploy/aws`, `deploy/gcp`: CloudFormation and Terraform for cloud signal and the S3 output policy (plan-only by default).
 - `deploy/azure-function`: Bicep for the Azure Functions collector (Flex Consumption, managed identity; plan-only by default).
+- `deploy/azure-serverless`: simplified single-stack Azure serverless hosting (APIM + Azure Functions collector + Key Vault + durable Service Bus + canonical Sentinel DCE/DCR, without Container Apps/ACR/Management Console/NFS/WAF; plan-only by default). See `docs/azure/serverless-hosting.md`.
 - `deploy/azure-webapp`, `deploy/docker/hosted`: private App Service pilot (Bicep, ephemeral queue) and hardened Compose for a hosted HTTPS collector. See `docs/deployment/hosted-collectors.md`.
 - `deploy/installers`, `deploy/ansible`: deb, rpm and MSI packages, offline installers with a pre-seeded enrolment token, and an example Ansible role. See `deploy/installers/AGENTS.md`.
 - `powershell`: PowerShell 7.4+ modules (events, management, plan-first deployment, privacy tooling). See `powershell/AGENTS.md`.

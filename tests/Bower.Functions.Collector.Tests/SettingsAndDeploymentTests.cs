@@ -255,6 +255,51 @@ public sealed class SettingsAndDeploymentTests
         Assert.DoesNotContain("urlTemplate: '/dead-letters", apim, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Simplified_serverless_stack_composes_function_apim_key_vault_and_dcr_without_full_platform_resources()
+    {
+        string stack = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "deploy", "azure-serverless", "main.bicep"));
+        string apimExtras = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "deploy", "azure-serverless", "apim-integration.bicep"));
+
+        // Composes canonical Bower modules rather than duplicating schemas or policies.
+        Assert.Contains("module sentinelPipeline '../bicep/main.bicep'", stack, StringComparison.Ordinal);
+        Assert.Contains("module functionCollector '../azure-function/main.bicep'", stack, StringComparison.Ordinal);
+        Assert.Contains("module apim '../azure-function/apim.bicep'", stack, StringComparison.Ordinal);
+        Assert.Contains("module apimIntegration './modules/apim-integration.bicep'", stack, StringComparison.Ordinal);
+
+        // Key Vault posture: RBAC-only, purge protection, soft delete, least-privilege Secrets User only.
+        Assert.Contains("enableRbacAuthorization: true", stack, StringComparison.Ordinal);
+        Assert.Contains("enableSoftDelete: true", stack, StringComparison.Ordinal);
+        Assert.Contains("enablePurgeProtection: true", stack, StringComparison.Ordinal);
+        Assert.Contains("4633458b-17de-408a-b874-0445c86b69e6", stack, StringComparison.Ordinal); // Key Vault Secrets User
+        Assert.Contains("scope: keyVault", stack, StringComparison.Ordinal);
+        Assert.Contains("secretIdentifier: item.secretIdentifier", apimExtras, StringComparison.Ordinal);
+
+        // Fail-closed region, default-deny scopes, and private networking SKU guards.
+        Assert.Contains("param location string = 'australiaeast'", stack, StringComparison.Ordinal);
+        Assert.Contains("allowNonAustralianRegions", stack, StringComparison.Ordinal);
+        Assert.Contains("param producerScopesJson string = '[]'", stack, StringComparison.Ordinal);
+        Assert.Contains("param enableDurableQueue bool = true", stack, StringComparison.Ordinal);
+        Assert.Contains("param enablePrivateNetworking bool = false", stack, StringComparison.Ordinal);
+        Assert.Contains("enablePrivateNetworking=true with APIM enabled requires apimSku=StandardV2", stack, StringComparison.Ordinal);
+        Assert.Contains("enablePrivateNetworking=true with enableDurableQueue=true requires serviceBusSku=Premium", stack, StringComparison.Ordinal);
+
+        // Identity-only: never leaks keys/secrets or assigns broad RBAC roles.
+        Assert.DoesNotContain("listKeys", stack + apimExtras, StringComparison.Ordinal);
+        Assert.DoesNotContain("listSecrets", stack + apimExtras, StringComparison.Ordinal);
+        Assert.DoesNotContain("8e3af657-a8ff-443c-a75c-2fe8c4bcb635", stack + apimExtras, StringComparison.Ordinal); // Owner
+        Assert.DoesNotContain("b24988ac-6180-42a0-ab88-20f7382dd24c", stack + apimExtras, StringComparison.Ordinal); // Contributor
+        Assert.DoesNotContain("scope: resourceGroup()", stack + apimExtras, StringComparison.Ordinal);
+        Assert.DoesNotContain("scope: subscription()", stack + apimExtras, StringComparison.Ordinal);
+
+        // Excludes the rest of the full platform architecture (Container Apps, ACR, App Gateway, NFS FileStorage).
+        Assert.DoesNotContain("Microsoft.App/managedEnvironments", stack, StringComparison.Ordinal);
+        Assert.DoesNotContain("Microsoft.App/containerApps", stack, StringComparison.Ordinal);
+        Assert.DoesNotContain("Microsoft.ContainerRegistry/", stack, StringComparison.Ordinal);
+        Assert.DoesNotContain("Microsoft.Network/applicationGateways", stack, StringComparison.Ordinal);
+        Assert.DoesNotContain("enabledProtocols: 'NFS'", stack, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("BOWER_SERVICEBUS_NAMESPACE", "Endpoint=sb://x.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=secret")]
     [InlineData("BOWER_SERVICEBUS_NAMESPACE", "https://bower.servicebus.windows.net")]

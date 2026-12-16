@@ -8,6 +8,7 @@ Every component—Management Console, Management API, durable collector/relay, S
 
 | Document | Purpose |
 | --- | --- |
+| [Simplified Serverless Hosting](serverless-hosting.md) | **Easiest Azure path:** single-stack `deploy/azure-serverless/` deployment for just Azure Functions Collector + APIM + Key Vault + optional Service Bus + Sentinel DCR — no Container Apps, ACR, NFS, Management Console/API, or WAF |
 | [Reference Architecture](reference-architecture.md) | Logical, VNet/NSG, identity, PROTECTED/ISM target-state, build pipeline, and 6-layer security control architectures with official Microsoft Azure icon diagrams, Australia East sizing tiers, and monthly AUD estimates |
 | [Deployment Guide](deployment-guide.md) | End-to-end administrator guide: Azure prerequisites, RBAC roles, ACR Tasks BuildKit `linux/amd64` Native AOT builds, `@sha256` digest pinning, plan-first Bicep rollout (Bash and PowerShell 7), Key Vault secret seeding, 12-point verification, safe upgrades, full parameter reference, and troubleshooting |
 | [Threat Model & Least Privilege](threat-model.md) | STRIDE threat register (`T1`–`T12`), trust boundaries (`TB-1`–`TB-8`), threat model diagram, least-privilege Azure RBAC matrix for all four Managed Identities, network matrix, and IRAP / Essential Eight / PROTECTED hardening checklist |
@@ -28,7 +29,8 @@ Every component—Management Console, Management API, durable collector/relay, S
 | `deploy/azure/Deploy-BowerAzure.ps1` | PowerShell 7.3+ equivalent of `deploy.sh` |
 | `deploy/azure/verify.sh` / `Test-BowerAzure.ps1` | 12-point post-deployment posture verification (Key Vault RBAC/purge/private, NFS private/no-shared-key, single-writer `1..1` WAL scale, `@sha256` pinning, WAF Prevention, Sentinel DCR, diagnostics) |
 | `deploy/azure/destroy.sh` | Safe resource group teardown with dry-run preview and `BOWER_ALLOW_DESTROY=yes` guard |
-| `deploy/azure-function/main.bicep` | Optional serverless durable intake (Flex Consumption Azure Functions + Entra `Bower.Producer` + Azure Service Bus + Table Storage identity conflict ledger; see [Azure Functions deployment](../deployment/azure-function.md)) |
+| `deploy/azure-serverless/main.bicep` | **Simplified serverless stack:** one-command Bicep stack composing Azure Functions Collector + APIM + Key Vault + optional Service Bus + Sentinel DCE/DCR without Container Apps, ACR, NFS, or Management Console (see [Simplified Serverless Hosting](serverless-hosting.md)) |
+| `deploy/azure-function/main.bicep` | Standalone serverless durable intake module (Flex Consumption Azure Functions + Entra `Bower.Producer` + Azure Service Bus + Table Storage identity conflict ledger; see [Azure Functions deployment](../deployment/azure-function.md)) |
 
 ## Quick Start (Plan-First)
 
