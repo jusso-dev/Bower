@@ -24,7 +24,7 @@ RUN RID="linux-$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)" \
     && mkdir -p /state/lib /state/spool
 
 # Chiseled runtime-deps: no shell, no package manager, no ICU (InvariantGlobalization).
-FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled@sha256:84a3c075e0dac9556c0f49a46ecc196dba0289e5b29b4b2eb9a655d94495819b AS runtime
+FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled@sha256:35afbb04b2c3bef1648e794eec329de7124c1bc492fcfd3e600dbd704e5e8f90 AS runtime
 ARG BOWER_VERSION=
 LABEL org.opencontainers.image.version="${BOWER_VERSION}"
 WORKDIR /app
