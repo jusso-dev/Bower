@@ -9,7 +9,7 @@
     "typecheck": "tsc"
   },
   "engines": {
-    "node": ">=20.0"
+    "node": ">=22.12.0"
   },
   "browserslist": {
     "production": [
@@ -41,8 +41,10 @@
     "typescript": "5.9.3"
   },
   "overrides": {
+    "css-what": "8.1.0",
     "serialize-javascript": "7.1.4",
     "tinypool": "2.2.0",
-    "uuid": "11.1.1"
+    "uuid": "11.1.1",
+    "websocket-driver": "0.8.3"
   }
 }

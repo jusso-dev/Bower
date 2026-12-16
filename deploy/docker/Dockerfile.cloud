@@ -8,7 +8,7 @@
 # Published as a Native AOT executable (no .NET runtime in the image). Build on the
 # runner's native platform and cross-compile for TARGETARCH (no QEMU): the -aot SDK
 # image carries the native toolchain; aot-cross-deps.sh adds the target one.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.100-resolute-aot@sha256:3ef61181bedfffc5bbf47d015df0c754b58192d4e893fdda311172f596236d14 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot@sha256:a0a791b4c4c8256cd3dcb83006c110222cfdd806fbce556604ccf8da02b24bff AS build
 ARG TARGETARCH
 ARG BUILDARCH
 # Cross-architecture builds (e.g. arm64 on an amd64 runner) need the target toolchain.
@@ -29,7 +29,7 @@ RUN RID="linux-$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)" \
     && rm -f /app/*.dbg /app/*.pdb
 
 # Chiseled runtime-deps: no shell, no package manager, no ICU (InvariantGlobalization).
-FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled@sha256:6f6dde9333aee4931d59d4aae8638151764dca2ca919962b05b291ec44e39cce AS runtime
+FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled@sha256:84a3c075e0dac9556c0f49a46ecc196dba0289e5b29b4b2eb9a655d94495819b AS runtime
 ARG BOWER_VERSION=
 LABEL org.opencontainers.image.version="${BOWER_VERSION}"
 WORKDIR /app
