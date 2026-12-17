@@ -263,8 +263,14 @@ az deployment group what-if -g <rg> --template-file deploy/sentinel/analytics/as
 Every rule uses a detection key, so a replayed or late row never raises a second alert.
 The event rules re-check late rows for an hour, like the existing replay-safe rules.
 `AsvsAnalyticsContentTests` checks the columns, anchors, defaults and replay safety
-statically. The rules haven't been run against a live workspace yet: validate them in your
-workspace before you set `enableRules=true`.
+statically. All five rules were also deployed via ARM and executed against a live
+`BowerSecurity_CL` table (96,047 rows) during the 7 December 2026 Australia East
+qualification run ([`functions-apim-20261207-092054`](../evidence/functions-apim-20261207-092054/README.md)),
+returning `status: ok` on 5/5 queries after fixing `bower-asvs-log-silence` to use
+`queryFrequency: PT1H` for its 7-day lookback (`5bb7e9a7`). That run verified ARM
+deployment and live KQL compilation/execution rather than a multi-hour scheduled
+alert-firing soak with synthetic attack fixtures, so still validate thresholds in your
+workspace before setting `enableRules=true`.
 
 `log-silence.kql` needs no setup. The collector's own
 [source expectations](../operations/suppression-archive-and-source-silence.md) are more
@@ -308,7 +314,11 @@ For Australian government readers. This adds to, and doesn't repeat, the
 
 - No ASVS ID from the pre-check failed verification. The application, not Bower, meets the
   controls the events report on (rate limits, MFA, session revocation, V16.5 error handling).
-- The analytics rules are statically tested only. No live Sentinel run is claimed.
+- All five analytics rules have been verified statically (`AsvsAnalyticsContentTests`) and
+  live-deployed/queried against `BowerSecurity_CL` in Australia East
+  ([`functions-apim-20261207-092054`](../evidence/functions-apim-20261207-092054/README.md));
+  a multi-hour scheduled alert-firing soak with synthetic ASVS attack fixtures has not been
+  run.
 - The .NET SDK (`Bower.Sdk`) provides typed helpers for both default events (`IBowerTelemetry`)
   and all eleven ASVS pack families (`IAsvsTelemetry`); see
   [ASP.NET Core instrumentation](../developer-integration/aspnetcore.md). Other languages send
