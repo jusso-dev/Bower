@@ -21,7 +21,7 @@
     "lucide-react": "1.91.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router-dom": "7.18.7"
+    "react-router-dom": "7.18.8"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
@@ -29,7 +29,7 @@
     "@tanstack/oracles": "^0.0.7",
     "@testing-library/react": "16.3.3",
     "@types/node": "26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "fast-check": "^4.11.0",
