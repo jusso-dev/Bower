@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@tanstack/oracles": "^0.0.7",
     "@testing-library/react": "16.3.3",
     "@types/node": "26.6.12",
@@ -34,8 +34,8 @@
     "@vitejs/plugin-react": "6.3.1",
     "fast-check": "^4.11.0",
     "jsdom": "31.3.0",
-    "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2"
   }
 }
