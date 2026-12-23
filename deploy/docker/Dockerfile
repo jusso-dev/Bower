@@ -1,7 +1,7 @@
 # Bower collector, published as a Native AOT executable (no .NET runtime in the image).
 # Build on the runner's native platform and cross-compile for TARGETARCH (no QEMU): the
 # -aot SDK image carries the native toolchain; aot-cross-deps.sh adds the target one.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot@sha256:dcff5b9a2df3503e29e1c906b9ae75644083efc2d4ee723070320a59c7d153f9 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot@sha256:547160aa4fcc8db1102b1e06d5765411a8b17ebc889db25da513428ad74b3bb7 AS build
 ARG TARGETARCH
 ARG BUILDARCH
 # Cross-architecture builds (e.g. arm64 on an amd64 runner) need the target toolchain.
