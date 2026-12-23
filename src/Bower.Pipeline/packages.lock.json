@@ -10,15 +10,15 @@
       },
       "Vecc.YamlDotNet.Analyzers.StaticGenerator": {
         "type": "Direct",
-        "requested": "[18.1.1, )",
-        "resolved": "18.1.1",
-        "contentHash": "kLHw8ynowCGgyg/raM8hAtldH3fPCer3YrODbW1pm6DAKFYqBq07iWu5/wWiRCbA+ytoD67jmBsY/IJYg2p4Kg=="
+        "requested": "[18.1.2, )",
+        "resolved": "18.1.2",
+        "contentHash": "th6XxRZeewzlXjK60dxHCK3oLKWDp2hz0YWJZqdtVH1TC5BI0Bg3dncFH+MqlNdvd3N1CtOqY2ZFVKksw64Mhw=="
       },
       "YamlDotNet": {
         "type": "Direct",
-        "requested": "[18.1.1, )",
-        "resolved": "18.1.1",
-        "contentHash": "K/mJp2XLo+4WXQqCIQmY1wBg5rUOq/sNcVUqF5jukMswYKVVzOPMVMDTBfTCOvyLIk9CXSVemJBaIMu2aDHQIg=="
+        "requested": "[18.1.2, )",
+        "resolved": "18.1.2",
+        "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w=="
       },
       "bower.abstractions": {
         "type": "Project",
@@ -33,7 +33,7 @@
         "type": "Project",
         "dependencies": {
           "Bower.Abstractions": "[1.0.1-dev.0, )",
-          "YamlDotNet": "[18.1.1, )"
+          "YamlDotNet": "[18.1.2, )"
         }
       }
     }
