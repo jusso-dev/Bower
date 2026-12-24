@@ -170,8 +170,9 @@ fi
 if [[ -n "$sb" ]]; then
   # Only rules on this namespace and queue count: another rule in the group must not hide a missing one.
   sb_id="$(lower "$(az servicebus namespace show -g "$rg" -n "$sb" --query id -o tsv)")"
-  sb_queue="$(az servicebus queue list -g "$rg" --namespace-name "$sb" --query '[0].name' -o tsv 2>/dev/null || true)"
-  alert_rows="$(az monitor metrics alert list -g "$rg" --query "[?enabled].[scopes[0], criteria.allOf[0].metricName, criteria.allOf[0].dimensions[0].values[0], length(actions || \`[]\`)]" -o tsv 2>/dev/null || true)"
+  # The queue the Function really uses, because the namespace may hold others.
+  sb_queue="$(az functionapp config appsettings list -g "$rg" -n "$fn" --query "[?name=='BOWER_SERVICEBUS_QUEUE_NAME'].value | [0]" -o tsv 2>/dev/null || true)"
+  alert_rows="$(az monitor metrics alert list -g "$rg" --query "[?enabled].[scopes[0], criteria.allOf[0].metricName, criteria.allOf[0].dimensions[?name=='EntityName' && operator=='Include'].values[] | [0], length(actions || \`[]\`)]" -o tsv 2>/dev/null || true)"
   for rule in "dead-letter:DeadletteredMessages" "backlog:ActiveMessages"; do
     notified=""
     while IFS=$'\t' read -r scope metric queue actions; do

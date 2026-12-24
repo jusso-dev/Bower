@@ -99,7 +99,7 @@ az deployment group create `
     --query 'properties.outputs' -o table
 
 if ($PublishFunction) {
-    $fnName = (az deployment group show -g $ResourceGroupName -n $deployName --query 'properties.outputs.functionAppName.value' -o tsv).Trim()
+    $fnName = "$(az deployment group show -g $ResourceGroupName -n $deployName --query 'properties.outputs.functionAppName.value' -o tsv)".Trim()
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bower-fn-" + [guid]::NewGuid().ToString('N'))
     $publishDir = Join-Path $tmpDir 'publish'
     $zipPath = Join-Path $tmpDir 'bower-function.zip'
@@ -151,4 +151,4 @@ if ($PublishFunction) {
 
 $privateHint = if ($raw -match 'param\s+enablePrivateNetworking\s*=\s*true') { ' -Private' } else { '' }
 Write-Host "`nDeployment complete. Verify the posture of this deployment with:"
-Write-Host "  ./deploy/azure-serverless/Test-BowerServerless.ps1 -ResourceGroupName $ResourceGroupName -Subscription $Subscription$privateHint"
+Write-Host "  ./deploy/azure-serverless/Test-BowerServerless.ps1 -ResourceGroupName '$($ResourceGroupName -replace "'", "''")' -Subscription '$($Subscription -replace "'", "''")'$privateHint"

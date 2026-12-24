@@ -489,9 +489,12 @@ def outage(lab: Lab, options: argparse.Namespace) -> dict:
         if (state.get("deadLetterMessages") or 0) > 0:
             result.setdefault("firstDeadLetterSeenAtUtc", now())
 
-    result: dict = {"blockedAtUtc": access("Disabled")}
-    print("ingestion endpoint blocked", result["blockedAtUtc"], flush=True)
+    result: dict = {}
+    print(f"If this is killed, restore ingestion by setting publicNetworkAccess to Enabled on {endpoint.split('/')[-1]}", flush=True)
     try:
+        # Inside the protected block: the request can take effect even when its reply is lost.
+        result["blockedAtUtc"] = access("Disabled")
+        print("ingestion endpoint blocked", result["blockedAtUtc"], flush=True)
         # Long enough for the block to take effect and for delivery attempts to run out.
         limit, count = time.monotonic() + 900, 0
         while time.monotonic() < limit:

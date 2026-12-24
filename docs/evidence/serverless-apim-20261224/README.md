@@ -127,7 +127,8 @@ acknowledged event was matched to its own row in Sentinel by event ID.
 | 400 a second for 5 minutes ([results](identity-rerun/private-sustain.json)) | 119,998 | 119,998 | 0 |
 | Outage, 47 replayed by the operator host ([results](identity-rerun/private-outage.json)) | 139 | 139 | 0 |
 
-That is 154,767 events. All 41 functional checks passed. No event was stored without having been acknowledged.
+That is 154,767 events. All 41 functional checks passed. In the load, redeploy, burst
+and held-rate tests, no event was stored without having been acknowledged. Rejected functional probes were not searched for.
 
 **Capacity was lower than in the earlier run.** The 400 a second burst had 4 `503` replies in 16,000 requests, and its
 slowest 5% took more than 2.1 s, so the ramp stopped there. The earlier run had no errors up to 800 a second. The cause was

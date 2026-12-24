@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -42,10 +43,22 @@ def az(subscription: str, *args: str) -> object:
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
+APPLICATIONS = ("ingest", "operatorApi", "producer", "operator", "verifier")
+
+
+def application_name(key: str, run: str) -> str:
+    return f"bower-lab-{key}-{run}"
+
+
+def group_names(run: str) -> dict[str, str]:
+    return {"identity": f"rg-bower-lab-id-{run}", **{variant: f"rg-bower-lab-{variant}-{run}" for variant in VARIANTS}}
+
+
 class Graph:
     """Direct Microsoft Graph client: `az ad` follows the CLI default tenant, this does not."""
 
     def __init__(self, subscription: str, tenant: str) -> None:
+        self._subscription = subscription
         self._token = az(subscription, "account", "get-access-token", "--resource-type", "ms-graph")["accessToken"]
         actual = self.call("GET", "/organization?$select=id")["value"][0]["id"]
         if actual.lower() != tenant.lower():
@@ -78,21 +91,36 @@ class Graph:
                 return False
             raise
 
-    def lab_applications(self, tag: str) -> list[dict]:
-        """Every application of one run, whether or not its state file ever recorded it."""
-        found = self.call("GET", f"/applications?$filter=tags/any(t:t%20eq%20'{tag}')&$select=id,appId,displayName,tags&$top=100")["value"]
-        return [app for app in found if "bower-lab" in app["tags"] and app["displayName"].startswith("bower-lab-")]
+    def pages(self, path: str) -> list[dict]:
+        found: list[dict] = []
+        while path:
+            page = self.call("GET", path)
+            found += page["value"]
+            path = page.get("@odata.nextLink", "").removeprefix("https://graph.microsoft.com/v1.0")
+        return found
 
-    def deleted_lab_applications(self, tag: str) -> list[dict]:
+    def owner(self, run: str) -> str:
+        """Marks what one run in one subscription owns. The directory is shared by every subscription of the tenant, so a
+        run ID alone could match, and purge, somebody else's applications."""
+        return "bower-lab-owner-" + hashlib.sha256(f"{self._subscription}/{run}".lower().encode()).hexdigest()[:24]
+
+    def _owned(self, found: list[dict], run: str) -> list[dict]:
+        names = {application_name(key, run) for key in APPLICATIONS}
+        return [app for app in found if self.owner(run) in (app.get("tags") or []) and app["displayName"] in names]
+
+    def lab_applications(self, run: str) -> list[dict]:
+        """Every application of one run, whether or not its state file ever recorded it."""
+        return self._owned(self.pages(f"/applications?$filter=tags/any(t:t%20eq%20'{self.owner(run)}')&$select=id,appId,displayName,tags&$top=100"), run)
+
+    def deleted_lab_applications(self, run: str) -> list[dict]:
         """Applications of one run that still wait in the directory's 30-day recycle bin."""
-        found = self.call("GET", "/directory/deletedItems/microsoft.graph.application?$select=id,displayName&$top=999")["value"]
-        return [app for app in found if (app["displayName"] or "").startswith("bower-lab-") and app["displayName"].endswith("-" + tag)]
+        return self._owned(self.pages("/directory/deletedItems/microsoft.graph.application?$select=id,displayName,tags&$top=100"), run)
 
     def application(self, record: dict, save: Callable[[], None], name: str, tag: str, roles: list[dict] | None = None) -> None:
         """Create or finish one application. Each step is saved, and an unrecorded one is adopted, so a rerun never duplicates it."""
         if "objectId" not in record:
             app = next((a for a in self.lab_applications(tag) if a["displayName"] == name), None) or self.call("POST", "/applications", {
-                "displayName": name, "signInAudience": "AzureADMyOrg", "tags": ["bower-lab", tag],
+                "displayName": name, "signInAudience": "AzureADMyOrg", "tags": ["bower-lab", tag, self.owner(tag)],
                 "api": {"requestedAccessTokenVersion": 2}, "appRoles": roles or []})
             record.update(objectId=app["id"], clientId=app["appId"])
             save()
@@ -224,7 +252,7 @@ def main() -> None:
     operator_role = state.setdefault("operatorRoleId", str(uuid.uuid4()))
     for key, roles in (("ingest", [role("Bower.Producer", PRODUCER_ROLE_ID)]), ("operatorApi", [role("Bower.Operator", operator_role)]),
                        ("producer", None), ("operator", None), ("verifier", None)):
-        graph.application(state["apps"].setdefault(key, {}), save, f"bower-lab-{key}-{options.run_id}", options.run_id, roles)
+        graph.application(state["apps"].setdefault(key, {}), save, application_name(key, options.run_id), options.run_id, roles)
     for key in ("producer", "operator", "verifier"):
         if "secret" in state["apps"][key]:
             continue
@@ -238,7 +266,7 @@ def main() -> None:
     print("identities: 5 applications created, roles assigned")
 
     tags = ["Project=bower-lab", f"RunId={options.run_id}", "Purpose=serverless-apim-qualification"]
-    groups = {"identity": f"rg-bower-lab-id-{options.run_id}", **{v: f"rg-bower-lab-{v}-{options.run_id}" for v in options.variants}}
+    groups = {key: name for key, name in group_names(options.run_id).items() if key == "identity" or key in options.variants}
     for key, group in groups.items():
         az(options.subscription, "group", "create", "--name", group, "--location", LOCATION, "--tags", *tags)
         state["resourceGroups"][key] = group

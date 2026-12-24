@@ -129,6 +129,8 @@ if [[ "$publish_function" -eq 1 ]]; then
       rm -rf "$tmp_dir"
     }
     trap remove_package EXIT
+    # Printed first, so the package can still be found and removed if this process is killed.
+    echo "Staging package '$blob' in container 'bower-packages' of '$package_storage'."
     az storage blob upload --account-name "$package_storage" -c bower-packages -n "$blob" -f "$tmp_dir/bower-function.zip" \
       --auth-mode login --no-progress -o none --only-show-errors
     expiry="$(date -u -v+1H +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -d '+1 hour' +%Y-%m-%dT%H:%MZ)"
@@ -198,7 +200,7 @@ if [[ "$publish_function" -eq 1 ]]; then
 fi
 
 echo ""
-verify_hint="./deploy/azure-serverless/verify.sh --resource-group $rg --subscription $subscription"
+verify_hint="./deploy/azure-serverless/verify.sh --resource-group $(printf %q "$rg") --subscription $(printf %q "$subscription")"
 if [[ "$private_network" -eq 1 ]]; then verify_hint+=" --private"; fi
 echo "Deployment complete. Verify the posture of this deployment with:"
 echo "  $verify_hint"

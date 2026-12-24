@@ -17,12 +17,12 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from prepare import VARIANTS, Graph, az, parameter_file  # noqa: E402
+from prepare import VARIANTS, Graph, az, group_names, parameter_file  # noqa: E402
 
 
 def deleted_gateways(subscription: str, state: dict) -> list[dict]:
     """Soft-deleted API Management services that came from this run's resource groups."""
-    groups = [f"/resourcegroups/{name}/".lower() for name in state["resourceGroups"].values()]
+    groups = [f"/resourcegroups/{name}/".lower() for name in {*state["resourceGroups"].values(), *group_names(state["runId"]).values()}]
     return [s for s in az(subscription, "apim", "deletedservice", "list") if any(g in (s.get("serviceId") or "").lower() for g in groups)]
 
 
@@ -53,7 +53,9 @@ def main() -> int:
     subscription, run = state["subscriptionId"], state["runId"]
     graph = Graph(subscription, state["tenantId"])
 
-    groups = {g["name"]: g for g in az(subscription, "group", "list") if g["name"] in state["resourceGroups"].values()}
+    # By name as well as by record: setup can be stopped between creating a group and saving it.
+    names = {*state["resourceGroups"].values(), *group_names(run).values()}
+    groups = {g["name"]: g for g in az(subscription, "group", "list") if g["name"] in names}
     for name, group in groups.items():
         if (group.get("tags") or {}).get("RunId") != run:
             raise SystemExit(f"{name} does not carry RunId={run}; refusing to touch it.")
@@ -103,7 +105,7 @@ def main() -> int:
         time.sleep(30)
         for name in groups:
             clear_plan_record(subscription, name)
-        groups = {g["name"]: g for g in az(subscription, "group", "list") if g["name"] in state["resourceGroups"].values()}
+        groups = {g["name"]: g for g in az(subscription, "group", "list") if g["name"] in names}
     for gateway in deleted_gateways(subscription, state):
         # `az apim deletedservice purge` waits for longer than it takes and cannot be told not to; this request returns at once.
         az(subscription, "rest", "--method", "delete", "--url", f"https://management.azure.com/subscriptions/{subscription}/providers/Microsoft.ApiManagement"

@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The private serverless stack failed to deploy because the API Management subnet had no network security group.
 - Publishing the Function package failed with `403` when the Azure CLI default subscription belonged to another tenant.
+- `Test-BowerServerless.ps1` stopped with an error when the stack was deployed without API Management or Service Bus.
 - `Deploy-BowerServerless.ps1` omitted the hidden `.azurefunctions` folder from the package on macOS and Linux.
 
 ### Security
