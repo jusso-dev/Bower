@@ -46,6 +46,41 @@ Measured as `ingestion_time() - TimeGenerated`.
 
 The first events into each new table were slower: a median of 368 s on the simple stack and 195 s on the private one.
 
+## Captures
+
+These images are renderings of live Azure CLI output, taken before teardown. They are not Azure portal screenshots. Each
+has a text copy with the same name in [`captures`](captures/).
+
+**One event from the internet through API Management to Sentinel.** The tax file number was masked before storage.
+
+![Request without a token refused with 401, the same request with a token accepted with 202, and the masked row in Sentinel](captures/04-private-end-to-end.png)
+
+**The Function and its services refuse the public internet.**
+
+![Public access disabled on the Function, Service Bus, Storage and Key Vault, five approved private endpoints, and a direct call refused with 403](captures/02-private-no-public-access.png)
+
+**API Management exposes only the ingest and status routes.**
+
+![Standard v2 gateway with two APIs, each with one GET status and one POST events operation](captures/03-private-gateway.png)
+
+**What Sentinel stored for events that contained identifiers and secrets.** Default masking keeps the last four digits of
+Australian identifiers. Card numbers and secrets are removed.
+
+![Stored values for 15 redaction cases, with identifiers masked and secrets removed](captures/05-private-redaction.png)
+
+**Gateway request log and load.** 274 log rows have no status or API name. All of them fall within 11 seconds, soon after
+the new workspace first received gateway logs. The cause was not determined. All 3,000 load events reached Sentinel.
+
+![Gateway requests by API and status, and 3,000 distinct load events in Sentinel](captures/06-private-gateway-log-and-load.png)
+
+**Outage and recovery on the simple version.**
+
+![Dead letters rising to 37 and returning to zero after replay, the alert firing and resolving, and 81 distinct events in Sentinel](captures/07-simple-outage-recovery.png)
+
+**Deployed resources.**
+
+![List of the resources deployed for the private version](captures/01-private-resources.png)
+
 ## Faults found and fixed
 
 1. **The private version could not be deployed.** Azure refused API Management with `NetworkSecurityGroupNotFound`,

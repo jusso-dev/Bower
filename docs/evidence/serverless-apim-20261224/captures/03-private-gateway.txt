@@ -1,0 +1,25 @@
+API Management exposes only the ingest and status routes
+Live Azure CLI output, private version, captured 2026-12-24 01:03 UTC. Not a portal screenshot. Identifiers replaced.
+
+$ az apim show -g rg-bower-lab-private-20261224-1 -n bwprv-apim-ywktz6c32tklq --query '{Gateway:name, Tier:sku.name, OutboundVNet:virtualNetworkType, ClientCertificates:enableClientCertificate, State:provisioningState}' --subscription <subscription> -o table
+Gateway                   Tier        OutboundVNet    ClientCertificates    State
+------------------------  ----------  --------------  --------------------  ---------
+bwprv-apim-ywktz6c32tklq  StandardV2  External        True                  Succeeded
+
+$ az apim api list -g rg-bower-lab-private-20261224-1 --service-name bwprv-apim-ywktz6c32tklq --query '[].{Api:name, Path:path, SubscriptionKeyRequired:subscriptionRequired}' --subscription <subscription> -o table
+Api             Path        SubscriptionKeyRequired
+--------------  ----------  -------------------------
+bower-partner   partner/v1  True
+bower-internal  v1          False
+
+$ az apim api operation list -g rg-bower-lab-private-20261224-1 --service-name bwprv-apim-ywktz6c32tklq --api-id bower-internal --query '[].{Operation:name, Method:method, Route:urlTemplate}' --subscription <subscription> -o table
+Operation    Method    Route
+-----------  --------  -------
+get-status   GET       /status
+post-events  POST      /events
+
+$ az apim api operation list -g rg-bower-lab-private-20261224-1 --service-name bwprv-apim-ywktz6c32tklq --api-id bower-partner --query '[].{Operation:name, Method:method, Route:urlTemplate}' --subscription <subscription> -o table
+Operation    Method    Route
+-----------  --------  -------
+get-status   GET       /status
+post-events  POST      /events

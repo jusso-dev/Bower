@@ -26,6 +26,7 @@ done
 python3 -I $LAB/qualify.py outage --variant simple --state-dir $STATE   # 15 to 45 minutes
 
 python3 -I $LAB/evidence.py --state-dir $STATE --output docs/evidence/serverless-apim-<date>
+python3 $LAB/capture.py --state-dir $STATE --output docs/evidence/serverless-apim-<date>/captures --chrome <chrome>
 python3 $LAB/cleanup.py --state-dir $STATE --confirm
 python3 $LAB/cleanup.py --state-dir $STATE --check                      # repeat until clean
 rm -r $STATE

@@ -1,0 +1,37 @@
+Resources deployed for the private version (network interfaces omitted)
+Live Azure CLI output, private version, captured 2026-12-24 01:03 UTC. Not a portal screenshot. Identifiers replaced.
+
+$ az resource list -g rg-bower-lab-private-20261224-1 --query "sort_by([?type!='Microsoft.Network/networkInterfaces'],&type)[].{Type:type, Name:name, Region:location}" --subscription <subscription> -o table
+Type                                                   Name                                           Region
+-----------------------------------------------------  ---------------------------------------------  -------------
+Microsoft.ApiManagement/service                        bwprv-apim-ywktz6c32tklq                       australiaeast
+Microsoft.Insights/components                          bwprv-fn-ai-ywktz6c32tklq                      australiaeast
+Microsoft.Insights/dataCollectionEndpoints             bwprv-ywktz6-dce                               australiaeast
+Microsoft.Insights/dataCollectionRules                 bwprv-ywktz6-dcr                               australiaeast
+Microsoft.Insights/metricalerts                        bwprv-queue-dead-letters                       global
+Microsoft.Insights/metricalerts                        bwprv-queue-backlog                            global
+Microsoft.KeyVault/vaults                              kv-bwprv-ywktz6                                australiaeast
+Microsoft.Network/networkSecurityGroups                nsg-bwprv-pe                                   australiaeast
+Microsoft.Network/networkSecurityGroups                nsg-bwprv-apim                                 australiaeast
+Microsoft.Network/privateDnsZones                      privatelink.azurewebsites.net                  global
+Microsoft.Network/privateDnsZones                      privatelink.table.core.windows.net             global
+Microsoft.Network/privateDnsZones                      privatelink.vaultcore.azure.net                global
+Microsoft.Network/privateDnsZones                      privatelink.blob.core.windows.net              global
+Microsoft.Network/privateDnsZones                      privatelink.servicebus.windows.net             global
+Microsoft.Network/privateDnsZones/virtualNetworkLinks  privatelink.blob.core.windows.net/link-bwprv   global
+Microsoft.Network/privateDnsZones/virtualNetworkLinks  privatelink.azurewebsites.net/link-bwprv       global
+Microsoft.Network/privateDnsZones/virtualNetworkLinks  privatelink.servicebus.windows.net/link-bwprv  global
+Microsoft.Network/privateDnsZones/virtualNetworkLinks  privatelink.vaultcore.azure.net/link-bwprv     global
+Microsoft.Network/privateDnsZones/virtualNetworkLinks  privatelink.table.core.windows.net/link-bwprv  global
+Microsoft.Network/privateEndpoints                     pe-bwprv-kv                                    australiaeast
+Microsoft.Network/privateEndpoints                     bwprvfnywktz6c32tklq-blob-pe                   australiaeast
+Microsoft.Network/privateEndpoints                     bwprvfnywktz6c32tklq-table-pe                  australiaeast
+Microsoft.Network/privateEndpoints                     bwprv-sb-ywktz6c32tklq-pe                      australiaeast
+Microsoft.Network/privateEndpoints                     bwprv-fn-ywktz6c32tklq-pe                      australiaeast
+Microsoft.Network/virtualNetworks                      vnet-bwprv-ywktz6                              australiaeast
+Microsoft.OperationalInsights/workspaces               law-bwprv-ywktz6                               australiaeast
+Microsoft.OperationsManagement/solutions               SecurityInsights(law-bwprv-ywktz6)             australiaeast
+Microsoft.ServiceBus/namespaces                        bwprv-sb-ywktz6c32tklq                         australiaeast
+Microsoft.Storage/storageAccounts                      bwprvfnywktz6c32tklq                           australiaeast
+Microsoft.Web/serverFarms                              bwprv-fn-plan-ywktz6c32tklq                    australiaeast
+Microsoft.Web/sites                                    bwprv-fn-ywktz6c32tklq                         australiaeast
