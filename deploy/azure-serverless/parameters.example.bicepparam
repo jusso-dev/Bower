@@ -32,6 +32,9 @@ param enableSentinelOnboarding = false
 param enableDurableQueue = true
 param serviceBusSku = 'Standard'
 
+// Action groups to notify when events are dead-lettered or backing up. Empty notifies nobody: set this before go-live.
+param alertActionGroupResourceIds = []
+
 // Azure API Management front door (BasicV2 for simple hosting)
 param enableApim = true
 param apimSku = 'BasicV2'

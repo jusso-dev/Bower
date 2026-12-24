@@ -3,16 +3,18 @@
 # Outputs metadata only — never echoes secrets, keys, or tokens.
 #
 # Usage:
-#   ./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless [--private]
+#   ./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless [--subscription <id-or-name>] [--private]
 set -euo pipefail
 
 rg=""
+subscription=""
 expect_private=0
 failures=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --resource-group|-g) rg="$2"; shift 2 ;;
+    --subscription|-s) subscription="$2"; shift 2 ;;
     --private) expect_private=1; shift ;;
     -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -20,6 +22,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$rg" ]] || { echo "ERROR: --resource-group is required." >&2; exit 2; }
+
+# Pin every Azure CLI call to one subscription so the CLI default is never used by accident.
+if [[ -n "$subscription" ]]; then
+  az() { command az "$@" --subscription "$subscription"; }
+fi
 
 pass() { printf '[PASS] %s\n' "$1"; }
 fail() { printf '[FAIL] %s\n' "$1" >&2; failures=$((failures + 1)); }
@@ -157,6 +164,18 @@ if [[ "$dcr_count" -ge 1 ]]; then
   pass "9. Sentinel Data Collection Rule provisioned in '$rg' ($dcr_count found)"
 else
   pass "9. No DCR in '$rg' (verify existingDcrResourceId if using an external Sentinel DCR)"
+fi
+
+# 10. Undelivered events raise an alert, and somebody is notified
+if [[ -n "$sb" ]]; then
+  alert_rows="$(az monitor metrics alert list -g "$rg" --query "[?enabled && contains(to_string(criteria), 'DeadletteredMessages')].length(actions || \`[]\`)" -o tsv 2>/dev/null || true)"
+  if [[ -z "$alert_rows" ]]; then
+    fail "10. No enabled alert watches the dead-letter queue"
+  elif [[ "$(sort -rn <<<"$alert_rows" | head -1)" -eq 0 ]]; then
+    printf '[WARN] 10. The dead-letter alert notifies nobody; set alertActionGroupResourceIds before go-live\n' >&2
+  else
+    pass "10. The dead-letter alert is enabled and notifies an action group"
+  fi
 fi
 
 echo ""

@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Copy the results of a live run into docs/evidence with every tenant identifier removed.
+
+Fails closed: if any GUID, IP address, e-mail address or known secret from the run survives
+in an output file, nothing is kept.
+
+Usage: evidence.py --state-dir <dir> --output docs/evidence/<run>
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import pathlib
+import re
+import sys
+
+SOURCES = ("functional", "load", "outage", "sentinel", "alert", "all-tables-privacy")
+GUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b")
+DOCUMENTATION = ("203.0.113.", "192.0.2.", "198.51.100.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--state-dir", required=True, type=pathlib.Path)
+    parser.add_argument("--output", required=True, type=pathlib.Path)
+    options = parser.parse_args()
+    state_dir = options.state_dir.expanduser()
+    state = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+
+    names = {state["subscriptionId"]: "<subscription>", state["tenantId"]: "<tenant>", state["egressIp"]: "<test-client-ip>"}
+    secrets = []
+    for key, app in state["apps"].items():
+        names[app["clientId"]], names[app["principalId"]], names[app["objectId"]] = f"<{key}-client>", f"<{key}-principal>", f"<{key}-object>"
+        secrets.append(app.get("secret"))
+    for key, partner in state["partners"].items():
+        names[partner["clientId"]], names[partner["principalId"]], names[partner["thumbprint"]] = f"<{key}-client>", f"<{key}-principal>", f"<{key}-thumbprint>"
+
+    options.output.mkdir(parents=True, exist_ok=True)
+    written: list[pathlib.Path] = []
+    for variant in ("simple", "private"):
+        for path in sorted(state_dir.glob(f"{variant}-*")):
+            step = path.stem.removeprefix(f"{variant}-")
+            if not (step.startswith(SOURCES) and path.suffix == ".json") and not (step.startswith("verify") and path.suffix == ".txt"):
+                continue
+            text = path.read_text(encoding="utf-8")
+            for value, placeholder in names.items():
+                text = re.sub(re.escape(value), placeholder, text, flags=re.IGNORECASE)
+            # Event ids are random and only meaningful inside the deleted workspace.
+            text = GUID.sub(lambda match: "event-" + hashlib.sha256(match.group().lower().encode()).hexdigest()[:12], text)
+            # The synthetic token has the shape of a real one, which secret scanners rightly flag.
+            text = re.sub(r"ghp_\w+", "<synthetic-github-token>", text)
+            target = options.output / path.name
+            target.write_text(text, encoding="utf-8")
+            written.append(target)
+
+    problems = []
+    for target in written:
+        text = target.read_text(encoding="utf-8")
+        problems += [f"{target.name}: GUID" for _ in GUID.findall(text)[:1]] + [f"{target.name}: e-mail" for _ in EMAIL.findall(text)[:1]]
+        problems += [f"{target.name}: address {ip}" for ip in set(ADDRESS.findall(text)) if not ip.startswith(DOCUMENTATION)]
+        problems += [f"{target.name}: secret" for secret in secrets if secret and secret in text]
+    if problems:
+        for target in written:
+            target.unlink()
+        print("Refused; identifiers survived:\n  " + "\n  ".join(problems), file=sys.stderr)
+        return 1
+    for target in written:
+        print(f"{target.stat().st_size:>8}  {target.name}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

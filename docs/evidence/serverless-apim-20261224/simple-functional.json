@@ -1,0 +1,708 @@
+{
+  "runId": "20261224-1",
+  "variant": "simple",
+  "step": "functional",
+  "finishedAtUtc": "2026-12-23T23:55:59.874Z",
+  "checks": [
+    {
+      "check": "function /health",
+      "expected": 200,
+      "actual": 200,
+      "pass": true,
+      "body": "{\"status\":\"healthy\"}"
+    },
+    {
+      "check": "gateway /v1/status through Pattern A",
+      "expected": 200,
+      "actual": 200,
+      "pass": true,
+      "delivery": {
+        "output": "azure-logs-ingestion",
+        "streamName": "Custom-BowerSecurity",
+        "credential": "managed-identity:system-assigned",
+        "durableQueue": true,
+        "ledger": false,
+        "queueName": "bower-events",
+        "serviceBusTier": "standard",
+        "queueDepth": 0,
+        "deadLetterCount": 0,
+        "scheduledCount": 0
+      },
+      "policy": {
+        "hash": "sha256:762bcab1697155982dd65727ba0b9f8ee5cae4e6c6e56e52301fbd39236c8f66",
+        "policies": [
+          {
+            "id": "BWR-POL-AUTH-FAILURE",
+            "version": "1.0.0"
+          },
+          {
+            "id": "BWR-POL-EVIDENCE-CANARY",
+            "version": "1.0.0"
+          },
+          {
+            "id": "BWR-POL-ROLE-MEMBERSHIP",
+            "version": "1.0.0"
+          },
+          {
+            "id": "BWR-POL-PRIVACY-DETECT",
+            "version": "1.0.0"
+          },
+          {
+            "id": "BWR-POL-SENSITIVE-EXPORT",
+            "version": "1.0.0"
+          }
+        ],
+        "packs": [],
+        "privacyProfile": null
+      }
+    },
+    {
+      "check": "8 canaries through internal",
+      "expected": true,
+      "actual": true,
+      "pass": true,
+      "codes": [
+        202,
+        202,
+        202,
+        202,
+        202,
+        202,
+        202,
+        202
+      ]
+    },
+    {
+      "check": "8 canaries through partner-a",
+      "expected": true,
+      "actual": true,
+      "pass": true,
+      "codes": [
+        202,
+        202,
+        202,
+        202,
+        202,
+        202,
+        202,
+        202
+      ]
+    },
+    {
+      "check": "redaction case accepted: tfn",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: medicare",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: ihi",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: card",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: jwt",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: github-token",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: tfn-dots",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: tfn-word-joiner",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: tfn-fullwidth",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: medicare-dots",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: ihi-spaced",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: card-slashes",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: jwt-nonstandard",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: credential-assignment",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: card-label",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: tfn-username",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "first delivery of an event",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "identical retry is a duplicate",
+      "expected": 200,
+      "actual": 200,
+      "pass": true,
+      "duplicate": true
+    },
+    {
+      "check": "same eventId with different content",
+      "expected": 409,
+      "actual": 409,
+      "pass": true
+    },
+    {
+      "check": "event no policy allows is refused",
+      "expected": 422,
+      "actual": 422,
+      "pass": true
+    },
+    {
+      "check": "malformed event is refused",
+      "expected": 400,
+      "actual": 400,
+      "pass": true
+    },
+    {
+      "check": "body over 1 MiB is refused",
+      "expected": 413,
+      "actual": 413,
+      "pass": true
+    },
+    {
+      "check": "spoofing refused: partner A as partner B",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "spoofing refused: partner A as the internal app",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "spoofing refused: internal producer as partner A",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "spoofing refused: internal producer as an unknown app",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "gateway without a token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "gateway with a forged token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "gateway with an operator token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "partner without a subscription key",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "partner without a client certificate",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "partner with the wrong client certificate",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "partner from an address not on the allow-list",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "gateway does not expose /v1/dead-letters",
+      "expected": [
+        401,
+        404
+      ],
+      "actual": 404,
+      "pass": true
+    },
+    {
+      "check": "gateway does not expose /partner/v1/dead-letters",
+      "expected": [
+        401,
+        404
+      ],
+      "actual": 404,
+      "pass": true
+    },
+    {
+      "check": "Function called directly, skipping the gateway: no token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "Function called directly, skipping the gateway: forged token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "Function called directly, skipping the gateway: valid producer token",
+      "observed": 202,
+      "pass": null
+    },
+    {
+      "check": "dead-letter list with a producer token",
+      "expected": [
+        401,
+        403
+      ],
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "dead-letter list with a operator token",
+      "expected": 200,
+      "actual": 200,
+      "pass": true
+    },
+    {
+      "check": "partner rate limit returns 429 with Retry-After",
+      "expected": true,
+      "actual": true,
+      "pass": true,
+      "calls": 25,
+      "retryAfter": "1"
+    }
+  ],
+  "accepted": [
+    {
+      "eventId": "event-ea7b8ad48eec",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:50.789Z",
+      "httpMs": 205.6
+    },
+    {
+      "eventId": "event-6cb5127804ee",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:50.996Z",
+      "httpMs": 178.7
+    },
+    {
+      "eventId": "event-43a83bdd1255",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:51.175Z",
+      "httpMs": 195.8
+    },
+    {
+      "eventId": "event-825ce4ba81b0",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:51.371Z",
+      "httpMs": 135.0
+    },
+    {
+      "eventId": "event-1f385e605230",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:51.506Z",
+      "httpMs": 112.9
+    },
+    {
+      "eventId": "event-a7071a826f75",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:51.620Z",
+      "httpMs": 167.5
+    },
+    {
+      "eventId": "event-dc49d03b0347",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:51.788Z",
+      "httpMs": 95.2
+    },
+    {
+      "eventId": "event-1534a4a625eb",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:51.883Z",
+      "httpMs": 83.9
+    },
+    {
+      "eventId": "event-e072627f5df7",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:55:51.967Z",
+      "httpMs": 94.7
+    },
+    {
+      "eventId": "event-bbfdb90974d9",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:55:52.533Z",
+      "httpMs": 85.3
+    },
+    {
+      "eventId": "event-f733599cd1e2",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:55:52.618Z",
+      "httpMs": 88.1
+    },
+    {
+      "eventId": "event-041fe2ee391d",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:55:52.707Z",
+      "httpMs": 119.4
+    },
+    {
+      "eventId": "event-44915354d8d2",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:55:52.827Z",
+      "httpMs": 125.1
+    },
+    {
+      "eventId": "event-2d8b60aaecd3",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:55:52.952Z",
+      "httpMs": 83.2
+    },
+    {
+      "eventId": "event-d9a12db6c6b3",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:55:53.036Z",
+      "httpMs": 114.7
+    },
+    {
+      "eventId": "event-803daa09d706",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:55:53.151Z",
+      "httpMs": 90.5
+    },
+    {
+      "eventId": "event-96eb0f0d68b9",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:53.242Z",
+      "httpMs": 112.7
+    },
+    {
+      "eventId": "event-717f203d3b73",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:53.356Z",
+      "httpMs": 125.5
+    },
+    {
+      "eventId": "event-4efa33772068",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:53.482Z",
+      "httpMs": 121.0
+    },
+    {
+      "eventId": "event-f0ec4f4dcf57",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:53.603Z",
+      "httpMs": 113.9
+    },
+    {
+      "eventId": "event-e0d4d26e2efd",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:53.718Z",
+      "httpMs": 138.0
+    },
+    {
+      "eventId": "event-0c373cfa7c43",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:53.857Z",
+      "httpMs": 154.1
+    },
+    {
+      "eventId": "event-544f61692f93",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:54.011Z",
+      "httpMs": 148.6
+    },
+    {
+      "eventId": "event-45654e146656",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:54.160Z",
+      "httpMs": 126.1
+    },
+    {
+      "eventId": "event-328420c10b7f",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:54.287Z",
+      "httpMs": 117.6
+    },
+    {
+      "eventId": "event-f1243e3ba17f",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:54.405Z",
+      "httpMs": 126.5
+    },
+    {
+      "eventId": "event-bc72eab785de",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:54.533Z",
+      "httpMs": 173.9
+    },
+    {
+      "eventId": "event-4d89f3fa6cc3",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:54.707Z",
+      "httpMs": 113.8
+    },
+    {
+      "eventId": "event-700805f96ed2",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:54.822Z",
+      "httpMs": 126.6
+    },
+    {
+      "eventId": "event-e40960868b8e",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:54.949Z",
+      "httpMs": 201.5
+    },
+    {
+      "eventId": "event-ce6ac36ef1ee",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:55.151Z",
+      "httpMs": 109.7
+    },
+    {
+      "eventId": "event-b3bc05bc9af3",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:55.261Z",
+      "httpMs": 111.2
+    },
+    {
+      "eventId": "event-9a0ee7f6ad07",
+      "kind": "idempotency",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:55:55.373Z",
+      "httpMs": 107.8
+    },
+    {
+      "eventId": "event-e0ea4faa94cf",
+      "kind": "direct",
+      "route": "direct",
+      "sentAtUtc": "2026-12-23T23:55:57.319Z",
+      "httpMs": 82.2
+    }
+  ],
+  "redaction": [
+    {
+      "case": "tfn",
+      "eventId": "event-96eb0f0d68b9",
+      "markers": [
+        "123 456 782",
+        "123456782"
+      ]
+    },
+    {
+      "case": "medicare",
+      "eventId": "event-717f203d3b73",
+      "markers": [
+        "2103 40006 1",
+        "2103400061"
+      ]
+    },
+    {
+      "case": "ihi",
+      "eventId": "event-4efa33772068",
+      "markers": [
+        "8003601234500002"
+      ]
+    },
+    {
+      "case": "card",
+      "eventId": "event-f0ec4f4dcf57",
+      "markers": [
+        "4532 0151 1283 0366",
+        "4532015112830366"
+      ]
+    },
+    {
+      "case": "jwt",
+      "eventId": "event-e0d4d26e2efd",
+      "markers": [
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+      ]
+    },
+    {
+      "case": "github-token",
+      "eventId": "event-0c373cfa7c43",
+      "markers": [
+        "<synthetic-github-token>"
+      ]
+    },
+    {
+      "case": "tfn-dots",
+      "eventId": "event-544f61692f93",
+      "markers": [
+        "123.456.782"
+      ]
+    },
+    {
+      "case": "tfn-word-joiner",
+      "eventId": "event-45654e146656",
+      "markers": [
+        "123⁠456⁠782",
+        "123456782"
+      ]
+    },
+    {
+      "case": "tfn-fullwidth",
+      "eventId": "event-328420c10b7f",
+      "markers": [
+        "１２３４５６７８２"
+      ]
+    },
+    {
+      "case": "medicare-dots",
+      "eventId": "event-f1243e3ba17f",
+      "markers": [
+        "2103.40006.1"
+      ]
+    },
+    {
+      "case": "ihi-spaced",
+      "eventId": "event-bc72eab785de",
+      "markers": [
+        "8003 6012 3450 0002"
+      ]
+    },
+    {
+      "case": "card-slashes",
+      "eventId": "event-4d89f3fa6cc3",
+      "markers": [
+        "4532/0151/1283/0366"
+      ]
+    },
+    {
+      "case": "jwt-nonstandard",
+      "eventId": "event-700805f96ed2",
+      "markers": [
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+      ]
+    },
+    {
+      "case": "credential-assignment",
+      "eventId": "event-e40960868b8e",
+      "markers": [
+        "Sup3rS3cretValue"
+      ]
+    },
+    {
+      "case": "card-label",
+      "eventId": "event-ce6ac36ef1ee",
+      "markers": [
+        "4111111111111111"
+      ]
+    },
+    {
+      "case": "tfn-username",
+      "eventId": "event-b3bc05bc9af3",
+      "markers": [
+        "123456782"
+      ]
+    }
+  ],
+  "burstAccepted": 24
+}

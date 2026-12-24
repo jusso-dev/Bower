@@ -29,6 +29,9 @@ param enableDurableQueue = true
 param serviceBusSku = 'Premium'
 param serviceBusCapacity = 1
 
+// Action groups to notify when events are dead-lettered or backing up. Empty notifies nobody: set this before go-live.
+param alertActionGroupResourceIds = []
+
 // Private Function backend requires APIM StandardV2 outbound VNet integration
 param enableApim = true
 param apimSku = 'StandardV2'

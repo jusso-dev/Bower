@@ -1,0 +1,38 @@
+{
+  "runId": "20261224-1",
+  "variant": "private",
+  "step": "load",
+  "finishedAtUtc": "2026-12-24T00:01:33.866Z",
+  "correlationId": "lab-load-ezelqnoz",
+  "startedAtUtc": "2026-12-24T00:00:15.880Z",
+  "requested": 3000,
+  "accepted": 3000,
+  "acceptedAfterRetry": 2,
+  "refused": 0,
+  "achievedPerSecond": 39.0,
+  "httpMs": {
+    "p50": 85.0,
+    "p95": 146.4,
+    "p99": 208.7,
+    "max": 611.4
+  },
+  "refusalReasons": {
+    "503 attempt=0 retry-after=10 {\"error\":\"Identity conflict check is temporarily unavailable; retry later.\"}": 2
+  },
+  "refusals": [
+    {
+      "second": 63.1,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"error\":\"Identity conflict check is temporarily unavailable; retry later.\"}"
+    },
+    {
+      "second": 66.3,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"error\":\"Identity conflict check is temporarily unavailable; retry later.\"}"
+    }
+  ]
+}

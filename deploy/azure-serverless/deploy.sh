@@ -12,7 +12,13 @@
 #     --resource-group rg-bower-serverless \
 #     --location australiaeast \
 #     --params deploy/azure-serverless/parameters.bicepparam \
-#     [--apply] [--publish-function]
+#     [--subscription <id-or-name>] [--apply] [--publish-function] [--package-storage <account>]
+#
+# --apply requires --subscription: the Azure CLI default may point at another tenant.
+# --package-storage is required to publish with private networking: the Function's own publish
+# endpoint is unreachable from outside the VNet, so Azure Resource Manager pulls the package from
+# a private container in this storage account through a one-hour, read-only, Entra-signed link.
+# You need Storage Blob Data Contributor on that account. The uploaded package is deleted afterwards.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -20,25 +26,48 @@ repo="$(cd "$here/../.." && pwd)"
 rg=""
 location="australiaeast"
 params=""
+subscription=""
 apply=0
 publish_function=0
+package_storage=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --resource-group|-g) rg="$2"; shift 2 ;;
     --location|-l) location="$2"; shift 2 ;;
     --params|-p) params="$2"; shift 2 ;;
+    --subscription|-s) subscription="$2"; shift 2 ;;
     --apply) apply=1; shift ;;
     --publish-function) publish_function=1; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --package-storage) package_storage="$2"; shift 2 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
 [[ -n "$rg" ]] || { echo "ERROR: --resource-group is required." >&2; exit 2; }
 [[ -n "$params" && -f "$params" ]] || { echo "ERROR: --params <file.bicepparam> is required." >&2; exit 2; }
+if [[ "$apply" -eq 1 && -z "$subscription" ]]; then
+  echo "ERROR: --apply requires --subscription <id-or-name>. Refusing to deploy to the Azure CLI default subscription." >&2
+  exit 2
+fi
 
-bash "$here/preflight.sh" --params "$params" --resource-group "$rg"
+# Pin every Azure CLI call to one subscription so the CLI default is never used by accident.
+if [[ -n "$subscription" ]]; then
+  az() { command az "$@" --subscription "$subscription"; }
+fi
+
+private_network=0
+if grep -v '^[[:space:]]*//' "$params" | grep -Eq "param[[:space:]]+enablePrivateNetworking[[:space:]]*=[[:space:]]*true"; then private_network=1; fi
+if [[ "$apply" -eq 1 && "$publish_function" -eq 1 && "$private_network" -eq 1 && -z "$package_storage" ]]; then
+  echo "ERROR: --publish-function with enablePrivateNetworking = true requires --package-storage <account>." >&2
+  exit 2
+fi
+
+echo "Target subscription:"
+az account show --query '{subscription:name, id:id, tenant:tenantDefaultDomain}' -o table
+
+bash "$here/preflight.sh" --params "$params" --resource-group "$rg" ${subscription:+--subscription "$subscription"}
 
 if ! az group show --name "$rg" >/dev/null 2>&1; then
   if [[ "$apply" -eq 0 ]]; then
@@ -75,6 +104,7 @@ az deployment group create \
 
 if [[ "$publish_function" -eq 1 ]]; then
   command -v dotnet >/dev/null || { echo "ERROR: .NET SDK (dotnet) is required for --publish-function." >&2; exit 1; }
+  command -v curl >/dev/null || { echo "ERROR: curl is required for --publish-function." >&2; exit 1; }
   command -v zip >/dev/null || { echo "ERROR: zip is required for --publish-function." >&2; exit 1; }
 
   fn_name="$(az deployment group show -g "$rg" -n "$deployment_name" --query "properties.outputs.functionAppName.value" -o tsv)"
@@ -88,11 +118,75 @@ if [[ "$publish_function" -eq 1 ]]; then
 
   (cd "$tmp_dir/publish" && zip -qr "$tmp_dir/bower-function.zip" .)
   echo "Deploying package to Function App '$fn_name' (Entra auth)..."
-  az functionapp deployment source config-zip \
-    --resource-group "$rg" \
-    --name "$fn_name" \
-    --src "$tmp_dir/bower-function.zip" \
-    -o none
+  if [[ "$private_network" -eq 1 ]]; then
+    blob="bower-function-$deployment_name.zip"
+    az storage container create --account-name "$package_storage" -n bower-packages --auth-mode login -o none --only-show-errors
+    # Always remove the package, including when the deployment fails.
+    trap 'az storage blob delete --account-name "$package_storage" -c bower-packages -n "$blob" --auth-mode login -o none --only-show-errors || true; rm -rf "$tmp_dir"' EXIT
+    az storage blob upload --account-name "$package_storage" -c bower-packages -n "$blob" -f "$tmp_dir/bower-function.zip" \
+      --auth-mode login --overwrite --no-progress -o none --only-show-errors
+    expiry="$(date -u -v+1H +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -d '+1 hour' +%Y-%m-%dT%H:%MZ)"
+    # The signed link is a credential: it goes into an owner-only file and is never printed.
+    (umask 077; printf '{"properties":{"packageUri":"%s","remoteBuild":false}}' "$(az storage blob generate-sas \
+      --account-name "$package_storage" -c bower-packages -n "$blob" --permissions r --expiry "$expiry" \
+      --https-only --as-user --auth-mode login --full-uri -o tsv --only-show-errors)" > "$tmp_dir/onedeploy.json")
+    site="https://management.azure.com$(az functionapp show -g "$rg" -n "$fn_name" --query id -o tsv)"
+    # Resource Manager can append an HTML error page to a successful reply, so read the state separately.
+    az rest --method put --url "$site/extensions/onedeploy?api-version=2024-04-01" \
+      --body @"$tmp_dir/onedeploy.json" >"$tmp_dir/publish.json" 2>"$tmp_dir/publish.err" || {
+        sed -E 's/sig=[^"& ]+/sig=<hidden>/g' "$tmp_dir/publish.err" >&2; exit 1; }
+    deployment_id="$(sed -n 's/.*"properties":{"id":"\([^"]*\)".*/\1/p' "$tmp_dir/publish.json" | head -1)"
+    [[ -n "$deployment_id" ]] || { echo "ERROR: Azure did not return a deployment id for the package." >&2; exit 1; }
+    deployment_state=""
+    for _ in $(seq 1 60); do
+      deployment_state="$(az rest --method get --url "$site/deployments/$deployment_id?api-version=2024-04-01" 2>/dev/null \
+        | sed -n 's/.*"status":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1 || true)"
+      [[ "$deployment_state" == "4" || "$deployment_state" == "3" ]] && break
+      sleep 5
+    done
+    if [[ "$deployment_state" != "4" ]]; then
+      echo "ERROR: package deployment did not succeed (status '${deployment_state:-unknown}')." >&2
+      exit 1
+    fi
+  else
+    # `az functionapp deployment source config-zip` ignores --subscription when it requests its
+    # token, so it fails with an unexplained 403 when the CLI default is another tenant. Request
+    # the token for the pinned subscription and call the same publish endpoint directly.
+    scm="https://${fn_name}.scm.azurewebsites.net"
+    auth_header() { printf 'Authorization: Bearer %s' "$(az account get-access-token --query accessToken -o tsv)"; }
+    publish_code="$(curl -sS -X POST -H @<(auth_header) -H 'Content-Type: application/zip' \
+      --data-binary @"$tmp_dir/bower-function.zip" --max-time 300 -o "$tmp_dir/publish.json" -w '%{http_code}' \
+      "$scm/api/publish?RemoteBuild=false&Deployer=bower" || true)"
+    if [[ "$publish_code" != "202" && "$publish_code" != "200" ]]; then
+      echo "ERROR: package upload returned HTTP ${publish_code:-000}." >&2
+      exit 1
+    fi
+    deployment_id="$(tr -d '"[:space:]' < "$tmp_dir/publish.json")"
+    deployment_state=""
+    for _ in $(seq 1 60); do
+      deployment_state="$(curl -sS -H @<(auth_header) --max-time 30 "$scm/api/deployments/$deployment_id" \
+        | sed -n 's/.*"status":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1 || true)"
+      [[ "$deployment_state" == "4" || "$deployment_state" == "3" ]] && break
+      sleep 5
+    done
+    if [[ "$deployment_state" != "4" ]]; then
+      echo "ERROR: package deployment did not succeed (Kudu status '${deployment_state:-unknown}')." >&2
+      exit 1
+    fi
+  fi
+  # Instances still answer 404 for a few seconds after a publish; wait for a real healthy reply.
+  if [[ "$(az functionapp show -g "$rg" -n "$fn_name" --query 'publicNetworkAccess || properties.publicNetworkAccess' -o tsv)" == "Enabled" ]]; then
+    healthy=0
+    for _ in $(seq 1 24); do
+      if [[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "https://${fn_name}.azurewebsites.net/health" || true)" == "200" ]]; then
+        healthy=$((healthy + 1)); [[ "$healthy" -ge 3 ]] && break
+      else
+        healthy=0
+      fi
+      sleep 5
+    done
+    [[ "$healthy" -ge 3 ]] || { echo "ERROR: /health did not become healthy after the publish." >&2; exit 1; }
+  fi
   echo "Function App package deployed to '$fn_name'."
 fi
 

@@ -17,11 +17,12 @@ See the full architecture and operations guide in [`docs/azure/serverless-hostin
 | Path | Purpose |
 | --- | --- |
 | `main.bicep` | Single-entry Bicep stack composing `../bicep/main.bicep`, `../azure-function/main.bicep`, `../azure-function/apim.bicep`, Key Vault, and optional lean private networking |
+| `modules/queue-alerts.bicep` | Azure Monitor alerts for dead-lettered and backed-up events |
 | `modules/apim-integration.bicep` | APIM diagnostic settings and optional Key Vault-backed Named Values |
 | `parameters.example.bicepparam` | Simple Australian baseline (`australiaeast`, APIM `BasicV2`, Service Bus `Standard`, no VNet) |
 | `parameters.private.example.bicepparam` | Private-network baseline (`enablePrivateNetworking = true`, APIM `StandardV2`, Service Bus `Premium`, VNet + Private DNS + Private Endpoints) |
 | `preflight.sh` | Fail-closed validator (rejects `0.0.0.0/0`, enforces Australian regions by default, checks private-mode SKUs, compiles Bicep, checks providers) |
-| `deploy.sh` / `Deploy-BowerServerless.ps1` | Plan-first (`what-if` by default; explicit `--apply` / `-Apply` and optional `--publish-function` / `-PublishFunction`) |
+| `deploy.sh` / `Deploy-BowerServerless.ps1` | Plan-first (`what-if` by default; explicit `--apply` / `-Apply` with a required subscription, and optional `--publish-function` / `-PublishFunction`) |
 | `verify.sh` / `Test-BowerServerless.ps1` | Post-deployment security posture & readiness verifier (metadata-only) |
 | `destroy.sh` | Safe dry-run teardown with `BOWER_ALLOW_DESTROY=yes` guard |
 
@@ -46,6 +47,7 @@ cp deploy/azure-serverless/parameters.example.bicepparam deploy/azure-serverless
   --resource-group rg-bower-serverless \
   --location australiaeast \
   --params deploy/azure-serverless/parameters.bicepparam \
+  --subscription <subscription-id> \
   --apply \
   --publish-function
 

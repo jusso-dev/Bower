@@ -1,0 +1,99 @@
+{
+  "tables": "every table in the workspace",
+  "verifiedAtUtc": "2026-12-24T00:36:30.524Z",
+  "markers": [
+    {
+      "marker": "123 456 782",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "123.456.782",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "123456782",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "123⁠456⁠782",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "2103 40006 1",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "2103.40006.1",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "2103400061",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "4111111111111111",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "4532 0151 1283 0366",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "4532/0151/1283/0366",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "4532015112830366",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "8003 6012 3450 0002",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "8003601234500002",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "Sup3rS3cretValue",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "<synthetic-github-token>",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    },
+    {
+      "marker": "１２３４５６７８２",
+      "queryStatus": 200,
+      "rowsByTable": {}
+    }
+  ],
+  "partnerSubscriptionKey": {
+    "queryStatus": 200,
+    "rowsByTable": {}
+  },
+  "bearerTokens": {
+    "queryStatus": 200,
+    "rowsByTable": {}
+  }
+}

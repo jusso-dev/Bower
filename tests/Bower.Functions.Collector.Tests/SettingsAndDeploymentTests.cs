@@ -284,6 +284,17 @@ public sealed class SettingsAndDeploymentTests
         Assert.Contains("enablePrivateNetworking=true with APIM enabled requires apimSku=StandardV2", stack, StringComparison.Ordinal);
         Assert.Contains("enablePrivateNetworking=true with enableDurableQueue=true requires serviceBusSku=Premium", stack, StringComparison.Ordinal);
 
+        // API Management v2 fails to deploy into a subnet without a network security group.
+        string apimSubnet = stack[stack.IndexOf("name: 'snet-apim'", StringComparison.Ordinal)..stack.IndexOf("name: 'snet-pe'", StringComparison.Ordinal)];
+        Assert.Contains("id: nsgApim!.id", apimSubnet, StringComparison.Ordinal);
+        Assert.Contains("destinationAddressPrefix: 'AzureKeyVault'", stack, StringComparison.Ordinal);
+
+        // Events that cannot reach Sentinel must raise an alert, not wait unseen.
+        string queueAlerts = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "deploy", "azure-serverless", "queue-alerts.bicep"));
+        Assert.Contains("module queueAlerts './modules/queue-alerts.bicep' = if (enableDurableQueue)", stack, StringComparison.Ordinal);
+        Assert.Contains("metric: 'DeadletteredMessages'", queueAlerts, StringComparison.Ordinal);
+        Assert.Contains("metric: 'ActiveMessages'", queueAlerts, StringComparison.Ordinal);
+
         // Identity-only: never leaks keys/secrets or assigns broad RBAC roles.
         Assert.DoesNotContain("listKeys", stack + apimExtras, StringComparison.Ordinal);
         Assert.DoesNotContain("listSecrets", stack + apimExtras, StringComparison.Ordinal);

@@ -9,11 +9,19 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ResourceGroupName,
+    [string]$Subscription = '',
     [switch]$Private
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Pin every Azure CLI call to one subscription so the CLI default is never used by accident.
+$script:AzExecutable = (Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+function az {
+    if ($Subscription) { & $script:AzExecutable @args --subscription $Subscription }
+    else { & $script:AzExecutable @args }
+}
 
 $failures = 0
 function Pass($msg) { Write-Host "[PASS] $msg" -ForegroundColor Green }
