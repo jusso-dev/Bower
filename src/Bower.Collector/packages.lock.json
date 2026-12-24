@@ -25,8 +25,8 @@
       },
       "AWSSDK.Core": {
         "type": "Transitive",
-        "resolved": "4.1.100",
-        "contentHash": "wxD2Nvym47/wPcUzMRljyO/N27sJmNU7zJnxRMdFbNLboP8yxbFscFS2J97gabsQNSSHT1Hp8TAT1dCZfF1Syw==",
+        "resolved": "4.1.100.2",
+        "contentHash": "RFr59X/zFZuhAVDdUOY3O/WKTobh0DYDGwm4XTQojYEMbXKkkdAfIWBXYC60TIRsFJp7GS1cLKErPpRwB/86SQ==",
         "dependencies": {
           "AWSSDK.Extensions.Numerics": "[4.1.100, 5.0.0)",
           "System.IO.Hashing": "11.0.0"
@@ -171,7 +171,7 @@
       "bower.abstractions": {
         "type": "Project",
         "dependencies": {
-          "Bower.Contracts": "[1.0.1-dev.0, )"
+          "Bower.Contracts": "[1.0.0, )"
         }
       },
       "bower.contracts": {
@@ -180,10 +180,10 @@
       "bower.core": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )",
-          "Bower.Persistence": "[1.0.1-dev.0, )",
-          "Bower.PolicyEngine": "[1.0.1-dev.0, )",
-          "Bower.Redaction": "[1.0.1-dev.0, )"
+          "Bower.Abstractions": "[1.0.0, )",
+          "Bower.Persistence": "[1.0.0, )",
+          "Bower.PolicyEngine": "[1.0.0, )",
+          "Bower.Redaction": "[1.0.0, )"
         }
       },
       "bower.dcr": {
@@ -192,7 +192,7 @@
       "bower.forwarding": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )"
+          "Bower.Abstractions": "[1.0.0, )"
         }
       },
       "bower.integrity": {
@@ -204,14 +204,14 @@
       "bower.output.amaspool": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )"
+          "Bower.Abstractions": "[1.0.0, )"
         }
       },
       "bower.output.amasyslog": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )",
-          "Bower.Dcr": "[1.0.1-dev.0, )"
+          "Bower.Abstractions": "[1.0.0, )",
+          "Bower.Dcr": "[1.0.0, )"
         }
       },
       "bower.output.azurelogsingestion": {
@@ -219,61 +219,61 @@
         "dependencies": {
           "Azure.Identity": "[1.21.0, )",
           "Azure.Monitor.Ingestion": "[1.2.0, )",
-          "Bower.Abstractions": "[1.0.1-dev.0, )",
-          "Bower.Dcr": "[1.0.1-dev.0, )"
+          "Bower.Abstractions": "[1.0.0, )",
+          "Bower.Dcr": "[1.0.0, )"
         }
       },
       "bower.output.http": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )"
+          "Bower.Abstractions": "[1.0.0, )"
         }
       },
       "bower.output.s3": {
         "type": "Project",
         "dependencies": {
-          "AWSSDK.S3": "[4.1.100, )",
-          "AWSSDK.SecurityToken": "[4.1.100, )",
-          "Bower.Abstractions": "[1.0.1-dev.0, )"
+          "AWSSDK.S3": "[4.1.100.2, )",
+          "AWSSDK.SecurityToken": "[4.1.100.1, )",
+          "Bower.Abstractions": "[1.0.0, )"
         }
       },
       "bower.packs": {
         "type": "Project",
         "dependencies": {
-          "Bower.Dcr": "[1.0.1-dev.0, )",
-          "Bower.Integrity": "[1.0.1-dev.0, )",
-          "Bower.Pipeline": "[1.0.1-dev.0, )",
-          "Bower.PolicyEngine": "[1.0.1-dev.0, )",
-          "Bower.Redaction": "[1.0.1-dev.0, )",
-          "YamlDotNet": "[18.1.1, )"
+          "Bower.Dcr": "[1.0.0, )",
+          "Bower.Integrity": "[1.0.0, )",
+          "Bower.Pipeline": "[1.0.0, )",
+          "Bower.PolicyEngine": "[1.0.0, )",
+          "Bower.Redaction": "[1.0.0, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "bower.persistence": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )",
+          "Bower.Abstractions": "[1.0.0, )",
           "Microsoft.Data.Sqlite": "[11.0.1, )"
         }
       },
       "bower.pipeline": {
         "type": "Project",
         "dependencies": {
-          "Bower.Redaction": "[1.0.1-dev.0, )",
-          "YamlDotNet": "[18.1.1, )"
+          "Bower.Redaction": "[1.0.0, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "bower.policyengine": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )",
-          "YamlDotNet": "[18.1.1, )"
+          "Bower.Abstractions": "[1.0.0, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "bower.redaction": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )",
-          "YamlDotNet": "[18.1.1, )"
+          "Bower.Abstractions": "[1.0.0, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "bower.servicedefaults": {
@@ -286,13 +286,13 @@
       "bower.source.file": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )"
+          "Bower.Abstractions": "[1.0.0, )"
         }
       },
       "bower.source.microsoftcloud": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )"
+          "Bower.Abstractions": "[1.0.0, )"
         }
       },
       "bower.source.syslog": {
@@ -301,25 +301,25 @@
       "bower.source.windowseventlog": {
         "type": "Project",
         "dependencies": {
-          "Bower.Abstractions": "[1.0.1-dev.0, )"
+          "Bower.Abstractions": "[1.0.0, )"
         }
       },
       "AWSSDK.S3": {
         "type": "CentralTransitive",
-        "requested": "[4.1.100, )",
-        "resolved": "4.1.100",
-        "contentHash": "ZkZ/mOeBGMn4WYURSEjTQ2Hit4tKP6rWgNA0mqqt+CImdJbEfOTSLHlCboGtXPc6xDJPqNKwNL82TE8kVTo/VQ==",
+        "requested": "[4.1.100.2, )",
+        "resolved": "4.1.100.2",
+        "contentHash": "taRPmS9MAKsL7mbwaeWDq/VHVcSQOUEqC7G7FgztEJP0Ihfc9DTGFUXfRmlYZRo8e1Wo53U0y/KR8WoTR4RLpQ==",
         "dependencies": {
-          "AWSSDK.Core": "[4.1.100, 5.0.0)"
+          "AWSSDK.Core": "[4.1.100.2, 5.0.0)"
         }
       },
       "AWSSDK.SecurityToken": {
         "type": "CentralTransitive",
-        "requested": "[4.1.100, )",
-        "resolved": "4.1.100",
-        "contentHash": "UCf29neymVnq/P/yEZ4XmWHBE+l3xPMwIRlgeIr7VS1qbdSasQLLwUfOBL+UX7TRNlDWjYNh25W+/uiHhKRJGQ==",
+        "requested": "[4.1.100.1, )",
+        "resolved": "4.1.100.1",
+        "contentHash": "Nz542xDz/agWNVPdjfDzcE1DlqHYmvM4GvLbKKWC8NOmHNumWvRzYU/XrhvLR136S6BoTbtN70R4zkE1aYwxUQ==",
         "dependencies": {
-          "AWSSDK.Core": "[4.1.100, 5.0.0)"
+          "AWSSDK.Core": "[4.1.100.2, 5.0.0)"
         }
       },
       "Azure.Identity": {
@@ -371,9 +371,9 @@
       },
       "YamlDotNet": {
         "type": "CentralTransitive",
-        "requested": "[18.1.1, )",
-        "resolved": "18.1.1",
-        "contentHash": "K/mJp2XLo+4WXQqCIQmY1wBg5rUOq/sNcVUqF5jukMswYKVVzOPMVMDTBfTCOvyLIk9CXSVemJBaIMu2aDHQIg=="
+        "requested": "[18.1.2, )",
+        "resolved": "18.1.2",
+        "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w=="
       }
     },
     "net11.0/linux-arm64": {

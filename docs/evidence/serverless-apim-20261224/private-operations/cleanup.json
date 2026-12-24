@@ -1,0 +1,7 @@
+{
+  "resourceGroupsRemaining": [],
+  "applicationsRemaining": [],
+  "softDeletedGateways": [],
+  "softDeletedKeyVaultsAwaitingExpiry": 3,
+  "clean": true
+}

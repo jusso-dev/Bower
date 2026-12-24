@@ -1,0 +1,996 @@
+{
+  "runId": "20261224-2",
+  "variant": "private",
+  "step": "update",
+  "finishedAtUtc": "2026-12-24T03:13:06.645Z",
+  "correlationId": "lab-update-iltwzfdm",
+  "ratePerSecond": 10,
+  "sent": 2944,
+  "accepted": 2944,
+  "neededRetry": 96,
+  "failedAttemptsByStatus": {
+    "503": 287
+  },
+  "lostByProducersThatRetryOnlyAsDocumented": 0,
+  "longestWaitSeconds": 13.2,
+  "affectedFromSecond": 191.0,
+  "affectedToSecond": 201.4,
+  "phases": [
+    {
+      "deployStarted": 20.0
+    },
+    {
+      "deployFinished": 234.3,
+      "exitCode": 0
+    }
+  ],
+  "affected": [
+    {
+      "second": 191.0,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 13.2
+    },
+    {
+      "second": 191.5,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.7
+    },
+    {
+      "second": 191.6,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.1
+    },
+    {
+      "second": 191.7,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.2
+    },
+    {
+      "second": 191.8,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.1
+    },
+    {
+      "second": 191.9,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.2
+    },
+    {
+      "second": 192.0,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.2
+    },
+    {
+      "second": 192.1,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.2
+    },
+    {
+      "second": 192.2,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.1
+    },
+    {
+      "second": 192.3,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.9
+    },
+    {
+      "second": 192.4,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.8
+    },
+    {
+      "second": 192.5,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.7
+    },
+    {
+      "second": 192.6,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.6
+    },
+    {
+      "second": 192.7,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.4
+    },
+    {
+      "second": 192.8,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.2
+    },
+    {
+      "second": 192.9,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.2
+    },
+    {
+      "second": 193.0,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.2
+    },
+    {
+      "second": 193.1,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.2
+    },
+    {
+      "second": 193.2,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "second": 193.3,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.2
+    },
+    {
+      "second": 193.4,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.2
+    },
+    {
+      "second": 193.5,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.7
+    },
+    {
+      "second": 193.6,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "second": 193.7,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.5
+    },
+    {
+      "second": 193.8,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.2
+    },
+    {
+      "second": 193.9,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.3
+    },
+    {
+      "second": 194.0,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "second": 194.1,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "second": 194.2,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.9
+    },
+    {
+      "second": 194.3,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.9
+    },
+    {
+      "second": 194.4,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.8
+    },
+    {
+      "second": 194.5,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "second": 194.6,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.2
+    },
+    {
+      "second": 194.7,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.5
+    },
+    {
+      "second": 194.8,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "second": 194.9,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "second": 195.0,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.1
+    },
+    {
+      "second": 195.1,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.1
+    },
+    {
+      "second": 195.2,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.2
+    },
+    {
+      "second": 195.3,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.2
+    },
+    {
+      "second": 195.4,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.1
+    },
+    {
+      "second": 195.5,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.2
+    },
+    {
+      "second": 195.6,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.6
+    },
+    {
+      "second": 195.7,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 195.8,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.1
+    },
+    {
+      "second": 195.9,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.2
+    },
+    {
+      "second": 196.0,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.2
+    },
+    {
+      "second": 196.1,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "second": 196.2,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.1
+    },
+    {
+      "second": 196.3,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.9
+    },
+    {
+      "second": 196.4,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.1
+    },
+    {
+      "second": 196.5,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.2
+    },
+    {
+      "second": 196.6,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.6
+    },
+    {
+      "second": 196.7,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.5
+    },
+    {
+      "second": 196.8,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.1
+    },
+    {
+      "second": 196.9,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 197.0,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.1
+    },
+    {
+      "second": 197.1,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 197.2,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.2
+    },
+    {
+      "second": 197.4,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.2
+    },
+    {
+      "second": 197.5,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.2
+    },
+    {
+      "second": 197.6,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 197.7,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 197.8,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.4
+    },
+    {
+      "second": 197.9,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 198.0,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.2
+    },
+    {
+      "second": 198.1,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.1
+    },
+    {
+      "second": 198.2,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.0
+    },
+    {
+      "second": 198.3,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 198.4,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 198.5,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.6
+    },
+    {
+      "second": 198.6,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.6
+    },
+    {
+      "second": 198.7,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.5
+    },
+    {
+      "second": 198.8,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.4
+    },
+    {
+      "second": 198.9,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.3
+    },
+    {
+      "second": 199.0,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 2.1
+    },
+    {
+      "second": 199.1,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.1
+    },
+    {
+      "second": 199.2,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 2.1
+    },
+    {
+      "second": 199.3,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 199.4,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.8
+    },
+    {
+      "second": 199.6,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.6
+    },
+    {
+      "second": 199.7,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.5
+    },
+    {
+      "second": 199.8,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.4
+    },
+    {
+      "second": 199.9,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.3
+    },
+    {
+      "second": 200.0,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.2
+    },
+    {
+      "second": 200.1,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.1
+    },
+    {
+      "second": 200.2,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.0
+    },
+    {
+      "second": 200.3,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 2.1
+    },
+    {
+      "second": 200.4,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.8
+    },
+    {
+      "second": 200.5,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.7
+    },
+    {
+      "second": 200.6,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.6
+    },
+    {
+      "second": 200.7,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 2.2
+    },
+    {
+      "second": 200.8,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 2.1
+    },
+    {
+      "second": 200.9,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.3
+    },
+    {
+      "second": 201.1,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.1
+    },
+    {
+      "second": 201.4,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 2.8
+    }
+  ],
+  "sentinel": {
+    "Rows": 2944,
+    "Distinct": 2944,
+    "P50": 3.5605530647211916,
+    "P95": 6.893021763888889,
+    "Max": 17.5893067
+  },
+  "pass": true
+}

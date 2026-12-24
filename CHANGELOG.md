@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CodeQL code scanning for C#, TypeScript, Python and workflow files.
+- Dead-letter and backlog alerts for the serverless Azure stack (`alertActionGroupResourceIds`, `queueBacklogAlertThreshold`), checked by `verify.sh`.
+- `deploy.sh --package-storage` publishes the Function package to a private Function App through Azure Resource Manager.
+- `operatorSourceAddressPrefixes` lets operators on a peered network list and replay dead letters on a private Function App. Before, no operator could reach it.
+- Repeatable live qualification lab for the serverless Azure stack (`lab/azure/serverless-apim`).
 - Microsoft cloud pull source (`Bower.Source.MicrosoftCloud`, collector `BOWER_MICROSOFT_CONFIG`): Intune audit events and a daily device compliance snapshot from Microsoft Graph, Power Platform Dataverse audit (`dataverse-audit`) and Office 365 Management Activity API Power Platform activity (`power-platform-activity`, dropping non-Power-Platform workloads in memory with mid-listing and mid-blob cursor resumption and `subscription-missing` reporting), and Entra ID provisioning logs (`entra-provisioning`) with least-privilege read-only permissions, a token host allow-list, capped retry honouring `Retry-After`, and durable cursors in the queue database. Signed packs `microsoft-intune` 1.1.0, `microsoft-power-platform` 1.0.0 and `microsoft-entra-provisioning` 1.0.0, plus the `deploy/privacy/microsoft-cloud.yaml` pseudonymisation profile (email addresses hashed whole, so pseudonyms stay distinct per person).
 - Management-plane endpoint controls (`Bower.Management.Api`, `Bower.Collector`, and `/controls` in `Bower.Management.Web`):
   - Managed producer scopes with four-eyes approval, revocation, ECDSA P-256 signed collector sync (`bower.producer-scopes/v1`) hot-merged via `ProducerAuthorizationHolder`, and copy-paste dev-team onboarding kits (scope JSON, ASP.NET Core snippet, smoke-test `curl`).
@@ -16,6 +21,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Managed collector output and AMA endpoint configurations (`ama-syslog`, `ama-spool`, `azure-logs-ingestion`, `stdout`) with four-eyes approval, `bower.env` preview export, and signed collector sync (`bower.collector-endpoint-config/v1`).
   - Principal-bound agent endpoint registry (`POST /api/agents/heartbeat`, approve/pause/resume/revoke, and HTTPS-validated target collector URL reassignment).
   - Fleet and environment bulk actions for signed commands, desired policy hash assignment, and privacy profile assignment.
+
+### Changed
+
+- The pipeline builder accepts only outputs the collector can run: `azure-logs-ingestion`, `ama-spool`, `ama-syslog`, `http`, `relay` and `s3`. `kafka`, `security-lake` and `opensearch` were accepted but could never run, so pipeline files that name them now fail validation. The AWS security template has one Sentinel output.
+- `deploy/azure-serverless` scripts require an explicit subscription for `--apply`, `-Apply` and `destroy.sh --confirm`, and print the target first.
+
+### Fixed
+
+- The private serverless stack failed to deploy because the API Management subnet had no network security group.
+- Publishing the Function package failed with `403` when the Azure CLI default subscription belonged to another tenant.
+- `Test-BowerServerless.ps1` stopped with an error when the stack was deployed without API Management or Service Bus.
+- `Deploy-BowerServerless.ps1` omitted the hidden `.azurefunctions` folder from the package on macOS and Linux.
 
 ### Security
 

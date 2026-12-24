@@ -3,16 +3,18 @@
 # Outputs metadata only — never echoes secrets, keys, or tokens.
 #
 # Usage:
-#   ./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless [--private]
+#   ./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless [--subscription <id-or-name>] [--private]
 set -euo pipefail
 
 rg=""
+subscription=""
 expect_private=0
 failures=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --resource-group|-g) rg="$2"; shift 2 ;;
+    --subscription|-s) subscription="$2"; shift 2 ;;
     --private) expect_private=1; shift ;;
     -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -20,6 +22,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$rg" ]] || { echo "ERROR: --resource-group is required." >&2; exit 2; }
+
+# Pin every Azure CLI call to one subscription so the CLI default is never used by accident.
+if [[ -n "$subscription" ]]; then
+  az() { command az "$@" --subscription "$subscription"; }
+fi
 
 pass() { printf '[PASS] %s\n' "$1"; }
 fail() { printf '[FAIL] %s\n' "$1" >&2; failures=$((failures + 1)); }
@@ -157,6 +164,30 @@ if [[ "$dcr_count" -ge 1 ]]; then
   pass "9. Sentinel Data Collection Rule provisioned in '$rg' ($dcr_count found)"
 else
   pass "9. No DCR in '$rg' (verify existingDcrResourceId if using an external Sentinel DCR)"
+fi
+
+# 10. Undelivered events raise an alert, and somebody is notified
+if [[ -n "$sb" ]]; then
+  # Only rules on this namespace and queue count: another rule in the group must not hide a missing one.
+  sb_id="$(lower "$(az servicebus namespace show -g "$rg" -n "$sb" --query id -o tsv)")"
+  # The queue the Function really uses, because the namespace may hold others.
+  sb_queue="$(az functionapp config appsettings list -g "$rg" -n "$fn" --query "[?name=='BOWER_SERVICEBUS_QUEUE_NAME'].value | [0]" -o tsv 2>/dev/null || true)"
+  alert_rows="$(az monitor metrics alert list -g "$rg" --query "[?enabled].[scopes[0], criteria.allOf[0].metricName, criteria.allOf[0].dimensions[?name=='EntityName' && operator=='Include'].values[] | [0], length(actions || \`[]\`)]" -o tsv 2>/dev/null || true)"
+  for rule in "dead-letter:DeadletteredMessages" "backlog:ActiveMessages"; do
+    notified=""
+    while IFS=$'\t' read -r scope metric queue actions; do
+      if [[ "$(lower "$scope")" == "$sb_id" && "$metric" == "${rule#*:}" && "$queue" == "$sb_queue" ]]; then
+        if [[ -z "$notified" || "$actions" -gt "$notified" ]]; then notified="$actions"; fi
+      fi
+    done <<<"$alert_rows"
+    if [[ -z "$notified" ]]; then
+      fail "10. No enabled ${rule%%:*} alert watches queue '$sb_queue' on '$sb'"
+    elif [[ "$notified" -eq 0 ]]; then
+      printf '[WARN] 10. The %s alert notifies nobody; set alertActionGroupResourceIds before go-live\n' "${rule%%:*}" >&2
+    else
+      pass "10. The ${rule%%:*} alert is enabled and notifies an action group"
+    fi
+  done
 fi
 
 echo ""

@@ -1,0 +1,708 @@
+{
+  "runId": "20261224-1",
+  "variant": "simple",
+  "step": "functional",
+  "finishedAtUtc": "2026-12-23T23:50:40.587Z",
+  "checks": [
+    {
+      "check": "function /health",
+      "expected": 200,
+      "actual": 404,
+      "pass": false,
+      "body": ""
+    },
+    {
+      "check": "gateway /v1/status through Pattern A",
+      "expected": 200,
+      "actual": 200,
+      "pass": true,
+      "delivery": {
+        "output": "azure-logs-ingestion",
+        "streamName": "Custom-BowerSecurity",
+        "credential": "managed-identity:system-assigned",
+        "durableQueue": true,
+        "ledger": false,
+        "queueName": "bower-events",
+        "serviceBusTier": "standard",
+        "queueDepth": 0,
+        "deadLetterCount": 0,
+        "scheduledCount": 0
+      },
+      "policy": {
+        "hash": "sha256:762bcab1697155982dd65727ba0b9f8ee5cae4e6c6e56e52301fbd39236c8f66",
+        "policies": [
+          {
+            "id": "BWR-POL-AUTH-FAILURE",
+            "version": "1.0.0"
+          },
+          {
+            "id": "BWR-POL-EVIDENCE-CANARY",
+            "version": "1.0.0"
+          },
+          {
+            "id": "BWR-POL-ROLE-MEMBERSHIP",
+            "version": "1.0.0"
+          },
+          {
+            "id": "BWR-POL-PRIVACY-DETECT",
+            "version": "1.0.0"
+          },
+          {
+            "id": "BWR-POL-SENSITIVE-EXPORT",
+            "version": "1.0.0"
+          }
+        ],
+        "packs": [],
+        "privacyProfile": null
+      }
+    },
+    {
+      "check": "8 canaries through internal",
+      "expected": true,
+      "actual": true,
+      "pass": true,
+      "codes": [
+        202,
+        202,
+        202,
+        202,
+        202,
+        202,
+        202,
+        202
+      ]
+    },
+    {
+      "check": "8 canaries through partner-a",
+      "expected": true,
+      "actual": true,
+      "pass": true,
+      "codes": [
+        202,
+        202,
+        202,
+        202,
+        202,
+        202,
+        202,
+        202
+      ]
+    },
+    {
+      "check": "redaction case accepted: tfn",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: medicare",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: ihi",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: card",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: jwt",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: github-token",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: tfn-dots",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: tfn-word-joiner",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: tfn-fullwidth",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: medicare-dots",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: ihi-spaced",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: card-slashes",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: jwt-nonstandard",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: credential-assignment",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: card-label",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "redaction case accepted: tfn-username",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "first delivery of an event",
+      "expected": 202,
+      "actual": 202,
+      "pass": true
+    },
+    {
+      "check": "identical retry is a duplicate",
+      "expected": 200,
+      "actual": 200,
+      "pass": true,
+      "duplicate": true
+    },
+    {
+      "check": "same eventId with different content",
+      "expected": 409,
+      "actual": 409,
+      "pass": true
+    },
+    {
+      "check": "event no policy allows is refused",
+      "expected": 422,
+      "actual": 422,
+      "pass": true
+    },
+    {
+      "check": "malformed event is refused",
+      "expected": 400,
+      "actual": 400,
+      "pass": true
+    },
+    {
+      "check": "body over 1 MiB is refused",
+      "expected": 413,
+      "actual": 413,
+      "pass": true
+    },
+    {
+      "check": "spoofing refused: partner A as partner B",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "spoofing refused: partner A as the internal app",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "spoofing refused: internal producer as partner A",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "spoofing refused: internal producer as an unknown app",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "gateway without a token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "gateway with a forged token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "gateway with an operator token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "partner without a subscription key",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "partner without a client certificate",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "partner with the wrong client certificate",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "partner from an address not on the allow-list",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "gateway does not expose /v1/dead-letters",
+      "expected": [
+        401,
+        404
+      ],
+      "actual": 404,
+      "pass": true
+    },
+    {
+      "check": "gateway does not expose /partner/v1/dead-letters",
+      "expected": [
+        401,
+        404
+      ],
+      "actual": 404,
+      "pass": true
+    },
+    {
+      "check": "Function called directly, skipping the gateway: no token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "Function called directly, skipping the gateway: forged token",
+      "expected": 401,
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "Function called directly, skipping the gateway: valid producer token",
+      "observed": 202,
+      "pass": null
+    },
+    {
+      "check": "dead-letter list with a producer token",
+      "expected": [
+        401,
+        403
+      ],
+      "actual": 401,
+      "pass": true
+    },
+    {
+      "check": "dead-letter list with a operator token",
+      "expected": 200,
+      "actual": 200,
+      "pass": true
+    },
+    {
+      "check": "partner rate limit returns 429 with Retry-After",
+      "expected": true,
+      "actual": true,
+      "pass": true,
+      "calls": 25,
+      "retryAfter": "1"
+    }
+  ],
+  "accepted": [
+    {
+      "eventId": "lab-canary-internal-907e80ae",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:30.617Z",
+      "httpMs": 913.5
+    },
+    {
+      "eventId": "lab-canary-internal-e27c03a2",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:31.532Z",
+      "httpMs": 99.9
+    },
+    {
+      "eventId": "lab-canary-internal-590a0f7c",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:31.632Z",
+      "httpMs": 127.4
+    },
+    {
+      "eventId": "lab-canary-internal-0640911d",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:31.760Z",
+      "httpMs": 117.3
+    },
+    {
+      "eventId": "lab-canary-internal-f74edfc6",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:31.878Z",
+      "httpMs": 106.7
+    },
+    {
+      "eventId": "lab-canary-internal-59f3e73f",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:31.985Z",
+      "httpMs": 89.9
+    },
+    {
+      "eventId": "lab-canary-internal-b58bed68",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:32.075Z",
+      "httpMs": 108.0
+    },
+    {
+      "eventId": "lab-canary-internal-c2d69904",
+      "kind": "canary",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:32.183Z",
+      "httpMs": 116.9
+    },
+    {
+      "eventId": "lab-canary-partner-a-9a10d9ce",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:50:32.301Z",
+      "httpMs": 686.1
+    },
+    {
+      "eventId": "lab-canary-partner-a-cf74e55b",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:50:33.555Z",
+      "httpMs": 102.6
+    },
+    {
+      "eventId": "lab-canary-partner-a-faaad0bd",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:50:33.658Z",
+      "httpMs": 90.8
+    },
+    {
+      "eventId": "lab-canary-partner-a-039ada14",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:50:33.749Z",
+      "httpMs": 106.0
+    },
+    {
+      "eventId": "lab-canary-partner-a-e89a377a",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:50:33.856Z",
+      "httpMs": 100.4
+    },
+    {
+      "eventId": "lab-canary-partner-a-6dd603ad",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:50:33.957Z",
+      "httpMs": 91.9
+    },
+    {
+      "eventId": "lab-canary-partner-a-05df5aee",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:50:34.049Z",
+      "httpMs": 122.4
+    },
+    {
+      "eventId": "lab-canary-partner-a-5ed90a3f",
+      "kind": "canary",
+      "route": "partner-a",
+      "sentAtUtc": "2026-12-23T23:50:34.172Z",
+      "httpMs": 120.5
+    },
+    {
+      "eventId": "lab-redact-tfn-1c312bdc",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:34.293Z",
+      "httpMs": 125.1
+    },
+    {
+      "eventId": "lab-redact-medicare-7a9c0297",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:34.418Z",
+      "httpMs": 112.8
+    },
+    {
+      "eventId": "lab-redact-ihi-4bf1bc00",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:34.532Z",
+      "httpMs": 111.5
+    },
+    {
+      "eventId": "lab-redact-card-4c765b9f",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:34.644Z",
+      "httpMs": 107.4
+    },
+    {
+      "eventId": "lab-redact-jwt-6f5a1749",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:34.751Z",
+      "httpMs": 124.4
+    },
+    {
+      "eventId": "lab-redact-github-token-1e2ffb40",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:34.876Z",
+      "httpMs": 120.0
+    },
+    {
+      "eventId": "lab-redact-tfn-dots-9ea6e9e7",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:34.997Z",
+      "httpMs": 125.7
+    },
+    {
+      "eventId": "lab-redact-tfn-word-joiner-5b9a1843",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:35.123Z",
+      "httpMs": 131.9
+    },
+    {
+      "eventId": "lab-redact-tfn-fullwidth-b62cbe3e",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:35.255Z",
+      "httpMs": 124.4
+    },
+    {
+      "eventId": "lab-redact-medicare-dots-5a725020",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:35.380Z",
+      "httpMs": 108.4
+    },
+    {
+      "eventId": "lab-redact-ihi-spaced-c1fc00e1",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:35.488Z",
+      "httpMs": 111.1
+    },
+    {
+      "eventId": "lab-redact-card-slashes-d4ccef79",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:35.600Z",
+      "httpMs": 126.8
+    },
+    {
+      "eventId": "lab-redact-jwt-nonstandard-c97caee7",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:35.727Z",
+      "httpMs": 116.3
+    },
+    {
+      "eventId": "lab-redact-credential-assignment-20b23625",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:35.844Z",
+      "httpMs": 187.6
+    },
+    {
+      "eventId": "lab-redact-card-label-07a2e1f5",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:36.032Z",
+      "httpMs": 152.6
+    },
+    {
+      "eventId": "lab-redact-tfn-username-943235cb",
+      "kind": "redaction",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:36.185Z",
+      "httpMs": 113.3
+    },
+    {
+      "eventId": "lab-replay-7edb523e",
+      "kind": "idempotency",
+      "route": "internal",
+      "sentAtUtc": "2026-12-23T23:50:36.299Z",
+      "httpMs": 81.5
+    },
+    {
+      "eventId": "lab-direct-aac7b0e6",
+      "kind": "direct",
+      "route": "direct",
+      "sentAtUtc": "2026-12-23T23:50:37.960Z",
+      "httpMs": 120.1
+    }
+  ],
+  "redaction": [
+    {
+      "case": "tfn",
+      "eventId": "lab-redact-tfn-1c312bdc",
+      "markers": [
+        "123 456 782",
+        "123456782"
+      ]
+    },
+    {
+      "case": "medicare",
+      "eventId": "lab-redact-medicare-7a9c0297",
+      "markers": [
+        "2103 40006 1",
+        "2103400061"
+      ]
+    },
+    {
+      "case": "ihi",
+      "eventId": "lab-redact-ihi-4bf1bc00",
+      "markers": [
+        "8003601234500002"
+      ]
+    },
+    {
+      "case": "card",
+      "eventId": "lab-redact-card-4c765b9f",
+      "markers": [
+        "4532 0151 1283 0366",
+        "4532015112830366"
+      ]
+    },
+    {
+      "case": "jwt",
+      "eventId": "lab-redact-jwt-6f5a1749",
+      "markers": [
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+      ]
+    },
+    {
+      "case": "github-token",
+      "eventId": "lab-redact-github-token-1e2ffb40",
+      "markers": [
+        "<synthetic-github-token>"
+      ]
+    },
+    {
+      "case": "tfn-dots",
+      "eventId": "lab-redact-tfn-dots-9ea6e9e7",
+      "markers": [
+        "123.456.782"
+      ]
+    },
+    {
+      "case": "tfn-word-joiner",
+      "eventId": "lab-redact-tfn-word-joiner-5b9a1843",
+      "markers": [
+        "123⁠456⁠782",
+        "123456782"
+      ]
+    },
+    {
+      "case": "tfn-fullwidth",
+      "eventId": "lab-redact-tfn-fullwidth-b62cbe3e",
+      "markers": [
+        "１２３４５６７８２"
+      ]
+    },
+    {
+      "case": "medicare-dots",
+      "eventId": "lab-redact-medicare-dots-5a725020",
+      "markers": [
+        "2103.40006.1"
+      ]
+    },
+    {
+      "case": "ihi-spaced",
+      "eventId": "lab-redact-ihi-spaced-c1fc00e1",
+      "markers": [
+        "8003 6012 3450 0002"
+      ]
+    },
+    {
+      "case": "card-slashes",
+      "eventId": "lab-redact-card-slashes-d4ccef79",
+      "markers": [
+        "4532/0151/1283/0366"
+      ]
+    },
+    {
+      "case": "jwt-nonstandard",
+      "eventId": "lab-redact-jwt-nonstandard-c97caee7",
+      "markers": [
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+      ]
+    },
+    {
+      "case": "credential-assignment",
+      "eventId": "lab-redact-credential-assignment-20b23625",
+      "markers": [
+        "Sup3rS3cretValue"
+      ]
+    },
+    {
+      "case": "card-label",
+      "eventId": "lab-redact-card-label-07a2e1f5",
+      "markers": [
+        "4111111111111111"
+      ]
+    },
+    {
+      "case": "tfn-username",
+      "eventId": "lab-redact-tfn-username-943235cb",
+      "markers": [
+        "123456782"
+      ]
+    }
+  ],
+  "burstAccepted": 24
+}

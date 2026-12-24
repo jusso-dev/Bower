@@ -8,7 +8,7 @@
       "bower.sdk": {
         "type": "Project",
         "dependencies": {
-          "Bower.Contracts": "[1.0.1-dev.0, )"
+          "Bower.Contracts": "[1.0.0, )"
         }
       }
     }

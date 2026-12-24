@@ -53,13 +53,14 @@ case "${1:-}" in
     if grep -rqF -f "$secrets" /etc/bower /var/lib/bower /var/spool/bower 2>/dev/null; then
       fail "an enrolment token is on disk"
     fi
-    if journalctl -u bower.service --no-pager 2>/dev/null | grep -qF -f "$secrets"; then
-      fail "an enrolment token is in the journal"
-    fi
+    # Count, do not use grep -q: it stops at the first match, journalctl gets a broken pipe,
+    # and pipefail would then hide the leak.
+    leaked="$(journalctl -u bower.service --no-pager 2>/dev/null | grep -cF -f "$secrets" || true)"
+    [ "$leaked" -eq 0 ] || fail "an enrolment token is in the journal"
     # No other user can read the state or secrets.
-    if find /var/lib/bower /etc/bower/secrets -perm /o=rwx | grep -q .; then
-      fail "world-accessible state or secret files"
-    fi
+    # A queue temporary file can vanish during the scan; that is not a finding.
+    exposed="$(find /var/lib/bower /etc/bower/secrets -perm /o=rwx || true)"
+    [ -z "$exposed" ] || fail "world-accessible state or secret files"
     echo "installed: service, account, permissions and token removal verified"
     ;;
   removed)

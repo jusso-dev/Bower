@@ -141,6 +141,11 @@ Ingest responses keep the collector fields (`eventId`, `decision`, `queued`,
 
 Reasons never contain payload values.
 
+**Send a bare UUID as `eventId`** (v4 or v7) and keep it the same on every retry. A prefixed, suffixed or
+shortened id such as `evt-<uuid>` or `order-12345678` can pass an identity-number checksum by chance. Bower then
+quarantines the event as `event-id-redacted` and answers `503`, and no retry of that id can succeed. Carry any prefix
+in another field. See [UUIDs and dashless GUIDs](../privacy/privacy-secret-engine.md#uuids-and-dashless-guids).
+
 Function-level keys are not used (`AuthorizationLevel.Anonymous`): they are shared
 secrets. Every protected route validates the Entra token in code and fails closed.
 

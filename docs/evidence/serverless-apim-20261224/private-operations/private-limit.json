@@ -1,0 +1,138 @@
+{
+  "runId": "20261224-2",
+  "variant": "private",
+  "step": "limit",
+  "finishedAtUtc": "2026-12-24T03:30:01.608Z",
+  "secondsPerStep": 40,
+  "note": "Sentinel counts taken after the run with an exact query; the first query used an estimate.",
+  "steps": [
+    {
+      "target": 100,
+      "achieved": 99.8,
+      "requests": 4000,
+      "statuses": {
+        "202": 4000
+      },
+      "correlationId": "lab-limit-bxbkeiqr",
+      "httpMs": {
+        "p50": 72.83,
+        "p95": 113.59,
+        "p99": 163.21
+      },
+      "clientLagSecondsP95": 0.01,
+      "queuedAtEnd": 2790,
+      "drainSeconds": 38.1,
+      "stoppedBecause": null,
+      "sentinel": {
+        "Rows": 4000,
+        "Distinct": 4000,
+        "P50": 25.576177295497583,
+        "P95": 34.7802743712381,
+        "Max": 36.5062129
+      }
+    },
+    {
+      "target": 200,
+      "achieved": 199.1,
+      "requests": 8000,
+      "statuses": {
+        "202": 8000
+      },
+      "correlationId": "lab-limit-bblzsywt",
+      "httpMs": {
+        "p50": 72.0,
+        "p95": 111.3,
+        "p99": 159.1
+      },
+      "clientLagSecondsP95": 0.01,
+      "queuedAtEnd": 3518,
+      "drainSeconds": 31.5,
+      "stoppedBecause": null,
+      "sentinel": {
+        "Rows": 8000,
+        "Distinct": 8000,
+        "P50": 27.310792787498208,
+        "P95": 42.62189284079254,
+        "Max": 46.5207353
+      }
+    },
+    {
+      "target": 400,
+      "achieved": 394.9,
+      "requests": 16000,
+      "statuses": {
+        "202": 16000
+      },
+      "correlationId": "lab-limit-qmvcozxb",
+      "httpMs": {
+        "p50": 75.94,
+        "p95": 131.93,
+        "p99": 242.65
+      },
+      "clientLagSecondsP95": 0.01,
+      "queuedAtEnd": 11559,
+      "drainSeconds": 55.2,
+      "stoppedBecause": null,
+      "sentinel": {
+        "Rows": 16000,
+        "Distinct": 16000,
+        "P50": 32.78856629397706,
+        "P95": 46.21862390017857,
+        "Max": 52.1728734
+      }
+    },
+    {
+      "target": 800,
+      "achieved": 787.4,
+      "requests": 32000,
+      "statuses": {
+        "202": 32000
+      },
+      "correlationId": "lab-limit-mpddjamk",
+      "httpMs": {
+        "p50": 92.14,
+        "p95": 300.7,
+        "p99": 432.99
+      },
+      "clientLagSecondsP95": 0.01,
+      "queuedAtEnd": 23071,
+      "drainSeconds": 66.6,
+      "stoppedBecause": null,
+      "sentinel": {
+        "Rows": 32000,
+        "Distinct": 32000,
+        "P50": 32.48403334603714,
+        "P95": 52.366729923809515,
+        "Max": 56.8624862
+      }
+    },
+    {
+      "target": 1200,
+      "achieved": 1046.8,
+      "requests": 48000,
+      "statuses": {
+        "0": 464,
+        "202": 47512,
+        "503": 24
+      },
+      "correlationId": "lab-limit-iroxwwcv",
+      "httpMs": {
+        "p50": 257.13,
+        "p95": 1099.42,
+        "p99": 6303.17
+      },
+      "clientLagSecondsP95": 5.3,
+      "queuedAtEnd": 34198,
+      "drainSeconds": 72.4,
+      "stoppedBecause": "the test client could not keep up",
+      "sentinel": {
+        "Rows": 47512,
+        "Distinct": 47512,
+        "P50": 38.490193040507975,
+        "P95": 56.15663863565673,
+        "Max": 61.1474138
+      }
+    }
+  ],
+  "pass": true
+}

@@ -25,7 +25,13 @@ with audited `Bower.Management.Api` DLQ replay (`151/151` accepted events arrive
 `0` duplicates; `1` of `152` attempts returned a transient `503` unretried by the harness),
 and a 30-minute `50 EPS` load run (`90,000/90,000` accepted `202`, `0` HTTP errors, `89,934`
 steady-state + `66` trailing-cache DLQ replayed = `90,000/90,000` distinct in Sentinel).
-VNet-isolated Private Endpoints (`StandardV2` APIM + Service Bus Premium) remain untested live.
+VNet-isolated Private Endpoints (`StandardV2` APIM + Service Bus Premium) were not covered by that run.
+
+**Turnkey serverless stack qualification (24 December 2026):** Both versions of `deploy/azure-serverless`, including the
+private one, passed end-to-end live testing in Australia East after the faults found by the run were fixed
+([`serverless-apim-20261224`](../evidence/serverless-apim-20261224/README.md)). On the private version, a redeploy under
+traffic, 400 events a second for 5 minutes, and an outage recovered from a peered operator network all ended with every
+accepted event in Sentinel exactly once, matched by event ID. No run longer than 30 minutes exists for the serverless path.
 
 Each guide is the step-by-step operator procedure for its gap, for the environments that
 apply (Linux packages, Windows MSI and WEC hosts, Docker, Kubernetes, AWS, Azure VMs and

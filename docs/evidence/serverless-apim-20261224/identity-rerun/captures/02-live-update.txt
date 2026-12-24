@@ -1,0 +1,11 @@
+Redeploying under live traffic lost no events
+Live Azure CLI output, private version, captured 2026-12-24 06:31 UTC. Not a portal screenshot. Identifiers replaced.
+
+Recorded by the test client: 10 events a second while deploy.sh --apply --publish-function ran for 278 s
+sent 3575  accepted 3575  needed a retry 101  failed attempts by status {"503": 303}
+first and last affected event: 228.9 s and 239.0 s  longest wait 12.9 s
+
+$ az monitor log-analytics query --workspace <workspace> --timespan P1D --analytics-query "BowerSecurity_CL | where CorrelationId == 'lab-update-egxipidj' | summarize N=count() by CorrelationId, EventId | summarize Rows=sum(N), DistinctEvents=count() by CorrelationId" --subscription <subscription> -o table
+CorrelationId        DistinctEvents    Rows    TableName
+-------------------  ----------------  ------  -------------
+lab-update-egxipidj  3575              3575    PrimaryResult

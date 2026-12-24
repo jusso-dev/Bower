@@ -1,0 +1,419 @@
+{
+  "runId": "20261224-1",
+  "variant": "simple",
+  "step": "load",
+  "finishedAtUtc": "2026-12-23T23:54:51.337Z",
+  "prefix": "lab-load6cb655-",
+  "startedAtUtc": "2026-12-23T23:53:25.842Z",
+  "requested": 2250,
+  "accepted": 2236,
+  "acceptedAfterRetry": 0,
+  "refused": 14,
+  "achievedPerSecond": 26.6,
+  "httpMs": {
+    "p50": 71.1,
+    "p95": 1335.9,
+    "p99": 1705.0,
+    "max": 2477.1
+  },
+  "refusalReasons": {
+    "503 attempt=0 retry-after=10 {\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"": 14,
+    "503 attempt=1 retry-after=10 {\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"": 14,
+    "503 attempt=2 retry-after=10 {\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"": 14,
+    "503 attempt=3 retry-after=10 {\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"": 14
+  },
+  "refusals": [
+    {
+      "second": 0.2,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 5.9,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 8.6,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 9.3,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 10.3,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 12.8,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 13.1,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 15.6,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 15.9,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 18.1,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 18.7,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 19.3,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 20.3,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 21.3,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 22.8,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 23.1,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 25.1,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 25.6,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 25.9,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 28.1,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 28.7,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 29.4,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 30.3,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 31.4,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 31.5,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 32.9,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 33.2,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 35.1,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 35.7,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 36.0,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 38.1,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 38.7,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 39.4,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 40.0,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 41.4,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 41.5,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 42.5,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 42.9,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 43.2,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 44.4,
+      "attempt": 0,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 45.2,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 45.7,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 48.2,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 50.0,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 51.4,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 51.5,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 52.5,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 54.4,
+      "attempt": 1,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 55.2,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 60.0,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 61.5,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 62.6,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 64.4,
+      "attempt": 2,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 70.0,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 72.6,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    },
+    {
+      "second": 74.4,
+      "attempt": 3,
+      "status": 503,
+      "retryAfter": "10",
+      "reply": "{\"eventId\":null,\"decision\":\"quarantine\",\"queued\":false,\"duplicate\":false,\"reasons\":[\"event-id-redacted\"],\"policy\":null,\"delivered\":false}"
+    }
+  ]
+}

@@ -49,22 +49,25 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 curl -sf http://127.0.0.1:4319/health >/dev/null || fail "collector did not come back with BOWER_OUTPUT=ama-syslog"
-bower doctor --syslog-socket /dev/log --policy-directory /etc/bower/policies | grep -q '^PASS  ama-syslog' \
-  || fail "bower doctor did not pass the syslog socket check"
+# Read all output before matching: grep -q stops at the first match, the command still writing
+# gets a broken pipe, and pipefail then reports the match as a failure.
+{ doctor="$(bower doctor --syslog-socket /dev/log --policy-directory /etc/bower/policies)" \
+  && grep -q '^PASS  ama-syslog' <<<"$doctor"; } || fail "bower doctor did not pass the syslog socket check"
 
 decoded_ids() {
   journalctl -t bower -o cat --no-pager -q | sed -n 's/^bower-b64:\(.*\)$/\1/p' \
     | while read -r b64; do printf '%s' "$b64" | base64 -d | python3 -c 'import json,sys; print(json.load(sys.stdin)["eventId"])'; done
 }
+in_journal() { local ids; ids="$(decoded_ids)" && grep -qxF "$1" <<<"$ids"; }
 
 # 1. One event through the packaged service.
 response="$(bower test emit)"
 event_id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["eventId"])' "$response")"
 for _ in $(seq 1 30); do
-  decoded_ids | grep -qxF "$event_id" && break
+  in_journal "$event_id" && break
   sleep 1
 done
-decoded_ids | grep -qxF "$event_id" || fail "event $event_id is not in the journal as a bower-b64: line"
+in_journal "$event_id" || fail "event $event_id is not in the journal as a bower-b64: line"
 echo "syslog output: bower test emit reached the journal and decodes to the event"
 
 # 2. A burst of 2,000 events, posted as fast as the collector takes them.

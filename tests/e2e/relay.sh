@@ -187,11 +187,13 @@ for edge in edge-a edge-b; do
   test "$(jq '.queued + .retrying + .uploading + .deadLettered' <<<"$queue")" = 0
 done
 
-if "${compose[@]}" logs --no-color 2>&1 | grep -q -F -f "$work/secrets"; then
+# Capture the whole log first: grep -q exiting early under pipefail could hide a match.
+"${compose[@]}" logs --no-color >"$work/log" 2>&1
+if grep -q -F -f "$work/secrets" "$work/log"; then
   echo "A token or private key appeared in a container log." >&2
   exit 1
 fi
-if "${compose[@]}" logs --no-color 2>&1 | grep -q "PRIVATE KEY"; then
+if grep -q "PRIVATE KEY" "$work/log"; then
   echo "Private key material appeared in a container log." >&2
   exit 1
 fi

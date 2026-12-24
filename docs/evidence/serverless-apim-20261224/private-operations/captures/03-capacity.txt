@@ -1,0 +1,25 @@
+Every accepted event reached Sentinel once, at every rate tested
+Live Azure CLI output, private version, captured 2026-12-24 04:36 UTC. Not a portal screenshot. Identifiers replaced.
+
+Recorded by the test client: 40-second bursts, then 400 a second for 5 minutes. No retries. At 1,200 the client itself fell behind.
+Target/s  Achieved/s  Requests  Accepted  Other                     p50 ms   p95 ms   Run id
+100       99.8        4000      4000      -                         72.83    113.59   lab-limit-bxbkeiqr
+200       199.1       8000      8000      -                         72.0     111.3    lab-limit-bblzsywt
+400       394.9       16000     16000     -                         75.94    131.93   lab-limit-qmvcozxb
+800       787.4       32000     32000     -                         92.14    300.7    lab-limit-mpddjamk
+1200      1046.8      48000     47512     no reply: 464, 503: 24    257.13   1099.42  lab-limit-iroxwwcv
+400       397.4       120000    119997    503: 3                    78.28    171.0    lab-sustain-fyuzrgpo
+
+Queue depth during the 5 minutes (Azure Resource Manager)
+-3s: 0  35s: 13344  75s: 18745  113s: 20235  151s: 20446  189s: 19941  226s: 20025  263s: 19184
+empty 63.1 s after the last request
+
+$ az monitor log-analytics query --workspace <workspace> --timespan P1D --analytics-query "BowerSecurity_CL | where CorrelationId startswith 'lab-limit-' or CorrelationId startswith 'lab-sustain-' | summarize N=count() by CorrelationId, EventId | summarize Rows=sum(N), DistinctEvents=count() by CorrelationId | order by Rows asc" --subscription <subscription> -o table
+CorrelationId         DistinctEvents    Rows    TableName
+--------------------  ----------------  ------  -------------
+lab-limit-bxbkeiqr    4000              4000    PrimaryResult
+lab-limit-bblzsywt    8000              8000    PrimaryResult
+lab-limit-qmvcozxb    16000             16000   PrimaryResult
+lab-limit-mpddjamk    32000             32000   PrimaryResult
+lab-limit-iroxwwcv    47512             47512   PrimaryResult
+lab-sustain-fyuzrgpo  119997            119997  PrimaryResult

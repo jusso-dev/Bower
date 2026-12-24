@@ -9,19 +9,31 @@
 .EXAMPLE
     ./deploy/azure-serverless/Deploy-BowerServerless.ps1 -ResourceGroupName rg-bower-serverless -ParamsFile deploy/azure-serverless/parameters.bicepparam
 .EXAMPLE
-    ./deploy/azure-serverless/Deploy-BowerServerless.ps1 -ResourceGroupName rg-bower-serverless -ParamsFile deploy/azure-serverless/parameters.bicepparam -Apply -PublishFunction
+    ./deploy/azure-serverless/Deploy-BowerServerless.ps1 -ResourceGroupName rg-bower-serverless -ParamsFile deploy/azure-serverless/parameters.bicepparam -Subscription <id-or-name> -Apply -PublishFunction
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ResourceGroupName,
     [string]$Location = 'australiaeast',
     [Parameter(Mandatory)][string]$ParamsFile,
+    [string]$Subscription = '',
     [switch]$Apply,
     [switch]$PublishFunction
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+if ($Apply -and -not $Subscription) {
+    throw '-Apply requires -Subscription <id-or-name>. Refusing to deploy to the Azure CLI default subscription.'
+}
+
+# Pin every Azure CLI call to one subscription so the CLI default is never used by accident.
+$script:AzExecutable = (Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+function az {
+    if ($Subscription) { & $script:AzExecutable @args --subscription $Subscription }
+    else { & $script:AzExecutable @args }
+}
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Repo = Resolve-Path (Join-Path $Here '../..')
@@ -43,6 +55,13 @@ if ($raw -notmatch 'param\s+allowNonAustralianRegions\s*=\s*true') {
         }
     }
 }
+
+if ($Apply -and $PublishFunction -and $raw -match 'param\s+enablePrivateNetworking\s*=\s*true') {
+    throw '-PublishFunction cannot reach a private Function App. Use deploy.sh with --package-storage, or publish from inside the VNet.'
+}
+
+Write-Host 'Target subscription:'
+az account show --query '{subscription:name, id:id, tenant:tenantDefaultDomain}' -o table
 
 Write-Host '[1/4] Compiling Bicep templates and parameter file...'
 az bicep build --file (Join-Path $Here 'main.bicep') --stdout | Out-Null
@@ -80,7 +99,7 @@ az deployment group create `
     --query 'properties.outputs' -o table
 
 if ($PublishFunction) {
-    $fnName = (az deployment group show -g $ResourceGroupName -n $deployName --query 'properties.outputs.functionAppName.value' -o tsv).Trim()
+    $fnName = "$(az deployment group show -g $ResourceGroupName -n $deployName --query 'properties.outputs.functionAppName.value' -o tsv)".Trim()
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bower-fn-" + [guid]::NewGuid().ToString('N'))
     $publishDir = Join-Path $tmpDir 'publish'
     $zipPath = Join-Path $tmpDir 'bower-function.zip'
@@ -89,11 +108,40 @@ if ($PublishFunction) {
         Write-Host "[4/4] Publishing Bower.Functions.Collector (Release) and deploying to '$fnName'..."
         dotnet publish (Join-Path $Repo 'src/Bower.Functions.Collector/Bower.Functions.Collector.csproj') `
             --configuration Release --output $publishDir
-        Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zipPath -Force
-        az functionapp deployment source config-zip `
-            --resource-group $ResourceGroupName `
-            --name $fnName `
-            --src $zipPath -o none
+        if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
+        # Compress-Archive skips the hidden .azurefunctions folder on Linux and macOS, which breaks the package.
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($publishDir, $zipPath)
+
+        # `az functionapp deployment source config-zip` ignores --subscription when it requests its token,
+        # so it fails with an unexplained 403 when the CLI default is another tenant. Use a pinned token.
+        $scm = "https://$fnName.scm.azurewebsites.net"
+        $auth = @{ Headers = @{ Authorization = "Bearer $(az account get-access-token --query accessToken -o tsv)" }; SkipHttpErrorCheck = $true }
+        $upload = Invoke-WebRequest @auth -Method Post -Uri "$scm/api/publish?RemoteBuild=false&Deployer=bower" `
+            -InFile $zipPath -ContentType 'application/zip' -TimeoutSec 300
+        if ($upload.StatusCode -notin 200, 202) {
+            throw "Package upload returned HTTP $($upload.StatusCode). With private networking the publish endpoint is reachable only inside the VNet."
+        }
+        $deploymentId = ([string]$upload.Content).Trim().Trim('"')
+        $state = $null
+        foreach ($attempt in 1..60) {
+            $state = (Invoke-RestMethod @auth -Uri "$scm/api/deployments/$deploymentId" -TimeoutSec 30).status
+            if ($state -in 3, 4) { break }
+            Start-Sleep -Seconds 5
+        }
+        if ($state -ne 4) { throw "Package deployment did not succeed (Kudu status '$state')." }
+
+        # Instances still answer 404 for a few seconds after a publish; wait for a real healthy reply.
+        $access = az functionapp show -g $ResourceGroupName -n $fnName --query 'publicNetworkAccess || properties.publicNetworkAccess' -o tsv
+        if ($access -eq 'Enabled') {
+            $healthy = 0
+            foreach ($attempt in 1..24) {
+                $probe = Invoke-WebRequest -Uri "https://$fnName.azurewebsites.net/health" -SkipHttpErrorCheck -TimeoutSec 30
+                $healthy = if ($probe.StatusCode -eq 200) { $healthy + 1 } else { 0 }
+                if ($healthy -ge 3) { break }
+                Start-Sleep -Seconds 5
+            }
+            if ($healthy -lt 3) { throw '/health did not become healthy after the publish.' }
+        }
         Write-Host "Function App package deployed to '$fnName'."
     }
     finally {
@@ -101,4 +149,6 @@ if ($PublishFunction) {
     }
 }
 
-Write-Host "`nDeployment complete. Run ./deploy/azure-serverless/Test-BowerServerless.ps1 -ResourceGroupName $ResourceGroupName to verify posture."
+$privateHint = if ($raw -match 'param\s+enablePrivateNetworking\s*=\s*true') { ' -Private' } else { '' }
+Write-Host "`nDeployment complete. Verify the posture of this deployment with:"
+Write-Host "  ./deploy/azure-serverless/Test-BowerServerless.ps1 -ResourceGroupName '$($ResourceGroupName -replace "'", "''")' -Subscription '$($Subscription -replace "'", "''")'$privateHint"

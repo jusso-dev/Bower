@@ -10,18 +10,20 @@
 #   5. Verifies Azure CLI login and required resource providers (skipped with --offline)
 #
 # Usage:
-#   ./deploy/azure-serverless/preflight.sh --params deploy/azure-serverless/parameters.bicepparam [--resource-group rg-bower-serverless] [--offline]
+#   ./deploy/azure-serverless/preflight.sh --params deploy/azure-serverless/parameters.bicepparam [--resource-group rg-bower-serverless] [--subscription <id-or-name>] [--offline]
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 params=""
 rg=""
+subscription=""
 skip_azure_checks=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --params|-p) params="$2"; shift 2 ;;
     --resource-group|-g) rg="$2"; shift 2 ;;
+    --subscription|-s) subscription="$2"; shift 2 ;;
     --offline) skip_azure_checks=1; shift ;;
     -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -31,6 +33,11 @@ done
 [[ -n "$params" && -f "$params" ]] || { echo "ERROR: Pass --params <path-to-parameters.bicepparam>" >&2; exit 2; }
 
 command -v az >/dev/null || { echo "ERROR: Azure CLI (az) is required." >&2; exit 1; }
+
+# Pin every Azure CLI call to one subscription so the CLI default is never used by accident.
+if [[ -n "$subscription" ]]; then
+  az() { command az "$@" --subscription "$subscription"; }
+fi
 
 stripped="$(grep -v '^[[:space:]]*//' "$params")"
 
@@ -94,6 +101,7 @@ echo "[5/5] Checking Azure CLI login and required resource providers..."
 az account show --query "{subscription:name, tenantId:tenantId}" -o table >/dev/null
 required_providers=(
   Microsoft.ApiManagement
+  Microsoft.App
   Microsoft.Insights
   Microsoft.KeyVault
   Microsoft.ManagedIdentity

@@ -1,0 +1,9 @@
+[
+  {
+    "firedAtUtc": "2026-12-24T00:15:50.5234281Z",
+    "resolvedAtUtc": "2026-12-24T00:34:50.5014422Z",
+    "rule": "bwsim-queue-dead-letters",
+    "severity": "Sev1",
+    "state": "Resolved"
+  }
+]

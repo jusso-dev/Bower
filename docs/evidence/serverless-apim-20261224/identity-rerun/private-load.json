@@ -1,0 +1,21 @@
+{
+  "runId": "20261224-3",
+  "variant": "private",
+  "step": "load",
+  "finishedAtUtc": "2026-12-24T05:25:51.384Z",
+  "correlationId": "lab-load-guhyygsi",
+  "startedAtUtc": "2026-12-24T05:24:50.259Z",
+  "requested": 3000,
+  "accepted": 3000,
+  "acceptedAfterRetry": 0,
+  "refused": 0,
+  "achievedPerSecond": 49.9,
+  "httpMs": {
+    "p50": 68.8,
+    "p95": 125.1,
+    "p99": 186.2,
+    "max": 253.9
+  },
+  "refusalReasons": {},
+  "refusals": []
+}

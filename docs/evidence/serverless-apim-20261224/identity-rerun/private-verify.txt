@@ -1,0 +1,14 @@
+Verifying Bower simplified serverless deployment in resource group 'rg-bower-lab-private-20261224-3'...
+[PASS] 1. Resource group 'rg-bower-lab-private-20261224-3' present in region 'australiaeast'
+[PASS] 2. Key Vault 'kv-bwprv-j4qkra' enforces RBAC and purge protection (publicNetworkAccess=Disabled)
+[PASS] 3. Storage 'bwprvfnj4qkraevrmeki' disables shared keys & public blobs, enforces HTTPS + TLS 1.2 (publicNetworkAccess=Disabled)
+[PASS] 4. Function App 'bwprv-fn-j4qkraevrmeki' enforces HTTPS-only and SystemAssigned identity (publicNetworkAccess=Disabled)
+[PASS] 5. Function App 'bwprv-fn-j4qkraevrmeki' disables FTP and SCM basic publishing credentials
+[PASS] 6. Function App public /health probe skipped (private networking mode)
+[PASS] 7. Service Bus 'bwprv-sb-j4qkraevrmeki' disables SAS local auth and enforces TLS 1.2 (publicNetworkAccess=Disabled)
+[PASS] 8. APIM 'bwprv-apim-j4qkraevrmeki' enables client certificates and exposes Pattern A (bower-internal) and Pattern B (bower-partner)
+[PASS] 9. Sentinel Data Collection Rule provisioned in 'rg-bower-lab-private-20261224-3' (1 found)
+[PASS] 10. The dead-letter alert is enabled and notifies an action group
+[PASS] 10. The backlog alert is enabled and notifies an action group
+
+ALL VERIFICATION CHECKS PASSED.

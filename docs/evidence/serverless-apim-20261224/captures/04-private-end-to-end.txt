@@ -1,0 +1,14 @@
+One event, from the internet through API Management to Sentinel
+Live Azure CLI output, private version, captured 2026-12-24 01:05 UTC. Not a portal screenshot. Identifiers replaced.
+
+Test client: POST https://bwprv-apim-ywktz6c32tklq.azure-api.net/v1/events without a token
+HTTP 401
+
+Test client: same request with a producer token; correlationId lab-live-010313; reason sent: 'Customer TFN 123 456 782 rejected'
+HTTP 202  decision=redactandaccept  queued=True  policy=BWR-POL-AUTH-FAILURE
+
+$ az monitor log-analytics query --workspace <workspace> --timespan P1D --analytics-query "BowerSecurity_CL | where CorrelationId == 'lab-live-010313' | project EventType, ApplicationName, StoredReason=EventOutcomeReason, SecondsToArrive=round((ingestion_time()-TimeGenerated)/1s,1)" --subscription <subscription> -o table
+ApplicationName    EventType                SecondsToArrive    StoredReason                                                TableName
+-----------------  -----------------------  -----------------  ----------------------------------------------------------  -------------
+lab-internal-app   authentication_failure   5.5                Customer TFN *****6782 rejected                             PrimaryResult
+lab-internal-app   sensitive_data_detected  5.5                Privacy engine applied controls for 1 high-risk finding(s)  PrimaryResult

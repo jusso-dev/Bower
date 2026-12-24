@@ -1,0 +1,73 @@
+{
+  "runId": "20261224-1",
+  "variant": "simple",
+  "step": "outage",
+  "finishedAtUtc": "2026-12-24T00:34:44.405Z",
+  "blockedAtUtc": "2026-12-24T00:08:28.152Z",
+  "deadLettersDuringOutage": {
+    "deadLetterMessages": 10,
+    "reasonCounts": [
+      {
+        "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+        "count": 10
+      }
+    ]
+  },
+  "restoredAtUtc": "2026-12-24T00:13:04.826Z",
+  "accepted": 81,
+  "refusedAttempts": [],
+  "arrived": 81,
+  "rows": 81,
+  "duplicateRows": 0,
+  "replays": [
+    {
+      "atUtc": "2026-12-24T00:25:09.036Z",
+      "status": 200,
+      "reply": {
+        "replayed": 37,
+        "skipped": 0,
+        "replayedSequenceNumbers": [
+          8348,
+          8349,
+          8350,
+          8351,
+          8352,
+          8353,
+          8354,
+          8355,
+          8356,
+          8357,
+          8358,
+          8359,
+          8360,
+          8361,
+          8362,
+          8363,
+          8364,
+          8365,
+          8366,
+          8367,
+          8368,
+          8369,
+          8370,
+          8371,
+          8372,
+          8373,
+          8374,
+          8375,
+          8376,
+          8377,
+          8378,
+          8379,
+          8380,
+          8381,
+          8382,
+          8383,
+          8384
+        ]
+      }
+    }
+  ],
+  "finalDeadLetters": 0,
+  "pass": true
+}
