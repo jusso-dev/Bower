@@ -29,6 +29,9 @@ param enableDurableQueue = true
 param serviceBusSku = 'Premium'
 param serviceBusCapacity = 1
 
+// Action groups to notify when events are dead-lettered or backing up. Empty notifies nobody: set this before go-live.
+param alertActionGroupResourceIds = []
+
 // Private Function backend requires APIM StandardV2 outbound VNet integration
 param enableApim = true
 param apimSku = 'StandardV2'
@@ -44,6 +47,10 @@ param keyVaultAllowedIpCidrs = []
 // Provision lean VNet (snet-func, snet-apim, snet-pe), NSG, Private DNS Zones, and Private Endpoints
 param enablePrivateNetworking = true
 param enablePrivateLinkScope = false
+
+// Networks your operators connect from (peered hub, VPN or jump-host subnet). Empty means nobody can list or
+// replay dead letters: set this before go-live.
+param operatorSourceAddressPrefixes = []
 
 param tags = {
   owner: 'security-operations'

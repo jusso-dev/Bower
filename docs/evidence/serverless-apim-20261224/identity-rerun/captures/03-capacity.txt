@@ -1,0 +1,21 @@
+Every accepted event reached Sentinel once, at every rate tested
+Live Azure CLI output, private version, captured 2026-12-24 06:31 UTC. Not a portal screenshot. Identifiers replaced.
+
+Recorded by the test client, no retries: bursts, then 400 a second held (last row). The bursts ended at 400: requests backed up in the test client.
+Target/s  Achieved/s  Requests  Accepted  Other                     p50 ms   p95 ms   Run id
+100       99.7        4000      4000      -                         84.27    135.62   lab-limit-uivburlp
+200       199.3       8000      8000      -                         82.67    140.27   lab-limit-psrrndbx
+400       398.5       16000     15996     503: 4                    88.35    2179.0   lab-limit-xtdwbody
+400       397.2       120000    119998    503: 2                    83.3     158.39   lab-sustain-mqnfcfrl
+
+Queue depth during the 5 minutes (Azure Resource Manager)
+-3s: 0  34s: 7130  74s: 15040  115s: 19522  153s: 20541  190s: 21152  227s: 20821  265s: 21599
+empty 76.9 s after the last request
+
+$ az monitor log-analytics query --workspace <workspace> --timespan P1D --analytics-query "BowerSecurity_CL | where CorrelationId startswith 'lab-limit-' or CorrelationId startswith 'lab-sustain-' | summarize N=count() by CorrelationId, EventId | summarize Rows=sum(N), DistinctEvents=count() by CorrelationId | order by Rows asc" --subscription <subscription> -o table
+CorrelationId         DistinctEvents    Rows    TableName
+--------------------  ----------------  ------  -------------
+lab-limit-uivburlp    4000              4000    PrimaryResult
+lab-limit-psrrndbx    8000              8000    PrimaryResult
+lab-limit-xtdwbody    15996             15996   PrimaryResult
+lab-sustain-mqnfcfrl  119998            119998  PrimaryResult

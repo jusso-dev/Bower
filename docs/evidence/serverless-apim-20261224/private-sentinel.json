@@ -1,0 +1,132 @@
+{
+  "runId": "20261224-1",
+  "variant": "private",
+  "step": "sentinel",
+  "finishedAtUtc": "2026-12-24T00:35:32.941Z",
+  "verifiedAtUtc": "2026-12-24T00:35:31.780Z",
+  "lastQueryStatus": 200,
+  "accepted": 33,
+  "arrived": 33,
+  "missing": [],
+  "duplicateRows": 0,
+  "rawMarkerRows": [
+    {
+      "marker": "123 456 782",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "123.456.782",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "123456782",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "123⁠456⁠782",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "2103 40006 1",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "2103.40006.1",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "2103400061",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "4111111111111111",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "4532 0151 1283 0366",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "4532/0151/1283/0366",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "4532015112830366",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "8003 6012 3450 0002",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "8003601234500002",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "Sup3rS3cretValue",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "<synthetic-github-token>",
+      "queryStatus": 200,
+      "rows": 0
+    },
+    {
+      "marker": "１２３４５６７８２",
+      "queryStatus": 200,
+      "rows": 0
+    }
+  ],
+  "sensitiveDataAlerts": [
+    {
+      "Events": 32
+    }
+  ],
+  "arrivalSeconds": [
+    {
+      "percentile_S_50": 7.3754967,
+      "percentile_S_95": 12.8494967,
+      "percentile_S_99": 13.6544967,
+      "max_S": 13.6544967
+    }
+  ],
+  "byApplication": [
+    {
+      "ApplicationName": "lab-internal-app",
+      "Events": 25
+    },
+    {
+      "ApplicationName": "lab-partner-a-gateway",
+      "Events": 8
+    }
+  ],
+  "load": [
+    {
+      "Rows": 3000,
+      "Distinct": 3000,
+      "P50": 126.1659131549397,
+      "P95": 166.39932334444444,
+      "P99": 168.7981789
+    }
+  ],
+  "pass": true
+}

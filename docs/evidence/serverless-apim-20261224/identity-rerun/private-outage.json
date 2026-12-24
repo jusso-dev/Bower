@@ -1,0 +1,47 @@
+{
+  "runId": "20261224-3",
+  "variant": "private",
+  "step": "outage",
+  "finishedAtUtc": "2026-12-24T06:30:09.653Z",
+  "blockedAtUtc": "2026-12-24T05:50:47.482Z",
+  "firstDeadLetterSeenAtUtc": "2026-12-24T05:57:31.446Z",
+  "deadLettersDuringOutage": {
+    "deadLetterMessages": 12,
+    "reasonCounts": null
+  },
+  "restoredAtUtc": "2026-12-24T05:59:38.664Z",
+  "accepted": 139,
+  "refusedAttempts": [],
+  "arrived": 139,
+  "rows": 139,
+  "duplicateRows": 0,
+  "replays": [
+    {
+      "atUtc": "2026-12-24T06:19:49.016Z",
+      "listed": {
+        "address": "10.65.2.8",
+        "status": 200,
+        "body": {
+          "deadLetterMessages": 47,
+          "reasonCounts": [
+            {
+              "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+              "count": 47
+            }
+          ]
+        }
+      },
+      "replay": {
+        "address": "10.65.2.8",
+        "status": 200,
+        "body": {
+          "replayed": 47,
+          "skipped": 0
+        }
+      }
+    }
+  ],
+  "finalDeadLetters": 0,
+  "replayedByOperatorRoute": 47,
+  "pass": true
+}

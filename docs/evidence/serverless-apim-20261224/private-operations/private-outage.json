@@ -1,0 +1,43 @@
+{
+  "runId": "20261224-2",
+  "variant": "private",
+  "step": "outage",
+  "finishedAtUtc": "2026-12-24T04:35:16.220Z",
+  "note": "The test process was stopped by a restart of the operator's machine after the replay. The final counts were taken afterwards with an exact query. Azure applied the block about 15 minutes after it was requested, so it took effect only once the request to lift it had been made.",
+  "blockRequestedAtUtc": "2026-12-24T03:36:32.256Z",
+  "restoreRequestedAtUtc": "2026-12-24T03:51:35.414Z",
+  "firstDeadLetterSeenAtUtc": "2026-12-24T03:53:10.159Z",
+  "accepted": 192,
+  "arrived": 192,
+  "rows": 192,
+  "duplicateRows": 0,
+  "replay": {
+    "listed": {
+      "address": "10.65.2.8",
+      "status": 200,
+      "body": {
+        "deadLetterMessages": 17,
+        "reasonCounts": [
+          {
+            "reason": "delivery-attempts-exhausted:destination-azure-http-403",
+            "count": 17
+          }
+        ]
+      }
+    },
+    "replay": {
+      "address": "10.65.2.8",
+      "status": 200,
+      "body": {
+        "replayed": 17,
+        "skipped": 0
+      }
+    }
+  },
+  "finalQueue": {
+    "active": 0,
+    "deadLetter": 0,
+    "scheduled": 0
+  },
+  "pass": true
+}

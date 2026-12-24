@@ -1,0 +1,43 @@
+Outage: alert fired, one replay recovered the dead letters, all 81 events arrived
+Live Azure CLI output, simple version, captured 2026-12-24 01:05 UTC. Not a portal screenshot. Identifiers replaced.
+
+$ az monitor metrics list --resource /subscriptions/<subscription>/resourceGroups/rg-bower-lab-simple-20261224-1/providers/Microsoft.ServiceBus/namespaces/bwsim-sb-ssp4n5p7x6upk --metric DeadletteredMessages --aggregation Maximum --interval PT1M --start-time 2026-12-24T00:08:00Z --end-time 2026-12-24T00:29:00Z --filter "EntityName eq 'bower-events'" --query 'value[0].timeseries[0].data[].{Minute:timeStamp, DeadLetters:maximum}' --subscription <subscription> -o table
+Minute                DeadLetters
+--------------------  -------------
+2026-12-24T00:08:00Z  0.0
+2026-12-24T00:09:00Z  0.0
+2026-12-24T00:10:00Z  0.0
+2026-12-24T00:11:00Z  0.0
+2026-12-24T00:12:00Z  0.0
+2026-12-24T00:13:00Z  3.0
+2026-12-24T00:14:00Z  10.0
+2026-12-24T00:15:00Z  21.0
+2026-12-24T00:16:00Z  25.0
+2026-12-24T00:17:00Z  27.0
+2026-12-24T00:18:00Z  28.0
+2026-12-24T00:19:00Z  29.0
+2026-12-24T00:20:00Z  30.0
+2026-12-24T00:21:00Z  32.0
+2026-12-24T00:22:00Z  33.0
+2026-12-24T00:23:00Z  34.0
+2026-12-24T00:24:00Z  36.0
+2026-12-24T00:25:00Z  37.0
+2026-12-24T00:26:00Z  0.0
+2026-12-24T00:27:00Z  0.0
+2026-12-24T00:28:00Z  0.0
+
+$ az monitor metrics alert list -g rg-bower-lab-simple-20261224-1 --query '[].{Alert:name, Severity:severity, Enabled:enabled, Metric:criteria.allOf[0].metricName}' --subscription <subscription> -o table
+Alert                     Severity    Enabled    Metric
+------------------------  ----------  ---------  --------------------
+bwsim-queue-dead-letters  1           True       DeadletteredMessages
+bwsim-queue-backlog       2           True       ActiveMessages
+
+$ az rest --method get --url 'https://management.azure.com/subscriptions/<subscription>/providers/Microsoft.AlertsManagement/alerts?api-version=2019-05-05-preview&targetResourceGroup=rg-bower-lab-simple-20261224-1&timeRange=1d' --query 'value[].{Alert:name, State:properties.essentials.monitorCondition, Fired:properties.essentials.startDateTime, Resolved:properties.essentials.monitorConditionResolvedDateTime}' --subscription <subscription> -o table
+Alert                     State     Fired                         Resolved
+------------------------  --------  ----------------------------  ----------------------------
+bwsim-queue-dead-letters  Resolved  2026-12-24T00:15:50.5234281Z  2026-12-24T00:34:50.5014422Z
+
+$ az monitor log-analytics query --workspace <workspace> --timespan P1D --analytics-query "BowerSecurity_CL | where CorrelationId == 'lab-outage' | summarize Rows=count(), DistinctEvents=dcount(EventId, 4)" --subscription <subscription> -o table
+DistinctEvents    Rows    TableName
+----------------  ------  -------------
+81                81      PrimaryResult

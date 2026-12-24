@@ -1,0 +1,21 @@
+What Sentinel stored for events that contained identifiers and secrets
+Live Azure CLI output, private version, captured 2026-12-24 01:05 UTC. Not a portal screenshot. Identifiers replaced.
+
+$ az monitor log-analytics query --workspace <workspace> --timespan P1D --analytics-query "BowerSecurity_CL | where CorrelationId startswith 'lab-redact-' | summarize arg_max(TimeGenerated, *) by CorrelationId | project Case=substring(CorrelationId, 11), StoredReason=EventOutcomeReason, StoredUsername=ActorUsername | order by Case asc" --subscription <subscription> -o table
+Case                   StoredReason                     StoredUsername    TableName
+---------------------  -------------------------------  ----------------  -------------
+card                   Card  declined                   lab-user          PrimaryResult
+card-label             InvalidCredentials               lab-user          PrimaryResult
+credential-assignment                                   lab-user          PrimaryResult
+github-token           Leaked                           lab-user          PrimaryResult
+ihi                    IHI ************0002 rejected    lab-user          PrimaryResult
+ihi-spaced             IHI ************0002             lab-user          PrimaryResult
+jwt                    Bearer                           lab-user          PrimaryResult
+jwt-nonstandard                                         lab-user          PrimaryResult
+medicare               Medicare ******0061 rejected     lab-user          PrimaryResult
+medicare-dots          Medicare ******0061              lab-user          PrimaryResult
+tfn                    Customer TFN *****6782 rejected  lab-user          PrimaryResult
+tfn-dots               TFN *****6782                    lab-user          PrimaryResult
+tfn-fullwidth          TFN *****6782                    lab-user          PrimaryResult
+tfn-username           InvalidCredentials               *****6782         PrimaryResult
+tfn-word-joiner        TFN *****6782                    lab-user          PrimaryResult

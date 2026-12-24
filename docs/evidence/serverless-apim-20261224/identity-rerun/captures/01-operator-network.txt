@@ -1,0 +1,22 @@
+Operators reach the private Function only from an allowed network
+Live Azure CLI output, private version, captured 2026-12-24 06:31 UTC. Not a portal screenshot. Identifiers replaced.
+
+$ az network nsg rule list -g rg-bower-lab-private-20261224-3 --nsg-name nsg-bwprv-pe --query 'sort_by([],&priority)[].{Priority:priority, Rule:name, Access:access, From:sourceAddressPrefix || sourceAddressPrefixes[0]}' --subscription <subscription> -o table
+Priority    Rule                                   Access    From
+----------  -------------------------------------  --------  --------------
+100         AllowFunctionToPrivateEndpointsHttps   Allow     10.65.0.0/24
+110         AllowFunctionToServiceBusAmqp          Allow     10.65.0.0/24
+120         AllowApimToPrivateEndpointsHttps       Allow     10.65.1.0/24
+130         AllowOperatorsToPrivateEndpointsHttps  Allow     10.66.0.0/24
+4000        DenyAllOtherVnetInbound                Deny      VirtualNetwork
+
+$ az network vnet peering list -g rg-bower-lab-id-20261224-3 --vnet-name vnet-operator --query '[].{Peering:name, State:peeringState}' --subscription <subscription> -o table
+Peering    State
+---------  ---------
+to-stack   Connected
+
+Operator host, own managed identity: GET /v1/dead-letters before the setting (recorded earlier in the run)
+no HTTP response: URLError: [Errno 111] Connection refused
+
+Operator host, own managed identity: the same request now
+HTTP 200 from 10.65.2.8  {"deadLetterMessages": 0, "reasonCounts": []}

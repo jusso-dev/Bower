@@ -117,6 +117,13 @@ param duplicateDetectionWindow string = 'PT10M'
 @maxValue(100)
 param maxDeliveryCount int = 10
 
+@description('Action group resource IDs notified when events are dead-lettered or backing up. Empty records the alerts in Azure Monitor but notifies nobody.')
+param alertActionGroupResourceIds array = []
+
+@description('Queued events above which the backlog alert fires.')
+@minValue(1)
+param queueBacklogAlertThreshold int = 5000
+
 @description('Maximum on-demand Function instances (Flex Consumption).')
 @minValue(1)
 @maxValue(1000)
@@ -211,6 +218,9 @@ param apimSubnetPrefix string = '10.65.1.0/24'
 
 @description('Private Endpoints subnet CIDR (default-deny NSG).')
 param privateEndpointsSubnetPrefix string = '10.65.2.0/24'
+
+@description('Networks (IPv4 CIDRs) from which operators may reach the private endpoints over HTTPS, for example a peered hub, VPN or jump-host subnet. Empty refuses everything except the Function and API Management, so dead letters cannot be listed or replayed. Do not list networks that hold producers: from an allowed network a producer with a valid token can call the Function directly and skip API Management.')
+param operatorSourceAddressPrefixes array = []
 
 @description('Extra Azure resource tags merged onto all deployed resources.')
 param tags object = {}
@@ -308,12 +318,30 @@ var effectiveWorkspaceResourceId = !empty(existingWorkspaceResourceId)
 // 2. Optional Lean VNet, NSG, and Private DNS Zones (only when enablePrivateNetworking=true)
 // ============================================================================
 
+var operatorNetworkRules = empty(operatorSourceAddressPrefixes)
+  ? []
+  : [
+      {
+        name: 'AllowOperatorsToPrivateEndpointsHttps'
+        properties: {
+          priority: 130
+          direction: 'Inbound'
+          access: 'Allow'
+          protocol: 'Tcp'
+          sourceAddressPrefixes: operatorSourceAddressPrefixes
+          sourcePortRange: '*'
+          destinationAddressPrefix: privateEndpointsSubnetPrefix
+          destinationPortRange: '443'
+        }
+      }
+    ]
+
 resource nsgPrivateEndpoints 'Microsoft.Network/networkSecurityGroups@2024-05-01' = if (enablePrivateNetworking) {
   name: 'nsg-${cleanPrefix}-pe'
   location: regionGuard
   tags: commonTags
   properties: {
-    securityRules: [
+    securityRules: concat(operatorNetworkRules, [
       {
         name: 'AllowFunctionToPrivateEndpointsHttps'
         properties: {
@@ -366,6 +394,44 @@ resource nsgPrivateEndpoints 'Microsoft.Network/networkSecurityGroups@2024-05-01
           destinationPortRange: '*'
         }
       }
+    ])
+  }
+}
+
+// API Management v2 refuses to join a subnet that has no network security group, and depends on Key Vault.
+// https://learn.microsoft.com/azure/api-management/integrate-vnet-outbound#network-security-group
+resource nsgApim 'Microsoft.Network/networkSecurityGroups@2024-05-01' = if (enablePrivateNetworking) {
+  name: 'nsg-${cleanPrefix}-apim'
+  location: regionGuard
+  tags: commonTags
+  properties: {
+    securityRules: [
+      {
+        name: 'AllowApimToKeyVault'
+        properties: {
+          priority: 100
+          direction: 'Outbound'
+          access: 'Allow'
+          protocol: 'Tcp'
+          sourceAddressPrefix: 'VirtualNetwork'
+          sourcePortRange: '*'
+          destinationAddressPrefix: 'AzureKeyVault'
+          destinationPortRange: '443'
+        }
+      }
+      {
+        name: 'AllowApimToPrivateEndpoints'
+        properties: {
+          priority: 110
+          direction: 'Outbound'
+          access: 'Allow'
+          protocol: 'Tcp'
+          sourceAddressPrefix: apimSubnetPrefix
+          sourcePortRange: '*'
+          destinationAddressPrefix: privateEndpointsSubnetPrefix
+          destinationPortRange: '443'
+        }
+      }
     ]
   }
 }
@@ -399,6 +465,9 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = if (enablePrivate
         name: 'snet-apim'
         properties: {
           addressPrefix: apimSubnetPrefix
+          networkSecurityGroup: {
+            id: nsgApim!.id
+          }
           delegations: [
             {
               name: 'Microsoft.Web.serverFarms'
@@ -657,6 +726,19 @@ module functionCollector '../azure-function/main.bicep' = if (dcrParamsGuard == 
   ]
 }
 
+// Undelivered security events must never wait unseen in the dead-letter queue.
+module queueAlerts './modules/queue-alerts.bicep' = if (enableDurableQueue) {
+  name: '${cleanPrefix}-queue-alerts-${shortSuffix}'
+  params: {
+    serviceBusNamespaceName: split(functionCollector!.outputs.serviceBusNamespace, '.')[0]
+    queueName: functionCollector!.outputs.serviceBusQueueName
+    namePrefix: cleanPrefix
+    actionGroupResourceIds: alertActionGroupResourceIds
+    backlogThreshold: queueBacklogAlertThreshold
+    tags: commonTags
+  }
+}
+
 // Least-privilege Key Vault Secrets User for the Function App (for Key Vault references / HMAC keys).
 resource kvFunctionSecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(keyVault.id, '${cleanPrefix}-function', kvSecretsUserRole)
@@ -733,6 +815,7 @@ output functionPrincipalId string = functionCollector!.outputs.systemAssignedPri
 output storageAccountName string = functionCollector!.outputs.storageAccountName
 output serviceBusNamespace string = functionCollector!.outputs.serviceBusNamespace
 output serviceBusQueueName string = functionCollector!.outputs.serviceBusQueueName
+output queueAlertRuleNames array = enableDurableQueue ? queueAlerts!.outputs.alertRuleNames : []
 output keyVaultName string = keyVault.name
 output keyVaultUri string = keyVault.properties.vaultUri
 output apimName string = enableApim ? apim!.outputs.apimName : ''

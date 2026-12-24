@@ -1,0 +1,16 @@
+{
+  "runId": "20261224-2",
+  "variant": "private",
+  "step": "operator",
+  "finishedAtUtc": "2026-12-24T03:13:39.487Z",
+  "operatorNetworkAllowed": true,
+  "reply": {
+    "address": "10.65.2.8",
+    "status": 200,
+    "body": {
+      "deadLetterMessages": 0,
+      "reasonCounts": []
+    }
+  },
+  "pass": true
+}

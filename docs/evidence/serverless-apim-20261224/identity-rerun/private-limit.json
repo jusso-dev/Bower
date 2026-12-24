@@ -1,0 +1,112 @@
+{
+  "runId": "20261224-3",
+  "variant": "private",
+  "step": "limit",
+  "finishedAtUtc": "2026-12-24T05:44:17.642Z",
+  "steps": [
+    {
+      "target": 100,
+      "achieved": 99.7,
+      "requests": 4000,
+      "statuses": {
+        "202": 4000
+      },
+      "correlationId": "lab-limit-uivburlp",
+      "httpMs": {
+        "p50": 84.27,
+        "p95": 135.62,
+        "p99": 197.13
+      },
+      "clientLagSecondsP95": 0.01,
+      "queuedAtEnd": 3209,
+      "drainSeconds": 45.0,
+      "stoppedBecause": null,
+      "sentinel": {
+        "queryStatus": 200,
+        "accepted": 4000,
+        "arrived": 4000,
+        "missing": 0,
+        "missingIds": [],
+        "duplicateRows": 0,
+        "storedWithoutAcknowledgement": 0,
+        "secondsToArrive": {
+          "P50": 26.357180296289215,
+          "P95": 39.29244022380952,
+          "P99": 40.4639941,
+          "Max": 40.8549941
+        },
+        "pass": true
+      }
+    },
+    {
+      "target": 200,
+      "achieved": 199.3,
+      "requests": 8000,
+      "statuses": {
+        "202": 8000
+      },
+      "correlationId": "lab-limit-psrrndbx",
+      "httpMs": {
+        "p50": 82.67,
+        "p95": 140.27,
+        "p99": 202.31
+      },
+      "clientLagSecondsP95": 0.01,
+      "queuedAtEnd": 6864,
+      "drainSeconds": 51.7,
+      "stoppedBecause": null,
+      "sentinel": {
+        "queryStatus": 200,
+        "accepted": 8000,
+        "arrived": 8000,
+        "missing": 0,
+        "missingIds": [],
+        "duplicateRows": 0,
+        "storedWithoutAcknowledgement": 0,
+        "secondsToArrive": {
+          "P50": 34.690404932693134,
+          "P95": 46.16941628166666,
+          "P99": 47.2918321,
+          "Max": 47.6918321
+        },
+        "pass": true
+      }
+    },
+    {
+      "target": 400,
+      "achieved": 398.5,
+      "requests": 16000,
+      "statuses": {
+        "202": 15996,
+        "503": 4
+      },
+      "correlationId": "lab-limit-xtdwbody",
+      "httpMs": {
+        "p50": 88.35,
+        "p95": 2179.0,
+        "p99": 4817.95
+      },
+      "clientLagSecondsP95": 1.14,
+      "queuedAtEnd": 11792,
+      "drainSeconds": 62.4,
+      "stoppedBecause": "the test client could not keep up",
+      "sentinel": {
+        "queryStatus": 200,
+        "accepted": 15996,
+        "arrived": 15996,
+        "missing": 0,
+        "missingIds": [],
+        "duplicateRows": 0,
+        "storedWithoutAcknowledgement": 0,
+        "secondsToArrive": {
+          "P50": 33.9764412647781,
+          "P95": 51.55123337596765,
+          "P99": 53.74028293333333,
+          "Max": 59.1532267
+        },
+        "pass": true
+      }
+    }
+  ],
+  "pass": true
+}

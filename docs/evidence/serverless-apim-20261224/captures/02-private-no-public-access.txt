@@ -1,0 +1,34 @@
+The Function and its services refuse the public internet
+Live Azure CLI output, private version, captured 2026-12-24 01:03 UTC. Not a portal screenshot. Identifiers replaced.
+
+$ az resource show -g rg-bower-lab-private-20261224-1 -n bwprv-fn-ywktz6c32tklq --resource-type Microsoft.Web/sites --query '{Function:name, PublicAccess:properties.publicNetworkAccess, HttpsOnly:properties.httpsOnly}' --subscription <subscription> -o table
+Function                PublicAccess    HttpsOnly
+----------------------  --------------  -----------
+bwprv-fn-ywktz6c32tklq  Disabled        True
+
+$ az servicebus namespace list -g rg-bower-lab-private-20261224-1 --query '[].{ServiceBus:name, PublicAccess:publicNetworkAccess, SharedKeysDisabled:disableLocalAuth}' --subscription <subscription> -o table
+ServiceBus              PublicAccess    SharedKeysDisabled
+----------------------  --------------  --------------------
+bwprv-sb-ywktz6c32tklq  Disabled        True
+
+$ az storage account list -g rg-bower-lab-private-20261224-1 --query '[].{Storage:name, PublicAccess:publicNetworkAccess, SharedKeys:allowSharedKeyAccess}' --subscription <subscription> -o table
+Storage               PublicAccess    SharedKeys
+--------------------  --------------  ------------
+bwprvfnywktz6c32tklq  Disabled        False
+
+$ az resource show -g rg-bower-lab-private-20261224-1 -n kv-bwprv-ywktz6 --resource-type Microsoft.KeyVault/vaults --query '{KeyVault:name, PublicAccess:properties.publicNetworkAccess, PurgeProtection:properties.enablePurgeProtection}' --subscription <subscription> -o table
+KeyVault         PublicAccess    PurgeProtection
+---------------  --------------  -----------------
+kv-bwprv-ywktz6  Disabled        True
+
+$ az network private-endpoint list -g rg-bower-lab-private-20261224-1 --query '[].{PrivateEndpoint:name, Connects:privateLinkServiceConnections[0].groupIds[0], State:privateLinkServiceConnections[0].privateLinkServiceConnectionState.status}' --subscription <subscription> -o table
+PrivateEndpoint                Connects    State
+-----------------------------  ----------  --------
+bwprv-fn-ywktz6c32tklq-pe      sites       Approved
+bwprv-sb-ywktz6c32tklq-pe      namespace   Approved
+bwprvfnywktz6c32tklq-blob-pe   blob        Approved
+bwprvfnywktz6c32tklq-table-pe  table       Approved
+pe-bwprv-kv                    vault       Approved
+
+Test client: POST https://bwprv-fn-ywktz6c32tklq.azurewebsites.net/v1/events with a valid producer token, from the internet
+HTTP 403 (refused)

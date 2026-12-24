@@ -1,0 +1,1157 @@
+{
+  "runId": "20261224-3",
+  "variant": "private",
+  "step": "update",
+  "finishedAtUtc": "2026-12-24T05:38:48.526Z",
+  "correlationId": "lab-update-egxipidj",
+  "ratePerSecond": 10,
+  "sent": 3575,
+  "accepted": 3575,
+  "neededRetry": 101,
+  "failedAttemptsByStatus": {
+    "503": 303
+  },
+  "lostByProducersThatRetryOnlyAsDocumented": 0,
+  "longestWaitSeconds": 12.9,
+  "affectedFromSecond": 228.9,
+  "affectedToSecond": 239.0,
+  "phases": [
+    {
+      "deployStarted": 20.0
+    },
+    {
+      "deployFinished": 297.5,
+      "exitCode": 0
+    }
+  ],
+  "affected": [
+    {
+      "eventId": "event-c7e95ab0586f",
+      "second": 228.9,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.9
+    },
+    {
+      "eventId": "event-5406831cd710",
+      "second": 229.0,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.8
+    },
+    {
+      "eventId": "event-05f760ba8df6",
+      "second": 229.1,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.3
+    },
+    {
+      "eventId": "event-99152c22b8cc",
+      "second": 229.2,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.6
+    },
+    {
+      "eventId": "event-92cdd2462ad2",
+      "second": 229.3,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.6
+    },
+    {
+      "eventId": "event-009ac522e788",
+      "second": 229.4,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.3
+    },
+    {
+      "eventId": "event-438f6a78169b",
+      "second": 229.5,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.2
+    },
+    {
+      "eventId": "event-e387b7b2f15a",
+      "second": 229.6,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.1
+    },
+    {
+      "eventId": "event-9e51136580f1",
+      "second": 229.7,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.7
+    },
+    {
+      "eventId": "event-9b71a8cba20d",
+      "second": 229.8,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 12.0
+    },
+    {
+      "eventId": "event-d950ca776dab",
+      "second": 229.9,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.9
+    },
+    {
+      "eventId": "event-7464f062a994",
+      "second": 230.0,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.7
+    },
+    {
+      "eventId": "event-9c36f315d2b3",
+      "second": 230.1,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.2
+    },
+    {
+      "eventId": "event-18c1fe2b2101",
+      "second": 230.2,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.6
+    },
+    {
+      "eventId": "event-004d8b984857",
+      "second": 230.3,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.4
+    },
+    {
+      "eventId": "event-a8c9aa535655",
+      "second": 230.4,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.3
+    },
+    {
+      "eventId": "event-53f0bfd6c916",
+      "second": 230.5,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.3
+    },
+    {
+      "eventId": "event-27d522b1f4d5",
+      "second": 230.6,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.1
+    },
+    {
+      "eventId": "event-53bbe7572cfd",
+      "second": 230.7,
+      "failures": [
+        503,
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.2
+    },
+    {
+      "eventId": "event-6a1fab125eb4",
+      "second": 230.8,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 11.0
+    },
+    {
+      "eventId": "event-2306171a0588",
+      "second": 230.9,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.9
+    },
+    {
+      "eventId": "event-910aaf779eaa",
+      "second": 231.0,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.4
+    },
+    {
+      "eventId": "event-cf47d32dad17",
+      "second": 231.1,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.7
+    },
+    {
+      "eventId": "event-2253bd42489d",
+      "second": 231.2,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.4
+    },
+    {
+      "eventId": "event-a8dd7f48e364",
+      "second": 231.3,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.5
+    },
+    {
+      "eventId": "event-13b4ee59a41a",
+      "second": 231.4,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.5
+    },
+    {
+      "eventId": "event-378b7fae6620",
+      "second": 231.5,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.3
+    },
+    {
+      "eventId": "event-086323c702c9",
+      "second": 231.6,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 10.1
+    },
+    {
+      "eventId": "event-00c941cd0e9d",
+      "second": 231.7,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.8
+    },
+    {
+      "eventId": "event-8b703c41c28f",
+      "second": 231.8,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.6
+    },
+    {
+      "eventId": "event-9210fa36dfae",
+      "second": 231.9,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.9
+    },
+    {
+      "eventId": "event-b8328cb6cd3c",
+      "second": 232.0,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.3
+    },
+    {
+      "eventId": "event-ac57fc904aed",
+      "second": 232.1,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.8
+    },
+    {
+      "eventId": "event-09f5cfb1bba7",
+      "second": 232.2,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.5
+    },
+    {
+      "eventId": "event-c422d2c2a306",
+      "second": 232.3,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.5
+    },
+    {
+      "eventId": "event-4eab90c8bbc4",
+      "second": 232.4,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.0
+    },
+    {
+      "eventId": "event-d852b77a738b",
+      "second": 232.5,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.2
+    },
+    {
+      "eventId": "event-dfc9c2ae8009",
+      "second": 232.6,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.2
+    },
+    {
+      "eventId": "event-fe0867cf7fe7",
+      "second": 232.7,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.1
+    },
+    {
+      "eventId": "event-586452edb365",
+      "second": 232.8,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.9
+    },
+    {
+      "eventId": "event-c34cd11b6bf6",
+      "second": 232.9,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 9.0
+    },
+    {
+      "eventId": "event-eb128ebde077",
+      "second": 233.0,
+      "failures": [
+        503,
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.8
+    },
+    {
+      "eventId": "event-44f9bb3a8dd5",
+      "second": 233.1,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.6
+    },
+    {
+      "eventId": "event-820261345650",
+      "second": 233.2,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.6
+    },
+    {
+      "eventId": "event-d1afb3f60431",
+      "second": 233.3,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.6
+    },
+    {
+      "eventId": "event-d765e6ebda5c",
+      "second": 233.4,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.4
+    },
+    {
+      "eventId": "event-9e917984622e",
+      "second": 233.5,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "eventId": "event-ae937b7bc7e3",
+      "second": 233.6,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "eventId": "event-df88658052ce",
+      "second": 233.7,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 8.1
+    },
+    {
+      "eventId": "event-9e36160f6940",
+      "second": 233.8,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.8
+    },
+    {
+      "eventId": "event-158df06d3eca",
+      "second": 233.9,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.8
+    },
+    {
+      "eventId": "event-18fdf5c8a9c9",
+      "second": 234.0,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.8
+    },
+    {
+      "eventId": "event-e5293478c1eb",
+      "second": 234.1,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.6
+    },
+    {
+      "eventId": "event-f39ac85af3d5",
+      "second": 234.2,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.2
+    },
+    {
+      "eventId": "event-4d90081418a8",
+      "second": 234.3,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.1
+    },
+    {
+      "eventId": "event-48d78a080234",
+      "second": 234.4,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.4
+    },
+    {
+      "eventId": "event-06a22493398b",
+      "second": 234.5,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.9
+    },
+    {
+      "eventId": "event-38bc5db0f483",
+      "second": 234.6,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.8
+    },
+    {
+      "eventId": "event-da39a5edc558",
+      "second": 234.7,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 7.1
+    },
+    {
+      "eventId": "event-5efe32bee0e4",
+      "second": 234.8,
+      "failures": [
+        503,
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.6
+    },
+    {
+      "eventId": "event-82850503c380",
+      "second": 234.9,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.5
+    },
+    {
+      "eventId": "event-0adc34889542",
+      "second": 235.0,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.8
+    },
+    {
+      "eventId": "event-8769a0a2ec44",
+      "second": 235.1,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.7
+    },
+    {
+      "eventId": "event-51cad577418e",
+      "second": 235.2,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.5
+    },
+    {
+      "eventId": "event-1e11219f1b44",
+      "second": 235.3,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.6
+    },
+    {
+      "eventId": "event-a43c1ef0c3e9",
+      "second": 235.4,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.3
+    },
+    {
+      "eventId": "event-f6e62ae2d4f3",
+      "second": 235.5,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.1
+    },
+    {
+      "eventId": "event-ca69cab6656f",
+      "second": 235.6,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.9
+    },
+    {
+      "eventId": "event-ea4d06bf053f",
+      "second": 235.7,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.9
+    },
+    {
+      "eventId": "event-e0c54511c9bd",
+      "second": 235.8,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 6.0
+    },
+    {
+      "eventId": "event-1379c8b65123",
+      "second": 235.9,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.8
+    },
+    {
+      "eventId": "event-5fcdf47a3eb2",
+      "second": 236.0,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.9
+    },
+    {
+      "eventId": "event-60285884933d",
+      "second": 236.1,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.7
+    },
+    {
+      "eventId": "event-1d382f04201c",
+      "second": 236.2,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.4
+    },
+    {
+      "eventId": "event-2f5a71d1f22c",
+      "second": 236.3,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.0
+    },
+    {
+      "eventId": "event-84b74929a4be",
+      "second": 236.4,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.3
+    },
+    {
+      "eventId": "event-9c06c9bebbc1",
+      "second": 236.5,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.2
+    },
+    {
+      "eventId": "event-55121846b3a7",
+      "second": 236.6,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.1
+    },
+    {
+      "eventId": "event-c96dc08ffe0b",
+      "second": 236.7,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 5.2
+    },
+    {
+      "eventId": "event-f56171499be1",
+      "second": 236.8,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 5.0
+    },
+    {
+      "eventId": "event-0c9fe39c4bd4",
+      "second": 236.9,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.5
+    },
+    {
+      "eventId": "event-f1a54cd2e8a5",
+      "second": 237.0,
+      "failures": [
+        503,
+        503
+      ],
+      "accepted": true,
+      "waited": 4.4
+    },
+    {
+      "eventId": "event-602e3decf77d",
+      "second": 237.1,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.7
+    },
+    {
+      "eventId": "event-b4acd76cfe81",
+      "second": 237.2,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.4
+    },
+    {
+      "eventId": "event-d5b87341672d",
+      "second": 237.3,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.4
+    },
+    {
+      "eventId": "event-70aa7f8a6ff5",
+      "second": 237.4,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.9
+    },
+    {
+      "eventId": "event-247d99b41f31",
+      "second": 237.5,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.4
+    },
+    {
+      "eventId": "event-b9ad6895e536",
+      "second": 237.6,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.2
+    },
+    {
+      "eventId": "event-0c970d379c89",
+      "second": 237.7,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.2
+    },
+    {
+      "eventId": "event-3348eb268655",
+      "second": 237.8,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 4.0
+    },
+    {
+      "eventId": "event-e796cbcca39e",
+      "second": 237.9,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.6
+    },
+    {
+      "eventId": "event-e534012fdc5a",
+      "second": 238.0,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.4
+    },
+    {
+      "eventId": "event-30ba51d7c3f4",
+      "second": 238.1,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.7
+    },
+    {
+      "eventId": "event-867bce05da62",
+      "second": 238.2,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.6
+    },
+    {
+      "eventId": "event-72c59d00311a",
+      "second": 238.3,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.6
+    },
+    {
+      "eventId": "event-e8c0ccbd8b86",
+      "second": 238.4,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.3
+    },
+    {
+      "eventId": "event-15be38a86667",
+      "second": 238.5,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.4
+    },
+    {
+      "eventId": "event-a2c0b5e4e562",
+      "second": 238.6,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.2
+    },
+    {
+      "eventId": "event-1687d7ba76e4",
+      "second": 238.7,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 3.0
+    },
+    {
+      "eventId": "event-173d8ae090fe",
+      "second": 238.9,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 2.5
+    },
+    {
+      "eventId": "event-f59acf211cf2",
+      "second": 239.0,
+      "failures": [
+        503
+      ],
+      "accepted": true,
+      "waited": 2.7
+    }
+  ],
+  "sentinel": {
+    "queryStatus": 200,
+    "accepted": 3575,
+    "arrived": 3575,
+    "missing": 0,
+    "missingIds": [],
+    "duplicateRows": 0,
+    "storedWithoutAcknowledgement": 0,
+    "secondsToArrive": {
+      "P50": 3.648021706387363,
+      "P95": 12.075929061666667,
+      "P99": 19.0827206,
+      "Max": 21.3717206
+    },
+    "pass": true
+  },
+  "pass": true
+}

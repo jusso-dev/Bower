@@ -1,0 +1,27 @@
+Gateway request log, and the 3,000-event load in Sentinel
+Live Azure CLI output, private version, captured 2026-12-24 01:05 UTC. Not a portal screenshot. Identifiers replaced.
+
+$ az monitor log-analytics query --workspace <workspace> --timespan P1D --analytics-query "AzureDiagnostics | where ResourceProvider == 'MICROSOFT.APIMANAGEMENT' | summarize Requests=count() by Api=apiId_s, Status=toint(responseCode_d) | extend Status=iff(isnull(Status), 'not recorded', tostring(Status)), Api=iff(isempty(Api), 'not recorded', Api) | order by Api asc, Status asc" --subscription <subscription> -o table
+Api             Requests    Status        TableName
+--------------  ----------  ------------  -------------
+bower-internal  4           200           PrimaryResult
+bower-internal  2778        202           PrimaryResult
+bower-internal  2           400           PrimaryResult
+bower-internal  8           401           PrimaryResult
+bower-internal  4           403           PrimaryResult
+bower-internal  2           404           PrimaryResult
+bower-internal  2           409           PrimaryResult
+bower-internal  2           413           PrimaryResult
+bower-internal  2           422           PrimaryResult
+bower-internal  2           503           PrimaryResult
+bower-partner   68          202           PrimaryResult
+bower-partner   2           401           PrimaryResult
+bower-partner   10          403           PrimaryResult
+bower-partner   2           404           PrimaryResult
+bower-partner   2           429           PrimaryResult
+not recorded    274         not recorded  PrimaryResult
+
+$ az monitor log-analytics query --workspace <workspace> --timespan P1D --analytics-query "BowerSecurity_CL | where CorrelationId startswith 'lab-load-' | summarize Rows=count(), DistinctEvents=dcount(EventId, 4)" --subscription <subscription> -o table
+DistinctEvents    Rows    TableName
+----------------  ------  -------------
+3000              3000    PrimaryResult

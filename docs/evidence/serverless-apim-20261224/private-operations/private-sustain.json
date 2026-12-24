@@ -1,0 +1,128 @@
+{
+  "runId": "20261224-2",
+  "variant": "private",
+  "step": "sustain",
+  "finishedAtUtc": "2026-12-24T03:36:27.932Z",
+  "correlationId": "lab-sustain-fyuzrgpo",
+  "target": 400,
+  "achieved": 397.4,
+  "requests": 120000,
+  "statuses": {
+    "202": 119997,
+    "503": 3
+  },
+  "httpMs": {
+    "p50": 78.28,
+    "p95": 171.0,
+    "p99": 4171.32
+  },
+  "clientLagSecondsP95": 0.01,
+  "queueDepth": [
+    {
+      "second": -3,
+      "queued": 0
+    },
+    {
+      "second": 10,
+      "queued": 4015
+    },
+    {
+      "second": 22,
+      "queued": 8881
+    },
+    {
+      "second": 35,
+      "queued": 13344
+    },
+    {
+      "second": 48,
+      "queued": 15562
+    },
+    {
+      "second": 61,
+      "queued": 17489
+    },
+    {
+      "second": 75,
+      "queued": 18745
+    },
+    {
+      "second": 88,
+      "queued": 19514
+    },
+    {
+      "second": 100,
+      "queued": 19727
+    },
+    {
+      "second": 113,
+      "queued": 20235
+    },
+    {
+      "second": 125,
+      "queued": 21441
+    },
+    {
+      "second": 138,
+      "queued": 20709
+    },
+    {
+      "second": 151,
+      "queued": 20446
+    },
+    {
+      "second": 164,
+      "queued": 20627
+    },
+    {
+      "second": 176,
+      "queued": 20493
+    },
+    {
+      "second": 189,
+      "queued": 19941
+    },
+    {
+      "second": 201,
+      "queued": 19997
+    },
+    {
+      "second": 213,
+      "queued": 19652
+    },
+    {
+      "second": 226,
+      "queued": 20025
+    },
+    {
+      "second": 238,
+      "queued": 19813
+    },
+    {
+      "second": 251,
+      "queued": 19373
+    },
+    {
+      "second": 263,
+      "queued": 19184
+    },
+    {
+      "second": 277,
+      "queued": 19890
+    },
+    {
+      "second": 289,
+      "queued": 19920
+    }
+  ],
+  "drainSeconds": 63.1,
+  "deadLetters": 0,
+  "sentinel": {
+    "Rows": 119997,
+    "Distinct": 119997,
+    "P50": 45.81000480622373,
+    "P95": 50.676605106291454,
+    "Max": 63.287115
+  },
+  "pass": true
+}

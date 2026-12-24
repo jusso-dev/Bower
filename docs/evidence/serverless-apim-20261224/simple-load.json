@@ -1,0 +1,21 @@
+{
+  "runId": "20261224-1",
+  "variant": "simple",
+  "step": "load",
+  "finishedAtUtc": "2026-12-23T23:57:02.656Z",
+  "correlationId": "lab-load-nenlsfny",
+  "startedAtUtc": "2026-12-23T23:56:01.542Z",
+  "requested": 3000,
+  "accepted": 3000,
+  "acceptedAfterRetry": 0,
+  "refused": 0,
+  "achievedPerSecond": 49.9,
+  "httpMs": {
+    "p50": 67.4,
+    "p95": 990.8,
+    "p99": 1587.9,
+    "max": 2863.8
+  },
+  "refusalReasons": {},
+  "refusals": []
+}
