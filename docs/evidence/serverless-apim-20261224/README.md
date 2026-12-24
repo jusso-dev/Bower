@@ -95,8 +95,10 @@ first ([results](private-operations/private-functional.json)).
 | Outage recovery through the operator host | 17 dead letters listed and replayed; 192 of 192 events in Sentinel once each ([results](private-operations/private-outage.json)) |
 | Alert notification | Both alerts fired and resolved ([alerts](private-operations/private-alert.json)). The recipient confirmed the action group's welcome email and an alert email |
 
-Every accepted event in these tests, 230,645 in all, was in Sentinel exactly once. The gateway's default limit of 6,000
-requests a minute for each producer identity was raised for the capacity tests.
+The number of rows and of distinct events in Sentinel equalled the number accepted in every test, 230,645 in all. These
+tests compared totals, not the identity of each event. That matters for the 1,200 and the held 400 a second tests, where
+491 requests had no clear acceptance and could in principle have hidden a loss. The re-run below closes that gap. The
+gateway's default limit of 6,000 requests a minute for each producer identity was raised for the capacity tests.
 
 The outage did not follow its plan. Azure took about 15 minutes to apply the block, so it took effect only after the
 request to lift it. A restart of the test machine then stopped the client after the replay, and the final counts were
@@ -109,6 +111,32 @@ taken with a separate query.
 ![Results for each request rate, the queue depth over five minutes, and matching Sentinel counts](private-operations/captures/03-capacity.png)
 
 ![Dead letters rising to 17 and returning to zero after the replay, both alerts resolved, 192 events in Sentinel](private-operations/captures/04-outage-recovery.png)
+
+## Re-run with every event matched by identity
+
+Code review found that the test client compared totals and that `deploy.sh` could misread a successful private publish.
+After both were fixed, a third private stack was deployed with the corrected script and the tests were repeated. Each
+acknowledged event was matched to its own row in Sentinel by event ID.
+
+| Test | Accepted | In Sentinel | Missing or duplicated |
+| --- | --- | --- | --- |
+| Functional events, including rate-limit probes ([results](identity-rerun/private-sentinel.json)) | 59 | 59 | 0 |
+| One-minute load | 3,000 | 3,000 | 0 |
+| Redeploy under traffic, 101 events retried ([results](identity-rerun/private-update.json)) | 3,575 | 3,575 | 0 |
+| Bursts at 100, 200 and 400 a second ([results](identity-rerun/private-limit.json)) | 27,996 | 27,996 | 0 |
+| 400 a second for 5 minutes ([results](identity-rerun/private-sustain.json)) | 119,998 | 119,998 | 0 |
+| Outage, 47 replayed by the operator host ([results](identity-rerun/private-outage.json)) | 139 | 139 | 0 |
+
+That is 154,767 events. All 41 functional checks passed. No event was stored without having been acknowledged.
+
+**Capacity was lower than in the earlier run.** The 400 a second burst had 4 `503` replies in 16,000 requests, and its
+slowest 5% took more than 2.1 s, so the ramp stopped there. The earlier run had no errors up to 800 a second. The cause was
+not determined; both bursts began while the platform was adding instances. The recorded result says the test client could
+not keep up, but it fell behind because replies slowed, so the wording has since been changed.
+
+![Bursts to 400 a second and a held 400 a second, with matching Sentinel counts](identity-rerun/captures/03-capacity.png)
+
+![Dead letters rising to 47 and returning to zero after the operator replay, with 139 events in Sentinel](identity-rerun/captures/04-outage-recovery.png)
 
 ## Faults found and fixed
 
@@ -133,6 +161,10 @@ taken with a separate query.
 
 9. **Operators could not reach a private Function to recover events.** The network security group admitted only the
    Function and API Management, so a jump host or VPN was refused. Added `operatorSourceAddressPrefixes`.
+
+10. **A successful private publish could be reported as a failure.** `deploy.sh` found the deployment ID only when Azure
+    appended an error page to its reply, which kept the reply compact. A clean reply is printed indented and was not
+    recognised. Found in review and fixed before release.
 
 ## Failed attempts, kept
 
@@ -162,9 +194,9 @@ taken with a separate query.
 
 ## Cleanup
 
-Every resource group and application registration from both runs was deleted, and no API Management service remains
-soft-deleted ([first run](cleanup.json), [second run](private-operations/cleanup.json)). A separate search of the subscription
-found no resource with the lab's tag. Three Key Vaults stay soft-deleted for up to 90 days because the stack requires purge
+Every resource group and application registration from all three runs was deleted, and no API Management service remains
+soft-deleted ([first run](cleanup.json), [second run](private-operations/cleanup.json), [re-run](identity-rerun/cleanup.json)). A separate search of the subscription
+found no resource with the lab's tag. Four Key Vaults stay soft-deleted for up to 90 days because the stack requires purge
 protection. They hold no secrets.
 
 Azure refused to delete one resource group for over an hour, because it still listed a hosting plan that its own service no

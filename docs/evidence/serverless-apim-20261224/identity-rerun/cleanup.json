@@ -1,0 +1,8 @@
+{
+  "resourceGroupsRemaining": [],
+  "applicationsRemaining": [],
+  "applicationsInRecycleBin": [],
+  "softDeletedGateways": [],
+  "softDeletedKeyVaultsAwaitingExpiry": 4,
+  "clean": true
+}

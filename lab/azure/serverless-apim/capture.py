@@ -34,6 +34,11 @@ b { color: #0b5cad; font-weight: 600 }
 """
 
 
+def minute(stamp: str, offset: int) -> str:
+    moment = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")) + datetime.timedelta(minutes=offset)
+    return moment.strftime("%Y-%m-%dT%H:%M:00Z")
+
+
 def quoted(argument: str) -> str:
     """Shell quoting that stays readable when the argument itself contains single quotes."""
     if "'" in argument and not any(character in argument for character in '"$`\\'):
@@ -145,8 +150,7 @@ def simple(shot: Capture) -> None:
     namespace = shot.lab.out["serviceBusNamespace"].split(".")[0]
     outage = json.loads((shot.lab.dir / "simple-outage.json").read_text(encoding="utf-8"))
     start = outage["blockedAtUtc"][:16] + ":00Z"
-    replayed = datetime.datetime.fromisoformat(outage["replays"][-1]["atUtc"].replace("Z", "+00:00"))
-    end = (replayed + datetime.timedelta(minutes=4)).strftime("%Y-%m-%dT%H:%M:00Z")
+    end = minute(outage["replays"][-1]["atUtc"], 4)
     resource = shot.lab.az("servicebus", "namespace", "show", "-g", shot.lab.group, "-n", namespace, "--query", "id")
     shot.run("monitor", "metrics", "list", "--resource", resource, "--metric", "DeadletteredMessages", "--aggregation", "Maximum", "--interval", "PT1M",
              "--start-time", start, "--end-time", end, "--filter", "EntityName eq 'bower-events'", "--query", "value[0].timeseries[0].data[].{Minute:timeStamp, DeadLetters:maximum}")
@@ -185,7 +189,8 @@ def operations(shot: Capture) -> None:
     for step in [*bursts["steps"], held]:
         other = ", ".join(f"{'no reply' if k == '0' else k}: {v}" for k, v in step["statuses"].items() if k != "202") or "-"
         rows.append(f"{step['target']:<9} {step['achieved']:<11} {step['requests']:<9} {step['statuses']['202']:<9} {other:<25} {step['httpMs']['p50']:<8} {step['httpMs']['p95']:<8} {step['correlationId']}")
-    shot.note("Recorded by the test client: 40-second bursts, then 400 a second for 5 minutes. No retries. At 1,200 the client itself fell behind.", "\n".join(rows))
+    ended = next((f" The bursts ended at {step['target']}: {step['stoppedBecause'].replace('the test client could not keep up', 'requests backed up in the test client')}." for step in bursts["steps"] if step["stoppedBecause"]), "")
+    shot.note(f"Recorded by the test client, no retries: bursts, then {held['target']} a second held (last row).{ended}", "\n".join(rows))
     depth = [f"{d['second']}s: {d['queued']}" for d in held["queueDepth"]][::3]
     shot.note("Queue depth during the 5 minutes (Azure Resource Manager)", "  ".join(depth) + f"\nempty {held['drainSeconds']} s after the last request")
     shot.kql(f"BowerSecurity_CL | where CorrelationId startswith 'lab-limit-' or CorrelationId startswith 'lab-sustain-' {exact} | order by Rows asc")
@@ -193,10 +198,10 @@ def operations(shot: Capture) -> None:
 
     resource = lab.az("servicebus", "namespace", "show", *group, "-n", lab.out["serviceBusNamespace"].split(".")[0], "--query", "id")
     shot.run("monitor", "metrics", "list", "--resource", resource, "--metric", "DeadletteredMessages", "--aggregation", "Maximum", "--interval", "PT1M",
-             "--start-time", outage["firstDeadLetterSeenAtUtc"][:14] + "50:00Z", "--end-time", (datetime.datetime.fromisoformat(outage["firstDeadLetterSeenAtUtc"].replace("Z", "+00:00")) + datetime.timedelta(minutes=19)).strftime("%Y-%m-%dT%H:%M:00Z"), "--filter", "EntityName eq 'bower-events'",
+             "--start-time", minute(outage["firstDeadLetterSeenAtUtc"], -4), "--end-time", minute(outage["replays"][-1]["atUtc"], 4), "--filter", "EntityName eq 'bower-events'",
              "--query", "value[0].timeseries[0].data[].{Minute:timeStamp, DeadLetters:maximum}")
-    shot.note("Operator host: listed, then replayed with one POST /v1/dead-letters/replay (recorded during the run)",
-              f"listed {json.dumps(outage['replay']['listed']['body'])}\nreplayed {json.dumps(outage['replay']['replay']['body'])}")
+    shot.note("Operator host: listed, then replayed with POST /v1/dead-letters/replay (recorded during the run)",
+              "\n".join(f"listed {json.dumps(r['listed'].get('body'))}\nreplayed {json.dumps(r['replay'].get('body'))}" for r in outage["replays"]))
     url = (f"https://management.azure.com/subscriptions/{lab.state['subscriptionId']}/providers/Microsoft.AlertsManagement/alerts"
            f"?api-version=2019-05-05-preview&targetResourceGroup={lab.group}&timeRange=1d")
     shot.run("rest", "--method", "get", "--url", url, "--query",

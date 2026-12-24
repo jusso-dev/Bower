@@ -168,14 +168,25 @@ fi
 
 # 10. Undelivered events raise an alert, and somebody is notified
 if [[ -n "$sb" ]]; then
-  alert_rows="$(az monitor metrics alert list -g "$rg" --query "[?enabled && contains(to_string(criteria), 'DeadletteredMessages')].length(actions || \`[]\`)" -o tsv 2>/dev/null || true)"
-  if [[ -z "$alert_rows" ]]; then
-    fail "10. No enabled alert watches the dead-letter queue"
-  elif [[ "$(sort -rn <<<"$alert_rows" | head -1)" -eq 0 ]]; then
-    printf '[WARN] 10. The dead-letter alert notifies nobody; set alertActionGroupResourceIds before go-live\n' >&2
-  else
-    pass "10. The dead-letter alert is enabled and notifies an action group"
-  fi
+  # Only rules on this namespace and queue count: another rule in the group must not hide a missing one.
+  sb_id="$(lower "$(az servicebus namespace show -g "$rg" -n "$sb" --query id -o tsv)")"
+  sb_queue="$(az servicebus queue list -g "$rg" --namespace-name "$sb" --query '[0].name' -o tsv 2>/dev/null || true)"
+  alert_rows="$(az monitor metrics alert list -g "$rg" --query "[?enabled].[scopes[0], criteria.allOf[0].metricName, criteria.allOf[0].dimensions[0].values[0], length(actions || \`[]\`)]" -o tsv 2>/dev/null || true)"
+  for rule in "dead-letter:DeadletteredMessages" "backlog:ActiveMessages"; do
+    notified=""
+    while IFS=$'\t' read -r scope metric queue actions; do
+      if [[ "$(lower "$scope")" == "$sb_id" && "$metric" == "${rule#*:}" && "$queue" == "$sb_queue" ]]; then
+        if [[ -z "$notified" || "$actions" -gt "$notified" ]]; then notified="$actions"; fi
+      fi
+    done <<<"$alert_rows"
+    if [[ -z "$notified" ]]; then
+      fail "10. No enabled ${rule%%:*} alert watches queue '$sb_queue' on '$sb'"
+    elif [[ "$notified" -eq 0 ]]; then
+      printf '[WARN] 10. The %s alert notifies nobody; set alertActionGroupResourceIds before go-live\n' "${rule%%:*}" >&2
+    else
+      pass "10. The ${rule%%:*} alert is enabled and notifies an action group"
+    fi
+  done
 fi
 
 echo ""

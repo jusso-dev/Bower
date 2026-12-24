@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 STACK = REPO / "deploy" / "azure-serverless"
@@ -68,14 +69,40 @@ class Graph:
             raise SystemExit(f"Graph {method} {path.split('?')[0]} -> {response.status} {code.get('code')}: {code.get('message', '')[:300]}")
         raise SystemExit("unreachable")
 
-    def application(self, name: str, tag: str, roles: list[dict] | None = None) -> dict:
-        app = self.call("POST", "/applications", {
-            "displayName": name, "signInAudience": "AzureADMyOrg", "tags": ["bower-lab", tag],
-            "api": {"requestedAccessTokenVersion": 2}, "appRoles": roles or []})
-        if roles:
-            self.call("PATCH", f"/applications/{app['id']}", {"identifierUris": [f"api://{app['appId']}"]}, retry_on=(404,))
-        principal = self.call("POST", "/servicePrincipals", {"appId": app["appId"], "tags": ["bower-lab", tag]}, retry_on=(400, 404))
-        return {"objectId": app["id"], "clientId": app["appId"], "principalId": principal["id"]}
+    def exists(self, path: str) -> bool:
+        try:
+            self.call("GET", path)
+            return True
+        except SystemExit as error:
+            if " -> 404 " in str(error):
+                return False
+            raise
+
+    def lab_applications(self, tag: str) -> list[dict]:
+        """Every application of one run, whether or not its state file ever recorded it."""
+        found = self.call("GET", f"/applications?$filter=tags/any(t:t%20eq%20'{tag}')&$select=id,appId,displayName,tags&$top=100")["value"]
+        return [app for app in found if "bower-lab" in app["tags"] and app["displayName"].startswith("bower-lab-")]
+
+    def deleted_lab_applications(self, tag: str) -> list[dict]:
+        """Applications of one run that still wait in the directory's 30-day recycle bin."""
+        found = self.call("GET", "/directory/deletedItems/microsoft.graph.application?$select=id,displayName&$top=999")["value"]
+        return [app for app in found if (app["displayName"] or "").startswith("bower-lab-") and app["displayName"].endswith("-" + tag)]
+
+    def application(self, record: dict, save: Callable[[], None], name: str, tag: str, roles: list[dict] | None = None) -> None:
+        """Create or finish one application. Each step is saved, and an unrecorded one is adopted, so a rerun never duplicates it."""
+        if "objectId" not in record:
+            app = next((a for a in self.lab_applications(tag) if a["displayName"] == name), None) or self.call("POST", "/applications", {
+                "displayName": name, "signInAudience": "AzureADMyOrg", "tags": ["bower-lab", tag],
+                "api": {"requestedAccessTokenVersion": 2}, "appRoles": roles or []})
+            record.update(objectId=app["id"], clientId=app["appId"])
+            save()
+        if "principalId" not in record:
+            if roles:
+                self.call("PATCH", f"/applications/{record['objectId']}", {"identifierUris": [f"api://{record['clientId']}"]}, retry_on=(404,))
+            existing = self.call("GET", f"/servicePrincipals?$filter=appId%20eq%20'{record['clientId']}'&$select=id")["value"]
+            principal = existing[0] if existing else self.call("POST", "/servicePrincipals", {"appId": record["clientId"], "tags": ["bower-lab", tag]}, retry_on=(400, 404))
+            record["principalId"] = principal["id"]
+            save()
 
     def secret(self, app: dict) -> str:
         end = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3 * 86400))
@@ -83,6 +110,10 @@ class Graph:
                          {"passwordCredential": {"displayName": "lab", "endDateTime": end}}, retry_on=(404,))["secretText"]
 
     def assign(self, principal: str, resource: dict, role: str) -> None:
+        # Graph refuses to grant the same role twice, which would stop a rerun before it reached the missing grants.
+        granted = self.call("GET", f"/servicePrincipals/{resource['principalId']}/appRoleAssignedTo?$top=999", retry_on=(404,))["value"]
+        if any(g["principalId"] == principal and g["appRoleId"] == role for g in granted):
+            return
         self.call("POST", f"/servicePrincipals/{resource['principalId']}/appRoleAssignedTo",
                   {"principalId": principal, "resourceId": resource["principalId"], "appRoleId": role}, retry_on=(400, 404))
 
@@ -172,7 +203,7 @@ def main() -> None:
 
     os.umask(0o077)
     directory: pathlib.Path = options.state_dir.expanduser()
-    if REPO in directory.resolve().parents:
+    if REPO in (directory.resolve(), *directory.resolve().parents):
         raise SystemExit("--state-dir must be outside the repository: it holds client secrets.")
     directory.mkdir(parents=True, exist_ok=True)
 
@@ -193,10 +224,7 @@ def main() -> None:
     operator_role = state.setdefault("operatorRoleId", str(uuid.uuid4()))
     for key, roles in (("ingest", [role("Bower.Producer", PRODUCER_ROLE_ID)]), ("operatorApi", [role("Bower.Operator", operator_role)]),
                        ("producer", None), ("operator", None), ("verifier", None)):
-        if key in state["apps"]:
-            continue
-        state["apps"][key] = graph.application(f"bower-lab-{key}-{options.run_id}", options.run_id, roles)
-        save()
+        graph.application(state["apps"].setdefault(key, {}), save, f"bower-lab-{key}-{options.run_id}", options.run_id, roles)
     for key in ("producer", "operator", "verifier"):
         if "secret" in state["apps"][key]:
             continue

@@ -29,6 +29,10 @@ In the simple version the Function App keeps a public address. It still refuses 
 skip API Management's rate limits, partner certificate checks and gateway logs. In the private version the
 Function refuses all traffic from the internet, including a valid token.
 
+Networks you add with `operatorSourceAddressPrefixes` are the one exception: they reach the Function without passing API
+Management. Keep them for operators only. A producer on such a network with a valid token could send events directly,
+still subject to its Entra role and producer scope but not to the gateway's rate limits or logs.
+
 ## Architecture
 
 ```text
@@ -106,7 +110,8 @@ Edit `deploy/azure-serverless/parameters.bicepparam` and set:
 ./deploy/azure-serverless/deploy.sh \
   --resource-group rg-bower-serverless \
   --location australiaeast \
-  --params deploy/azure-serverless/parameters.bicepparam
+  --params deploy/azure-serverless/parameters.bicepparam \
+  --subscription <subscription-id>
 ```
 
 Or with PowerShell 7:
@@ -184,7 +189,8 @@ Contributor**:
 ```
 
 The script puts the package in a private container, creates a read-only link signed with your Entra identity that expires
-in one hour, asks Azure Resource Manager to pull it, and deletes the package afterwards. The account must allow
+in one hour, asks Azure Resource Manager to pull it, and deletes the package afterwards. If the deletion is refused it prints a
+warning that names the package to remove. The account must allow
 network access from Azure Resource Manager. `Deploy-BowerServerless.ps1` does not support this route; use `deploy.sh`.
 
 ### Operate dead letters on a private Function
@@ -220,7 +226,7 @@ Excluding Log Analytics / Sentinel per-GB ingestion charges:
 
 - **No Management Console or Management API:** Dead-letter inspection (`GET /v1/dead-letters`) and replay (`POST /v1/dead-letters/replay`) are called directly on the Function App with an Entra operator token (`Bower.Viewer` / `Bower.Operator`), not via the web console. Operator DLQ routes are intentionally omitted from the APIM producer gateway.
 - **No tamper-evident local ledger or stateful suppression windows:** Use the full collector stack (`deploy/azure/` or on-premises) where a SQLite WAL ledger, AMA spool output, or pack parser endpoints (`/v1/packs/...`) are required.
-- **Live qualification status:** Both versions were deployed with these scripts and tested end to end in `australiaeast` on 24 December 2026 ([`serverless-apim-20261224`](../evidence/serverless-apim-20261224/README.md)). Outage recovery, updates under live traffic, and rates up to 800 events a second in bursts and 400 a second for 5 minutes were also tested on the private version. None of this is a soak; see the evidence for everything that was not tested.
+- **Live qualification status:** Both versions were deployed with these scripts and tested end to end in `australiaeast` on 24 December 2026 ([`serverless-apim-20261224`](../evidence/serverless-apim-20261224/README.md)). Outage recovery, updates under live traffic, and 400 events a second for 5 minutes were also tested on the private version, with every accepted event matched in Sentinel by its ID. None of this is a soak; see the evidence for everything that was not tested.
 
 ## Updating a running stack
 
@@ -232,8 +238,12 @@ minute; one that gives up at once loses events during an update.
 ## Capacity
 
 By default API Management allows each internal producer identity 6,000 requests a minute (100 a second) and answers `429`
-above that. Raise `internalRateLimitCalls` for a busier producer. See the
-[live evidence](../evidence/serverless-apim-20261224/README.md) for the rates that were tested.
+above that. Raise `internalRateLimitCalls` for a busier producer.
+
+The private version held 400 events a second for 5 minutes in two separate runs, with 2 or 3 `503` replies in 120,000
+requests. Short bursts varied: one run took 800 a second without errors, while another returned a few `503` replies and
+slow responses at 400. Treat these as observations, not guarantees, test at your own peak rate, and make sure producers
+retry. See the [live evidence](../evidence/serverless-apim-20261224/README.md).
 
 ## Alerts for undelivered events
 

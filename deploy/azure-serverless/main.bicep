@@ -219,7 +219,7 @@ param apimSubnetPrefix string = '10.65.1.0/24'
 @description('Private Endpoints subnet CIDR (default-deny NSG).')
 param privateEndpointsSubnetPrefix string = '10.65.2.0/24'
 
-@description('Networks (IPv4 CIDRs) from which operators may reach the private endpoints over HTTPS, for example a peered hub, VPN or jump-host subnet. Empty refuses everything except the Function and API Management, so dead letters cannot be listed or replayed.')
+@description('Networks (IPv4 CIDRs) from which operators may reach the private endpoints over HTTPS, for example a peered hub, VPN or jump-host subnet. Empty refuses everything except the Function and API Management, so dead letters cannot be listed or replayed. Do not list networks that hold producers: from an allowed network a producer with a valid token can call the Function directly and skip API Management.')
 param operatorSourceAddressPrefixes array = []
 
 @description('Extra Azure resource tags merged onto all deployed resources.')

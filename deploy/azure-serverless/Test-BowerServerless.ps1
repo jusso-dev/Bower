@@ -77,6 +77,21 @@ if ($sb) {
     } else {
         Fail "Service Bus '$sb' posture mismatch"
     }
+
+    # Only rules on this namespace and queue count: another rule in the group must not hide a missing one.
+    $queue = az servicebus queue list -g $ResourceGroupName --namespace-name $sb --query '[0].name' -o tsv
+    $rules = @(az monitor metrics alert list -g $ResourceGroupName | ConvertFrom-Json | Where-Object {
+            $_.enabled -and $_.scopes -contains $b.id -and $_.criteria.allOf[0].dimensions[0].values -contains $queue })
+    foreach ($rule in @{ Name = 'dead-letter'; Metric = 'DeadletteredMessages' }, @{ Name = 'backlog'; Metric = 'ActiveMessages' }) {
+        $found = @($rules | Where-Object { $_.criteria.allOf[0].metricName -eq $rule.Metric })
+        if ($found.Count -eq 0) {
+            Fail "No enabled $($rule.Name) alert watches queue '$queue' on '$sb'"
+        } elseif (-not ($found | Where-Object { @($_.actions).Count -gt 0 })) {
+            Write-Warning "The $($rule.Name) alert notifies nobody; set alertActionGroupResourceIds before go-live"
+        } else {
+            Pass "The $($rule.Name) alert is enabled and notifies an action group"
+        }
+    }
 } else { Pass 'Service Bus not deployed (direct-to-DCR mode)' }
 
 $apim = (az apim list -g $ResourceGroupName --query '[0].name' -o tsv).Trim()

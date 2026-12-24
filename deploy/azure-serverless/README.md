@@ -40,9 +40,12 @@ cp deploy/azure-serverless/parameters.example.bicepparam deploy/azure-serverless
 ./deploy/azure-serverless/deploy.sh \
   --resource-group rg-bower-serverless \
   --location australiaeast \
-  --params deploy/azure-serverless/parameters.bicepparam
+  --params deploy/azure-serverless/parameters.bicepparam \
+  --subscription <subscription-id>
 
 # 4. After reviewing the plan, apply and publish the Function App package (no Docker/ACR required)
+#    Private baseline only: also pass --package-storage <storage-account>, on which you hold
+#    Storage Blob Data Contributor. See "Publish to a private Function" in the hosting guide.
 ./deploy/azure-serverless/deploy.sh \
   --resource-group rg-bower-serverless \
   --location australiaeast \
@@ -52,5 +55,5 @@ cp deploy/azure-serverless/parameters.example.bicepparam deploy/azure-serverless
   --publish-function
 
 # 5. Verify deployed security posture
-./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless
+./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless --subscription <subscription-id>   # add --private for the private baseline
 ```

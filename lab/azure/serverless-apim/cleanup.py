@@ -57,29 +57,36 @@ def main() -> int:
     for name, group in groups.items():
         if (group.get("tags") or {}).get("RunId") != run:
             raise SystemExit(f"{name} does not carry RunId={run}; refusing to touch it.")
-    active = {key: bool(graph.call("GET", f"/applications?$filter=appId%20eq%20'{app['clientId']}'&$select=id")["value"]) for key, app in state["apps"].items()}
+    # By tag and name, not only by the state file: an interrupted setup can create an application it never recorded.
+    active, binned = graph.lab_applications(run), graph.deleted_lab_applications(run)
 
     if options.check:
         vaults = [v["name"] for v in az(subscription, "keyvault", "list-deleted") if any(p["prefix"] in v["name"] for p in VARIANTS.values())]
         gateways = [s["name"] for s in deleted_gateways(subscription, state)]
-        report = {"resourceGroupsRemaining": sorted(groups), "applicationsRemaining": sorted(k for k, v in active.items() if v),
+        report = {"resourceGroupsRemaining": sorted(groups), "applicationsRemaining": sorted(a["displayName"] for a in active),
+                  "applicationsInRecycleBin": sorted(a["displayName"] for a in binned),
                   "softDeletedGateways": gateways,
                   # Purge protection is a requirement of the stack, so these expire by themselves after 90 days at no charge.
                   "softDeletedKeyVaultsAwaitingExpiry": len(vaults)}
-        report["clean"] = not (report["resourceGroupsRemaining"] or report["applicationsRemaining"] or gateways)
+        report["clean"] = not (report["resourceGroupsRemaining"] or report["applicationsRemaining"] or binned or gateways)
         (directory / "cleanup.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report, indent=2))
         return 0 if report["clean"] else 1
 
     print("resource groups:", *sorted(groups), sep="\n  ")
-    print("applications:", *sorted(k for k, v in active.items() if v), sep="\n  ")
+    print("applications:", *sorted(a["displayName"] for a in [*active, *binned]), sep="\n  ")
     if not options.confirm:
         print("Dry run. Add --confirm to delete.")
         return 0
-    for key, app in state["apps"].items():
-        if active[key]:
-            graph.call("DELETE", f"/applications/{app['objectId']}")
-            graph.call("DELETE", f"/directory/deletedItems/{app['objectId']}", retry_on=(404,))
+    for app in active:
+        graph.call("DELETE", f"/applications/{app['id']}")
+    for app in [*active, *binned]:
+        # Just-deleted applications take a moment to reach the recycle bin; ones already purged are done.
+        for _ in range(12):
+            if graph.exists(f"/directory/deletedItems/{app['id']}"):
+                graph.call("DELETE", f"/directory/deletedItems/{app['id']}")
+                break
+            time.sleep(5)
     for name in groups:
         # Remove the app, then its plan, before the group. Deleted together, Azure can keep a plan record that blocks the group.
         for kind in ("Microsoft.Web/sites", "Microsoft.Web/serverFarms"):
@@ -98,7 +105,9 @@ def main() -> int:
             clear_plan_record(subscription, name)
         groups = {g["name"]: g for g in az(subscription, "group", "list") if g["name"] in state["resourceGroups"].values()}
     for gateway in deleted_gateways(subscription, state):
-        az(subscription, "apim", "deletedservice", "purge", "--service-name", gateway["name"], "--location", gateway["location"], "--no-wait")
+        # `az apim deletedservice purge` waits for longer than it takes and cannot be told not to; this request returns at once.
+        az(subscription, "rest", "--method", "delete", "--url", f"https://management.azure.com/subscriptions/{subscription}/providers/Microsoft.ApiManagement"
+           f"/locations/{gateway['location'].replace(' ', '').lower()}/deletedservices/{gateway['name']}?api-version=2024-05-01")
     for variant in VARIANTS:
         parameter_file(run, variant).unlink(missing_ok=True)
     print("Deletion requested. Run --check: only a clean report means everything is gone.")

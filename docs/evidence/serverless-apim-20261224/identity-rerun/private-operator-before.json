@@ -1,0 +1,13 @@
+{
+  "runId": "20261224-3",
+  "variant": "private",
+  "step": "operator-before",
+  "finishedAtUtc": "2026-12-24T05:32:30.642Z",
+  "operatorNetworkAllowed": false,
+  "reply": {
+    "address": "10.65.2.8",
+    "status": 0,
+    "error": "URLError: [Errno 111] Connection refused"
+  },
+  "pass": true
+}

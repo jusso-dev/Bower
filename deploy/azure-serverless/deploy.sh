@@ -119,23 +119,30 @@ if [[ "$publish_function" -eq 1 ]]; then
   (cd "$tmp_dir/publish" && zip -qr "$tmp_dir/bower-function.zip" .)
   echo "Deploying package to Function App '$fn_name' (Entra auth)..."
   if [[ "$private_network" -eq 1 ]]; then
-    blob="bower-function-$deployment_name.zip"
+    # Unique to this run: two publishes started in the same second must never share or delete one package.
+    blob="bower-function-$deployment_name-$$-$RANDOM$RANDOM$RANDOM.zip"
     az storage container create --account-name "$package_storage" -n bower-packages --auth-mode login -o none --only-show-errors
-    # Always remove the package, including when the deployment fails.
-    trap 'az storage blob delete --account-name "$package_storage" -c bower-packages -n "$blob" --auth-mode login -o none --only-show-errors || true; rm -rf "$tmp_dir"' EXIT
+    # Always remove the package, including when the deployment fails, and say so if that is refused.
+    remove_package() {
+      az storage blob delete --account-name "$package_storage" -c bower-packages -n "$blob" --auth-mode login -o none --only-show-errors ||
+        echo "WARNING: the package '$blob' is still in container 'bower-packages' of '$package_storage'. Delete it by hand." >&2
+      rm -rf "$tmp_dir"
+    }
+    trap remove_package EXIT
     az storage blob upload --account-name "$package_storage" -c bower-packages -n "$blob" -f "$tmp_dir/bower-function.zip" \
-      --auth-mode login --overwrite --no-progress -o none --only-show-errors
+      --auth-mode login --no-progress -o none --only-show-errors
     expiry="$(date -u -v+1H +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -d '+1 hour' +%Y-%m-%dT%H:%MZ)"
     # The signed link is a credential: it goes into an owner-only file and is never printed.
     (umask 077; printf '{"properties":{"packageUri":"%s","remoteBuild":false}}' "$(az storage blob generate-sas \
       --account-name "$package_storage" -c bower-packages -n "$blob" --permissions r --expiry "$expiry" \
       --https-only --as-user --auth-mode login --full-uri -o tsv --only-show-errors)" > "$tmp_dir/onedeploy.json")
     site="https://management.azure.com$(az functionapp show -g "$rg" -n "$fn_name" --query id -o tsv)"
-    # Resource Manager can append an HTML error page to a successful reply, so read the state separately.
+    # Resource Manager can append an HTML error page to a successful reply. The CLI then prints the reply as received;
+    # otherwise it prints indented JSON. Drop whitespace so both forms are read, and read the state separately.
     az rest --method put --url "$site/extensions/onedeploy?api-version=2024-04-01" \
       --body @"$tmp_dir/onedeploy.json" >"$tmp_dir/publish.json" 2>"$tmp_dir/publish.err" || {
         sed -E 's/sig=[^"& ]+/sig=<hidden>/g' "$tmp_dir/publish.err" >&2; exit 1; }
-    deployment_id="$(sed -n 's/.*"properties":{"id":"\([^"]*\)".*/\1/p' "$tmp_dir/publish.json" | head -1)"
+    deployment_id="$(tr -d '[:space:]' < "$tmp_dir/publish.json" | grep -oE '"properties":\{("[^"]*":("[^"]*"|[^,"{}]*),)*"id":"[^"]+"' | head -1 | sed 's/.*"id":"//; s/"$//' || true)"
     [[ -n "$deployment_id" ]] || { echo "ERROR: Azure did not return a deployment id for the package." >&2; exit 1; }
     deployment_state=""
     for _ in $(seq 1 60); do

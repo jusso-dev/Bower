@@ -3,7 +3,8 @@
 Deploys both versions of `deploy/azure-serverless`, tests them from outside through API Management, and reconciles every
 accepted event in Sentinel. Synthetic events only. **This creates billable Azure resources and Entra applications.**
 
-You need: Owner on a test subscription, permission to register Entra applications, Azure CLI, .NET SDK, Python 3 and
+You need: Owner on a test subscription; an Entra role that can register applications and grant their app roles, such as
+Cloud Application Administrator; Azure CLI, .NET SDK, Python 3 and
 openssl. Connect directly to the internet: a TLS-inspecting proxy removes the partner client certificate.
 
 ```bash
@@ -17,7 +18,7 @@ python3 -I $LAB/prepare.py --run-id $RUN --subscription $SUB --state-dir $STATE
 for V in simple private; do
   EXTRA=""; [ $V = private ] && EXTRA="--package-storage <storage-account>"
   ./deploy/azure-serverless/deploy.sh -g rg-bower-lab-$V-$RUN --subscription $SUB \
-    -p deploy/azure-serverless/parameters.lab-$V.local.bicepparam --apply --publish-function $EXTRA
+    -p deploy/azure-serverless/parameters.lab-$V-$RUN.local.bicepparam --apply --publish-function $EXTRA
   python3 -I $LAB/qualify.py grant      --variant $V --state-dir $STATE
   python3 -I $LAB/qualify.py functional --variant $V --state-dir $STATE
   python3 -I $LAB/qualify.py load       --variant $V --state-dir $STATE
@@ -36,8 +37,8 @@ python3 -I $LAB/qualify.py outage   --variant private --state-dir $STATE
 python3 -I $LAB/evidence.py --state-dir $STATE --output docs/evidence/serverless-apim-<date>
 python3 $LAB/capture.py --state-dir $STATE --output docs/evidence/serverless-apim-<date>/captures --chrome <chrome>
 python3 $LAB/cleanup.py --state-dir $STATE --confirm --wait
-python3 $LAB/cleanup.py --state-dir $STATE --check                      # only "clean": true means it is gone
-rm -r $STATE
+# Keep the state until the check is clean: it is the inventory another clean-up attempt needs.
+python3 $LAB/cleanup.py --state-dir $STATE --check && rm -r $STATE
 ```
 
 - `prepare.py` can be re-run after a failure; it continues from its state file.

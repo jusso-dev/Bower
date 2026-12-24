@@ -1,0 +1,137 @@
+{
+  "runId": "20261224-3",
+  "variant": "private",
+  "step": "sustain",
+  "finishedAtUtc": "2026-12-24T05:50:43.745Z",
+  "correlationId": "lab-sustain-mqnfcfrl",
+  "target": 400,
+  "achieved": 397.2,
+  "requests": 120000,
+  "statuses": {
+    "202": 119998,
+    "503": 2
+  },
+  "httpMs": {
+    "p50": 83.3,
+    "p95": 158.39,
+    "p99": 2298.49
+  },
+  "clientLagSecondsP95": 0.01,
+  "queueDepth": [
+    {
+      "second": -3,
+      "queued": 0
+    },
+    {
+      "second": 9,
+      "queued": 2363
+    },
+    {
+      "second": 22,
+      "queued": 4912
+    },
+    {
+      "second": 34,
+      "queued": 7130
+    },
+    {
+      "second": 47,
+      "queued": 9712
+    },
+    {
+      "second": 62,
+      "queued": 11883
+    },
+    {
+      "second": 74,
+      "queued": 15040
+    },
+    {
+      "second": 88,
+      "queued": 17524
+    },
+    {
+      "second": 103,
+      "queued": 18826
+    },
+    {
+      "second": 115,
+      "queued": 19522
+    },
+    {
+      "second": 128,
+      "queued": 19871
+    },
+    {
+      "second": 140,
+      "queued": 20124
+    },
+    {
+      "second": 153,
+      "queued": 20541
+    },
+    {
+      "second": 165,
+      "queued": 20323
+    },
+    {
+      "second": 178,
+      "queued": 20476
+    },
+    {
+      "second": 190,
+      "queued": 21152
+    },
+    {
+      "second": 202,
+      "queued": 21055
+    },
+    {
+      "second": 215,
+      "queued": 21091
+    },
+    {
+      "second": 227,
+      "queued": 20821
+    },
+    {
+      "second": 240,
+      "queued": 20900
+    },
+    {
+      "second": 252,
+      "queued": 22004
+    },
+    {
+      "second": 265,
+      "queued": 21599
+    },
+    {
+      "second": 277,
+      "queued": 22116
+    },
+    {
+      "second": 290,
+      "queued": 21609
+    }
+  ],
+  "drainSeconds": 76.9,
+  "deadLetters": 0,
+  "sentinel": {
+    "queryStatus": 200,
+    "accepted": 119998,
+    "arrived": 119998,
+    "missing": 0,
+    "missingIds": [],
+    "duplicateRows": 0,
+    "storedWithoutAcknowledgement": 0,
+    "secondsToArrive": {
+      "P50": 49.0551200883923,
+      "P95": 59.76483996818485,
+      "P99": 70.51516702193939,
+      "Max": 72.3447818
+    },
+    "pass": true
+  },
+  "pass": true
+}

@@ -182,17 +182,25 @@ class Lab:
             raise SystemExit("operator host gave no result: " + output[-300:])
         return json.loads(line[7:])
 
-    def arrived(self, correlation: str, expected: int, wait: int) -> dict:
+    def reconcile(self, correlation: str, accepted: set[str], wait: int) -> dict:
+        """Compare the identity of every acknowledged event with what Sentinel stored, not just the totals.
+
+        A request that got no clear answer may still have been stored, and could otherwise hide a lost event."""
         workspace = self.az("resource", "show", "--ids", self.out["workspaceResourceId"], "--query", "properties.customerId")
-        deadline, row = time.monotonic() + wait, {}
+        source, deadline, status, stored = f"BowerSecurity_CL | where CorrelationId == {json.dumps(correlation)}", time.monotonic() + wait, 0, {}
         while time.monotonic() < deadline:
-            _, rows = query(self, workspace, f"BowerSecurity_CL | where CorrelationId == {json.dumps(correlation)} | extend S=(ingestion_time()-TimeGenerated)/1s "
-                                             "| summarize N=count(), S=min(S) by EventId | summarize Rows=sum(N), Distinct=count(), P50=percentile(S,50), P95=percentile(S,95), Max=max(S)")
-            row = rows[0] if rows else {}
-            if row.get("Distinct", 0) >= expected:
+            status, rows = query(self, workspace, f"{source} | summarize N=count() by EventId")
+            stored = {row["EventId"]: row["N"] for row in rows}
+            if status == 200 and accepted <= stored.keys():
                 break
             time.sleep(15)
-        return row
+        _, timing = query(self, workspace, f"{source} | extend S=(ingestion_time()-TimeGenerated)/1s | summarize S=min(S) by EventId "
+                                           "| summarize P50=percentile(S,50), P95=percentile(S,95), P99=percentile(S,99), Max=max(S)")
+        missing = sorted(accepted - stored.keys())
+        return {"queryStatus": status, "accepted": len(accepted), "arrived": len(accepted & stored.keys()), "missing": len(missing), "missingIds": missing[:20],
+                "duplicateRows": sum(stored.values()) - len(stored), "storedWithoutAcknowledgement": len(stored.keys() - accepted),
+                "secondsToArrive": timing[0] if timing else {},
+                "pass": status == 200 and bool(accepted) and not missing and sum(stored.values()) == len(stored)}
 
     def write(self, step: str, result: dict) -> None:
         path = self.dir / f"{self.variant}-{step}.json"
@@ -332,8 +340,11 @@ def functional(lab: Lab, _: argparse.Namespace) -> dict:
     # Partner A allows 30 calls a minute and earlier calls count towards it, so the limit must trip within 31 more.
     codes, retry_after = [], None
     for _ in range(31):
-        status, headers, _, _ = lab.ingest(event("lab-partner-a-gateway", "rate"), "partner-a", token=None)
+        probe = event("lab-partner-a-gateway", "rate")
+        status, headers, _, elapsed = lab.ingest(probe, "partner-a", token=None)
         codes.append(status)
+        if status == 202:
+            accepted.append({"eventId": probe["eventId"], "kind": "rate-limit", "route": "partner-a", "sentAtUtc": probe["timeGenerated"], "httpMs": round(elapsed, 1)})
         if status == 429:
             retry_after = headers.get("retry-after")
             break
@@ -378,6 +389,7 @@ def load(lab: Lab, options: argparse.Namespace) -> dict:
         reason = f"{item['status']} attempt={item['attempt']} retry-after={item['retryAfter']} {item['reply'][:120]}"
         reasons[reason] = reasons.get(reason, 0) + 1
     summary["refusalReasons"], summary["refusals"] = reasons, refusals[:200]
+    lab.write("ids-load", {"eventIds": sorted(r[2] for r in results if r[0] >= 0)})
     print(json.dumps({k: v for k, v in summary.items() if k != "refusals"}, indent=2))
     return summary
 
@@ -430,10 +442,10 @@ def sentinel(lab: Lab, options: argparse.Namespace) -> dict:
     load_file = lab.dir / f"{lab.variant}-load.json"
     if load_file.exists():
         run = json.loads(load_file.read_text(encoding="utf-8"))["correlationId"]
-        _, result["load"] = query(lab, workspace, f"BowerSecurity_CL | where CorrelationId == {json.dumps(run)} | extend S=(ingestion_time()-TimeGenerated)/1s "
-                                                  "| summarize N=count(), S=min(S) by EventId | summarize Rows=sum(N), Distinct=count(), P50=percentile(S,50), P95=percentile(S,95), P99=percentile(S,99)")
+        sent = json.loads((lab.dir / f"{lab.variant}-ids-load.json").read_text(encoding="utf-8"))["eventIds"]
+        result["load"] = lab.reconcile(run, set(sent), options.wait)
     clean = all(item["queryStatus"] == 200 and item["rows"] == 0 for item in leaks)
-    result["pass"] = seen == wanted and duplicates == 0 and clean
+    result["pass"] = seen == wanted and duplicates == 0 and clean and result.get("load", {"pass": True})["pass"]
     print(json.dumps({k: v for k, v in result.items() if k != "rawMarkerRows"}, indent=2))
     print("raw markers found in Sentinel:", sum(item["rows"] or 0 for item in leaks), "| every marker query answered:", all(i["queryStatus"] == 200 for i in leaks))
     return result
@@ -462,15 +474,20 @@ def outage(lab: Lab, options: argparse.Namespace) -> dict:
     sent: list[str] = []
     refused: list[int] = []
 
-    def send() -> None:
+    def send() -> str | None:
         body = event(INTERNAL, "outage")
         for _ in range(5):
             status, _, _, _ = lab.ingest(body)
             if status in (200, 202):
                 sent.append(body["eventId"])
-                return
+                return body["eventId"]
             refused.append(status)
             time.sleep(2)
+        return None
+
+    def note_first(state: dict) -> None:
+        if (state.get("deadLetterMessages") or 0) > 0:
+            result.setdefault("firstDeadLetterSeenAtUtc", now())
 
     result: dict = {"blockedAtUtc": access("Disabled")}
     print("ingestion endpoint blocked", result["blockedAtUtc"], flush=True)
@@ -482,6 +499,7 @@ def outage(lab: Lab, options: argparse.Namespace) -> dict:
             count += 1
             if count % 6 == 0:
                 state = dead_letters()
+                note_first(state)
                 print(now(), "sent", len(sent), "dead letters", state.get("deadLetterMessages"), state.get("reasonCounts"), flush=True)
                 if (state.get("deadLetterMessages") or 0) >= 10:
                     result["deadLettersDuringOutage"] = {k: state.get(k) for k in ("deadLetterMessages", "reasonCounts")}
@@ -491,16 +509,19 @@ def outage(lab: Lab, options: argparse.Namespace) -> dict:
         result["restoredAtUtc"] = access("Enabled")
         print("ingestion endpoint restored", result["restoredAtUtc"], flush=True)
     listing = ", ".join(json.dumps(i) for i in sent)
-    limit, replays, arrived, rows = time.monotonic() + 1800, [], 0, 0
+    limit, replays, arrived, rows, canaries = time.monotonic() + 1800, [], 0, 0, []
     while time.monotonic() < limit:
         time.sleep(45)
-        # Prove the path is open with a fresh event before replaying, so a replay is not spent on a closed endpoint.
-        send()
+        # Prove the path is open with an event sent after the restore, so a replay is not spent on a closed endpoint.
+        # An older queued event that arrives late proves nothing about it.
+        canaries.append(send())
         listing = ", ".join(json.dumps(i) for i in sent)
         state = dead_letters()
+        note_first(state)
         _, answer = query(lab, workspace, f"BowerSecurity_CL | where EventId in ({listing}) | summarize N=count() by EventId | summarize Rows=sum(N), Distinct=count()")
         arrived, rows = (answer[0]["Distinct"], answer[0]["Rows"]) if answer else (0, 0)
-        _, fresh = query(lab, workspace, f"BowerSecurity_CL | where EventId in ({listing}) and ingestion_time() > datetime({result['restoredAtUtc']}) | count")
+        recent = ", ".join(json.dumps(i) for i in canaries if i) or "''"
+        _, fresh = query(lab, workspace, f"BowerSecurity_CL | where EventId in ({recent}) | count")
         print(now(), "sent", len(sent), "arrived", arrived, "dead letters", state.get("deadLetterMessages"), flush=True)
         if fresh and fresh[0]["Count"] > 0 and (state.get("deadLetterMessages") or 0) > 0:
             listed = lab.operate("GET", "/v1/dead-letters")
@@ -511,7 +532,9 @@ def outage(lab: Lab, options: argparse.Namespace) -> dict:
             break
     result.update({"accepted": len(sent), "refusedAttempts": refused, "arrived": arrived, "rows": rows, "duplicateRows": rows - arrived,
                    "replays": replays, "finalDeadLetters": dead_letters().get("deadLetterMessages")})
-    result["pass"] = arrived == len(sent) and bool(replays) and result["finalDeadLetters"] == 0
+    # The operator route itself must have replayed events; an empty queue alone does not show who emptied it.
+    result["replayedByOperatorRoute"] = sum(r["replay"].get("body", {}).get("replayed", 0) for r in replays if r["replay"]["status"] == 200)
+    result["pass"] = arrived == len(sent) == rows and result["replayedByOperatorRoute"] > 0 and result["finalDeadLetters"] == 0
     print(json.dumps({k: v for k, v in result.items() if k != "replays"}, indent=2))
     return result
 
@@ -549,8 +572,12 @@ def operator(lab: Lab, _: argparse.Namespace) -> dict:
     allowed = bool(state.get("operatorPrefixes"))
     reply = lab.operate("GET", "/v1/dead-letters")
     print("operator network", "allowed" if allowed else "not allowed", "->", reply)
-    expected = 200 if allowed else 0
-    return {"operatorNetworkAllowed": allowed, "reply": reply, "pass": reply["status"] == expected}
+    # Refused counts only when the host got its token and resolved the private address, so a broken host is not a pass.
+    result = {"operatorNetworkAllowed": allowed, "reply": reply, "pass": reply["status"] == 200 if allowed else reply["status"] == 0 and "address" in reply}
+    if not allowed:
+        # Kept apart: the same step runs again after the network is allowed.
+        lab.write("operator-before", {"runId": state["runId"], "variant": lab.variant, "step": "operator-before", "finishedAtUtc": now(), **result})
+    return result
 
 
 def update(lab: Lab, options: argparse.Namespace) -> dict:
@@ -566,39 +593,49 @@ def update(lab: Lab, options: argparse.Namespace) -> dict:
     if lab.variant == "private":
         command += ["--package-storage", state["packageStorage"]]
     run, stop, start = "update-" + "".join(random.choices(string.ascii_lowercase, k=8)), threading.Event(), time.monotonic()
-    events, phases = [], []
+    futures: list[concurrent.futures.Future] = []
+    phases, abandon = [], threading.Event()
 
-    def one(index: int) -> None:
+    def one(index: int) -> dict:
         delay = start + index / options.rate - time.monotonic()
         if delay > 0:
             time.sleep(delay)
         body, tries, began = event(INTERNAL, run), [], time.monotonic()
-        while time.monotonic() - began < 300:
+        status = 0
+        while time.monotonic() - began < 300 and not abandon.is_set():
             status, _, _, _ = lab.ingest(body, keep=True)
             if status in (200, 202):
                 break
             tries.append(status)
             time.sleep(2)
-        events.append({"second": round(began - start, 1), "failures": tries, "accepted": status in (200, 202), "waited": round(time.monotonic() - began, 1)})
+        return {"eventId": body["eventId"], "second": round(began - start, 1), "failures": tries, "accepted": status in (200, 202), "waited": round(time.monotonic() - began, 1)}
 
     def traffic() -> None:
         with concurrent.futures.ThreadPoolExecutor(max_workers=200) as pool:
             index = 0
             while not stop.is_set():
-                pool.submit(one, index)
+                futures.append(pool.submit(one, index))
                 index += 1
                 time.sleep(max(0, start + index / options.rate - time.monotonic()))
 
     sender = threading.Thread(target=traffic)
     sender.start()
-    time.sleep(20)
-    with (lab.dir / "deploy-update.log").open("w", encoding="utf-8") as log:
-        phases.append({"deployStarted": round(time.monotonic() - start, 1)})
-        code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=3000, check=False).returncode
-        phases.append({"deployFinished": round(time.monotonic() - start, 1), "exitCode": code})
-    time.sleep(60)
-    stop.set()
-    sender.join()
+    try:
+        time.sleep(20)
+        with (lab.dir / "deploy-update.log").open("w", encoding="utf-8") as log:
+            phases.append({"deployStarted": round(time.monotonic() - start, 1)})
+            code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=3000, check=False).returncode
+            phases.append({"deployFinished": round(time.monotonic() - start, 1), "exitCode": code})
+        time.sleep(60)
+    except BaseException:
+        abandon.set()
+        raise
+    finally:
+        # Never leave traffic running after a failed or interrupted deployment.
+        stop.set()
+        sender.join()
+    # result() re-raises anything a worker raised, so no submitted event can drop out of the count.
+    events = [future.result() for future in futures]
     statuses: dict[str, int] = {}
     for item in events:
         for status in item["failures"]:
@@ -610,41 +647,44 @@ def update(lab: Lab, options: argparse.Namespace) -> dict:
     result = {"correlationId": f"lab-{run}", "ratePerSecond": options.rate, "sent": len(events), "accepted": accepted, "neededRetry": len(affected), "failedAttemptsByStatus": statuses,
               "lostByProducersThatRetryOnlyAsDocumented": len(dropped), "longestWaitSeconds": max((e["waited"] for e in affected), default=0),
               "affectedFromSecond": affected[0]["second"] if affected else None, "affectedToSecond": affected[-1]["second"] if affected else None,
-              "phases": phases, "affected": affected[:300], "sentinel": lab.arrived(f"lab-{run}", accepted, 600)}
-    result["pass"] = code == 0 and accepted == len(events) and result["sentinel"].get("Distinct") == accepted and result["sentinel"].get("Rows") == accepted and not dropped
+              "phases": phases, "affected": affected[:300],
+              "sentinel": lab.reconcile(f"lab-{run}", {e["eventId"] for e in events if e["accepted"]}, 600)}
+    result["pass"] = code == 0 and accepted == len(events) and result["sentinel"]["pass"] and not dropped
     print(json.dumps({k: v for k, v in result.items() if k != "affected"}, indent=2))
     return result
 
 
-def limit_worker(host: str, token: str, correlation: str, rate: float, seconds: int, begin: float) -> list[tuple[int, float, float]]:
-    """One process of the load client. No retries: this measures what the service does at a given rate."""
+def limit_worker(host: str, token: str, correlation: str, rate: int, total: int, worker: int, workers: int, begin: float) -> list[tuple[int, float, float, str]]:
+    """One process of the load client, sending every WORKERS-th of TOTAL requests. No retries: this measures what the
+    service does at a given rate."""
     local, context = threading.local(), ssl.create_default_context()
 
-    def one(index: int) -> tuple[int, float, float]:
+    def one(index: int) -> tuple[int, float, float, str]:
         due = begin + index / rate
         if due > time.time():
             time.sleep(due - time.time())
-        lag, payload, started = time.time() - due, json.dumps({**event(INTERNAL, "limit"), "request": {"correlationId": correlation}}), time.monotonic()
+        body = {**event(INTERNAL, "limit"), "request": {"correlationId": correlation}}
+        lag, payload, started = time.time() - due, json.dumps(body), time.monotonic()
         try:
             if getattr(local, "connection", None) is None:
                 local.connection = http.client.HTTPSConnection(host, timeout=60, context=context)
             local.connection.request("POST", "/v1/events", payload, {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
             response = local.connection.getresponse()
             response.read()
-            return response.status, (time.monotonic() - started) * 1000, lag
+            return response.status, (time.monotonic() - started) * 1000, lag, body["eventId"]
         except (OSError, http.client.HTTPException):
             local.connection = None
-            return 0, (time.monotonic() - started) * 1000, lag
+            return 0, (time.monotonic() - started) * 1000, lag, body["eventId"]
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=128) as pool:
-        return list(pool.map(one, range(int(rate * seconds))))
+        return list(pool.map(one, range(worker, total, workers)))
 
 
 def sustain(lab: Lab, options: argparse.Namespace) -> dict:
     correlation, workers = "lab-sustain-" + "".join(random.choices(string.ascii_lowercase, k=8)), 5
     token, begin, depths = lab.producer(), time.time() + 3, []
     with concurrent.futures.ProcessPoolExecutor(workers) as pool:
-        futures = [pool.submit(limit_worker, lab.gateway, token, correlation, options.rate / workers, options.seconds, begin + n / options.rate) for n in range(workers)]
+        futures = [pool.submit(limit_worker, lab.gateway, token, correlation, options.rate, options.rate * options.seconds, n, workers, begin) for n in range(workers)]
         while not all(f.done() for f in futures):
             depths.append({"second": round(time.time() - begin), "queued": lab.queue_counts()["active"]})
             print(depths[-1], flush=True)
@@ -653,7 +693,7 @@ def sustain(lab: Lab, options: argparse.Namespace) -> dict:
     took, times, lags = time.time() - begin, sorted(r[1] for r in results), sorted(r[2] for r in results)
     at = lambda values, q: round(values[min(len(values) - 1, int(len(values) * q))], 2)  # noqa: E731
     statuses: dict[str, int] = {}
-    for status, _, _ in results:
+    for status, _, _, _ in results:
         statuses[str(status)] = statuses.get(str(status), 0) + 1
     ended, counts = time.time(), lab.queue_counts()
     while counts["active"] > 0 and time.time() - ended < 900:
@@ -661,24 +701,25 @@ def sustain(lab: Lab, options: argparse.Namespace) -> dict:
         counts = lab.queue_counts()
     result = {"correlationId": correlation, "target": options.rate, "achieved": round(len(results) / took, 1), "requests": len(results), "statuses": statuses,
               "httpMs": {"p50": at(times, .5), "p95": at(times, .95), "p99": at(times, .99)}, "clientLagSecondsP95": at(lags, .95), "queueDepth": depths,
-              "drainSeconds": round(time.time() - ended, 1), "deadLetters": counts["deadLetter"], "sentinel": lab.arrived(correlation, statuses.get("202", 0), 900)}
-    result["pass"] = result["sentinel"].get("Distinct", 0) >= statuses.get("202", 0) and counts["deadLetter"] == 0
+              "drainSeconds": round(time.time() - ended, 1), "deadLetters": counts["deadLetter"],
+              "sentinel": lab.reconcile(correlation, {r[3] for r in results if r[0] in (200, 202)}, 900)}
+    result["pass"] = result["sentinel"]["pass"] and counts["deadLetter"] == 0
     print(json.dumps({k: v for k, v in result.items() if k != "queueDepth"}, indent=2))
     return result
 
 
 def limit(lab: Lab, options: argparse.Namespace) -> dict:
-    steps, workers = [], 5
+    steps, workers, acknowledged = [], 5, {}
     for rate in (100, 200, 400, 800, 1200):
         correlation = "lab-limit-" + "".join(random.choices(string.ascii_lowercase, k=8))
         token, begin = lab.producer(), time.time() + 3
         with concurrent.futures.ProcessPoolExecutor(workers) as pool:
-            futures = [pool.submit(limit_worker, lab.gateway, token, correlation, rate / workers, options.seconds, begin + n / rate) for n in range(workers)]
+            futures = [pool.submit(limit_worker, lab.gateway, token, correlation, rate, rate * options.seconds, n, workers, begin) for n in range(workers)]
             results = [r for f in futures for r in f.result()]
         took, times, lags = time.time() - begin, sorted(r[1] for r in results), sorted(r[2] for r in results)
         at = lambda values, q: round(values[min(len(values) - 1, int(len(values) * q))], 2)  # noqa: E731
         statuses: dict[str, int] = {}
-        for status, _, _ in results:
+        for status, _, _, _ in results:
             statuses[str(status)] = statuses.get(str(status), 0) + 1
         depth, drain = lab.queue_counts()["active"], time.monotonic()
         while lab.queue_counts()["active"] > 0 and time.monotonic() - drain < 240:
@@ -687,16 +728,17 @@ def limit(lab: Lab, options: argparse.Namespace) -> dict:
                 "httpMs": {"p50": at(times, .5), "p95": at(times, .95), "p99": at(times, .99)}, "clientLagSecondsP95": at(lags, .95),
                 "queuedAtEnd": depth, "drainSeconds": round(time.monotonic() - drain, 1)}
         errors = 1 - statuses.get("202", 0) / len(results)
-        step["stoppedBecause"] = "the test client could not keep up" if step["clientLagSecondsP95"] > 1 and at(times, .5) < 500 else \
+        step["stoppedBecause"] = "requests backed up in the test client" if step["clientLagSecondsP95"] > 1 else \
             "more than 1% of requests failed" if errors > .01 else "replies slower than 3 s at p95" if step["httpMs"]["p95"] > 3000 else None
         steps.append(step)
+        acknowledged[correlation] = {r[3] for r in results if r[0] in (200, 202)}
         print(json.dumps(step), flush=True)
         if step["stoppedBecause"]:
             break
     for step in steps:
-        step["sentinel"] = lab.arrived(step["correlationId"], step["statuses"].get("202", 0), 600)
-        print(step["target"], "accepted", step["statuses"].get("202", 0), "in Sentinel", step["sentinel"], flush=True)
-    return {"steps": steps, "pass": all(s["sentinel"].get("Distinct", 0) >= s["statuses"].get("202", 0) for s in steps)}
+        step["sentinel"] = lab.reconcile(step["correlationId"], acknowledged[step["correlationId"]], 600)
+        print(step["target"], step["sentinel"], flush=True)
+    return {"steps": steps, "pass": all(s["sentinel"]["pass"] for s in steps)}
 
 
 def main() -> int:
@@ -709,6 +751,8 @@ def main() -> int:
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--wait", type=int, default=420, help="seconds to wait for Sentinel to show every accepted event")
     options = parser.parse_args()
+    if options.rate < 1 or options.seconds < 1:
+        parser.error("--rate and --seconds must be at least 1")
     os.umask(0o077)
     lab = Lab(options.state_dir.expanduser(), options.variant)
     result = steps[options.step](lab, options)
