@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Copy the results of a live run into docs/evidence with every tenant identifier removed.
 
-Fails closed: if any GUID, IP address, e-mail address or known secret from the run survives
-in an output file, nothing is kept.
+Fails closed: files are prepared and scanned in a private temporary directory. If any GUID, IP address,
+e-mail address or known secret from the run survives, or the tool is interrupted, nothing reaches the output.
 
 Usage: evidence.py --state-dir <dir> --output docs/evidence/<run>
 """
@@ -13,7 +13,9 @@ import hashlib
 import json
 import pathlib
 import re
+import shutil
 import sys
+import tempfile
 
 SOURCES = ("functional", "load", "operator", "update", "limit", "sustain", "outage", "sentinel", "alert", "all-tables-privacy")
 GUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
@@ -39,7 +41,7 @@ def main() -> int:
     for key, partner in state["partners"].items():
         names[partner["clientId"]], names[partner["principalId"]], names[partner["thumbprint"]] = f"<{key}-client>", f"<{key}-principal>", f"<{key}-thumbprint>"
 
-    options.output.mkdir(parents=True, exist_ok=True)
+    staging = tempfile.TemporaryDirectory(prefix="bower-evidence-")
     written: list[pathlib.Path] = []
     for variant in ("simple", "private"):
         for path in sorted(state_dir.glob(f"{variant}-*")):
@@ -53,7 +55,7 @@ def main() -> int:
             text = GUID.sub(lambda match: "event-" + hashlib.sha256(match.group().lower().encode()).hexdigest()[:12], text)
             # The synthetic token has the shape of a real one, which secret scanners rightly flag.
             text = re.sub(r"ghp_\w+", "<synthetic-github-token>", text)
-            target = options.output / path.name
+            target = pathlib.Path(staging.name) / path.name
             target.write_text(text, encoding="utf-8")
             written.append(target)
 
@@ -64,12 +66,14 @@ def main() -> int:
         problems += [f"{target.name}: address {ip}" for ip in set(ADDRESS.findall(text)) if not ip.startswith(DOCUMENTATION)]
         problems += [f"{target.name}: secret" for secret in secrets if secret and secret in text]
     if problems:
-        for target in written:
-            target.unlink()
+        staging.cleanup()
         print("Refused; identifiers survived:\n  " + "\n  ".join(problems), file=sys.stderr)
         return 1
+    options.output.mkdir(parents=True, exist_ok=True)
     for target in written:
+        shutil.copyfile(target, options.output / target.name)
         print(f"{target.stat().st_size:>8}  {target.name}")
+    staging.cleanup()
     return 0
 
 

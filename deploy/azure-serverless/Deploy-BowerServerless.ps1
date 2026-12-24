@@ -149,4 +149,6 @@ if ($PublishFunction) {
     }
 }
 
-Write-Host "`nDeployment complete. Run ./deploy/azure-serverless/Test-BowerServerless.ps1 -ResourceGroupName $ResourceGroupName to verify posture."
+$privateHint = if ($raw -match 'param\s+enablePrivateNetworking\s*=\s*true') { ' -Private' } else { '' }
+Write-Host "`nDeployment complete. Verify the posture of this deployment with:"
+Write-Host "  ./deploy/azure-serverless/Test-BowerServerless.ps1 -ResourceGroupName $ResourceGroupName -Subscription $Subscription$privateHint"

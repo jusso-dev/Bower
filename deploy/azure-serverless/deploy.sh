@@ -198,4 +198,7 @@ if [[ "$publish_function" -eq 1 ]]; then
 fi
 
 echo ""
-echo "Deployment complete. Run ./deploy/azure-serverless/verify.sh --resource-group $rg to verify posture."
+verify_hint="./deploy/azure-serverless/verify.sh --resource-group $rg --subscription $subscription"
+if [[ "$private_network" -eq 1 ]]; then verify_hint+=" --private"; fi
+echo "Deployment complete. Verify the posture of this deployment with:"
+echo "  $verify_hint"

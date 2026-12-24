@@ -145,7 +145,7 @@ The script prints the target subscription and tenant before it does anything.
 ### 4. Verify posture and prove Sentinel delivery
 
 ```bash
-./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless
+./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless --subscription <subscription-id>
 ```
 
 Then send an authenticated canary event to the `internalIngestUrl` output and confirm arrival in `BowerSecurity_CL` using a separate read-only Log Analytics identity. HTTP `202` confirms enqueue (durable mode) or Logs Ingestion acceptance (direct mode), never Sentinel indexing on its own.
@@ -211,7 +211,7 @@ outage:
 Verify private deployments with:
 
 ```bash
-./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless --private
+./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless --subscription <subscription-id> --private
 ```
 
 ## Indicative monthly cost bands (Australia East)
@@ -266,7 +266,7 @@ API Management request logs are written to the workspace's `AzureDiagnostics` ta
 
 ```bash
 # Dry-run preview (default)
-./deploy/azure-serverless/destroy.sh --resource-group rg-bower-serverless
+./deploy/azure-serverless/destroy.sh --resource-group rg-bower-serverless --subscription <subscription-id>
 
 # Explicit deletion
 BOWER_ALLOW_DESTROY=yes ./deploy/azure-serverless/destroy.sh --resource-group rg-bower-serverless --subscription <subscription-id> --confirm
