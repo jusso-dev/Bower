@@ -1,12 +1,13 @@
 using System.Text.Json;
 using Bower.Collector;
 using Bower.Evidence;
+using Bower.Pipeline;
 
 namespace Bower.UnitTests;
 
 /// <summary>
 /// The output names live in separate lists (#251 items 5 and 6): what CollectorSettings accepts
-/// for BOWER_OUTPUT, the settings schema, and ProbeOutcomes.SentinelOutputs. These tests read
+/// for BOWER_OUTPUT, the settings schema, the pipeline builder and ProbeOutcomes.SentinelOutputs. These tests read
 /// CollectorSettings through its public API only, by trying each candidate value.
 /// </summary>
 public sealed class OutputNameListTests
@@ -72,6 +73,20 @@ public sealed class OutputNameListTests
         // "none" is the absence of an output, so it is not an output entry in the schema.
         Assert.Equal(AcceptedOutputs().Where(output => output != "none"), listed);
     }
+
+    [Fact]
+    public void PipelineValidator_AcceptsExactlyTheOutputsTheCollectorRuns()
+    {
+        // "none" is the absence of an output, so a pipeline cannot name it.
+        Assert.All(Candidates, output => Assert.Equal(output != "none" && Accepted(output), PipelineAccepts(output)));
+    }
+
+    private static bool PipelineAccepts(string output) =>
+        PipelineValidator.Validate(new TelemetryPipeline(
+            "output-name-list", "Output name list", "1.0.0", "One source to one output",
+            [new PipelineNode("in", PipelineNodeKind.Source, "http-collector"), new PipelineNode("out", PipelineNodeKind.Output, output)],
+            [new PipelineEdge("in", "out")],
+            [])).IsValid;
 
     [Fact]
     public void SentinelOutputs_ListsEveryAcceptedOutputThatDeliversToSentinel()

@@ -26,7 +26,7 @@ function az {
 $failures = 0
 # Azure leaves out empty properties, and strict mode refuses to read a missing one.
 function Get-Value($object, $name) { if ($object -and $object.PSObject.Properties[$name]) { $object.$name } }
-function Get-Criterion($rule) { @(Get-Value (Get-Value $rule 'criteria') 'allOf')[0] }
+function Get-Criterion($rule) { Get-Value (Get-Value $rule 'criteria') 'allOf' | Select-Object -First 1 }
 function Test-WatchesQueue($rule, $queue) {
     @(Get-Value (Get-Criterion $rule) 'dimensions' | Where-Object {
             $_ -and $_.name -eq 'EntityName' -and $_.operator -eq 'Include' -and $_.values -contains $queue }).Count -gt 0
@@ -91,7 +91,7 @@ if ($sb) {
     $rules = @(az monitor metrics alert list -g $ResourceGroupName | ConvertFrom-Json | Where-Object {
             (Get-Value $_ 'enabled') -and (Get-Value $_ 'scopes') -contains $b.id -and (Test-WatchesQueue $_ $queue) })
     foreach ($rule in @{ Name = 'dead-letter'; Metric = 'DeadletteredMessages' }, @{ Name = 'backlog'; Metric = 'ActiveMessages' }) {
-        $found = @($rules | Where-Object { (Get-Criterion $_).metricName -eq $rule.Metric })
+        $found = @($rules | Where-Object { (Get-Value (Get-Criterion $_) 'metricName') -eq $rule.Metric })
         if ($found.Count -eq 0) {
             Fail "No enabled $($rule.Name) alert watches queue '$queue' on '$sb'"
         } elseif (-not ($found | Where-Object { @(Get-Value $_ 'actions' | Where-Object { $_ }).Count -gt 0 })) {

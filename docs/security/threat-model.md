@@ -341,7 +341,8 @@ evidence.
 - Local management exposure: HTTP listener defaults to loopback and has body limit.
   Named pipe and Unix socket transports remain required.
 - Supply chain: central pinned packages, restore vulnerability audit, warnings as
-  errors. SBOM, CodeQL, container scanning, signing and provenance remain required.
+  errors. CodeQL scans C#, TypeScript, Python and workflow files on pull requests, on `main` and weekly; it
+  reports and does not block. SBOM, container scanning, signing and provenance remain required.
 
 ## Residual risks
 
