@@ -49,7 +49,7 @@ The first events into each new table were slower: a median of 368 s on the simpl
 ## Captures
 
 These images are renderings of live Azure CLI output, taken before teardown. They are not Azure portal screenshots. Each
-has a text copy with the same name in [`captures`](captures/).
+has a text copy with the same name in the `captures` folder.
 
 **One event from the internet through API Management to Sentinel.** The tax file number was masked before storage.
 
