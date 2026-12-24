@@ -14,28 +14,28 @@
     "seed:preview": "node scripts/seed-preview.mjs"
   },
   "dependencies": {
-    "@azure/msal-browser": "5.31.2",
-    "@azure/msal-react": "5.9.0",
+    "@azure/msal-browser": "5.32.0",
+    "@azure/msal-react": "5.9.1",
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource/ibm-plex-mono": "5.3.2",
-    "lucide-react": "1.91.0",
+    "lucide-react": "1.94.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router-dom": "7.18.7"
+    "react-router-dom": "7.18.8"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@tanstack/oracles": "^0.0.7",
     "@testing-library/react": "16.3.3",
     "@types/node": "26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "fast-check": "^4.11.0",
     "jsdom": "31.3.0",
-    "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2"
   }
 }
