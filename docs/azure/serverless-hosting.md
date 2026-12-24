@@ -190,8 +190,17 @@ network access from Azure Resource Manager. `Deploy-BowerServerless.ps1` does no
 ### Operate dead letters on a private Function
 
 API Management deliberately does not expose the operator routes, so `GET /v1/dead-letters` and
-`POST /v1/dead-letters/replay` work only from a host inside the VNet or a peered network (for example through your
-VPN, ExpressRoute or a jump host). Arrange that access before go-live: you need it to recover from an outage.
+`POST /v1/dead-letters/replay` need a private path to the Function. **By default nobody has one:** the network security
+group admits only the Function and API Management. Arrange access before go-live, because you need it to recover from an
+outage:
+
+1. Connect your operators' network (hub, VPN or jump-host network) to the stack's VNet with peering in both directions.
+2. Link the private DNS zone `privatelink.azurewebsites.net` to that network, so the Function's name resolves privately.
+3. Set `operatorSourceAddressPrefixes` to that network's ranges, for example `['10.66.0.0/24']`, and redeploy. This opens
+   HTTPS to the stack's private endpoints; every service behind them still requires an Entra role.
+4. Give the operator identity `Bower.Viewer` or `Bower.Operator`. A jump host can use its own managed identity, so no
+   secret is stored on it. Assign the role before its first token request: Azure caches managed identity tokens for up
+   to a day.
 
 Verify private deployments with:
 
@@ -211,7 +220,20 @@ Excluding Log Analytics / Sentinel per-GB ingestion charges:
 
 - **No Management Console or Management API:** Dead-letter inspection (`GET /v1/dead-letters`) and replay (`POST /v1/dead-letters/replay`) are called directly on the Function App with an Entra operator token (`Bower.Viewer` / `Bower.Operator`), not via the web console. Operator DLQ routes are intentionally omitted from the APIM producer gateway.
 - **No tamper-evident local ledger or stateful suppression windows:** Use the full collector stack (`deploy/azure/` or on-premises) where a SQLite WAL ledger, AMA spool output, or pack parser endpoints (`/v1/packs/...`) are required.
-- **Live qualification status:** Both versions were deployed with these scripts and tested end to end in `australiaeast` on 24 December 2026 ([`serverless-apim-20261224`](../evidence/serverless-apim-20261224/README.md)). Outage recovery was tested on the simple version only. Load was one minute per stack, so this is not a soak; see the evidence for everything that was not tested.
+- **Live qualification status:** Both versions were deployed with these scripts and tested end to end in `australiaeast` on 24 December 2026 ([`serverless-apim-20261224`](../evidence/serverless-apim-20261224/README.md)). Outage recovery, updates under live traffic, and rates up to 800 events a second in bursts and 400 a second for 5 minutes were also tested on the private version. None of this is a soak; see the evidence for everything that was not tested.
+
+## Updating a running stack
+
+Re-run `deploy.sh --apply --publish-function` with the new code or parameters. In the live test, a redeploy with a new
+package under steady traffic answered `503` for about 10 seconds. Producers that retried with the same `eventId` lost
+nothing, and the longest wait was 13 seconds. Producers must retry `429`, `5xx` and connection failures for at least a
+minute; one that gives up at once loses events during an update.
+
+## Capacity
+
+By default API Management allows each internal producer identity 6,000 requests a minute (100 a second) and answers `429`
+above that. Raise `internalRateLimitCalls` for a busier producer. See the
+[live evidence](../evidence/serverless-apim-20261224/README.md) for the rates that were tested.
 
 ## Alerts for undelivered events
 

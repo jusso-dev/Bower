@@ -25,10 +25,18 @@ for V in simple private; do
 done
 python3 -I $LAB/qualify.py outage --variant simple --state-dir $STATE   # 15 to 45 minutes
 
+# Private version: operator network, live update, capacity, then the outage through the operator host
+python3 -I $LAB/qualify.py operator --variant private --state-dir $STATE              # refused before the setting
+python3 -I $LAB/qualify.py update   --variant private --state-dir $STATE --rate 10    # adds the setting, under traffic
+python3 -I $LAB/qualify.py operator --variant private --state-dir $STATE              # allowed after it
+python3 -I $LAB/qualify.py limit    --variant private --state-dir $STATE --seconds 40
+python3 -I $LAB/qualify.py sustain  --variant private --state-dir $STATE --rate 400 --seconds 300
+python3 -I $LAB/qualify.py outage   --variant private --state-dir $STATE
+
 python3 -I $LAB/evidence.py --state-dir $STATE --output docs/evidence/serverless-apim-<date>
 python3 $LAB/capture.py --state-dir $STATE --output docs/evidence/serverless-apim-<date>/captures --chrome <chrome>
-python3 $LAB/cleanup.py --state-dir $STATE --confirm
-python3 $LAB/cleanup.py --state-dir $STATE --check                      # repeat until clean
+python3 $LAB/cleanup.py --state-dir $STATE --confirm --wait
+python3 $LAB/cleanup.py --state-dir $STATE --check                      # only "clean": true means it is gone
 rm -r $STATE
 ```
 

@@ -109,6 +109,10 @@ def egress_ip() -> str:
     return connection.getresponse().read().decode().strip()
 
 
+def parameter_file(run_id: str, variant: str) -> pathlib.Path:
+    return STACK / f"parameters.lab-{variant}-{run_id}.local.bicepparam"
+
+
 def parameters(variant: str, state: dict, publisher: str) -> str:
     spec = VARIANTS[variant]
     scopes = [
@@ -145,6 +149,9 @@ param publisherEmail = '{publisher}'
 param partners = [
 {''.join(partners)}]
 param enablePrivateNetworking = {spec['private']}
+param operatorSourceAddressPrefixes = [{' '.join(repr(p) for p in state.get('operatorPrefixes', []))}]
+param alertActionGroupResourceIds = [{' '.join(repr(g) for g in state.get('actionGroups', []))}]
+param internalRateLimitCalls = {state.get('internalRateLimitCalls', 6000)}
 param tags = {{
   Project: 'bower-lab'
   RunId: '{state['runId']}'
@@ -159,6 +166,8 @@ def main() -> None:
     parser.add_argument("--subscription", required=True)
     parser.add_argument("--state-dir", required=True, type=pathlib.Path)
     parser.add_argument("--publisher-email", default="security-ops@example.com")
+    parser.add_argument("--variants", nargs="+", choices=tuple(VARIANTS), default=list(VARIANTS))
+    parser.add_argument("--alert-email", help="address that receives the lab's Azure Monitor alerts")
     options = parser.parse_args()
 
     os.umask(0o077)
@@ -201,7 +210,7 @@ def main() -> None:
     print("identities: 5 applications created, roles assigned")
 
     tags = ["Project=bower-lab", f"RunId={options.run_id}", "Purpose=serverless-apim-qualification"]
-    groups = {"identity": f"rg-bower-lab-id-{options.run_id}", **{v: f"rg-bower-lab-{v}-{options.run_id}" for v in VARIANTS}}
+    groups = {"identity": f"rg-bower-lab-id-{options.run_id}", **{v: f"rg-bower-lab-{v}-{options.run_id}" for v in options.variants}}
     for key, group in groups.items():
         az(options.subscription, "group", "create", "--name", group, "--location", LOCATION, "--tags", *tags)
         state["resourceGroups"][key] = group
@@ -217,8 +226,22 @@ def main() -> None:
     certificate(directory, "wrong-client")
     print("partners: 2 managed identities, 3 client certificates")
 
-    for variant in VARIANTS:
-        target = STACK / f"parameters.lab-{variant}.local.bicepparam"
+    if "private" in options.variants and "packageStorage" not in state:
+        # deploy.sh --package-storage: identity only, and the signed-in operator may write packages to it.
+        name = "bwpkg" + uuid.uuid4().hex[:12]
+        account_id = az(options.subscription, "storage", "account", "create", "-g", groups["identity"], "-n", name, "-l", LOCATION, "--sku", "Standard_LRS",
+                        "--allow-shared-key-access", "false", "--allow-blob-public-access", "false", "--min-tls-version", "TLS1_2", "--tags", *tags)["id"]
+        az(options.subscription, "role", "assignment", "create", "--assignee-object-id", graph.call("GET", "/me?$select=id")["id"], "--assignee-principal-type", "User",
+           "--role", "Storage Blob Data Contributor", "--scope", account_id)
+        state["packageStorage"] = name
+        save()
+    if options.alert_email and "actionGroups" not in state:
+        state["actionGroups"] = [az(options.subscription, "monitor", "action-group", "create", "-g", groups["identity"], "-n", "ag-bower-lab", "--short-name", "bowerlab",
+                                    "--action", "email", "operator", options.alert_email, "--tags", *tags)["id"]]
+        save()
+
+    for variant in options.variants:
+        target = parameter_file(options.run_id, variant)
         ignored = subprocess.run(["git", "check-ignore", "-q", str(target)], cwd=REPO, check=False).returncode == 0
         if not ignored:
             raise SystemExit(f"{target.name} is not git-ignored; refusing to write tenant identifiers into the repository.")

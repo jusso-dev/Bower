@@ -219,6 +219,9 @@ param apimSubnetPrefix string = '10.65.1.0/24'
 @description('Private Endpoints subnet CIDR (default-deny NSG).')
 param privateEndpointsSubnetPrefix string = '10.65.2.0/24'
 
+@description('Networks (IPv4 CIDRs) from which operators may reach the private endpoints over HTTPS, for example a peered hub, VPN or jump-host subnet. Empty refuses everything except the Function and API Management, so dead letters cannot be listed or replayed.')
+param operatorSourceAddressPrefixes array = []
+
 @description('Extra Azure resource tags merged onto all deployed resources.')
 param tags object = {}
 
@@ -315,12 +318,30 @@ var effectiveWorkspaceResourceId = !empty(existingWorkspaceResourceId)
 // 2. Optional Lean VNet, NSG, and Private DNS Zones (only when enablePrivateNetworking=true)
 // ============================================================================
 
+var operatorNetworkRules = empty(operatorSourceAddressPrefixes)
+  ? []
+  : [
+      {
+        name: 'AllowOperatorsToPrivateEndpointsHttps'
+        properties: {
+          priority: 130
+          direction: 'Inbound'
+          access: 'Allow'
+          protocol: 'Tcp'
+          sourceAddressPrefixes: operatorSourceAddressPrefixes
+          sourcePortRange: '*'
+          destinationAddressPrefix: privateEndpointsSubnetPrefix
+          destinationPortRange: '443'
+        }
+      }
+    ]
+
 resource nsgPrivateEndpoints 'Microsoft.Network/networkSecurityGroups@2024-05-01' = if (enablePrivateNetworking) {
   name: 'nsg-${cleanPrefix}-pe'
   location: regionGuard
   tags: commonTags
   properties: {
-    securityRules: [
+    securityRules: concat(operatorNetworkRules, [
       {
         name: 'AllowFunctionToPrivateEndpointsHttps'
         properties: {
@@ -373,7 +394,7 @@ resource nsgPrivateEndpoints 'Microsoft.Network/networkSecurityGroups@2024-05-01
           destinationPortRange: '*'
         }
       }
-    ]
+    ])
   }
 }
 

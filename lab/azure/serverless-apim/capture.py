@@ -137,7 +137,7 @@ def private(shot: Capture) -> None:
 
     shot.kql("AzureDiagnostics | where ResourceProvider == 'MICROSOFT.APIMANAGEMENT' | summarize Requests=count() by Api=apiId_s, Status=toint(responseCode_d) "
              "| extend Status=iff(isnull(Status), 'not recorded', tostring(Status)), Api=iff(isempty(Api), 'not recorded', Api) | order by Api asc, Status asc")
-    shot.kql("BowerSecurity_CL | where CorrelationId startswith 'lab-load-' | summarize Rows=count(), DistinctEvents=dcount(EventId, 4)")
+    shot.kql("BowerSecurity_CL | where CorrelationId startswith 'lab-load-' | summarize N=count() by EventId | summarize Rows=sum(N), DistinctEvents=count()")
     shot.save("06-private-gateway-log-and-load", "Gateway request log, and the 3,000-event load in Sentinel")
 
 
@@ -155,8 +155,54 @@ def simple(shot: Capture) -> None:
            f"?api-version=2019-05-05-preview&targetResourceGroup={shot.lab.group}&timeRange=1d")
     shot.run("rest", "--method", "get", "--url", url, "--query",
              "value[].{Alert:name, State:properties.essentials.monitorCondition, Fired:properties.essentials.startDateTime, Resolved:properties.essentials.monitorConditionResolvedDateTime}")
-    shot.kql("BowerSecurity_CL | where CorrelationId == 'lab-outage' | summarize Rows=count(), DistinctEvents=dcount(EventId, 4)")
+    shot.kql("BowerSecurity_CL | where CorrelationId == 'lab-outage' | summarize N=count() by EventId | summarize Rows=sum(N), DistinctEvents=count()")
     shot.save("07-simple-outage-recovery", f"Outage: alert fired, one replay recovered the dead letters, all {outage['accepted']} events arrived")
+
+
+def operations(shot: Capture) -> None:
+    """Operator access, live update, capacity and outage recovery on the private version."""
+    lab, group = shot.lab, ("-g", shot.lab.group)
+    read = lambda step: json.loads((lab.dir / f"private-{step}.json").read_text(encoding="utf-8"))  # noqa: E731
+    before, change, bursts, held, outage = (read(s) for s in ("operator-before", "update", "limit", "sustain", "outage"))
+
+    shot.run("network", "nsg", "rule", "list", *group, "--nsg-name", "nsg-bwprv-pe", "--query",
+             "sort_by([],&priority)[].{Priority:priority, Rule:name, Access:access, From:sourceAddressPrefix || sourceAddressPrefixes[0]}")
+    shot.run("network", "vnet", "peering", "list", "-g", lab.state["resourceGroups"]["identity"], "--vnet-name", "vnet-operator", "--query", "[].{Peering:name, State:peeringState}")
+    shot.note("Operator host, own managed identity: GET /v1/dead-letters before the setting (recorded earlier in the run)", f"no HTTP response: {before['reply'].get('error', '')}")
+    now_reply = lab.operate("GET", "/v1/dead-letters")
+    shot.note("Operator host, own managed identity: the same request now", f"HTTP {now_reply['status']} from {now_reply['address']}  {json.dumps(now_reply.get('body'))}")
+    shot.save("01-operator-network", "Operators reach the private Function only from an allowed network")
+
+    phases = {k: v for item in change["phases"] for k, v in item.items()}
+    shot.note(f"Recorded by the test client: {change['ratePerSecond']} events a second while deploy.sh --apply --publish-function ran for {phases['deployFinished'] - phases['deployStarted']:.0f} s",
+              f"sent {change['sent']}  accepted {change['accepted']}  needed a retry {change['neededRetry']}  failed attempts by status {json.dumps(change['failedAttemptsByStatus'])}\n"
+              f"first and last affected event: {change['affectedFromSecond']} s and {change['affectedToSecond']} s  longest wait {change['longestWaitSeconds']} s")
+    exact = "| summarize N=count() by CorrelationId, EventId | summarize Rows=sum(N), DistinctEvents=count() by CorrelationId"
+    shot.kql(f"BowerSecurity_CL | where CorrelationId == '{change['correlationId']}' {exact}")
+    shot.save("02-live-update", "Redeploying under live traffic lost no events")
+
+    rows = ["Target/s  Achieved/s  Requests  Accepted  Other                     p50 ms   p95 ms   Run id"]
+    for step in [*bursts["steps"], held]:
+        other = ", ".join(f"{'no reply' if k == '0' else k}: {v}" for k, v in step["statuses"].items() if k != "202") or "-"
+        rows.append(f"{step['target']:<9} {step['achieved']:<11} {step['requests']:<9} {step['statuses']['202']:<9} {other:<25} {step['httpMs']['p50']:<8} {step['httpMs']['p95']:<8} {step['correlationId']}")
+    shot.note("Recorded by the test client: 40-second bursts, then 400 a second for 5 minutes. No retries. At 1,200 the client itself fell behind.", "\n".join(rows))
+    depth = [f"{d['second']}s: {d['queued']}" for d in held["queueDepth"]][::3]
+    shot.note("Queue depth during the 5 minutes (Azure Resource Manager)", "  ".join(depth) + f"\nempty {held['drainSeconds']} s after the last request")
+    shot.kql(f"BowerSecurity_CL | where CorrelationId startswith 'lab-limit-' or CorrelationId startswith 'lab-sustain-' {exact} | order by Rows asc")
+    shot.save("03-capacity", "Every accepted event reached Sentinel once, at every rate tested")
+
+    resource = lab.az("servicebus", "namespace", "show", *group, "-n", lab.out["serviceBusNamespace"].split(".")[0], "--query", "id")
+    shot.run("monitor", "metrics", "list", "--resource", resource, "--metric", "DeadletteredMessages", "--aggregation", "Maximum", "--interval", "PT1M",
+             "--start-time", outage["firstDeadLetterSeenAtUtc"][:14] + "50:00Z", "--end-time", (datetime.datetime.fromisoformat(outage["firstDeadLetterSeenAtUtc"].replace("Z", "+00:00")) + datetime.timedelta(minutes=19)).strftime("%Y-%m-%dT%H:%M:00Z"), "--filter", "EntityName eq 'bower-events'",
+             "--query", "value[0].timeseries[0].data[].{Minute:timeStamp, DeadLetters:maximum}")
+    shot.note("Operator host: listed, then replayed with one POST /v1/dead-letters/replay (recorded during the run)",
+              f"listed {json.dumps(outage['replay']['listed']['body'])}\nreplayed {json.dumps(outage['replay']['replay']['body'])}")
+    url = (f"https://management.azure.com/subscriptions/{lab.state['subscriptionId']}/providers/Microsoft.AlertsManagement/alerts"
+           f"?api-version=2019-05-05-preview&targetResourceGroup={lab.group}&timeRange=1d")
+    shot.run("rest", "--method", "get", "--url", url, "--query",
+             "value[].{Alert:name, State:properties.essentials.monitorCondition, Fired:properties.essentials.startDateTime, Resolved:properties.essentials.monitorConditionResolvedDateTime}")
+    shot.kql(f"BowerSecurity_CL | where CorrelationId == 'lab-outage' {exact}")
+    shot.save("04-outage-recovery", f"Private outage: replayed from the operator host, all {outage['accepted']} events arrived")
 
 
 def main() -> int:
@@ -164,8 +210,10 @@ def main() -> int:
     parser.add_argument("--state-dir", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--chrome", required=True)
+    parser.add_argument("--set", choices=("deployment", "operations"), default="deployment")
     options = parser.parse_args()
-    for variant, steps in (("private", private), ("simple", simple)):
+    chosen = (("private", operations),) if options.set == "operations" else (("private", private), ("simple", simple))
+    for variant, steps in chosen:
         steps(Capture(Lab(options.state_dir.expanduser(), variant), options.output.resolve(), options.chrome))
     return 0
 

@@ -15,11 +15,12 @@ import pathlib
 import re
 import sys
 
-SOURCES = ("functional", "load", "outage", "sentinel", "alert", "all-tables-privacy")
+SOURCES = ("functional", "load", "operator", "update", "limit", "sustain", "outage", "sentinel", "alert", "all-tables-privacy")
 GUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b")
-DOCUMENTATION = ("203.0.113.", "192.0.2.", "198.51.100.")
+# Documentation ranges, and the fixed private ranges of the stack template and the lab operator network.
+DOCUMENTATION = ("203.0.113.", "192.0.2.", "198.51.100.", "10.65.", "10.66.")
 
 
 def main() -> int:

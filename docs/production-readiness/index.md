@@ -28,10 +28,10 @@ steady-state + `66` trailing-cache DLQ replayed = `90,000/90,000` distinct in Se
 VNet-isolated Private Endpoints (`StandardV2` APIM + Service Bus Premium) were not covered by that run.
 
 **Turnkey serverless stack qualification (24 December 2026):** Both versions of `deploy/azure-serverless`, including the
-private one, passed end-to-end live testing in Australia East after eight faults found by the run were fixed
-([`serverless-apim-20261224`](../evidence/serverless-apim-20261224/README.md)). All 6,000 load events reached Sentinel with
-0 duplicates, and 81 of 81 events were recovered after a destination outage on the simple version. Outage recovery on the
-private version and any run longer than one minute remain untested for this stack.
+private one, passed end-to-end live testing in Australia East after the faults found by the run were fixed
+([`serverless-apim-20261224`](../evidence/serverless-apim-20261224/README.md)). On the private version, a redeploy under
+traffic, 400 events a second for 5 minutes, and an outage recovered from a peered operator network all ended with every
+accepted event in Sentinel exactly once. No run longer than 30 minutes exists for the serverless path.
 
 Each guide is the step-by-step operator procedure for its gap, for the environments that
 apply (Linux packages, Windows MSI and WEC hosts, Docker, Kubernetes, AWS, Azure VMs and

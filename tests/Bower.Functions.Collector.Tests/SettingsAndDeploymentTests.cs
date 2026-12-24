@@ -289,6 +289,11 @@ public sealed class SettingsAndDeploymentTests
         Assert.Contains("id: nsgApim!.id", apimSubnet, StringComparison.Ordinal);
         Assert.Contains("destinationAddressPrefix: 'AzureKeyVault'", stack, StringComparison.Ordinal);
 
+        // Operators need a private path to replay dead letters, and only from networks they name.
+        Assert.Contains("param operatorSourceAddressPrefixes array = []", stack, StringComparison.Ordinal);
+        Assert.Contains("securityRules: concat(operatorNetworkRules, [", stack, StringComparison.Ordinal);
+        Assert.Contains("sourceAddressPrefixes: operatorSourceAddressPrefixes", stack, StringComparison.Ordinal);
+
         // Events that cannot reach Sentinel must raise an alert, not wait unseen.
         string queueAlerts = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "deploy", "azure-serverless", "queue-alerts.bicep"));
         Assert.Contains("module queueAlerts './modules/queue-alerts.bicep' = if (enableDurableQueue)", stack, StringComparison.Ordinal);

@@ -48,6 +48,10 @@ param keyVaultAllowedIpCidrs = []
 param enablePrivateNetworking = true
 param enablePrivateLinkScope = false
 
+// Networks your operators connect from (peered hub, VPN or jump-host subnet). Empty means nobody can list or
+// replay dead letters: set this before go-live.
+param operatorSourceAddressPrefixes = []
+
 param tags = {
   owner: 'security-operations'
   network: 'private'

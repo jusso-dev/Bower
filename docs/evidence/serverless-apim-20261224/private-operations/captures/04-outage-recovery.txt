@@ -1,0 +1,43 @@
+Private outage: replayed from the operator host, all 192 events arrived
+Live Azure CLI output, private version, captured 2026-12-24 04:36 UTC. Not a portal screenshot. Identifiers replaced.
+
+$ az monitor metrics list --resource /subscriptions/<subscription>/resourceGroups/rg-bower-lab-private-20261224-2/providers/Microsoft.ServiceBus/namespaces/bwprv-sb-krh34zq6d4oeg --metric DeadletteredMessages --aggregation Maximum --interval PT1M --start-time 2026-12-24T03:50:00Z --end-time 2026-12-24T04:12:00Z --filter "EntityName eq 'bower-events'" --query 'value[0].timeseries[0].data[].{Minute:timeStamp, DeadLetters:maximum}' --subscription <subscription> -o table
+Minute                DeadLetters
+--------------------  -------------
+2026-12-24T03:50:00Z  0.0
+2026-12-24T03:51:00Z  0.0
+2026-12-24T03:52:00Z  0.0
+2026-12-24T03:53:00Z  0.0
+2026-12-24T03:54:00Z  1.0
+2026-12-24T03:55:00Z  3.0
+2026-12-24T03:56:00Z  4.0
+2026-12-24T03:57:00Z  5.0
+2026-12-24T03:58:00Z  6.0
+2026-12-24T03:59:00Z  8.0
+2026-12-24T04:00:00Z  9.0
+2026-12-24T04:01:00Z  10.0
+2026-12-24T04:02:00Z  11.0
+2026-12-24T04:03:00Z  13.0
+2026-12-24T04:04:00Z  14.0
+2026-12-24T04:05:00Z  15.0
+2026-12-24T04:06:00Z  17.0
+2026-12-24T04:07:00Z  17.0
+2026-12-24T04:08:00Z  0.0
+2026-12-24T04:09:00Z  0.0
+2026-12-24T04:10:00Z  0.0
+2026-12-24T04:11:00Z  0.0
+
+Operator host: listed, then replayed with one POST /v1/dead-letters/replay (recorded during the run)
+listed {"deadLetterMessages": 17, "reasonCounts": [{"reason": "delivery-attempts-exhausted:destination-azure-http-403", "count": 17}]}
+replayed {"replayed": 17, "skipped": 0}
+
+$ az rest --method get --url 'https://management.azure.com/subscriptions/<subscription>/providers/Microsoft.AlertsManagement/alerts?api-version=2019-05-05-preview&targetResourceGroup=rg-bower-lab-private-20261224-2&timeRange=1d' --query 'value[].{Alert:name, State:properties.essentials.monitorCondition, Fired:properties.essentials.startDateTime, Resolved:properties.essentials.monitorConditionResolvedDateTime}' --subscription <subscription> -o table
+Alert                     State     Fired                         Resolved
+------------------------  --------  ----------------------------  ----------------------------
+bwprv-queue-dead-letters  Resolved  2026-12-24T03:56:13.4532872Z  2026-12-24T04:16:09.7316467Z
+bwprv-queue-backlog       Resolved  2026-12-24T03:20:26.8837015Z  2026-12-24T03:55:20.9141943Z
+
+$ az monitor log-analytics query --workspace <workspace> --timespan P1D --analytics-query "BowerSecurity_CL | where CorrelationId == 'lab-outage' | summarize N=count() by CorrelationId, EventId | summarize Rows=sum(N), DistinctEvents=count() by CorrelationId" --subscription <subscription> -o table
+CorrelationId    DistinctEvents    Rows    TableName
+---------------  ----------------  ------  -------------
+lab-outage       192               192     PrimaryResult

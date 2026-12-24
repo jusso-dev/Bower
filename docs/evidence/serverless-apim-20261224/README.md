@@ -20,7 +20,7 @@ placeholders. Resource names belong to resource groups created for this run.
 | The same values, partner key and bearer tokens in **every** workspace table | 0 rows ([results](simple-all-tables-privacy.json)) | 0 rows ([results](private-all-tables-privacy.json)) |
 | Posture check (`verify.sh`) | 10 of 10 ([output](simple-verify.txt)) | 10 of 10 with `--private` ([output](private-verify.txt)) |
 | Function called directly from the internet with a valid producer token | **Accepted (`202`)** | Refused (`403`) |
-| Destination outage and dead-letter replay | 81 of 81 recovered ([results](simple-outage.json)) | Not run |
+| Destination outage and dead-letter replay | 81 of 81 recovered ([results](simple-outage.json)) | 192 of 192 recovered from a private operator host ([results](private-operations/private-outage.json)) |
 
 ### Outage and recovery (simple version)
 
@@ -31,7 +31,7 @@ events reached Sentinel once each.
 
 The new dead-letter alert fired at 00:15:50, about four minutes after the first dead letter was seen, and resolved at
 00:34:50, about nine minutes after the replay ([alert](simple-alert.json)). It was attached to an action group with no
-receivers, so notification delivery was not tested.
+receivers. Notification was tested on the second private stack, below.
 
 ### Time to reach Sentinel
 
@@ -81,6 +81,35 @@ the new workspace first received gateway logs. The cause was not determined. All
 
 ![List of the resources deployed for the private version](captures/01-private-resources.png)
 
+## Operating the private version
+
+A second private stack was deployed the same day to test what an operator does after go-live. All 41 checks passed on it
+first ([results](private-operations/private-functional.json)).
+
+| Test | Result |
+| --- | --- |
+| Operator access from a separate, peered network | Refused with the original template. Allowed after `operatorSourceAddressPrefixes` was added ([before](private-operations/private-operator-before.json), [after](private-operations/private-operator.json)) |
+| Redeploy with a new package under 10 events a second | 2,944 of 2,944 accepted and in Sentinel once each. 96 needed a retry over about 10 seconds of `503`; longest wait 13.2 s ([results](private-operations/private-update.json)) |
+| 40-second bursts, no client retries | No errors up to 800 a second. At a target of 1,200 the client fell behind at 1,047 a second, with 464 failed connections and 24 `503` ([results](private-operations/private-limit.json)) |
+| 400 a second for 5 minutes, no client retries | 119,997 of 120,000 accepted, 3 `503`. The queue levelled off near 20,000 and emptied 63 s after the end. Time to Sentinel: p50 45.8 s, p95 50.7 s ([results](private-operations/private-sustain.json)) |
+| Outage recovery through the operator host | 17 dead letters listed and replayed; 192 of 192 events in Sentinel once each ([results](private-operations/private-outage.json)) |
+| Alert notification | Both alerts fired and resolved ([alerts](private-operations/private-alert.json)). The recipient confirmed the action group's welcome email and an alert email |
+
+Every accepted event in these tests, 230,645 in all, was in Sentinel exactly once. The gateway's default limit of 6,000
+requests a minute for each producer identity was raised for the capacity tests.
+
+The outage did not follow its plan. Azure took about 15 minutes to apply the block, so it took effect only after the
+request to lift it. A restart of the test machine then stopped the client after the replay, and the final counts were
+taken with a separate query.
+
+![Network rules with the operator rule, a refused connection before it and HTTP 200 after it](private-operations/captures/01-operator-network.png)
+
+![2,944 events sent, accepted and stored during a redeploy](private-operations/captures/02-live-update.png)
+
+![Results for each request rate, the queue depth over five minutes, and matching Sentinel counts](private-operations/captures/03-capacity.png)
+
+![Dead letters rising to 17 and returning to zero after the replay, both alerts resolved, 192 events in Sentinel](private-operations/captures/04-outage-recovery.png)
+
 ## Faults found and fixed
 
 1. **The private version could not be deployed.** Azure refused API Management with `NetworkSecurityGroupNotFound`,
@@ -102,6 +131,9 @@ the new workspace first received gateway logs. The cause was not determined. All
 8. **The guide omitted three things clients need:** the operator registration for dead letters, the direct route around
    API Management in the simple version, and the event ID rule below.
 
+9. **Operators could not reach a private Function to recover events.** The network security group admitted only the
+   Function and API Management, so a jump host or VPN was refused. Added `operatorSourceAddressPrefixes`.
+
 ## Failed attempts, kept
 
 - **Loads 1 and 2 refused 67 of 3,000 and 14 of 2,250 events** ([first](simple-load-attempt1.json),
@@ -116,15 +148,27 @@ the new workspace first received gateway logs. The cause was not determined. All
 
 ## Limits
 
-- Load ran for one minute per stack. This is not a soak and does not establish maximum throughput. The
-  [7 December run](../functions-apim-20261207-092054/README.md) covers 30 minutes on the simple topology.
-- Outage recovery was not repeated on the private version, whose operator routes are reachable only from inside the
-  VNet. No host inside the VNet was tested.
+- The longest load was 5 minutes at 400 a second. The [7 December run](../functions-apim-20261207-092054/README.md) covers
+  30 minutes at 50 a second on the simple topology. Neither is a soak, and the maximum rate was not found because the test
+  client was the limit.
+- Distinct counts for the two one-minute loads used KQL `dcount`, which is an estimate. Their row counts are exact and equal
+  the accepted counts. The tests of the second private stack used exact distinct counts.
+- One operator host with a managed identity was tested. VPN and ExpressRoute paths were not.
 - Not tested: Key Vault-backed API Management values, custom domains, Azure Monitor Private Link Scope
   (`enablePrivateLinkScope`), direct mode without Service Bus, multiple regions, and `Deploy-BowerServerless.ps1` against
   Azure (its guards and packaging fix were tested locally).
 - The tested package was built from the pull request 393 commit. Script, template and documentation changes followed; the
   collector's code did not change.
+
+## Cleanup
+
+Every resource group and application registration from both runs was deleted, and no API Management service remains
+soft-deleted ([first run](cleanup.json), [second run](private-operations/cleanup.json)). A separate search of the subscription
+found no resource with the lab's tag. Three Key Vaults stay soft-deleted for up to 90 days because the stack requires purge
+protection. They hold no secrets.
+
+Azure refused to delete one resource group for over an hour, because it still listed a hosting plan that its own service no
+longer had. Recreating the empty plan and deleting it again cleared the group. `cleanup.py` now does this itself.
 
 ## Repeat this run
 

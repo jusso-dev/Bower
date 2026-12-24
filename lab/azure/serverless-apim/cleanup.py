@@ -4,18 +4,20 @@
 Deletes only the resource groups and application registrations recorded in the run's state file,
 and only when each resource group still carries that run's RunId tag. Dry run unless --confirm.
 
-Usage: cleanup.py --state-dir <dir> [--confirm] [--check]
+Usage: cleanup.py --state-dir <dir> [--confirm [--wait]] [--check]
 """
 from __future__ import annotations
 
 import argparse
 import json
 import pathlib
+import subprocess
 import sys
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from prepare import STACK, VARIANTS, Graph, az  # noqa: E402
+from prepare import VARIANTS, Graph, az, parameter_file  # noqa: E402
 
 
 def deleted_gateways(subscription: str, state: dict) -> list[dict]:
@@ -24,10 +26,26 @@ def deleted_gateways(subscription: str, state: dict) -> list[dict]:
     return [s for s in az(subscription, "apim", "deletedservice", "list") if any(g in (s.get("serviceId") or "").lower() for g in groups)]
 
 
+def clear_plan_record(subscription: str, group: str) -> None:
+    """Azure can list a hosting plan that its own service no longer has, which blocks the group for good.
+    Recreating the empty plan, which costs nothing, brings the two records back together so it can be deleted."""
+    left = subprocess.run(["az", "resource", "list", "--subscription", subscription, "-g", group, "--query", "[].{id:id,type:type,location:location}", "-o", "json"],
+                          capture_output=True, text=True, timeout=120, check=False)
+    resources = json.loads(left.stdout) if left.returncode == 0 and left.stdout.strip() else []
+    if len(resources) != 1 or resources[0]["type"].lower() != "microsoft.web/serverfarms":
+        return
+    url = f"https://management.azure.com{resources[0]['id']}?api-version=2024-04-01"
+    plan = {"location": resources[0]["location"], "kind": "functionapp", "sku": {"tier": "FlexConsumption", "name": "FC1"}, "properties": {"reserved": True}}
+    for extra in (["--method", "put", "--body", json.dumps(plan)], ["--method", "delete"]):
+        # Refused while the group itself is being deleted; the next pass tries again.
+        subprocess.run(["az", "rest", "--subscription", subscription, "--url", url, *extra], capture_output=True, timeout=120, check=False)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--state-dir", required=True, type=pathlib.Path)
     parser.add_argument("--confirm", action="store_true", help="delete; without it only list")
+    parser.add_argument("--wait", action="store_true", help="with --confirm: wait up to an hour, retrying refused deletions")
     parser.add_argument("--check", action="store_true", help="report what still exists and write cleanup.json")
     options = parser.parse_args()
     directory = options.state_dir.expanduser()
@@ -63,12 +81,27 @@ def main() -> int:
             graph.call("DELETE", f"/applications/{app['objectId']}")
             graph.call("DELETE", f"/directory/deletedItems/{app['objectId']}", retry_on=(404,))
     for name in groups:
-        az(subscription, "group", "delete", "--name", name, "--yes", "--no-wait")
+        # Remove the app, then its plan, before the group. Deleted together, Azure can keep a plan record that blocks the group.
+        for kind in ("Microsoft.Web/sites", "Microsoft.Web/serverFarms"):
+            for resource in az(subscription, "resource", "list", "-g", name, "--resource-type", kind) or []:
+                az(subscription, "resource", "delete", "--ids", resource["id"])
+    deadline = time.monotonic() + (3600 if options.wait else 0)
+    while True:
+        # Azure can refuse a group while private endpoints detach, then roll the deletion back, so ask again.
+        for name, group in groups.items():
+            if group["properties"]["provisioningState"] != "Deleting":
+                az(subscription, "group", "delete", "--name", name, "--yes", "--no-wait")
+        if not groups or time.monotonic() >= deadline:
+            break
+        time.sleep(30)
+        for name in groups:
+            clear_plan_record(subscription, name)
+        groups = {g["name"]: g for g in az(subscription, "group", "list") if g["name"] in state["resourceGroups"].values()}
     for gateway in deleted_gateways(subscription, state):
-        az(subscription, "apim", "deletedservice", "purge", "--service-name", gateway["name"], "--location", gateway["location"])
+        az(subscription, "apim", "deletedservice", "purge", "--service-name", gateway["name"], "--location", gateway["location"], "--no-wait")
     for variant in VARIANTS:
-        (STACK / f"parameters.lab-{variant}.local.bicepparam").unlink(missing_ok=True)
-    print("Deletion started. Once the groups are gone, run --confirm again to purge deleted gateways, then --check until it reports clean.")
+        parameter_file(run, variant).unlink(missing_ok=True)
+    print("Deletion requested. Run --check: only a clean report means everything is gone.")
     return 0
 
 
