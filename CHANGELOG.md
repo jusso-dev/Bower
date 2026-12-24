@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CodeQL code scanning for C#, TypeScript, Python and workflow files.
 - Dead-letter and backlog alerts for the serverless Azure stack (`alertActionGroupResourceIds`, `queueBacklogAlertThreshold`), checked by `verify.sh`.
 - `deploy.sh --package-storage` publishes the Function package to a private Function App through Azure Resource Manager.
 - `operatorSourceAddressPrefixes` lets operators on a peered network list and replay dead letters on a private Function App. Before, no operator could reach it.
@@ -23,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The pipeline builder accepts only outputs the collector can run: `azure-logs-ingestion`, `ama-spool`, `ama-syslog`, `http`, `relay` and `s3`. `kafka`, `security-lake` and `opensearch` were accepted but could never run, so pipeline files that name them now fail validation. The AWS security template has one Sentinel output.
 - `deploy/azure-serverless` scripts require an explicit subscription for `--apply`, `-Apply` and `destroy.sh --confirm`, and print the target first.
 
 ### Fixed

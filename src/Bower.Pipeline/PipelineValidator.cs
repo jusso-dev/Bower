@@ -14,9 +14,10 @@ public static class PipelineValidator
     // Monitor Agent collects on Linux (base64 envelope on one facility, decoded by
     // deploy/bicep/ama-syslog-dcr.bicep). It is not a network syslog sink. See
     // docs/deployment/ama-syslog-output.md.
+    // Only outputs the collector can run: OutputNameListTests keeps this list equal to BOWER_OUTPUT.
     private static readonly string[] OutputTypes =
     [
-        "azure-logs-ingestion", "ama-spool", "http", "kafka", "ama-syslog", "security-lake", "opensearch"
+        "azure-logs-ingestion", "ama-spool", "ama-syslog", "http", "relay", "s3"
     ];
 
     private static readonly HashSet<string> AllowedSourceTypes = new(SourceTypes, StringComparer.OrdinalIgnoreCase);
@@ -219,23 +220,21 @@ public static class PipelineValidator
                 ["template", "sentinel"]),
             "aws-security" => new TelemetryPipeline(
                 "template-aws-security",
-                "AWS Security to multi-destination",
+                "AWS security to Sentinel",
                 "1.0.0",
-                "AWS sources → normalise → detect → dual output",
+                "AWS sources → normalise → detect → Azure Logs Ingestion",
                 [
                     new PipelineNode("cloudtrail", PipelineNodeKind.Source, "aws-cloudtrail"),
                     new PipelineNode("guardduty", PipelineNodeKind.Source, "aws-guardduty"),
                     new PipelineNode("normalise", PipelineNodeKind.Normalise, "ocsf"),
                     new PipelineNode("detect", PipelineNodeKind.Detect, "sigma"),
-                    new PipelineNode("sentinel", PipelineNodeKind.Output, "azure-logs-ingestion"),
-                    new PipelineNode("lake", PipelineNodeKind.Output, "security-lake")
+                    new PipelineNode("sentinel", PipelineNodeKind.Output, "azure-logs-ingestion")
                 ],
                 [
                     new PipelineEdge("cloudtrail", "normalise"),
                     new PipelineEdge("guardduty", "normalise"),
                     new PipelineEdge("normalise", "detect"),
-                    new PipelineEdge("detect", "sentinel"),
-                    new PipelineEdge("detect", "lake")
+                    new PipelineEdge("detect", "sentinel")
                 ],
                 ["template", "aws"]),
             _ => throw new ArgumentException($"Unknown pipeline template '{templateId}'.")
