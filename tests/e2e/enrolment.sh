@@ -91,7 +91,9 @@ test "$(jq '[.[] | select(.action == "collector.enrolled")] | length' <<<"$audit
 test "$(jq '[.[] | select(.action == "enrolment-token.refused:used")] | length' <<<"$audit")" = 1
 test "$(api -f "$base/api/collector-credentials" | jq '[.[] | select(.status == "active")] | length')" = 2
 
-if "${compose[@]}" logs --no-color 2>&1 | grep -q -F -f "$work/secrets"; then
+# Capture the whole log first: grep -q exiting early under pipefail could hide a match.
+"${compose[@]}" logs --no-color >"$work/log" 2>&1
+if grep -q -F -f "$work/secrets" "$work/log"; then
   echo "An enrolment token appeared in a container log." >&2
   exit 1
 fi

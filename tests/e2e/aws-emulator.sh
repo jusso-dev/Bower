@@ -319,7 +319,9 @@ aws_cli s3api put-bucket-policy --bucket "$output_bucket" --policy file:///data/
 jq -c '.detail.eventID = "4e1d2b9a-0000-4000-8000-0000000000e1"' "$fixtures/cloudtrail-stop-logging.json" >"$work/data/outage-1.json"
 send_fixture /data/outage-1.json
 wait_until "an S3 access-denied retry" 60 retrying
-docker logs "$collector" 2>&1 | grep -q 'destination-s3-access-denied' || fail "S3 deny was not classified"
+# Capture the whole log first: grep -q exiting early under pipefail reads as no match.
+docker logs "$collector" >"$work/log" 2>&1
+grep -q 'destination-s3-access-denied' "$work/log" || fail "S3 deny was not classified"
 test "$(status_queue | jq -r .deadLettered)" = 0
 aws_cli s3api put-bucket-policy --bucket "$output_bucket" --policy file:///data/policy.json
 wait_until "delivery after the S3 outage" 120 delivered_is 8
