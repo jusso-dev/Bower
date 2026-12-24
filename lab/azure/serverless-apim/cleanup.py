@@ -18,6 +18,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from prepare import STACK, VARIANTS, Graph, az  # noqa: E402
 
 
+def deleted_gateways(subscription: str, state: dict) -> list[dict]:
+    """Soft-deleted API Management services that came from this run's resource groups."""
+    groups = [f"/resourcegroups/{name}/".lower() for name in state["resourceGroups"].values()]
+    return [s for s in az(subscription, "apim", "deletedservice", "list") if any(g in (s.get("serviceId") or "").lower() for g in groups)]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--state-dir", required=True, type=pathlib.Path)
@@ -37,7 +43,7 @@ def main() -> int:
 
     if options.check:
         vaults = [v["name"] for v in az(subscription, "keyvault", "list-deleted") if any(p["prefix"] in v["name"] for p in VARIANTS.values())]
-        gateways = [s["name"] for s in az(subscription, "apim", "deletedservice", "list") if any(s["name"].startswith(p["prefix"]) for p in VARIANTS.values())]
+        gateways = [s["name"] for s in deleted_gateways(subscription, state)]
         report = {"resourceGroupsRemaining": sorted(groups), "applicationsRemaining": sorted(k for k, v in active.items() if v),
                   "softDeletedGateways": gateways,
                   # Purge protection is a requirement of the stack, so these expire by themselves after 90 days at no charge.
@@ -58,9 +64,11 @@ def main() -> int:
             graph.call("DELETE", f"/directory/deletedItems/{app['objectId']}", retry_on=(404,))
     for name in groups:
         az(subscription, "group", "delete", "--name", name, "--yes", "--no-wait")
+    for gateway in deleted_gateways(subscription, state):
+        az(subscription, "apim", "deletedservice", "purge", "--service-name", gateway["name"], "--location", gateway["location"])
     for variant in VARIANTS:
         (STACK / f"parameters.lab-{variant}.local.bicepparam").unlink(missing_ok=True)
-    print("Deletion started. Run again with --check until it reports clean.")
+    print("Deletion started. Once the groups are gone, run --confirm again to purge deleted gateways, then --check until it reports clean.")
     return 0
 
 

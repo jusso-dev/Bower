@@ -1,0 +1,11 @@
+{
+  "resourceGroupsRemaining": [
+    "rg-bower-lab-private-20261224-1"
+  ],
+  "applicationsRemaining": [],
+  "softDeletedGateways": [
+    "bwprv-apim-ywktz6c32tklq"
+  ],
+  "softDeletedKeyVaultsAwaitingExpiry": 2,
+  "clean": false
+}
