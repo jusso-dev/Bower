@@ -316,9 +316,12 @@ test.describe("guided source setup", () => {
     const check = page.getByRole("region", { name: "Check it works" });
     await expect(check.getByText("The collector reports events from edge-firewall/production.")).toBeVisible();
 
+    // Assert on audit table cells: the Action filter's <option> elements carry the same text.
     await page.goto("/audit");
-    await expect(page.getByText("source-setup.approved").first()).toBeVisible();
-    await expect(page.getByText("source-setup.self-review-refused").first()).toBeVisible();
+    const auditRows = page.getByRole("table");
+    await expect(auditRows.getByRole("cell", { name: "source-setup.approved", exact: true }).first()).toBeVisible();
+    await expect(auditRows.getByRole("cell", { name: "source-setup.self-review-refused", exact: true }).first())
+      .toBeVisible();
     expect(consoleErrors).toEqual([]);
   });
 
