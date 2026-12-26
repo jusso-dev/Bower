@@ -42,6 +42,10 @@ public static class FirehoseLogObjectReader
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.SourceId);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumDecompressedBytes, 0);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumLogEventBytes, 0);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumEnvelopes, 0);
         byte[] data = ReadBounded(content, options);
 
         List<string> envelopes = [];
@@ -139,10 +143,18 @@ public static class FirehoseLogObjectReader
         Utf8JsonReader reader = new(bytes, new JsonReaderOptions { MaxDepth = 32, AllowMultipleValues = true });
         try
         {
-            return JsonDocument.TryParseValue(ref reader, out JsonDocument? document)
-                && document.RootElement.ValueKind == JsonValueKind.Object
-                    ? document
-                    : null;
+            if (!JsonDocument.TryParseValue(ref reader, out JsonDocument? document))
+            {
+                return null;
+            }
+
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                document.Dispose();
+                return null;
+            }
+
+            return document;
         }
         catch (JsonException)
         {
@@ -169,7 +181,9 @@ public static class FirehoseLogObjectReader
                     if (root.TryGetProperty("logEvents", out JsonElement logEvents) && logEvents.ValueKind == JsonValueKind.Array)
                     {
                         // CONTROL_MESSAGE payloads are CloudWatch reachability checks with no data.
-                        if (root.TryGetProperty("messageType", out JsonElement type) && type.ValueEquals("CONTROL_MESSAGE"))
+                        if (root.TryGetProperty("messageType", out JsonElement type)
+                            && type.ValueKind == JsonValueKind.String
+                            && type.ValueEquals("CONTROL_MESSAGE"))
                         {
                             continue;
                         }
@@ -182,7 +196,8 @@ public static class FirehoseLogObjectReader
                                 : null;
                         foreach (JsonElement logEvent in logEvents.EnumerateArray())
                         {
-                            messages.Add((logEvent.TryGetProperty("message", out JsonElement message)
+                            messages.Add((logEvent.ValueKind == JsonValueKind.Object
+                                && logEvent.TryGetProperty("message", out JsonElement message)
                                 && message.ValueKind == JsonValueKind.String
                                     ? message.GetString()!
                                     : string.Empty, origin));

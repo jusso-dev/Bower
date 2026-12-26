@@ -166,7 +166,7 @@ public sealed partial class GcpSecurityEventMapper
         };
         AddIfPresent(labels, "gcp.projectId", projectId);
         AddIfPresent(labels, "gcp.severity", ReadString(entry, "severity"));
-        AddIfPresent(labels, "gcp.callerIp", callerIp is not null && !IPAddress.TryParse(callerIp, out _) ? callerIp : null);
+        AddIfPresent(labels, "gcp.callerIp", callerIp is not null && !IsIpAddress(callerIp) ? callerIp : null);
         AddIfPresent(labels, "gcp.serviceAccountDelegation", FirstDelegate(payload));
 
         SecurityEventEnvelope envelope = BuildEnvelope(
@@ -189,7 +189,7 @@ public sealed partial class GcpSecurityEventMapper
             targetType: resourceType ?? "gcp-resource",
             targetName: resourceName,
             // Internal callers report "private" or "gce-internal-ip" instead of an address.
-            sourceIp: callerIp is not null && IPAddress.TryParse(callerIp, out _) ? callerIp : null,
+            sourceIp: IsIpAddress(callerIp) ? callerIp : null,
             projectId,
             labels,
             entry);
@@ -335,10 +335,21 @@ public sealed partial class GcpSecurityEventMapper
         return index < 0 ? "unknown" : decoded[(index + "cloudaudit.googleapis.com/".Length)..];
     }
 
-    private static string? ProjectFromLogName(string logName) =>
-        logName.StartsWith("projects/", StringComparison.Ordinal)
-            ? logName["projects/".Length..].Split('/')[0]
-            : null;
+    private static string? ProjectFromLogName(string logName)
+    {
+        if (!logName.StartsWith("projects/", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        string project = logName["projects/".Length..].Split('/')[0];
+        return string.IsNullOrWhiteSpace(project) ? null : project;
+    }
+
+    private static bool IsIpAddress(string? value) =>
+        value is not null
+        && value.IndexOfAny(['.', ':']) >= 0
+        && IPAddress.TryParse(value, out _);
 
     private static string? FirstDelegate(JsonElement payload) =>
         payload.TryGetProperty("authenticationInfo", out JsonElement info)

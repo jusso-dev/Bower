@@ -87,6 +87,16 @@ public sealed class AwsQueueMessageParser
             throw new ArgumentOutOfRangeException(nameof(options), "Maximum message size must be between 1 KiB and 4 MiB.");
         }
 
+        if (options.MaximumRecordBytes is < 1_024 or > 4_194_304)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Maximum record size must be between 1 KiB and 4 MiB.");
+        }
+
+        if (options.MaximumFindingsPerMessage is < 1 or > 10_000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Maximum findings per message must be between 1 and 10,000.");
+        }
+
         this.options = options;
         cloudTrail = Mapper(AwsTelemetrySourceKind.CloudTrail, clock);
         guardDuty = Mapper(AwsTelemetrySourceKind.GuardDuty, clock);
@@ -181,6 +191,13 @@ public sealed class AwsQueueMessageParser
 
     private AwsQueueMessage ParseS3Notification(JsonElement records)
     {
+        int maximumRecords = Math.Max(options.MaximumFindingsPerMessage * 10, 10_000);
+        int recordCount = records.GetArrayLength();
+        if (recordCount > maximumRecords)
+        {
+            throw new AwsTelemetryBatchTooLargeException(options.SourceId, recordCount, options.MaximumFindingsPerMessage);
+        }
+
         List<AwsS3ObjectReference> objects = [];
         foreach (JsonElement record in records.EnumerateArray())
         {
@@ -194,6 +211,11 @@ public sealed class AwsQueueMessageParser
             if (eventSource != "aws:s3" || eventName?.StartsWith("ObjectCreated:", StringComparison.Ordinal) != true)
             {
                 continue;
+            }
+
+            if (objects.Count >= options.MaximumFindingsPerMessage)
+            {
+                throw new AwsTelemetryBatchTooLargeException(options.SourceId, objects.Count + 1, options.MaximumFindingsPerMessage);
             }
 
             if (!record.TryGetProperty("s3", out JsonElement s3)
@@ -211,18 +233,17 @@ public sealed class AwsQueueMessageParser
             objects.Add(new AwsS3ObjectReference(bucket, DecodeKey(encodedKey), size, ReadString(record, "awsRegion")));
         }
 
-        if (objects.Count > options.MaximumFindingsPerMessage)
-        {
-            throw new AwsTelemetryBatchTooLargeException(options.SourceId, objects.Count, options.MaximumFindingsPerMessage);
-        }
-
         return objects.Count == 0
             ? AwsQueueMessage.Unsupported("no ObjectCreated records")
             : new AwsQueueMessage(AwsQueueMessageKind.ObjectReferences, [], objects, null);
     }
 
     /// <summary>S3 notifications URL-encode keys and use '+' for spaces.</summary>
-    public static string DecodeKey(string key) => Uri.UnescapeDataString(key.Replace('+', ' '));
+    public static string DecodeKey(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return Uri.UnescapeDataString(key.Replace('+', ' '));
+    }
 
     private static AwsQueueMessage Events(IReadOnlyList<SecurityEventEnvelope> events) =>
         new(AwsQueueMessageKind.Events, events, [], null);

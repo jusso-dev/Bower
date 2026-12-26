@@ -1,0 +1,337 @@
+using System.Text;
+using System.Xml.Linq;
+using Bower.Abstractions;
+using Bower.Contracts;
+using Bower.Source.Aws;
+using Bower.Source.File;
+using Bower.Source.Gcp;
+using Bower.Source.WindowsEventLog;
+
+namespace Bower.UnitTests;
+
+public sealed class CloudAndWefEndpointHardeningTests
+{
+    [Fact]
+    public void AwsMapper_AvoidsBatchByteOverflowHandlesBadCloudWatchTimestampsAndRejectsBareIntegerIp()
+    {
+        // 1 MiB * 3,000 exceeds Int32.MaxValue and previously overflowed negative.
+        AwsSecurityEventMapper ctMapper = new(new AwsSourceOptions
+        {
+            SourceId = "aws-overflow",
+            Kind = AwsTelemetrySourceKind.CloudTrail,
+            MaximumRecordBytes = 1_048_576,
+            MaximumBatchEvents = 3_000
+        });
+        const string ctJson =
+            """
+            {
+              "Records": [
+                {
+                  "eventID": "evt-1",
+                  "eventName": "ConsoleLogin",
+                  "eventSource": "signin.amazonaws.com",
+                  "eventTime": "2026-10-01T00:00:00Z",
+                  "sourceIPAddress": "12345"
+                }
+              ]
+            }
+            """;
+
+        SecurityEventEnvelope ctEnvelope = Assert.Single(ctMapper.MapJsonDocument(ctJson, TestEvents.Now));
+        Assert.Null(ctEnvelope.Source);
+
+        AwsSecurityEventMapper cwMapper = new(new AwsSourceOptions
+        {
+            SourceId = "aws-cw",
+            Kind = AwsTelemetrySourceKind.CloudWatchLogs
+        });
+        const string cwJson =
+            """
+            {
+              "logEvents": [
+                { "id": "1", "timestamp": 1710000000000.5, "message": "float timestamp" },
+                { "id": "2", "timestamp": 9999999999999999, "message": "out-of-range timestamp" }
+              ]
+            }
+            """;
+
+        IReadOnlyList<SecurityEventEnvelope> cwEvents = cwMapper.MapJsonDocument(cwJson, TestEvents.Now);
+        Assert.Equal(2, cwEvents.Count);
+        Assert.All(cwEvents, ev => Assert.Equal(TestEvents.Now.ToUniversalTime(), ev.TimeGenerated));
+    }
+
+    [Fact]
+    public void AwsQueueParser_ValidatesBoundsAndFailsFastOnOversizedS3Batch()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AwsQueueMessageParser(new AwsQueueOptions
+        {
+            SourceId = "aws-q",
+            MaximumFindingsPerMessage = 0
+        }));
+
+        AwsQueueMessageParser parser = new(new AwsQueueOptions
+        {
+            SourceId = "aws-q",
+            MaximumFindingsPerMessage = 2
+        });
+        string s3Json = """
+            {
+              "Records": [
+                { "eventSource": "aws:s3", "eventName": "ObjectCreated:Put", "s3": { "bucket": { "name": "b" }, "object": { "key": "k1" } } },
+                { "eventSource": "aws:s3", "eventName": "ObjectCreated:Put", "s3": { "bucket": { "name": "b" }, "object": { "key": "k2" } } },
+                { "eventSource": "aws:s3", "eventName": "ObjectCreated:Put", "s3": { "bucket": { "name": "b" }, "object": { "key": "k3" } } }
+              ]
+            }
+            """;
+        Assert.Throws<AwsTelemetryBatchTooLargeException>(() => parser.Parse(s3Json, TestEvents.Now));
+    }
+
+    [Fact]
+    public void FirehoseReader_HandlesMalformedMessageTypeAndNonObjectLogEventsWithoutCrashing()
+    {
+        FirehoseLogObjectOptions options = new() { SourceId = "fh-1" };
+        Assert.Throws<ArgumentOutOfRangeException>(() => FirehoseLogObjectReader.Read(
+            new MemoryStream(), new FirehoseLogObjectOptions { SourceId = "fh-1", MaximumDecompressedBytes = 0 }));
+
+        const string malformed =
+            """{"messageType":123,"logGroup":"g","logStream":"s","logEvents":[null,42,{"message":"[1,2,3] {\"schemaVersion\":\"1.0.0\",\"eventId\":\"e1\",\"eventType\":\"authentication_failure\"}"}]}""";
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(malformed));
+        FirehoseLogObject parsed = FirehoseLogObjectReader.Read(stream, options);
+
+        Assert.Equal(3, parsed.LogEvents);
+        Assert.Single(parsed.Envelopes);
+    }
+
+    [Fact]
+    public void GcpMapper_RejectsBareIntegerCallerIpAndBlankProjectSegment()
+    {
+        GcpSecurityEventMapper mapper = new(new GcpSourceOptions { SourceId = "gcp-1" });
+        const string json =
+            """
+            {
+              "insertId": "ins-1",
+              "logName": "projects//logs/cloudaudit.googleapis.com%2Factivity",
+              "timestamp": "2026-10-01T00:00:00Z",
+              "protoPayload": {
+                "@type": "type.googleapis.com/google.cloud.audit.AuditLog",
+                "serviceName": "iam.googleapis.com",
+                "methodName": "CreateServiceAccount",
+                "requestMetadata": { "callerIp": "12345" }
+              }
+            }
+            """;
+
+        GcpMappedMessage mapped = mapper.Map(Encoding.UTF8.GetBytes(json), TestEvents.Now);
+        Assert.NotNull(mapped.Event);
+        Assert.Null(mapped.Event!.Source);
+        Assert.Equal("12345", mapped.Event.Labels?["gcp.callerIp"]);
+        Assert.Null(mapped.Event.Application.TenantId);
+    }
+
+    [Fact]
+    public void FileTailOptions_RejectsOversizedConfigFileDuringStreamingRead()
+    {
+        using TemporaryDirectory directory = new();
+        string big = Path.Combine(directory.Path, "file-config.json");
+        File.WriteAllBytes(big, new byte[300 * 1024]);
+
+        Assert.Throws<InvalidDataException>(() => FileTailSourceConfigurationLoader.LoadFile(big));
+    }
+
+    [Fact]
+    public async Task WefEndpointHandler_EnforcesAllowListMachineBindingDurableBookmarksAndBackpressure()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        WindowsEventLogSourceConfiguration config = new(
+            "bower.security/v1",
+            "WindowsEventLogSource",
+            [
+                new WindowsEventSubscriptionOptions(
+                    "security-logon",
+                    "Security",
+                    [4625],
+                    "windows-security-logon",
+                    0,
+                    ["Microsoft-Windows-Security-Auditing"])
+            ]);
+        FakeCursorStore cursors = new();
+        RecordingSink sink = new();
+        FakeClock clock = new(TestEvents.Now);
+        WefSubscriptionEndpointHandler handler = new(config, sink, cursors, clock);
+
+        // 1. Machine identity mismatch is rejected (403) before any submission.
+        string spoofed = BuildWefEventsSoap("bower-security-logon", "other.corp.local", "uuid:msg-spoof", "<BookmarkList><Bookmark Channel='Security' RecordId='10' IsCurrent='true'/></BookmarkList>", [EventXml(4625, 10)]);
+        WefEndpointResponse spoofResp = await handler.HandleAsync(Encoding.UTF8.GetBytes(spoofed), "dc01.corp.local", cancellation);
+        Assert.Equal(403, spoofResp.StatusCode);
+        Assert.Equal(WefEndpointFailures.MachineIdentityMismatch, spoofResp.FailureCode);
+        Assert.Empty(sink.Records);
+
+        // 2. Unknown subscription is refused (404).
+        string unknown = BuildWefEventsSoap("bower-unknown", "dc01.corp.local", "uuid:msg-unk", null, [EventXml(4625, 10)]);
+        WefEndpointResponse unkResp = await handler.HandleAsync(Encoding.UTF8.GetBytes(unknown), "dc01.corp.local", cancellation);
+        Assert.Equal(404, unkResp.StatusCode);
+        Assert.Equal(WefEndpointFailures.SubscriptionUnknown, unkResp.FailureCode);
+
+        // 3. Backpressure stops batch and MUST NOT advance durable bookmark.
+        sink.NextOutcome = WindowsEventSubmitOutcome.Unavailable;
+        string bookmark1 = "<BookmarkList><Bookmark Channel=\"Security\" RecordId=\"10\" IsCurrent=\"true\"/></BookmarkList>";
+        string bpSoap = BuildWefEventsSoap("bower-security-logon", "dc01.corp.local", "uuid:msg-bp", bookmark1, [EventXml(4625, 10)]);
+        WefEndpointResponse bpResp = await handler.HandleAsync(Encoding.UTF8.GetBytes(bpSoap), "dc01.corp.local", cancellation);
+        Assert.Equal(503, bpResp.StatusCode);
+        Assert.Equal(WefEndpointFailures.Backpressure, bpResp.FailureCode);
+        Assert.Null(await cursors.ReadAsync(WefSubscriptionEndpointHandler.CursorKey("security-logon", "dc01.corp.local"), cancellation));
+
+        // 4. Valid batch filters non-allowlisted event 4624, queues 4625, and persists bookmark.
+        sink.NextOutcome = WindowsEventSubmitOutcome.Queued;
+        string okSoap = BuildWefEventsSoap("bower-security-logon", "dc01.corp.local", "uuid:msg-ok", bookmark1, [EventXml(4625, 10), EventXml(4624, 11)]);
+        WefEndpointResponse okResp = await handler.HandleAsync(Encoding.UTF8.GetBytes(okSoap), "dc01.corp.local", cancellation);
+        Assert.Equal(200, okResp.StatusCode);
+        Assert.Contains(WefSoapEnvelopeParser.ActionAck, okResp.SoapXml, StringComparison.Ordinal);
+        Assert.Single(sink.Records);
+        SourceCursorSnapshot? stored = await cursors.ReadAsync(WefSubscriptionEndpointHandler.CursorKey("security-logon", "dc01.corp.local"), cancellation);
+        Assert.NotNull(stored);
+        Assert.Contains("RecordId=\"10\"", stored!.Value, StringComparison.Ordinal);
+
+        // 5. Enumerate returns the configured subscription and persisted bookmark for that client.
+        string enumSoap = """
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing">
+              <s:Header>
+                <a:Action>http://schemas.xmlsoap.org/ws/2004/09/enumeration/Enumerate</a:Action>
+                <a:MessageID>uuid:enum-1</a:MessageID>
+              </s:Header>
+              <s:Body />
+            </s:Envelope>
+            """;
+        WefEndpointResponse enumResp = await handler.HandleAsync(Encoding.UTF8.GetBytes(enumSoap), "dc01.corp.local", cancellation);
+        Assert.Equal(200, enumResp.StatusCode);
+        Assert.Contains("bower-security-logon", enumResp.SoapXml, StringComparison.Ordinal);
+        Assert.Contains("RecordId=\"10\"", enumResp.SoapXml, StringComparison.Ordinal);
+
+        // 6. Heartbeat updates counters cleanly.
+        string hbSoap = """
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+                        xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+                        xmlns:e="http://schemas.xmlsoap.org/ws/2004/08/eventing"
+                        xmlns:m="http://schemas.microsoft.com/wbem/wsman/1/machineid">
+              <s:Header>
+                <a:Action>http://schemas.dmtf.org/wbem/wsman/1/wsman/Heartbeat</a:Action>
+                <a:MessageID>uuid:hb-1</a:MessageID>
+                <e:Identifier>bower-security-logon</e:Identifier>
+                <m:MachineID>dc01.corp.local</m:MachineID>
+              </s:Header>
+              <s:Body />
+            </s:Envelope>
+            """;
+        WefEndpointResponse hbResp = await handler.HandleAsync(Encoding.UTF8.GetBytes(hbSoap), "dc01.corp.local", cancellation);
+        Assert.Equal(200, hbResp.StatusCode);
+
+        WefClientStatus status = Assert.Single(handler.Snapshot());
+        Assert.Equal(1, status.EventsAccepted);
+        Assert.Equal(1, status.EventsQueued);
+        Assert.Equal(1, status.EventsFilteredOut);
+        Assert.Equal(1, status.Backpressure);
+        Assert.Equal(1, status.Heartbeats);
+        Assert.True(status.HasBookmark);
+    }
+
+    private static string BuildWefEventsSoap(string subscriptionId, string machineId, string messageId, string? bookmarkXml, IEnumerable<string> events)
+    {
+        XNamespace s = WefSoapEnvelopeParser.SoapEnvelopeNamespace;
+        XNamespace a = WefSoapEnvelopeParser.AddressingNamespace;
+        XNamespace w = WefSoapEnvelopeParser.WsManNamespace;
+        XNamespace e = WefSoapEnvelopeParser.WsEventingNamespace;
+        XNamespace m = WefSoapEnvelopeParser.MachineIdNamespace;
+        XNamespace wl = WefSoapEnvelopeParser.WindowsEventLogNamespace;
+
+        List<XElement> headers =
+        [
+            new XElement(a + "Action", WefSoapEnvelopeParser.ActionEvents),
+            new XElement(a + "MessageID", messageId),
+            new XElement(e + "Identifier", subscriptionId),
+            new XElement(m + "MachineID", machineId)
+        ];
+        if (bookmarkXml is not null)
+        {
+            headers.Add(new XElement(w + "Bookmark", XElement.Parse(bookmarkXml)));
+        }
+
+        XElement doc = new(
+            s + "Envelope",
+            new XAttribute(XNamespace.Xmlns + "s", s.NamespaceName),
+            new XAttribute(XNamespace.Xmlns + "a", a.NamespaceName),
+            new XAttribute(XNamespace.Xmlns + "w", w.NamespaceName),
+            new XAttribute(XNamespace.Xmlns + "e", e.NamespaceName),
+            new XAttribute(XNamespace.Xmlns + "m", m.NamespaceName),
+            new XAttribute(XNamespace.Xmlns + "wl", wl.NamespaceName),
+            new XElement(s + "Header", headers),
+            new XElement(
+                s + "Body",
+                new XElement(
+                    wl + "Events",
+                    events.Select(xml => new XElement(wl + "Event", xml)))));
+        return doc.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static string EventXml(int eventId, long recordId) =>
+        $$"""
+        <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+          <System>
+            <Provider Name="Microsoft-Windows-Security-Auditing" />
+            <EventID>{{eventId}}</EventID>
+            <TimeCreated SystemTime="2026-10-01T00:00:00.0000000Z" />
+            <EventRecordID>{{recordId}}</EventRecordID>
+            <Channel>Security</Channel>
+            <Computer>dc01.corp.local</Computer>
+          </System>
+          <EventData>
+            <Data Name="TargetUserName">alice</Data>
+            <Data Name="IpAddress">192.0.2.10</Data>
+          </EventData>
+        </Event>
+        """;
+
+    private sealed class RecordingSink : IWindowsEventSink
+    {
+        public WindowsEventSubmitOutcome NextOutcome { get; set; } = WindowsEventSubmitOutcome.Queued;
+
+        public List<string> Records { get; } = [];
+
+        public ValueTask<WindowsEventSubmitOutcome> SubmitAsync(
+            WindowsEventSubscriptionOptions subscription,
+            string record,
+            CancellationToken cancellationToken)
+        {
+            if (NextOutcome == WindowsEventSubmitOutcome.Queued)
+            {
+                Records.Add(record);
+            }
+
+            return ValueTask.FromResult(NextOutcome);
+        }
+    }
+
+    private sealed class FakeCursorStore : ISourceCursorStore
+    {
+        private readonly Dictionary<string, SourceCursorSnapshot> store = new(StringComparer.Ordinal);
+
+        public Task<SourceCursorSnapshot?> ReadAsync(string sourceId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(store.TryGetValue(sourceId, out SourceCursorSnapshot? value) ? value : null);
+
+        public Task<bool> TryAdvanceAsync(
+            string sourceId,
+            long expectedVersion,
+            string value,
+            DateTimeOffset updatedAt,
+            CancellationToken cancellationToken = default)
+        {
+            long current = store.TryGetValue(sourceId, out SourceCursorSnapshot? existing) ? existing.Version : 0;
+            if (current != expectedVersion)
+            {
+                return Task.FromResult(false);
+            }
+
+            store[sourceId] = new SourceCursorSnapshot(value, expectedVersion + 1);
+            return Task.FromResult(true);
+        }
+    }
+}

@@ -78,18 +78,38 @@ public static class FileTailSourceConfigurationLoader
 
     public static FileTailSourceConfiguration LoadFile(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         FileInfo info = new(path);
         if (!info.Exists)
         {
             throw new FileNotFoundException("File tail source configuration file does not exist.", path);
         }
 
-        if (info.Length > MaximumBytes)
+        string json;
+        using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            throw new InvalidDataException("File tail source configuration file exceeds 256 KiB.");
+            byte[] buffer = new byte[MaximumBytes + 1];
+            int total = 0;
+            while (total < buffer.Length)
+            {
+                int read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            if (total > MaximumBytes)
+            {
+                throw new InvalidDataException("File tail source configuration file exceeds 256 KiB.");
+            }
+
+            json = System.Text.Encoding.UTF8.GetString(buffer, 0, total);
         }
 
-        FileTailSourceConfiguration configuration = Parse(System.IO.File.ReadAllText(path));
+        FileTailSourceConfiguration configuration = Parse(json);
         ValidateLinks(configuration);
         return configuration;
     }

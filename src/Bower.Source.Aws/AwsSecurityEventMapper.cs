@@ -28,12 +28,14 @@ public sealed partial class AwsSecurityEventMapper
         DateTimeOffset? observedAt = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
-        if (Encoding.UTF8.GetByteCount(json) > options.MaximumRecordBytes * options.MaximumBatchEvents)
+        long maximumDocumentBytes = (long)options.MaximumRecordBytes * options.MaximumBatchEvents;
+        int actualBytes = Encoding.UTF8.GetByteCount(json);
+        if (actualBytes > maximumDocumentBytes)
         {
             throw new AwsTelemetryPayloadTooLargeException(
                 options.SourceId,
-                Encoding.UTF8.GetByteCount(json),
-                options.MaximumRecordBytes * options.MaximumBatchEvents);
+                actualBytes,
+                (int)Math.Min(maximumDocumentBytes, int.MaxValue));
         }
 
         using JsonDocument document = JsonDocument.Parse(
@@ -295,10 +297,12 @@ public sealed partial class AwsSecurityEventMapper
     {
         string id = ReadString(element, "id")
             ?? DeterministicId("cloudwatch", element.GetRawText());
-        long? timestampMs = element.TryGetProperty("timestamp", out JsonElement timestamp) &&
-                            timestamp.ValueKind == JsonValueKind.Number
-            ? timestamp.GetInt64()
-            : null;
+        long? timestampMs = element.TryGetProperty("timestamp", out JsonElement timestamp)
+            && timestamp.ValueKind == JsonValueKind.Number
+            && timestamp.TryGetInt64(out long parsedTimestampMs)
+            && parsedTimestampMs is >= -62_135_596_800_000L and <= 253_402_300_799_999L
+                ? parsedTimestampMs
+                : null;
         DateTimeOffset timeGenerated = timestampMs is null
             ? observedAt
             : DateTimeOffset.FromUnixTimeMilliseconds(timestampMs.Value);
@@ -470,8 +474,11 @@ public sealed partial class AwsSecurityEventMapper
         value is null || value.Length <= max ? value : value[..max];
 
     // CloudTrail uses service names (for example "ec2.amazonaws.com") when AWS acts on your behalf.
+    // Require a dot or colon so bare integers (for example "12345") are not parsed as IPv4 addresses.
     private static bool IsIpAddress(string? value) =>
-        value is not null && System.Net.IPAddress.TryParse(value, out _);
+        value is not null
+        && value.IndexOfAny(['.', ':']) >= 0
+        && System.Net.IPAddress.TryParse(value, out _);
 
     private static string? ReadSessionIssuer(JsonElement element) =>
         element.TryGetProperty("userIdentity", out JsonElement identity)
