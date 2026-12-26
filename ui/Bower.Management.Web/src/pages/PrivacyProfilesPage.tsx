@@ -164,7 +164,7 @@ export function PrivacyProfilesPage() {
           </div>
           <span>Latest 500</span>
         </div>
-        <ResourceState loading={versions.loading} error={versions.error} data={versions.data}>
+        <ResourceState loading={versions.loading} error={versions.error} data={versions.data} onRetry={() => void versions.reload()}>
           {(records) =>
             records.length ? (
               <div className="version-groups">
@@ -211,6 +211,7 @@ export function PrivacyProfilesPage() {
           loading={collectors.loading}
           error={collectors.error}
           data={collectors.data}
+          onRetry={() => void collectors.reload()}
         >
           {(records) =>
             records.length ? (
@@ -266,6 +267,7 @@ export function PrivacyProfilesPage() {
           loading={assignments.loading}
           error={assignments.error}
           data={assignments.data}
+          onRetry={() => void assignments.reload()}
         >
           {(records) =>
             records.length ? (

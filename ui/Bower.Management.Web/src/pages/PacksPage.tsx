@@ -89,7 +89,7 @@ export function PacksPage() {
         </div>
       )}
 
-      <ResourceState loading={gallery.loading} error={gallery.error} data={gallery.data}>
+      <ResourceState loading={gallery.loading} error={gallery.error} data={gallery.data} onRetry={() => void gallery.reload()}>
         {(data) => {
           const trusted = data.packs.filter((item) => item.trusted);
           const refused = data.packs.filter((item) => !item.trusted);
@@ -302,7 +302,7 @@ export function PacksPage() {
           <h2 id="pack-requests-heading">Pack install requests</h2>
           <span>Reviewed through Approvals</span>
         </div>
-        <ResourceState loading={requests.loading} error={requests.error} data={requests.data}>
+        <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
           {(items) =>
             items.length === 0 ? (
               <EmptyState

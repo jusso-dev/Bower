@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -231,6 +231,39 @@ describe("Overview page", () => {
     expect(await screen.findByLabelText("Reporting: 75%")).toBeTruthy();
     expect(screen.getByLabelText("Degraded: 25%")).toBeTruthy();
     expect(screen.getByLabelText("Unknown: 0%")).toBeTruthy();
+  });
+
+  it("recovers from a transient API failure when Try again is clicked", async () => {
+    let attempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return json({
+            objectId: "viewer-oid",
+            roles: ["Bower.Viewer"],
+            displayName: "Morgan Lee",
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/overview") {
+          attempts += 1;
+          return attempts === 1
+            ? json({ error: "Management API temporarily unavailable." }, 503)
+            : json(healthyOverview);
+        }
+        return json({}, 404);
+      })
+    );
+    renderApp();
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Management API temporarily unavailable.")).toBeTruthy();
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("No fleet exceptions")).toBeTruthy();
+    expect(attempts).toBe(2);
   });
 });
 

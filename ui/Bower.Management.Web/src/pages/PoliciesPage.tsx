@@ -169,7 +169,7 @@ export function PoliciesPage() {
         </div>
       )}
 
-      <ResourceState loading={templates.loading} error={templates.error} data={templates.data}>
+      <ResourceState loading={templates.loading} error={templates.error} data={templates.data} onRetry={() => void templates.reload()}>
         {(items) => (
           <section className="sheet" aria-labelledby="policy-editor-heading">
             <div className="section-heading">

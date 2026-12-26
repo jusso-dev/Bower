@@ -210,7 +210,7 @@ export function EnrolmentPage() {
           <h2>Enrolment tokens</h2>
           <span>Latest 250 · metadata only</span>
         </div>
-        <ResourceState loading={tokens.loading} error={tokens.error} data={tokens.data}>
+        <ResourceState loading={tokens.loading} error={tokens.error} data={tokens.data} onRetry={() => void tokens.reload()}>
           {(records) =>
             records.length ? (
               <div className="responsive-table">
@@ -279,6 +279,7 @@ export function EnrolmentPage() {
           loading={credentials.loading}
           error={credentials.error}
           data={credentials.data}
+          onRetry={() => void credentials.reload()}
         >
           {(records) =>
             records.length ? (

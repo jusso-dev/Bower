@@ -16,7 +16,7 @@ export function PackInstallApprovals({ access, canApprove }: { access: Access | 
         <h2 id="pack-approvals-heading">Pack installation requests</h2>
         <span>Two people: one asks, another decides</span>
       </div>
-      <ResourceState loading={requests.loading} error={requests.error} data={requests.data}>
+      <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
         {(items) => {
           const pending = Array.isArray(items)
             ? items.filter((item) => item.status === "pending-review")

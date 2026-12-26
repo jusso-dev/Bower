@@ -55,7 +55,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
       </div>
 
       <div className="sheet-body">
-        <ResourceState loading={flows.loading} error={flows.error} data={flows.data}>
+        <ResourceState loading={flows.loading} error={flows.error} data={flows.data} onRetry={() => void flows.reload()}>
           {(items) => {
             if (!items.length) {
               return (

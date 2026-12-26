@@ -200,7 +200,7 @@ export function EndpointControlsPage() {
               </label>
             </div>
           )}
-          <ResourceState loading={scopes.loading} error={scopes.error} data={scopes.data}>
+          <ResourceState loading={scopes.loading} error={scopes.error} data={scopes.data} onRetry={() => void scopes.reload()}>
             {(items) =>
               items.length === 0 ? (
                 <p>No managed producer scopes yet.</p>
@@ -467,7 +467,7 @@ export function EndpointControlsPage() {
               </label>
             </div>
           )}
-          <ResourceState loading={configs.loading} error={configs.error} data={configs.data}>
+          <ResourceState loading={configs.loading} error={configs.error} data={configs.data} onRetry={() => void configs.reload()}>
             {(items) =>
               items.length === 0 ? (
                 <p>No managed endpoint configurations yet.</p>

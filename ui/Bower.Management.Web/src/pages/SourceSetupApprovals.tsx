@@ -22,7 +22,7 @@ export function SourceSetupApprovals({ access, canApprove }: { access: Access | 
         <h2 id="source-approvals-heading">Source setup requests</h2>
         <span>Two people: one asks, another decides</span>
       </div>
-      <ResourceState loading={requests.loading} error={requests.error} data={requests.data}>
+      <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
         {(items) => {
           const pending = items.filter((item) => item.status === "pending-review");
           return pending.length ? (
@@ -88,7 +88,7 @@ function SourceSetupApproval({
   }
 
   return (
-    <ResourceState loading={request.loading} error={request.error} data={request.data}>
+    <ResourceState loading={request.loading} error={request.error} data={request.data} onRetry={() => void request.reload()}>
       {(detail) => {
         const own = access !== null && access.objectId === detail.requestedByObjectId;
         return (

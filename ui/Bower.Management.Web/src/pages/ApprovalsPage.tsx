@@ -57,7 +57,7 @@ export function ApprovalsPage() {
       description="A collector cannot heartbeat as active, and a new source cannot be installed, until an authorised approver records a decision."
     >
       {actionError && <div className="alert alert--danger" role="alert">{actionError}</div>}
-      <ResourceState loading={pending.loading} error={pending.error} data={pending.data}>
+      <ResourceState loading={pending.loading} error={pending.error} data={pending.data} onRetry={() => void pending.reload()}>
         {(collectors) =>
           collectors.length ? (
             <div className="approval-list">
@@ -160,7 +160,7 @@ export function ApprovalsPage() {
           <h2>Decision history</h2>
           <span>Latest 250</span>
         </div>
-        <ResourceState loading={history.loading} error={history.error} data={history.data}>
+        <ResourceState loading={history.loading} error={history.error} data={history.data} onRetry={() => void history.reload()}>
           {(records) =>
             records.length ? (
               <HistoryTable

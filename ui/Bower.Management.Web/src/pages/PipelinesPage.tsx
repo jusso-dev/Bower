@@ -8,7 +8,7 @@ import { CustomLogWorkbench } from "./CustomLogWorkbench";
 
 export function PipelinesPage() {
   const { canOperate: canEdit } = useAccess();
-  const { data, loading, error } = useResource<PipelineTemplate[]>(
+  const { data, loading, error, reload } = useResource<PipelineTemplate[]>(
     "/api/pipelines/templates"
   );
   return (
@@ -22,7 +22,7 @@ export function PipelinesPage() {
           Viewing only. An operator can sample redacted events and generate parser configuration. You can inspect live pipeline counters and read the available templates below.
         </p>}
       </div>
-      <ResourceState loading={loading} error={error} data={data}>
+      <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
         {(templates) =>
           templates.length ? (
             <section className="section-gap">

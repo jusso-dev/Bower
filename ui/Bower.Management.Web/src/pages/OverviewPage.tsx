@@ -13,13 +13,13 @@ import { formatDate, shortHash } from "../lib/format";
 import type { Overview, PrivacyProfileDrift } from "../types";
 
 export function OverviewPage() {
-  const { data, loading, error } = useResource<Overview>("/api/overview");
+  const { data, loading, error, reload } = useResource<Overview>("/api/overview");
   return (
     <Page
       title="Fleet posture"
       description="Exceptions first: approval, collection, queue, delivery and privacy profile conditions needing action."
     >
-      <ResourceState loading={loading} error={error} data={data}>
+      <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
         {(overview) => {
           // Reporting + degraded is every known source; unknown is the part of degraded
           // whose collector has no fresh heartbeat or is not active.

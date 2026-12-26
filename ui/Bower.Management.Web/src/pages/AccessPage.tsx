@@ -2,7 +2,7 @@ import { Page, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
 
 export function AccessPage() {
-  const { data, loading, error } = useAccess();
+  const { data, loading, error, reload } = useAccess();
   const roles = [
     ["Bower.Viewer", "Read fleet, health, approvals and audit records."],
     ["Bower.Operator", "Operate collectors and investigate delivery conditions."],
@@ -15,7 +15,7 @@ export function AccessPage() {
       title="Access control"
       description="Entra groups receive Bower app roles; validated role claims drive API authorisation."
     >
-      <ResourceState loading={loading} error={error} data={data}>
+      <ResourceState loading={loading} error={error} data={data} onRetry={reload}>
         {(access) => (
           <div className="access-layout">
             <section className="sheet">

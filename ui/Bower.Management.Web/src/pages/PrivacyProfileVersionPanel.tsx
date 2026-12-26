@@ -54,7 +54,7 @@ export function PrivacyProfileVersionPanel({
         )}
       </div>
       <div className="sheet-body">
-        <ResourceState loading={detail.loading} error={detail.error} data={detail.data}>
+        <ResourceState loading={detail.loading} error={detail.error} data={detail.data} onRetry={() => void detail.reload()}>
           {(version) => (
             <div className="version-detail">
               <VersionMetadata version={version} />
@@ -427,7 +427,7 @@ function PreviousDiff({
       <h3>
         Changes since {previous.data ? `${previous.data.version} (approved)` : "previous approved version"}
       </h3>
-      <ResourceState loading={previous.loading} error={previous.error} data={previous.data}>
+      <ResourceState loading={previous.loading} error={previous.error} data={previous.data} onRetry={() => void previous.reload()}>
         {(base) => <DiffView previous={base.content} next={version.content} />}
       </ResourceState>
     </div>

@@ -69,7 +69,7 @@ export function SetupPage() {
           {running ? `; trying again in ${Math.round(pollDelay / 1000)} seconds.` : "."}
         </div>
       )}
-      <ResourceState loading={setup.loading} error={setup.error} data={setup.data}>
+      <ResourceState loading={setup.loading} error={setup.error} data={setup.data} onRetry={() => void setup.reload()}>
         {(status) => {
           const current = selected ?? firstUnfinished(status.steps);
           const index = status.steps.findIndex((item) => item.id === current);

@@ -49,7 +49,7 @@ export function SourcesPage() {
           canOperate={canOperate}
         />
       ) : (
-        <ResourceState loading={types.loading} error={types.error} data={types.data}>
+        <ResourceState loading={types.loading} error={types.error} data={types.data} onRetry={() => void types.reload()}>
           {(definitions) => (
             <SourceSetupWizard
               types={definitions}
@@ -74,7 +74,7 @@ export function SourcesPage() {
             </Link>
           )}
         </div>
-        <ResourceState loading={requests.loading} error={requests.error} data={requests.data}>
+        <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
           {(items) =>
             items.length ? (
               <div className="responsive-table">
@@ -524,7 +524,7 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
           Could not refresh the check. Showing what was last loaded; trying again shortly.
         </div>
       )}
-      <ResourceState loading={request.loading} error={request.error} data={data}>
+      <ResourceState loading={request.loading} error={request.error} data={data} onRetry={() => void request.reload()}>
         {(detail) => {
           const approved = detail.status === "approved";
           const states: Record<RequestStep, GuidedState> = {

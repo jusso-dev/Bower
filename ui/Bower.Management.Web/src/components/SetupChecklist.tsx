@@ -24,7 +24,7 @@ export function SetupChecklist() {
     {setup.refreshError && <p className="alert" role="status">
       Could not refresh setup progress. {setup.data ? "Showing the last loaded progress; it may be out of date." : "Try again when your access or connection is restored."}
     </p>}
-    <ResourceState loading={setup.loading} error={setup.error} data={setup.data}>
+    <ResourceState loading={setup.loading} error={setup.error} data={setup.data} onRetry={() => void setup.reload()}>
       {status => <div className="sheet-body">
         <p>Progress is saved on the server. Refresh to check for changes made elsewhere.</p>
         {!status.canChange && <p>Viewing only. Ask a Bower administrator to complete the remaining steps.</p>}

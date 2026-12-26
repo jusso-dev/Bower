@@ -64,8 +64,7 @@ export function CollectorsPage() {
 
   return (
     <Page title="Collectors" description="See which machines need attention, what happened, and what to do next.">
-      {error && <button className="button button--secondary" type="button" onClick={() => void refresh()} disabled={refreshing}>Try again</button>}
-      <ResourceState loading={loading} error={error} data={data}>
+      <ResourceState loading={loading} error={error} data={data} onRetry={() => void refresh()}>
         {(fleet) => {
           const query = search.trim().toLocaleLowerCase();
           const shown = fleet.collectors.filter((item) =>
@@ -146,7 +145,7 @@ function CollectorDetail({ id }: { id: string }) {
   const detail = useResource<Collector>(`/api/collectors/${encodeURIComponent(id)}`);
   return <Page title="Collector details" description="Reported machine health and the next step to take.">
     <Link className="fleet-return" to="/collectors">Back to collectors</Link>
-    <ResourceState loading={summary.loading} error={summary.error} data={summary.data}>
+    <ResourceState loading={summary.loading} error={summary.error} data={summary.data} onRetry={() => void summary.reload()}>
       {(item) => <section className="sheet fleet-card section-gap" aria-label={item.machineName}>
         <div className="fleet-card__heading"><h2>{item.machineName}</h2><FleetBadge collector={item} /></div>
         <FleetReason collector={item} />
@@ -159,7 +158,7 @@ function CollectorDetail({ id }: { id: string }) {
         <p className="home-card__note">This is the latest reported snapshot. <Link to="/setup">Check arrival in Microsoft Sentinel</Link> separately.</p>
       </section>}
     </ResourceState>
-    <ResourceState loading={detail.loading} error={detail.error} data={detail.data}>
+    <ResourceState loading={detail.loading} error={detail.error} data={detail.data} onRetry={() => void detail.reload()}>
       {(item) => <section className="sheet fleet-card section-gap" aria-label="Machine details">
         <h2>Machine details</h2>
         <CollectorTable collectors={[item]} />

@@ -28,7 +28,7 @@ const pageNames: Record<string, string> = {
  */
 export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "reports" }) {
   const api = useApi();
-  const { data, loading, error, refreshError, revalidate } = useResource<Home>("/api/home");
+  const { data, loading, error, refreshError, reload, revalidate } = useResource<Home>("/api/home");
   const { canOperate } = useAccess();
   const [mutingId, setMutingId] = useState<string | null>(null);
   const [muteDuration, setMuteDuration] = useState(240);
@@ -92,7 +92,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
         : view === "reports" ? "Reported privacy protection this week and the latest destination proof."
         : "Is your data flowing, what was protected this week, and what needs your attention."}
     >
-      <ResourceState loading={loading} error={error} data={data}>
+      <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
         {(home) => (
           <>
             {refreshError && (
