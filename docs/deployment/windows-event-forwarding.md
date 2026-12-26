@@ -137,9 +137,29 @@ threshold.
 | Listener and certificate | `winrm e winrm/config/listener`, and the certificate's expiry date |
 | Events arrive | `bower tap --stage redacted --source <pack application>` while a test event is raised on a forwarder |
 
+## Opt-in native mutual-TLS WEF listener (preview, #213)
+
+For Linux or cross-platform collectors accepting certificate-authenticated forwarders without a
+Windows Server WEC host, Bower includes an opt-in mutual-TLS WEF listener serving
+`POST /wsman` and `POST /wsman/SubscriptionManager/WEC`:
+
+| Environment variable | Purpose |
+|---|---|
+| `BOWER_WEF_LISTEN_URL` | Absolute `https://` origin with an explicit port (for example `https://0.0.0.0:5986`) |
+| `BOWER_WEF_CERTIFICATE_FILE` | PEM server certificate for the WEF HTTPS listener |
+| `BOWER_WEF_KEY_FILE` | PEM private key for the WEF HTTPS listener (never logged) |
+| `BOWER_WEF_CLIENT_CA_BUNDLE` | PEM CA bundle trusted to issue forwarder client authentication certificates |
+| `BOWER_WEF_CONFIG` | Validated `WindowsEventLogSource` allow-list JSON naming subscriptions and signed pack parsers |
+
+Every presented client certificate must chain to `BOWER_WEF_CLIENT_CA_BUNDLE`, allow Client
+Authentication, and carry a non-wildcard DNS SAN or Subject CN matching the SOAP `MachineID`.
+Per-client bookmarks are stored durably in the SQLite queue database (`source_cursors`) and
+advance only after atomic group commit. Metadata-only per-client counts appear under
+`wefEndpoint` in `GET /v1/status`.
+
 ## Not done yet
 
 These parts of #91 and #213 need the Windows lab (#136) or follow-on network work, and are not claimed here:
 
-- An end-to-end GPO plus Kerberos run, and a certificate-authenticated workgroup run.
-- A native Linux-host WEF HTTPS/Kerberos/mTLS listener (#213). The platform-neutral MS-WSMV / WS-Eventing SOAP 1.2 protocol parser, allow-list evaluator and response builders live in `src/Bower.Source.WindowsEventLog/WefSoapProtocol.cs`, while the network listener and authentication layer remain follow-on work.
+- An end-to-end GPO plus Kerberos run, and a certificate-authenticated workgroup run against live Windows forwarders.
+- Kerberos/SPNEGO authentication on the native WEF listener (#213). The opt-in listener currently authenticates forwarders with mutual TLS client certificates only.

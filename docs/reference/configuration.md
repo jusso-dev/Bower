@@ -7,7 +7,7 @@ CI runs `generate_config_and_api_reference.py --check` so the reference cannot d
 
 ## Collector environment variables
 
-Recognised collector settings (`100` variables in `src/Bower.Collector/`):
+Recognised collector settings (`105` variables in `src/Bower.Collector/`):
 
 | Environment variable |
 |---|
@@ -110,6 +110,11 @@ Recognised collector settings (`100` variables in `src/Bower.Collector/`):
 | `BOWER_TAP_MAX_EVENT_BYTES` |
 | `BOWER_TAP_MAX_SESSIONS` |
 | `BOWER_TAP_PRODUCERS` |
+| `BOWER_WEF_CERTIFICATE_FILE` |
+| `BOWER_WEF_CLIENT_CA_BUNDLE` |
+| `BOWER_WEF_CONFIG` |
+| `BOWER_WEF_KEY_FILE` |
+| `BOWER_WEF_LISTEN_URL` |
 | `BOWER_WINDOWS_EVENTLOG_CONFIG` |
 
 ## Versioned JSON schemas

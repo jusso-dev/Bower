@@ -75,6 +75,10 @@ internal sealed record StatusResponse(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<Bower.Source.WindowsEventLog.WecSubscriptionRuntimeStatus>? WecRuntime { get; init; }
 
+    /// <summary>Native WEF listener per-client counters; omitted when BOWER_WEF_LISTEN_URL is not set. Metadata only.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Bower.Source.WindowsEventLog.WefClientStatus>? WefEndpoint { get; init; }
+
     /// <summary>File tail input counters; omitted when BOWER_FILE_CONFIG is not set. Metadata only.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<Bower.Source.File.FileTailInputStatus>? FileTail { get; init; }

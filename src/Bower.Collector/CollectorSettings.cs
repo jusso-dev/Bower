@@ -323,6 +323,26 @@ public sealed record CollectorSettings
     public bool IsRelay => RelayListenUrl is not null;
 
     /// <summary>
+    /// Opt-in native Windows Event Forwarding HTTPS listener (BOWER_WEF_LISTEN_URL): a separate
+    /// mutual-TLS listener accepting MS-WSMV / WS-Eventing push requests on Linux, macOS or Windows.
+    /// </summary>
+    public Uri? WefListenUrl { get; init; }
+
+    /// <summary>PEM server certificate of the native WEF listener (BOWER_WEF_CERTIFICATE_FILE).</summary>
+    public string? WefCertificateFile { get; init; }
+
+    /// <summary>PEM private key of the native WEF listener certificate (BOWER_WEF_KEY_FILE). Never logged.</summary>
+    public string? WefKeyFile { get; init; }
+
+    /// <summary>PEM bundle of CA certificates trusted to issue WEF client certificates (BOWER_WEF_CLIENT_CA_BUNDLE).</summary>
+    public string? WefClientCaBundle { get; init; }
+
+    /// <summary>JSON file of WEF subscriptions and pack parsers (BOWER_WEF_CONFIG).</summary>
+    public string? WefConfigPath { get; init; }
+
+    public bool HasWefListener => WefListenUrl is not null;
+
+    /// <summary>
     /// Deletes the enrolment token file once management has consumed or refused the token
     /// (BOWER_MANAGEMENT_ENROLMENT_TOKEN_REMOVE_AFTER_USE). The native installers set it so a
     /// pre-seeded token never stays on disk. Not part of the configuration hash.
@@ -431,6 +451,11 @@ public sealed record CollectorSettings
             RelayKeyFile = Blank(read("BOWER_RELAY_KEY_FILE")),
             RelayDownstreamsFile = Blank(read("BOWER_RELAY_DOWNSTREAMS_FILE")),
             RelayManagementTunnel = ReadBoolean(read, "BOWER_RELAY_MANAGEMENT_TUNNEL"),
+            WefListenUrl = ReadUrl(Blank(read("BOWER_WEF_LISTEN_URL")), "BOWER_WEF_LISTEN_URL"),
+            WefCertificateFile = Blank(read("BOWER_WEF_CERTIFICATE_FILE")),
+            WefKeyFile = Blank(read("BOWER_WEF_KEY_FILE")),
+            WefClientCaBundle = Blank(read("BOWER_WEF_CLIENT_CA_BUNDLE")),
+            WefConfigPath = Blank(read("BOWER_WEF_CONFIG")),
             ManagementEnrolmentTokenRemoveAfterUse = ReadBoolean(read, "BOWER_MANAGEMENT_ENROLMENT_TOKEN_REMOVE_AFTER_USE"),
             SourceExpectationsPath = Blank(read("BOWER_SOURCE_EXPECTATIONS")),
             ArchivePath = Blank(read("BOWER_ARCHIVE_PATH")),
@@ -674,6 +699,7 @@ public sealed record CollectorSettings
         ValidateManagementConnection();
         ValidatePrivacyProfileSource();
         ValidateRelay();
+        ValidateWef();
         HttpOutputSettings.Validate(OutputType, HttpOutput, CollectorId);
         ValidateTap();
     }
@@ -804,6 +830,37 @@ public sealed record CollectorSettings
         {
             throw new InvalidOperationException(
                 "BOWER_RELAY_MANAGEMENT_TUNNEL connects directly and cannot be combined with BOWER_MANAGEMENT_PROXY.");
+        }
+    }
+
+    private void ValidateWef()
+    {
+        bool companionSettings = WefCertificateFile is not null || WefKeyFile is not null
+            || WefClientCaBundle is not null || WefConfigPath is not null;
+        if (companionSettings && WefListenUrl is null)
+        {
+            throw new InvalidOperationException(
+                "BOWER_WEF_CERTIFICATE_FILE, BOWER_WEF_KEY_FILE, BOWER_WEF_CLIENT_CA_BUNDLE and " +
+                "BOWER_WEF_CONFIG require BOWER_WEF_LISTEN_URL.");
+        }
+
+        if (WefListenUrl is null)
+        {
+            return;
+        }
+
+        if (!IsValidHttpsOrigin(WefListenUrl) || WefListenUrl.IsDefaultPort)
+        {
+            throw new InvalidOperationException(
+                "BOWER_WEF_LISTEN_URL must be an absolute https:// URL with an explicit port and no " +
+                "credentials, path or query.");
+        }
+
+        if (WefCertificateFile is null || WefKeyFile is null || WefClientCaBundle is null || WefConfigPath is null)
+        {
+            throw new InvalidOperationException(
+                "BOWER_WEF_LISTEN_URL requires BOWER_WEF_CERTIFICATE_FILE, BOWER_WEF_KEY_FILE, " +
+                "BOWER_WEF_CLIENT_CA_BUNDLE and BOWER_WEF_CONFIG.");
         }
     }
 
@@ -1037,6 +1094,13 @@ public sealed record CollectorSettings
             material += '\u001f' + "relay-listen:" + RelayListenUrl.Host + ":" + RelayListenUrl.Port.ToString(CultureInfo.InvariantCulture)
                 + '\u001f' + "relay-downstreams:" + RelayDownstreamsFile
                 + '\u001f' + "relay-tunnel:" + RelayManagementTunnel.ToString();
+        }
+
+        if (WefListenUrl is not null)
+        {
+            material += '\u001f' + "wef-listen:" + WefListenUrl.Host + ":" + WefListenUrl.Port.ToString(CultureInfo.InvariantCulture)
+                + '\u001f' + "wef-config:" + WefConfigPath
+                + '\u001f' + "wef-client-ca:" + WefClientCaBundle;
         }
 
         // HTTP output settings, appended only when set. Never the token.

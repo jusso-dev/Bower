@@ -38,10 +38,12 @@ need for a Linux-only collector in a Windows estate.
 - The WEC host is a high-value system: restrict the `ForwardedEvents` ACL, bound its size,
   and run the collector as a least-privilege account (see the
   [deployment guide](../deployment/windows-event-forwarding.md)).
-- Bower does not terminate WinRM itself, so `wecutil gr` remains the source of truth for
-  per-forwarder WinRM state. The collector now polls `wecutil gr` on a 1-minute schedule,
+- Bower does not terminate WinRM Kerberos/SPNEGO itself, so `wecutil gr` remains the source
+  of truth for WEC-host WinRM state. The collector polls `wecutil gr` on a 1-minute schedule,
   exposes `wecRuntime` in `/v1/status` and management heartbeats, and `bower doctor` checks
-  Wecsvc, subscriptions, channel fill and WinRM HTTPS certificate expiry. A platform-neutral
-  SOAP 1.2 protocol core (`WefSoapProtocol.cs`) and subscription/bookmark push handler
-  (`WefEndpointHandler.cs`) have been implemented for #213 while the native network/auth
-  listener remains follow-on work.
+  Wecsvc, subscriptions, channel fill and WinRM HTTPS certificate expiry. For #213, a
+  platform-neutral SOAP 1.2 protocol core (`WefSoapProtocol.cs`), subscription/bookmark push
+  handler (`WefEndpointHandler.cs`), and an opt-in mutual-TLS HTTPS listener
+  (`BOWER_WEF_LISTEN_URL`, `src/Bower.Collector/Wef/`) now handle certificate-authenticated
+  forwarders across Linux, macOS and Windows; Kerberos/SPNEGO authentication remains follow-on
+  work.

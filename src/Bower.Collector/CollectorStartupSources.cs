@@ -1,4 +1,5 @@
 using Bower.Collector.Relay;
+using Bower.Collector.Wef;
 using Bower.Core;
 using Bower.Integrity;
 using Bower.Packs;
@@ -33,7 +34,8 @@ public sealed record CollectorStartupSources(
     IngestAuthentication Ingest,
     RelayDownstreams? RelayDownstreams,
     FileTailSourceConfiguration? FileTail = null,
-    MicrosoftCloudSourceConfiguration? MicrosoftCloud = null)
+    MicrosoftCloudSourceConfiguration? MicrosoftCloud = null,
+    WindowsEventLogSourceConfiguration? Wef = null)
 {
     public static CollectorStartupSources Load(CollectorSettings settings, PolicyBundle bundle)
     {
@@ -55,6 +57,23 @@ public sealed record CollectorStartupSources(
         {
             windowsEventLog = WindowsEventLogSourceConfigurationLoader.LoadFile(settings.WindowsEventLogConfigPath);
             WindowsEventLogRoutes.Validate(windowsEventLog, bundle);
+        }
+
+        WindowsEventLogSourceConfiguration? wef = null;
+        if (settings.HasWefListener)
+        {
+            wef = WindowsEventLogSourceConfigurationLoader.LoadFile(settings.WefConfigPath!);
+            WindowsEventLogRoutes.Validate(wef, bundle);
+            using (RelayCertificates.Load(
+                settings.WefCertificateFile!,
+                settings.WefKeyFile!,
+                "BOWER_WEF_CERTIFICATE_FILE and BOWER_WEF_KEY_FILE"))
+            {
+            }
+
+            using (WefClientCertificateAuthenticator.Load(settings.WefClientCaBundle!))
+            {
+            }
         }
 
         FileTailSourceConfiguration? fileTail = null;
@@ -112,6 +131,7 @@ public sealed record CollectorStartupSources(
             new IngestAuthentication(settings.IngestToken, settings.IngestTokensFile),
             downstreams,
             fileTail,
-            microsoftCloud);
+            microsoftCloud,
+            wef);
     }
 }

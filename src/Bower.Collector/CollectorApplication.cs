@@ -5,6 +5,7 @@ using Azure.Core;
 using Bower.Abstractions;
 using Bower.Collector.Jobs;
 using Bower.Collector.Relay;
+using Bower.Collector.Wef;
 using Bower.Contracts;
 using Bower.Core;
 using Bower.Forwarding;
@@ -177,7 +178,7 @@ public static partial class CollectorApplication
                 services.GetService<IOutputAdapter>()));
         }
         builder.Services.AddHostedService<QueueStorageMonitor>();
-        if (sources.Syslog is not null || sources.WindowsEventLog is not null || sources.FileTail is not null || sources.MicrosoftCloud is not null)
+        if (sources.Syslog is not null || sources.WindowsEventLog is not null || sources.Wef is not null || sources.FileTail is not null || sources.MicrosoftCloud is not null)
         {
             builder.Services.AddSingleton(services =>
             {
@@ -201,10 +202,14 @@ public static partial class CollectorApplication
                 services.GetRequiredService<TimeProvider>()));
             builder.Services.AddHostedService<SyslogIntakeService>();
         }
-        if (sources.WindowsEventLog is { } windowsEventLog)
+        if (sources.WindowsEventLog is not null || sources.Wef is not null)
         {
             // Bookmarks live with the queue, so a restart resumes where the queue left off.
             builder.Services.AddSingleton(new WindowsEventLogBookmarks(settings.QueuePath));
+        }
+
+        if (sources.WindowsEventLog is { } windowsEventLog)
+        {
             builder.Services.AddSingleton(services => new WindowsEventLogSource(
                 windowsEventLog,
                 new CollectorWindowsEventSink(
@@ -233,6 +238,27 @@ public static partial class CollectorApplication
                         ?? new WindowsWecRuntimeReader(services.GetRequiredService<TimeProvider>())));
                 builder.Services.AddTransient<WecRuntimeStatusJob>();
             }
+        }
+        if (sources.Wef is { } wefConfig)
+        {
+            builder.Services.AddSingleton(_ => WefClientCertificateAuthenticator.Load(settings.WefClientCaBundle!));
+            builder.Services.AddSingleton(services => new WefSubscriptionEndpointHandler(
+                wefConfig,
+                new CollectorWindowsEventSink(
+                    services.GetRequiredService<PackRecordIntake>(),
+                    services.GetRequiredService<IDurableEventStore>() as SqliteEventStore),
+                services.GetRequiredService<WindowsEventLogBookmarks>().Store,
+                services.GetRequiredService<TimeProvider>()));
+            builder.Services.AddSingleton(services => new WefListener(
+                settings,
+                services.GetRequiredService<WefClientCertificateAuthenticator>(),
+                services.GetRequiredService<WefSubscriptionEndpointHandler>(),
+                services.GetRequiredService<WindowsEventLogBookmarks>(),
+                services.GetRequiredService<TimeProvider>(),
+                services.GetRequiredService<ILogger<WefListener>>(),
+                services.GetRequiredService<CollectorIntakeGate>(),
+                services.GetRequiredService<ManagedPrivacyProfileState>()));
+            builder.Services.AddHostedService(services => services.GetRequiredService<WefListener>());
         }
         if (sources.FileTail is { } fileTail)
         {
@@ -850,6 +876,7 @@ public static partial class CollectorApplication
                         Tap = context.RequestServices.GetRequiredService<EventTap>().Snapshot(),
                         WindowsEventLog = windowsEventLog?.Snapshot(),
                         WecRuntime = wecRuntime is { Count: > 0 } ? wecRuntime : null,
+                        WefEndpoint = context.RequestServices.GetService<WefSubscriptionEndpointHandler>()?.Snapshot(),
                         FileTail = context.RequestServices.GetService<FileTailSource>()?.Snapshot(),
                         MicrosoftCloud = context.RequestServices.GetService<MicrosoftCloudSource>()?.Snapshot(),
                         QueuePages = pages is null ? null : StatusQueuePagesResponse.From(pages),

@@ -20,3 +20,8 @@ stays a thin entry point so integration tests can host the app in-process.
   envelope checks and answers only after the queue commit. The management tunnel reaches
   only this collector's own management endpoint and never terminates the inner TLS. Never
   log batch bodies, certificate material or tunnel bytes.
+- Native WEF listener (`Wef/`): an opt-in Kestrel mutual-TLS listener (`BOWER_WEF_LISTEN_URL`)
+  that validates client certificates against `BOWER_WEF_CLIENT_CA_BUNDLE`, binds per-client
+  bookmarks to the authenticated certificate identity, enforces the allow-list and pack
+  parser before redaction and queueing, and never logs SOAP payloads, event XML or
+  certificate material.
