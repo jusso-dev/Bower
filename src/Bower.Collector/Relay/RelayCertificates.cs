@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Bower.Abstractions;
 
 namespace Bower.Collector.Relay;
 
@@ -8,7 +9,7 @@ public static class RelayCertificates
 {
     private const string ClientAuthentication = "1.3.6.1.5.5.7.3.2";
 
-    private const long MaximumPemFileBytes = 1_048_576;
+    private const int MaximumPemFileBytes = 1_048_576;
 
     /// <summary>
     /// Loads a certificate with its private key from PEM files. The message names the
@@ -18,17 +19,22 @@ public static class RelayCertificates
     {
         try
         {
-            FileInfo certInfo = new(certificateFile);
-            FileInfo keyInfo = new(keyFile);
-            if (!certInfo.Exists || !keyInfo.Exists
-                || certInfo.Length > MaximumPemFileBytes || keyInfo.Length > MaximumPemFileBytes)
-            {
-                throw new InvalidOperationException($"{settingNames} must name a readable PEM certificate and its private key.");
-            }
+            string certPem = HttpGuardHelpers.ReadBoundedFileUtf8(certificateFile, MaximumPemFileBytes)
+                ?? throw new InvalidOperationException($"{settingNames} must name a readable PEM certificate and its private key.");
+            string keyPem = HttpGuardHelpers.ReadBoundedFileUtf8(keyFile, MaximumPemFileBytes, clearBuffer: true)
+                ?? throw new InvalidOperationException($"{settingNames} must name a readable PEM certificate and its private key.");
 
-            using X509Certificate2 pem = X509Certificate2.CreateFromPemFile(certificateFile, keyFile);
+            using X509Certificate2 pem = X509Certificate2.CreateFromPem(certPem, keyPem);
             // Round-trip through PKCS#12 so every platform TLS stack can use the private key.
-            return X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), null);
+            byte[] pkcs12 = pem.Export(X509ContentType.Pkcs12);
+            try
+            {
+                return X509CertificateLoader.LoadPkcs12(pkcs12, null);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(pkcs12);
+            }
         }
         catch (Exception exception) when (exception is IOException
             or UnauthorizedAccessException

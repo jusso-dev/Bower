@@ -153,11 +153,13 @@ public sealed partial record CloudAgentSettings
         }
 
         // The ingest token is a bearer secret. Cleartext HTTP is allowed only for loopback
-        // or a single-label host (a Compose or Kubernetes service on a private network).
+        // or a single-label DNS host (a Compose or Kubernetes service on a private network).
+        bool singleLabelService = CollectorUrl.HostNameType == UriHostNameType.Dns
+            && !CollectorUrl.Host.Contains('.', StringComparison.Ordinal);
         if (IngestToken is not null
             && CollectorUrl.Scheme == Uri.UriSchemeHttp
             && !CollectorUrl.IsLoopback
-            && CollectorUrl.Host.Contains('.', StringComparison.Ordinal))
+            && !singleLabelService)
         {
             throw new InvalidOperationException(
                 "BOWER_COLLECTOR_URL must use HTTPS when it is not loopback or a single-label service name.");

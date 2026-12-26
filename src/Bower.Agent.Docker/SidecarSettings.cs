@@ -69,11 +69,13 @@ public sealed record SidecarSettings
         }
 
         // The ingest token is a bearer secret. Cleartext HTTP is allowed only for loopback
-        // or a single-label host (a Compose service name on a private Docker network).
+        // or a single-label DNS host (a Compose service name on a private Docker network).
+        bool singleLabelService = CollectorUrl.HostNameType == UriHostNameType.Dns
+            && !CollectorUrl.Host.Contains('.', StringComparison.Ordinal);
         if (IngestToken is not null
             && CollectorUrl.Scheme == Uri.UriSchemeHttp
             && !CollectorUrl.IsLoopback
-            && CollectorUrl.Host.Contains('.', StringComparison.Ordinal))
+            && !singleLabelService)
         {
             throw new InvalidOperationException(
                 "BOWER_COLLECTOR_URL must use HTTPS when it is not loopback or a Compose service name.");

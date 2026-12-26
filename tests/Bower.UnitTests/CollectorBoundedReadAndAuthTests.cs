@@ -1,6 +1,9 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Bower.Abstractions;
 using Bower.Collector;
+using Bower.Collector.Relay;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 
@@ -143,5 +146,48 @@ public sealed class CollectorBoundedReadAndAuthTests
 
         File.WriteAllBytes(idPath, new byte[CollectorIdentityFile.MaximumLength + 64]);
         Assert.Throws<InvalidOperationException>(() => CollectorIdentityFile.Resolve(null, queuePath, () => "fallback", persist: false));
+    }
+
+    [Fact]
+    public void RelayCertificates_AndCredentialStore_HandleUtf8BomAndRejectOversizedPem()
+    {
+        using TemporaryDirectory directory = new();
+        using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        CertificateRequest request = new("CN=relay.example.test", key, HashAlgorithmName.SHA256);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 generated = request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(7));
+
+        string certPath = Path.Combine(directory.Path, "relay.crt");
+        string keyPath = Path.Combine(directory.Path, "relay.key");
+        File.WriteAllBytes(certPath, [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(generated.ExportCertificatePem())]);
+        File.WriteAllBytes(keyPath, [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(key.ExportPkcs8PrivateKeyPem())]);
+
+        using X509Certificate2 loaded = RelayCertificates.Load(certPath, keyPath, "BOWER_RELAY_CERT/KEY");
+        Assert.True(loaded.HasPrivateKey);
+        Assert.Equal(RelayCertificates.Pin(generated), RelayCertificates.Pin(loaded));
+
+        string hugeKey = Path.Combine(directory.Path, "huge.key");
+        File.WriteAllBytes(hugeKey, new byte[1_048_577]);
+        Assert.Throws<InvalidOperationException>(() => RelayCertificates.Load(certPath, hugeKey, "BOWER_RELAY_CERT/KEY"));
+
+        // ManagementCredentialStore loads BOM-prefixed JSON cleanly.
+        string credDir = Path.Combine(directory.Path, "cred-bom");
+        ManagementCredentialStore store = new(credDir);
+        ManagementCredentialState saved = new(
+            ManagementCredentialState.CurrentSchemaVersion,
+            "edge-bom-cred",
+            "0123456789abcdef",
+            key.ExportPkcs8PrivateKeyPem(),
+            "2027-01-01T00:00:00.0000000Z",
+            null,
+            null,
+            null);
+        store.Save(saved);
+        string credFile = Path.Combine(credDir, ManagementCredentialStore.FileName);
+        File.WriteAllBytes(credFile, [0xEF, 0xBB, 0xBF, .. File.ReadAllBytes(credFile)]);
+        ManagementCredentialState? reloaded = store.Load();
+        Assert.NotNull(reloaded);
+        Assert.Equal("edge-bom-cred", reloaded.CollectorId);
+        Assert.Equal("0123456789abcdef", reloaded.CredentialId);
     }
 }

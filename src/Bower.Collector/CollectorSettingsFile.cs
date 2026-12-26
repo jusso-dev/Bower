@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -124,20 +125,27 @@ public static partial class CollectorSettingsFile
             // Length can change after it is checked. Bound the actual read as well, so
             // a concurrent writer cannot cause unbounded allocation.
             byte[] bytes = new byte[MaximumBytes + 1];
-            int count = 0;
-            while (count < bytes.Length)
+            try
             {
-                int readCount = stream.Read(bytes, count, bytes.Length - count);
-                if (readCount == 0) break;
-                count += readCount;
+                int count = 0;
+                while (count < bytes.Length)
+                {
+                    int readCount = stream.Read(bytes, count, bytes.Length - count);
+                    if (readCount == 0) break;
+                    count += readCount;
+                }
+                if (count > MaximumBytes)
+                {
+                    throw new InvalidOperationException($"{Variable} exceeds {MaximumBytes} bytes.");
+                }
+                using MemoryStream bounded = new(bytes, 0, count, writable: false);
+                using StreamReader reader = new(bounded, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                content = reader.ReadToEnd();
             }
-            if (count > MaximumBytes)
+            finally
             {
-                throw new InvalidOperationException($"{Variable} exceeds {MaximumBytes} bytes.");
+                CryptographicOperations.ZeroMemory(bytes);
             }
-            using MemoryStream bounded = new(bytes, 0, count, writable: false);
-            using StreamReader reader = new(bounded, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            content = reader.ReadToEnd();
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {

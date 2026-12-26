@@ -103,15 +103,21 @@ public sealed class ManagementCredentialStore(string directory)
 
             try
             {
+                ReadOnlySpan<byte> span = bytes;
+                if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+                {
+                    span = span[3..];
+                }
+
                 ManagementCredentialState? state = JsonSerializer.Deserialize(
-                    bytes, CollectorJsonContext.Default.ManagementCredentialState);
+                    span, CollectorJsonContext.Default.ManagementCredentialState);
                 return state is { SchemaVersion: ManagementCredentialState.CurrentSchemaVersion, CollectorId: not null }
                     ? state
                     : null;
             }
             finally
             {
-                Array.Clear(bytes);
+                CryptographicOperations.ZeroMemory(bytes);
             }
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
@@ -147,10 +153,16 @@ public sealed class ManagementCredentialStore(string directory)
 
         try
         {
-            using (FileStream stream = new(temporary, options))
+            byte[] serialized = JsonSerializer.SerializeToUtf8Bytes(state, CollectorJsonContext.Default.ManagementCredentialState);
+            try
             {
-                stream.Write(JsonSerializer.SerializeToUtf8Bytes(state, CollectorJsonContext.Default.ManagementCredentialState));
+                using FileStream stream = new(temporary, options);
+                stream.Write(serialized);
                 stream.Flush(flushToDisk: true);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(serialized);
             }
 
             File.Move(temporary, path, overwrite: true);
@@ -284,13 +296,18 @@ public sealed partial class ManagementEnrolment(
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (IsDefinitiveRefusal(response.StatusCode))
             {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken);
                 Save(prepared with { PendingPrivateKeyPem = null, RefusedTokenSha256 = tokenHash });
                 LogEnrolmentRefused(logger, (int)response.StatusCode);
                 RemoveTokenAfterUse(tokenHash);
                 return;
             }
 
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode)
+            {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken);
+                response.EnsureSuccessStatusCode();
+            }
             IssuedCollectorCredential issued = await ReadIssuedAsync(response, pending, cancellationToken);
             Save(prepared with
             {
@@ -378,6 +395,7 @@ public sealed partial class ManagementEnrolment(
             {
                 if (IsDefinitiveRefusal(response.StatusCode))
                 {
+                    await HttpGuardHelpers.DrainBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken);
                     // Start again with a fresh key next time; the current credential still works.
                     Save(prepared with { PendingPrivateKeyPem = null });
                     return (ManagementCommandResults.Failed, RotationRefused);
@@ -385,6 +403,7 @@ public sealed partial class ManagementEnrolment(
 
                 if (!response.IsSuccessStatusCode)
                 {
+                    await HttpGuardHelpers.DrainBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken);
                     return (ManagementCommandResults.Failed, RotationFailed);
                 }
 

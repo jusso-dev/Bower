@@ -130,4 +130,45 @@ public sealed class PackPolicyAndAgentBoundedReadTests
             _ => null
         }));
     }
+
+    [Fact]
+    public void CloudAndSidecarSettings_RejectCleartextTokenOverNonLoopbackIPv6_WhileAllowingLoopbackAndSingleLabelDns()
+    {
+        const string token = "synthetic-agent-token-12345678901234567890";
+
+        // Non-loopback IPv6 literal has no dots in Host and must NOT bypass the HTTPS requirement.
+        Assert.Throws<InvalidOperationException>(() => CloudAgentSettings.FromEnvironment(name => name switch
+        {
+            "BOWER_COLLECTOR_URL" => "http://[2001:db8::1]:4319",
+            "BOWER_INGEST_TOKEN" => token,
+            "BOWER_AWS_SQS_QUEUE_URL" => "https://sqs.ap-southeast-2.amazonaws.com/123456789012/bower",
+            _ => null
+        }));
+        Assert.Throws<InvalidOperationException>(() => SidecarSettings.FromEnvironment(name => name switch
+        {
+            "BOWER_COLLECTOR_URL" => "http://[2001:db8::1]:4319",
+            "BOWER_INGEST_TOKEN" => token,
+            _ => null
+        }));
+
+        // IPv6 loopback and single-label DNS service names remain permitted.
+        foreach (string allowed in new[] { "http://[::1]:4319", "http://bower-collector:4319" })
+        {
+            CloudAgentSettings cloud = CloudAgentSettings.FromEnvironment(name => name switch
+            {
+                "BOWER_COLLECTOR_URL" => allowed,
+                "BOWER_INGEST_TOKEN" => token,
+                "BOWER_AWS_SQS_QUEUE_URL" => "https://sqs.ap-southeast-2.amazonaws.com/123456789012/bower",
+                _ => null
+            });
+            SidecarSettings sidecar = SidecarSettings.FromEnvironment(name => name switch
+            {
+                "BOWER_COLLECTOR_URL" => allowed,
+                "BOWER_INGEST_TOKEN" => token,
+                _ => null
+            });
+            Assert.Equal(token, cloud.IngestToken);
+            Assert.Equal(token, sidecar.IngestToken);
+        }
+    }
 }
