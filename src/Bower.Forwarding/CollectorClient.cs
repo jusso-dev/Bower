@@ -32,8 +32,19 @@ public enum SendOutcome
 /// Shared by agents (Docker sidecar, cloud sources) so every forwarder applies the
 /// same at-least-once rule: acknowledge upstream only on Accepted or Rejected.
 /// </summary>
-public sealed class CollectorClient(HttpClient client, string? ingestToken)
+public sealed class CollectorClient
 {
+    private static readonly TimeSpan FallbackRequestTimeout = TimeSpan.FromSeconds(100);
+    private readonly HttpClient client;
+    private readonly string? ingestToken;
+
+    public CollectorClient(HttpClient client, string? ingestToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        this.client = client;
+        this.ingestToken = ingestToken;
+    }
+
     public Task<SendOutcome> SendAsync(string json, CancellationToken cancellationToken) =>
         SendAsync(json, null, cancellationToken);
 
@@ -43,6 +54,12 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
     /// </summary>
     public async Task<SendOutcome> SendAsync(string json, string? origin, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(json);
+        if (origin is not null && origin.Any(char.IsControl))
+        {
+            throw new ArgumentException("Origin header must not contain control characters.", nameof(origin));
+        }
+
         using HttpRequestMessage request = new(HttpMethod.Post, "v1/events")
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
@@ -62,7 +79,7 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
         try
         {
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(client.Timeout);
+            deadline.CancelAfter(ResolveRequestTimeout());
             using HttpResponseMessage response = await client.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
@@ -119,7 +136,7 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
             using HttpRequestMessage probe = new(HttpMethod.Get, "health/intake");
             if (!string.IsNullOrEmpty(ingestToken)) probe.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ingestToken);
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(client.Timeout);
+            deadline.CancelAfter(ResolveRequestTimeout());
             using HttpResponseMessage response = await client.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.StatusCode != HttpStatusCode.OK)
             {
@@ -148,8 +165,13 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
         byte[]? body = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, 64 * 1024, token);
         return body is null
             ? null
-            : JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            : JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
     }
+
+    private TimeSpan ResolveRequestTimeout() =>
+        client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout > TimeSpan.Zero
+            ? client.Timeout
+            : FallbackRequestTimeout;
 
     private static string? Text(JsonElement root, string key) =>
         root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out JsonElement field)

@@ -196,6 +196,7 @@ internal sealed partial class AwsSubjectTokenSource
         return Uri.TryCreate(value, UriKind.Absolute, out Uri? url)
             && url.Scheme == Uri.UriSchemeHttp
             && string.IsNullOrEmpty(url.UserInfo)
+            && string.IsNullOrEmpty(url.Fragment)
             && url.DnsSafeHost is "169.254.169.254" or "fd00:ec2::254"
                 ? url
                 : throw new InvalidOperationException(

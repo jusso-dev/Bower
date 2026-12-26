@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -28,8 +29,21 @@ internal sealed partial class GoogleAuthHttp : IDisposable
 
     public static GoogleAuthHttp CreateDefault() =>
         new(
-            new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false },
-            new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false },
+            new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                AutomaticDecompression = DecompressionMethods.None,
+                ConnectTimeout = TimeSpan.FromSeconds(10),
+                UseProxy = false,
+                UseCookies = false
+            },
+            new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                AutomaticDecompression = DecompressionMethods.None,
+                ConnectTimeout = TimeSpan.FromSeconds(10),
+                UseCookies = false
+            },
             disposeHandlers: true);
 
     /// <summary>
@@ -101,7 +115,7 @@ internal sealed partial class GoogleAuthHttp : IDisposable
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(body);
+            using JsonDocument document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 8 });
             JsonElement root = document.RootElement;
             JsonElement error = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out JsonElement value)
                 ? value
