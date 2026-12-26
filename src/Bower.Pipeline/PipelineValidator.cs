@@ -63,19 +63,32 @@ public static class PipelineValidator
         IReadOnlyList<PipelineNode> nodeList = pipeline.Nodes ?? [];
         IReadOnlyList<PipelineEdge> edgeList = pipeline.Edges ?? [];
 
-        if (string.IsNullOrWhiteSpace(pipeline.Id) || pipeline.Id.Length > 128)
+        if (string.IsNullOrWhiteSpace(pipeline.Id) || pipeline.Id.Length > 128 || pipeline.Id.Any(char.IsControl))
         {
-            issues.Add(new PipelineValidationIssue("pipeline-id", "Pipeline id is required and must be <= 128 chars."));
+            issues.Add(new PipelineValidationIssue("pipeline-id", "Pipeline id is required, must be <= 128 chars and cannot contain control characters."));
         }
 
-        if (string.IsNullOrWhiteSpace(pipeline.Name))
+        if (string.IsNullOrWhiteSpace(pipeline.Name) || pipeline.Name.Any(char.IsControl))
         {
-            issues.Add(new PipelineValidationIssue("pipeline-name", "Pipeline name is required."));
+            issues.Add(new PipelineValidationIssue("pipeline-name", "Pipeline name is required and cannot contain control characters."));
         }
 
-        if (string.IsNullOrWhiteSpace(pipeline.Version))
+        if (string.IsNullOrWhiteSpace(pipeline.Version) || pipeline.Version.Any(char.IsControl))
         {
-            issues.Add(new PipelineValidationIssue("pipeline-version", "Pipeline version is required."));
+            issues.Add(new PipelineValidationIssue("pipeline-version", "Pipeline version is required and cannot contain control characters."));
+        }
+
+        if (pipeline.Tags is { } tags)
+        {
+            if (tags.Count > 32)
+            {
+                issues.Add(new PipelineValidationIssue("pipeline-tags", "Pipeline cannot exceed 32 tags."));
+            }
+
+            if (tags.Any(tag => string.IsNullOrWhiteSpace(tag) || tag.Length > 64 || tag.Any(char.IsControl)))
+            {
+                issues.Add(new PipelineValidationIssue("pipeline-tags", "Pipeline tags must be non-empty, <= 64 chars and cannot contain control characters."));
+            }
         }
 
         if (nodeList.Count == 0)
@@ -96,9 +109,9 @@ public static class PipelineValidator
         Dictionary<string, PipelineNode> nodes = new(StringComparer.Ordinal);
         foreach (PipelineNode node in nodeList)
         {
-            if (node is null || string.IsNullOrWhiteSpace(node.Id) || !nodes.TryAdd(node.Id, node))
+            if (node is null || string.IsNullOrWhiteSpace(node.Id) || node.Id.Any(char.IsControl) || !nodes.TryAdd(node.Id, node))
             {
-                issues.Add(new PipelineValidationIssue("node-id", "Node ids must be unique and non-empty.", node?.Id));
+                issues.Add(new PipelineValidationIssue("node-id", "Node ids must be unique, non-empty and cannot contain control characters.", node?.Id));
                 continue;
             }
 
@@ -276,6 +289,7 @@ public static class PipelineValidator
 
     public static TelemetryPipeline CreateTemplate(string templateId)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(templateId);
         return templateId.ToLowerInvariant() switch
         {
             "sentinel-app" => new TelemetryPipeline(
@@ -330,9 +344,9 @@ public static class PipelineValidator
                     node.Id));
         }
 
-        if (string.IsNullOrWhiteSpace(node.Type))
+        if (string.IsNullOrWhiteSpace(node.Type) || node.Type.Any(char.IsControl))
         {
-            issues.Add(new PipelineValidationIssue("node-type", "Node type is required.", node.Id));
+            issues.Add(new PipelineValidationIssue("node-type", "Node type is required and cannot contain control characters.", node.Id));
         }
 
         if (node.Kind == PipelineNodeKind.Source &&
@@ -362,11 +376,11 @@ public static class PipelineValidator
 
         foreach ((string key, string value) in node.Config)
         {
-            if (string.IsNullOrWhiteSpace(key))
+            if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl))
             {
                 issues.Add(new PipelineValidationIssue(
                     "config-key-empty",
-                    $"Node '{node.Id}' config cannot contain empty keys.",
+                    $"Node '{node.Id}' config keys must be non-empty and cannot contain control characters.",
                     node.Id));
                 continue;
             }
@@ -399,6 +413,15 @@ public static class PipelineValidator
                     new PipelineValidationIssue(
                         "config-too-large",
                         $"Config value for '{key}' exceeds 4 KiB.",
+                        node.Id));
+            }
+
+            if (value is not null && value.Contains('\0'))
+            {
+                issues.Add(
+                    new PipelineValidationIssue(
+                        "config-invalid-value",
+                        $"Config value for '{key}' cannot contain NUL bytes.",
                         node.Id));
             }
         }

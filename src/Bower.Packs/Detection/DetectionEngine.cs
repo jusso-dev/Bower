@@ -20,8 +20,15 @@ public sealed class DetectionEngine
         IEnumerable<string>? suppressedRuleIds = null,
         TimeProvider? clock = null)
     {
+        ArgumentNullException.ThrowIfNull(rules);
         this.clock = clock ?? TimeProvider.System;
-        this.rules = Array.AsReadOnly(rules.ToArray());
+        DetectionRule[] ruleArray = rules.ToArray();
+        if (ruleArray.Any(rule => rule is null))
+        {
+            throw new ArgumentException("Detection rules cannot contain null entries.", nameof(rules));
+        }
+
+        this.rules = Array.AsReadOnly(ruleArray);
         semantics = this.rules.Select(rule => new DetectionSemantics(rule.DetectionFields, rule.Condition)).ToArray();
         this.suppressedRuleIds = new HashSet<string>(
             suppressedRuleIds ?? [],
@@ -122,6 +129,12 @@ public sealed class DetectionEngine
 
     public DetectionEvaluationResult EvaluateJson(string eventJson, DateTimeOffset? now = null)
     {
+        ArgumentNullException.ThrowIfNull(eventJson);
+        if (eventJson.StartsWith('\uFEFF'))
+        {
+            eventJson = eventJson[1..];
+        }
+
         if (System.Text.Encoding.UTF8.GetByteCount(eventJson) > 1024 * 1024) { throw DetectionSemantics.Invalid(); }
         SecurityEventEnvelope? envelope = JsonSerializer.Deserialize(eventJson, BowerJson.Envelope);
         if (envelope is null)
@@ -150,6 +163,15 @@ public sealed class DetectionEngine
 
     private static Dictionary<string, string> BuildHaystack(SecurityEventEnvelope envelope)
     {
+        if (envelope.Application is null
+            || envelope.EventType is null
+            || envelope.EventAction is null
+            || envelope.EventCategory is null
+            || envelope.EventId is null)
+        {
+            throw InvalidEvent();
+        }
+
         Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase)
         {
             ["EventType"] = envelope.EventType,

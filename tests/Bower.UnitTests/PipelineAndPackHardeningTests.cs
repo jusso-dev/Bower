@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bower.Dcr;
+using Bower.Detection;
 using Bower.Integrity;
 using Bower.Output.Http;
 using Bower.Packs;
@@ -377,5 +378,161 @@ public sealed class PipelineAndPackHardeningTests
         HttpOutput output = new(options, "synthetic-test-token");
         output.Dispose();
         output.Dispose();
+    }
+
+    [Fact]
+    public void CustomLogParser_BoundsJsonArrayRecordsAndFlatFieldCountAndAcceptsUtf8Bom()
+    {
+        // UTF-8 BOM prefixed JSON sample parses cleanly.
+        CustomLogGenerationResult bomResult = CustomLogParser.Generate(
+            "\uFEFF" + """{"timestamp":"2026-12-27T08:00:00Z","severity":"INFO","action":"login"}""");
+        Assert.Equal(CustomLogFormat.Json, bomResult.Format);
+        Assert.True(bomResult.Preview.IsValid);
+
+        // JSON array exceeding MaximumLines (200) is rejected cleanly rather than scanning unbounded records.
+        string tooManyArrayItems = "[" + string.Join(",", Enumerable.Repeat("""{"severity":"INFO"}""", CustomLogParser.MaximumLines + 1)) + "]";
+        Assert.Throws<InvalidDataException>(() => CustomLogParser.Generate(tooManyArrayItems));
+
+        // Flat JSON object with > 64 properties is bounded to 64 fields during flattening.
+        string wideObject = "{" + string.Join(",", Enumerable.Range(0, 100).Select(i => $"\"f{i}\":\"{i}\"")) + "}";
+        CustomLogGenerationResult wideResult = CustomLogParser.Generate(wideObject);
+        Assert.True(wideResult.Configuration.Fields.Count <= 64);
+
+        // Control characters in OCSF/ASIM/Runtime metadata and NUL in multiline JoinSeparator are rejected.
+        CustomLogParserConfiguration badConfig = new(
+            "1.0",
+            CustomLogFormat.Json,
+            [
+                new CustomLogField("id", CustomLogValueType.Text, "bad\nocsf", "bad\rasim", false),
+                new CustomLogField("ts", CustomLogValueType.DateTime, null, null, false),
+                new CustomLogField("kind", CustomLogValueType.Text, null, null, false)
+            ],
+            Runtime: new CustomLogRuntimeMapping(
+                "app\nname",
+                "prod",
+                "authentication",
+                "authentication_failure",
+                "login",
+                "failure",
+                new Dictionary<string, string> { ["kind"] = "login" },
+                new Dictionary<string, string> { ["eventId"] = "id", ["timeGenerated"] = "ts" }),
+            Multiline: new CustomLogMultilineRule(MultilineMode.Start, "^START", JoinSeparator: "\0"));
+        IReadOnlyList<string> issues = CustomLogParser.ValidateConfiguration(badConfig);
+        Assert.Contains(issues, issue => issue.Contains("OCSF", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.Contains("ASIM", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.Contains("runtime semantic mapping", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.Contains("joinSeparator", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PipelineValidator_RejectsControlCharsInvalidTagsAndNullTemplateId()
+    {
+        Assert.Throws<ArgumentNullException>(() => PipelineValidator.CreateTemplate(null!));
+        Assert.Throws<ArgumentException>(() => PipelineValidator.CreateTemplate("   "));
+
+        TelemetryPipeline badPipeline = new(
+            "bad\nid",
+            "Bad\rName",
+            "1.0\0",
+            "desc",
+            [
+                new PipelineNode(
+                    "s",
+                    PipelineNodeKind.Source,
+                    "http-collector",
+                    new Dictionary<string, string>
+                    {
+                        ["ok"] = "bad\0value",
+                        ["bad\nkey"] = "v"
+                    }),
+                new PipelineNode("o", PipelineNodeKind.Output, "http")
+            ],
+            [new PipelineEdge("s", "o")],
+            ["good", "bad\ntag"]);
+
+        PipelineValidationResult result = PipelineValidator.Validate(badPipeline);
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Issues, issue => issue.Code == "pipeline-id");
+        Assert.Contains(result.Issues, issue => issue.Code == "pipeline-name");
+        Assert.Contains(result.Issues, issue => issue.Code == "pipeline-version");
+        Assert.Contains(result.Issues, issue => issue.Code == "pipeline-tags");
+        Assert.Contains(result.Issues, issue => issue.Code == "config-key-empty");
+        Assert.Contains(result.Issues, issue => issue.Code == "config-invalid-value");
+    }
+
+    [Fact]
+    public void PackArchive_SigmaRuleLoader_AndDetectionEngine_HardenCorruptArchivesDuplicatesBomAndNulls()
+    {
+        using TemporaryDirectory directory = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+
+        // Corrupt non-ZIP file throws PackVerificationException cleanly.
+        string corruptPath = Path.Combine(directory.Path, "corrupt.bowerpack");
+        File.WriteAllText(corruptPath, "not-a-zip-archive");
+        Assert.Throws<PackVerificationException>(() => PackArchive.Load(corruptPath, [publicPem]));
+
+        // ZIP archive entry with trailing newline is rejected (\z anchor, not $).
+        string newlineEntryZip = Path.Combine(directory.Path, "newline-entry.bowerpack");
+        using (System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.Open(newlineEntryZip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using StreamWriter w = new(zip.CreateEntry("content/policies/p.yaml\n").Open());
+            w.Write("x");
+        }
+        Assert.Throws<PackVerificationException>(() => PackArchive.Load(newlineEntryZip, [publicPem]));
+
+        // Duplicate normalized file path in pack.yaml fails fast on Build.
+        string dupSource = Path.Combine(directory.Path, "dup-pack");
+        Directory.CreateDirectory(Path.Combine(dupSource, "policies"));
+        File.WriteAllText(Path.Combine(dupSource, "pack.yaml"), """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: dup-pack
+              version: 1.0.0
+              name: Dup Pack
+              owner: Security
+            policies:
+              - policies/p.yaml
+              - ./policies/p.yaml
+            """);
+        File.WriteAllText(Path.Combine(dupSource, "policies", "p.yaml"), """
+            apiVersion: bower.security/v1
+            kind: TelemetryPolicy
+            metadata:
+              id: BWR-POL-DUP-1
+              name: Dup policy
+              version: 1.0.0
+              owner: Security
+            match:
+              eventTypes: [authentication_failure]
+            requirements:
+              requiredFields: [eventType]
+            decision:
+              action: accept
+              minimumValueScore: 1
+            """);
+        Assert.Throws<InvalidDataException>(() => PackArchive.Build(dupSource, privatePem, directory.Path));
+
+        // SigmaRuleLoader accepts UTF-8 BOM and DetectionEngine handles null/BOM/incomplete envelopes safely.
+        string sigmaYaml = """
+            id: bwr-sigma-bom-1
+            title: BOM test rule
+            level: high
+            detection:
+              selection:
+                EventType: authentication_failure
+              condition: selection
+            """;
+        DetectionRule rule = SigmaRuleLoader.LoadYaml("\uFEFF" + sigmaYaml);
+        Assert.Equal("bwr-sigma-bom-1", rule.Id);
+
+        Assert.Throws<ArgumentException>(() => new DetectionEngine([null!]));
+        DetectionEngine engine = new([rule]);
+        Assert.Throws<ArgumentNullException>(() => engine.EvaluateJson(null!));
+        Assert.Throws<JsonException>(() => engine.EvaluateJson("{}"));
+        Assert.Throws<InvalidDataException>(() =>
+            engine.Evaluate(TestEvents.AuthenticationFailure(TestEvents.Now) with { Application = null! }));
+        string eventJson = JsonSerializer.Serialize(TestEvents.AuthenticationFailure(TestEvents.Now), Bower.Contracts.BowerJson.Envelope);
+        Assert.Single(engine.EvaluateJson("\uFEFF" + eventJson).Alerts);
     }
 }

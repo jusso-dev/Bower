@@ -54,9 +54,21 @@ public static partial class PackArchive
         ValidateSource(source);
 
         List<(string Path, string Role, byte[] Content)> files = [];
+        HashSet<string> seenPaths = new(StringComparer.Ordinal);
         void Add(string relative, string role)
         {
             string full = SafeJoin(root, relative);
+            string normalised = NormaliseRelative(relative);
+            if (string.IsNullOrWhiteSpace(normalised) || !seenPaths.Add(normalised))
+            {
+                throw new InvalidDataException($"Duplicate or invalid pack file path: {relative}");
+            }
+
+            if (files.Count >= MaximumEntries - 2)
+            {
+                throw new InvalidDataException($"Pack exceeds maximum file count ({MaximumEntries - 2}).");
+            }
+
             byte[]? content;
             try
             {
@@ -72,7 +84,7 @@ public static partial class PackArchive
                 throw new InvalidDataException($"Pack file exceeds 1 MiB: {relative}");
             }
 
-            files.Add((NormaliseRelative(relative), role, content));
+            files.Add((normalised, role, content));
         }
 
         source.Policies.ForEach(path => Add(path, PackRoles.Policy));
@@ -180,8 +192,15 @@ public static partial class PackArchive
                 throw new PackVerificationException("Pack archive is missing or exceeds 50 MiB.");
             }
 
-            using ZipArchive zip = new(archiveStream, ZipArchiveMode.Read);
-            return LoadVerifiedArchive(zip, trustedPublicKeyPems);
+            try
+            {
+                using ZipArchive zip = new(archiveStream, ZipArchiveMode.Read);
+                return LoadVerifiedArchive(zip, trustedPublicKeyPems);
+            }
+            catch (InvalidDataException)
+            {
+                throw new PackVerificationException("Pack archive is not a valid ZIP file.");
+            }
         }
     }
 
@@ -246,12 +265,27 @@ public static partial class PackArchive
             throw new PackVerificationException("Pack signature is invalid or not from a trusted key.");
         }
 
+        if (!string.Equals(manifest.ApiVersion, "bower.security/v1", StringComparison.Ordinal)
+            || !string.Equals(manifest.Kind, PackManifest.CurrentKind, StringComparison.Ordinal)
+            || manifest.Files is null)
+        {
+            throw new PackVerificationException("Pack manifest header or file list is invalid.");
+        }
+
         if (!string.Equals(PackHash(manifest.Files), manifest.PackHash, StringComparison.Ordinal))
         {
             throw new PackVerificationException("Pack hash does not match its file list.");
         }
 
-        HashSet<string> listed = manifest.Files.Select(file => ContentPrefix + file.Path).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> listed = new(StringComparer.Ordinal);
+        foreach (PackFile file in manifest.Files)
+        {
+            if (file is null || string.IsNullOrWhiteSpace(file.Path) || !listed.Add(ContentPrefix + file.Path))
+            {
+                throw new PackVerificationException("Pack manifest contains an invalid or duplicate file entry.");
+            }
+        }
+
         foreach (string name in archiveEntries.Keys.Where(name => name is not ManifestEntry and not SignatureEntry))
         {
             if (!listed.Contains(name))
@@ -269,7 +303,8 @@ public static partial class PackArchive
             }
 
             byte[] content = ReadBoundedEntry(entry, ref remainingBytes);
-            if (!string.Equals(Sha256Hex.Of(content), file.Sha256, StringComparison.Ordinal))
+            if (content.LongLength != file.Bytes
+                || !string.Equals(Sha256Hex.Of(content), file.Sha256, StringComparison.Ordinal))
             {
                 throw new PackVerificationException($"Pack file '{file.Path}' is missing or modified.");
             }
@@ -376,7 +411,11 @@ public static partial class PackArchive
                     samples.AddRange(text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
                     break;
                 case PackRoles.Dcr:
-                    _ = JsonNode.Parse(text) ?? throw new InvalidDataException("DCR template is empty.");
+                    if (JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { MaxDepth = 64 }) is not JsonObject)
+                    {
+                        throw new InvalidDataException("DCR template must be a JSON object.");
+                    }
+
                     dcr = text;
                     break;
                 default:
@@ -399,10 +438,29 @@ public static partial class PackArchive
     }
 
     /// <summary>Privacy policy for sample tests: the pack's profile with a throwaway HMAC key.</summary>
-    public static PrivacyPolicy TestPrivacyPolicy(string? profileYaml) =>
-        profileYaml is null
-            ? PrivacyPolicy.CreateDefault()
-            : PrivacyProfileLoader.Load(profileYaml, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), "test").Policy;
+    public static PrivacyPolicy TestPrivacyPolicy(string? profileYaml)
+    {
+        if (profileYaml is null)
+        {
+            return PrivacyPolicy.CreateDefault();
+        }
+
+        byte[] key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        bool retained = false;
+        try
+        {
+            PrivacyPolicy policy = PrivacyProfileLoader.Load(profileYaml, key, "test").Policy;
+            retained = ReferenceEquals(policy.HmacKey, key);
+            return policy;
+        }
+        finally
+        {
+            if (!retained)
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
+            }
+        }
+    }
 
     private static void ValidatePrivacyProfile(string yaml)
     {
@@ -467,14 +525,19 @@ public static partial class PackArchive
             throw new InvalidDataException("Pack version must be semantic (for example 1.2.0).");
         }
 
-        if (string.IsNullOrWhiteSpace(source.Metadata.Name))
+        if (string.IsNullOrWhiteSpace(source.Metadata.Name) || source.Metadata.Name.Any(char.IsControl))
         {
-            throw new InvalidDataException("Pack metadata.name is required.");
+            throw new InvalidDataException("Pack metadata.name is required and cannot contain control characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(source.Metadata.Owner))
+        if (string.IsNullOrWhiteSpace(source.Metadata.Owner) || source.Metadata.Owner.Any(char.IsControl))
         {
-            throw new InvalidDataException("Pack metadata.owner is required.");
+            throw new InvalidDataException("Pack metadata.owner is required and cannot contain control characters.");
+        }
+
+        if (source.Metadata.Description is not null && source.Metadata.Description.Contains('\0'))
+        {
+            throw new InvalidDataException("Pack metadata.description cannot contain NUL bytes.");
         }
 
         ValidateFilePathList(source.Policies, "policies");
@@ -502,7 +565,7 @@ public static partial class PackArchive
 
     private static string SafeJoin(string root, string relative)
     {
-        if (string.IsNullOrWhiteSpace(relative) || relative.Contains('\0'))
+        if (string.IsNullOrWhiteSpace(relative) || relative.Any(char.IsControl))
         {
             throw new InvalidDataException($"Pack path is invalid: {relative}");
         }
@@ -529,13 +592,13 @@ public static partial class PackArchive
         stream.Write(content);
     }
 
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]\z", RegexOptions.CultureInvariant)]
     private static partial Regex PackId();
 
-    [GeneratedRegex(@"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\z", RegexOptions.CultureInvariant)]
     private static partial Regex SemVer();
 
-    [GeneratedRegex(@"^(manifest\.json|manifest\.sig|content/[A-Za-z0-9_.\-/]+)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(manifest\.json|manifest\.sig|content/[A-Za-z0-9_.\-/]+)\z", RegexOptions.CultureInvariant)]
     private static partial Regex SafeEntryName();
 }
 

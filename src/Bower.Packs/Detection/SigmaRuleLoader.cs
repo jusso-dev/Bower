@@ -55,11 +55,18 @@ public static class SigmaRuleLoader
     public static DetectionRule LoadYaml(string yaml, string? sourceName = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(yaml);
+        if (yaml.StartsWith('\uFEFF'))
+        {
+            yaml = yaml[1..];
+            ArgumentException.ThrowIfNullOrWhiteSpace(yaml);
+        }
+
         if (Encoding.UTF8.GetByteCount(yaml) > 256 * 1024)
         {
             throw new InvalidDataException("Sigma rule exceeds 256 KiB limit.");
         }
 
+        Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000);
         ValidateYamlBounds(yaml);
         using StringReader reader = new(yaml);
         YamlStream stream = new();
