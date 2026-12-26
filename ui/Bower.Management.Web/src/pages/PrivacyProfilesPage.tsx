@@ -104,7 +104,10 @@ export function PrivacyProfilesPage() {
       description="Versioned privacy profiles with custom detectors. Every privacy profile version needs a second person to approve it before an administrator can assign it to collectors."
     >
       {message && (
-        <div className={`alert alert--${message.tone}`} role="status">
+        <div
+          className={`alert alert--${message.tone}`}
+          role={message.tone === "danger" ? "alert" : "status"}
+        >
           {message.text}
         </div>
       )}

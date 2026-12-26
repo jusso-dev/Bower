@@ -106,7 +106,10 @@ export function EnrolmentPage() {
       description="For collectors without an Azure identity. A one-time token lets a collector register its own key; it still waits in Approvals for a reasoned decision."
     >
       {message && (
-        <div className={`alert alert--${message.tone}`} role="status">
+        <div
+          className={`alert alert--${message.tone}`}
+          role={message.tone === "danger" ? "alert" : "status"}
+        >
           {message.text}
         </div>
       )}

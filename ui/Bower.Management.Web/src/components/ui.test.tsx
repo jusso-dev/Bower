@@ -1,7 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Collector } from "../types";
-import { CollectorTable } from "./ui";
+import { CollectorTable, ResourceState } from "./ui";
 
 const base: Collector = {
   id: "c1",
@@ -40,5 +40,25 @@ describe("Collector table policy and dead-letter state", () => {
     expect(screen.getByText("3 dead-lettered")).toBeTruthy();
     // No privacy profile version assigned to any of them.
     expect(screen.getAllByText("Unassigned")).toHaveLength(3);
+  });
+
+  it("announces loading state and offers retry button on ResourceState errors", () => {
+    const { rerender } = render(
+      <ResourceState loading={true} error={null} data={null}>
+        {() => <div>loaded</div>}
+      </ResourceState>
+    );
+    const loading = screen.getByRole("status", { name: "Loading" });
+    expect(loading.getAttribute("aria-busy")).toBe("true");
+
+    const retry = vi.fn();
+    rerender(
+      <ResourceState loading={false} error="Management API unavailable." data={null} onRetry={retry}>
+        {() => <div>loaded</div>}
+      </ResourceState>
+    );
+    expect(screen.getByRole("alert").textContent).toContain("Management API unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 });

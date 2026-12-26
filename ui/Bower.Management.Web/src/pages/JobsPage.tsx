@@ -64,7 +64,10 @@ export function JobsPage() {
       description="Scheduled maintenance and health reporting. Event delivery never runs here; it stays in each collector's durable queue."
     >
       {message && (
-        <div className={`alert alert--${message.tone}`} role="status">
+        <div
+          className={`alert alert--${message.tone}`}
+          role={message.tone === "danger" ? "alert" : "status"}
+        >
           {message.text}
         </div>
       )}
@@ -74,7 +77,12 @@ export function JobsPage() {
           <h2>Management plane</h2>
           <span>In-process schedule · UTC</span>
         </div>
-        <ResourceState loading={jobs.loading} error={jobs.error} data={jobs.data}>
+        <ResourceState
+          loading={jobs.loading}
+          error={jobs.error}
+          data={jobs.data}
+          onRetry={() => void jobs.reload()}
+        >
           {(records) =>
             records.length ? (
               <div className="responsive-table">

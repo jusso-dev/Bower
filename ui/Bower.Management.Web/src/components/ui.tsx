@@ -258,16 +258,18 @@ export function ResourceState<T>({
   loading,
   error,
   data,
+  onRetry,
   children
 }: {
   loading: boolean;
   error: string | null;
   data: T | null;
+  onRetry?: () => void;
   children: (value: T) => ReactNode;
 }) {
   if (loading) {
     return (
-      <div className="skeleton-stack" aria-label="Loading">
+      <div className="skeleton-stack" role="status" aria-busy="true" aria-label="Loading">
         <span />
         <span />
         <span />
@@ -279,6 +281,13 @@ export function ResourceState<T>({
       <div className="alert alert--danger" role="alert">
         <strong>Could not load this view.</strong>
         <span>{error}</span>
+        {onRetry && (
+          <div className="button-row">
+            <button className="button button--secondary" type="button" onClick={onRetry}>
+              Try again
+            </button>
+          </div>
+        )}
       </div>
     );
   }

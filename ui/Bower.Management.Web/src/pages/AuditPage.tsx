@@ -10,13 +10,13 @@ import { formatDate } from "../lib/format";
 import type { Audit } from "../types";
 
 export function AuditPage() {
-  const { data, loading, error } = useResource<Audit[]>("/api/audit");
+  const { data, loading, error, reload } = useResource<Audit[]>("/api/audit");
   return (
     <Page
       title="Management audit"
       description="Enrolment and lifecycle decisions. Event payloads and credentials are never displayed."
     >
-      <ResourceState loading={loading} error={error} data={data}>
+      <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
         {(records) =>
           records.length ? (
             <section className="sheet">

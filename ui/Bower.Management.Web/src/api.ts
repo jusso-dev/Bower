@@ -30,25 +30,42 @@ export function useApi() {
         }
       });
       if (!response.ok) {
-        let message = `Request failed with status ${response.status}.`;
-        try {
-          const body = (await response.json()) as {
-            error?: string;
-            title?: string;
-            errors?: Record<string, unknown>;
-          };
-          message = body.error ?? validationMessages(body.errors) ?? body.title ?? message;
-        } catch {
-          // The status is still useful when the response is not JSON.
-        }
+        const message = await readErrorMessage(
+          response,
+          `Request failed with status ${response.status}.`
+        );
         throw new ApiError(message, response.status);
       }
       // 202/204 responses (for example job triggers) carry no body.
       const text = await response.text();
-      return (text ? JSON.parse(text) : undefined) as T;
+      if (!text) {
+        return undefined as T;
+      }
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        throw new ApiError(
+          "The management API returned an unexpected non-JSON response.",
+          response.status
+        );
+      }
     },
     [getAccessToken]
   );
+}
+
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.json()) as {
+      error?: string;
+      title?: string;
+      errors?: Record<string, unknown>;
+    };
+    return body.error ?? validationMessages(body.errors) ?? body.title ?? fallback;
+  } catch {
+    // The status is still useful when the response is not JSON.
+    return fallback;
+  }
 }
 
 /** Flattens ASP.NET validation problem details (`errors: { field: string[] }`) into one message. */
@@ -79,7 +96,11 @@ export function useApiDownload() {
         }
       });
       if (!response.ok) {
-        throw new ApiError(`Download failed with status ${response.status}.`, response.status);
+        const message = await readErrorMessage(
+          response,
+          `Download failed with status ${response.status}.`
+        );
+        throw new ApiError(message, response.status);
       }
       downloadBlob(await response.blob(), fileName);
     },
