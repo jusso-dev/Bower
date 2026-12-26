@@ -226,6 +226,92 @@ public sealed class CliHardeningTests
         Assert.Contains(checks, item => item.Status == "WARN" && item.Area == "wef" && item.Detail.Contains("2 malformed, 1 oversized and 3 backpressure", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Doctor_CheckCollectorAsync_RejectsUnsafeUrlsWithoutLeakingCredentials_AndStreamsOversizedBodies()
+    {
+        List<(string Status, string Area, string Detail)> checks = [];
+        foreach (string unsafeUrl in new[]
+        {
+            "https://user:super-secret@collector.example.test",
+            "https://collector.example.test/?token=secret-q",
+            "https://collector.example.test/#frag"
+        })
+        {
+            checks.Clear();
+            await DoctorCommand.CheckCollectorAsync(
+                unsafeUrl, TimeSpan.FromSeconds(5),
+                (a, d) => checks.Add(("PASS", a, d)),
+                (a, d) => checks.Add(("WARN", a, d)),
+                (a, d) => checks.Add(("FAIL", a, d)),
+                handler: null,
+                readEnv: _ => null);
+            var failure = Assert.Single(checks);
+            Assert.Equal("FAIL", failure.Status);
+            Assert.Contains("not a valid HTTP(S) URL", failure.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("super-secret", failure.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret-q", failure.Detail, StringComparison.Ordinal);
+        }
+
+        // Oversized /v1/status stops reading once the 1 MiB cap is exceeded (ResponseHeadersRead).
+        checks.Clear();
+        using OversizedStatusHandler oversized = new();
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319", TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            oversized,
+            _ => null);
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Detail.Contains("exceeded the 1 MiB limit", StringComparison.Ordinal));
+        Assert.True(oversized.BytesServed < 2 * 1024 * 1024, $"Expected bounded streaming read, served {oversized.BytesServed} bytes.");
+    }
+
+    private sealed class OversizedStatusHandler : HttpMessageHandler
+    {
+        public long BytesServed { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/health", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"status":"healthy"}""", Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new CountingInfiniteStream(n => BytesServed += n))
+            });
+        }
+
+        private sealed class CountingInfiniteStream(Action<int> onRead) : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                Array.Fill(buffer, (byte)'x', offset, count);
+                onRead(count);
+                return count;
+            }
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                buffer.Span.Fill((byte)'x');
+                onRead(buffer.Length);
+                return ValueTask.FromResult(buffer.Length);
+            }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+
     private static string CreateSelfSignedCaPem(DateTimeOffset notBefore, DateTimeOffset notAfter)
     {
         using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

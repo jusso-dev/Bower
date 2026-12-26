@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
@@ -101,6 +102,7 @@ internal static class DoctorCommand
 
         // Privacy profile.
         PrivacyPolicy privacy = PrivacyPolicy.CreateDefault();
+        byte[]? hmacKey = null;
         string? profilePath = CliOptions.Get(args, "--privacy-profile");
         if (profilePath is not null || packProfile is not null)
         {
@@ -109,8 +111,8 @@ internal static class DoctorCommand
                 string profileYaml = profilePath is not null
                     ? CliOptions.ReadBoundedText(profilePath, CliOptions.MaximumPrivacyProfileBytes, "Privacy profile")
                     : packProfile!;
-                byte[]? key = CliOptions.Get(args, "--hmac-key-file") is { } keyFile ? PrivacyProfileLoader.ReadKeyFile(keyFile) : null;
-                privacy = PrivacyProfileLoader.Load(profileYaml, key).Policy;
+                hmacKey = CliOptions.Get(args, "--hmac-key-file") is { } keyFile ? PrivacyProfileLoader.ReadKeyFile(keyFile) : null;
+                privacy = PrivacyProfileLoader.Load(profileYaml, hmacKey).Policy;
                 Pass("privacy", $"Privacy profile loads; {privacy.FieldRules.Count} field rule(s), max field length {privacy.MaximumFieldLength}.");
             }
             catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -132,16 +134,26 @@ internal static class DoctorCommand
         }
 
         lint.ToList().ForEach(finding => Fail("schema", finding.Detail));
-        PrivacyScanResult sample = new PrivacyEngine(privacy).RedactJson(SampleEnvelope());
-        if (sample.Succeeded && JsonNode.Parse(sample.RedactedJson!) is JsonObject record)
+        try
         {
-            IReadOnlyList<PreflightIssue> issues = IngestionPreflight.Check(record, schema);
-            if (issues.Count == 0)
+            PrivacyScanResult sample = new PrivacyEngine(privacy).RedactJson(SampleEnvelope());
+            if (sample.Succeeded && JsonNode.Parse(sample.RedactedJson!) is JsonObject record)
             {
-                Pass("preflight", "Representative event passes Logs Ingestion API size, type and field checks after redaction.");
-            }
+                IReadOnlyList<PreflightIssue> issues = IngestionPreflight.Check(record, schema);
+                if (issues.Count == 0)
+                {
+                    Pass("preflight", "Representative event passes Logs Ingestion API size, type and field checks after redaction.");
+                }
 
-            issues.ToList().ForEach(issue => Fail("preflight", $"{issue.Field}: {issue.Detail}"));
+                issues.ToList().ForEach(issue => Fail("preflight", $"{issue.Field}: {issue.Detail}"));
+            }
+        }
+        finally
+        {
+            if (hmacKey is not null)
+            {
+                CryptographicOperations.ZeroMemory(hmacKey);
+            }
         }
 
         if (privacy.MaximumFieldLength * 2 > IngestionPreflight.MaximumFieldBytes)
@@ -320,11 +332,14 @@ internal static class DoctorCommand
         Func<string, string?>? readEnv)
     {
         readEnv ??= Environment.GetEnvironmentVariable;
-        string normalised = collectorUrl.Trim();
-        if (!Uri.TryCreate(normalised.EndsWith('/') ? normalised : normalised + "/", UriKind.Absolute, out Uri? baseAddress)
-            || baseAddress.Scheme is not ("http" or "https"))
+        Uri baseAddress;
+        try
         {
-            fail("collector", $"Collector URL '{collectorUrl}' is not a valid HTTP(S) URL.");
+            baseAddress = CliOptions.ValidateEndpointUrl(collectorUrl, "--collector-url");
+        }
+        catch (ArgumentException)
+        {
+            fail("collector", "Collector URL is not a valid HTTP(S) URL (credentials, query strings and fragments are not allowed).");
             return;
         }
 
@@ -335,7 +350,7 @@ internal static class DoctorCommand
         };
         try
         {
-            using HttpResponseMessage health = await http.GetAsync("health");
+            using HttpResponseMessage health = await http.GetAsync("health", HttpCompletionOption.ResponseHeadersRead);
             string? healthBody = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes);
             if (!health.IsSuccessStatusCode)
             {
@@ -359,7 +374,7 @@ internal static class DoctorCommand
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             }
 
-            using HttpResponseMessage response = await http.SendAsync(request);
+            using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
             string? statusBody = await ReadBoundedTextAsync(response, MaximumStatusResponseBytes);
             if (!response.IsSuccessStatusCode)
             {

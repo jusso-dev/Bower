@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Bower.Abstractions;
@@ -25,73 +26,83 @@ internal static class BundleCommands
         byte[]? encryptionKey = CliOptions.Get(args, "--encrypt-key-file") is { } encFile
             ? AirGappedBundle.ReadEncryptionKeyFile(encFile)
             : null;
-        int maxEvents = CliOptions.Int(args, "--max-events", 50_000);
-        if (maxEvents is < 1 or > 100_000)
+        try
         {
-            throw new ArgumentException("--max-events must be between 1 and 100000.");
-        }
+            int maxEvents = CliOptions.Int(args, "--max-events", 50_000);
+            if (maxEvents is < 1 or > 100_000)
+            {
+                throw new ArgumentException("--max-events must be between 1 and 100000.");
+            }
 
-        ExportBundleCursor? last = await store.GetLastExportBundleAsync();
-        long afterSequence = last?.ToLedgerSequence ?? 0;
-        long nextBundleSequence = (last?.BundleSequence ?? 0) + 1;
-        string previousBundleHash = last?.BundleHash ?? AirGappedBundleManifest.GenesisBundleHash;
+            ExportBundleCursor? last = await store.GetLastExportBundleAsync();
+            long afterSequence = last?.ToLedgerSequence ?? 0;
+            long nextBundleSequence = (last?.BundleSequence ?? 0) + 1;
+            string previousBundleHash = last?.BundleHash ?? AirGappedBundleManifest.GenesisBundleHash;
 
-        IReadOnlyList<LedgerEvent> events = await store.ReadLedgerEventsAsync(afterSequence, maxEvents);
-        QueueSnapshot snapshot = await store.GetSnapshotAsync();
-        LedgerHead head = await store.GetLedgerHeadAsync();
-        long fromSequence = events.Count > 0 ? events[0].Sequence : afterSequence;
-        long toSequence = events.Count > 0 ? events[^1].Sequence : afterSequence;
-        string headHash = events.Count > 0 ? events[^1].ChainHash : head.Hash;
-        DateTimeOffset now = DateTimeOffset.UtcNow;
-        string bundleId = $"bundle-{Guid.CreateVersion7():N}";
+            IReadOnlyList<LedgerEvent> events = await store.ReadLedgerEventsAsync(afterSequence, maxEvents);
+            QueueSnapshot snapshot = await store.GetSnapshotAsync();
+            LedgerHead head = await store.GetLedgerHeadAsync();
+            long fromSequence = events.Count > 0 ? events[0].Sequence : afterSequence;
+            long toSequence = events.Count > 0 ? events[^1].Sequence : afterSequence;
+            string headHash = events.Count > 0 ? events[^1].ChainHash : head.Hash;
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            string bundleId = $"bundle-{Guid.CreateVersion7():N}";
 
-        AirGappedBundleManifest manifest = new(
-            AirGappedBundleManifest.CurrentKind,
-            bundleId,
-            CliOptions.Get(args, "--collector-id") ?? Environment.MachineName,
-            Environment.MachineName,
-            CliOptions.Get(args, "--environment") ?? "air-gapped",
-            BowerVersion.Current,
-            CliOptions.Get(args, "--policy-hash") ?? "local",
-            CliOptions.Get(args, "--privacy-profile-hash") ?? "default",
-            nextBundleSequence,
-            previousBundleHash,
-            fromSequence,
-            toSequence,
-            headHash,
-            events.Count,
-            snapshot.Queued + snapshot.Retrying + snapshot.Uploading,
-            snapshot.DeadLettered,
-            string.Empty,
-            encryptionKey is not null,
-            now.ToString("O", CultureInfo.InvariantCulture));
+            AirGappedBundleManifest manifest = new(
+                AirGappedBundleManifest.CurrentKind,
+                bundleId,
+                CliOptions.Get(args, "--collector-id") ?? Environment.MachineName,
+                Environment.MachineName,
+                CliOptions.Get(args, "--environment") ?? "air-gapped",
+                BowerVersion.Current,
+                CliOptions.Get(args, "--policy-hash") ?? "local",
+                CliOptions.Get(args, "--privacy-profile-hash") ?? "default",
+                nextBundleSequence,
+                previousBundleHash,
+                fromSequence,
+                toSequence,
+                headHash,
+                events.Count,
+                snapshot.Queued + snapshot.Retrying + snapshot.Uploading,
+                snapshot.DeadLettered,
+                string.Empty,
+                encryptionKey is not null,
+                now.ToString("O", CultureInfo.InvariantCulture));
 
-        AirGappedExportResult result = AirGappedBundle.Create(
-            outPath,
-            manifest,
-            events.Select(item => item.Payload),
-            signingKeyPem,
-            encryptionKey);
+            AirGappedExportResult result = AirGappedBundle.Create(
+                outPath,
+                manifest,
+                events.Select(item => item.Payload),
+                signingKeyPem,
+                encryptionKey);
 
-        await store.RecordExportBundleAsync(new ExportBundleCursor(
-            result.BundleSequence,
-            result.BundleId,
-            result.FromLedgerSequence,
-            result.ToLedgerSequence,
-            result.BundleHash,
-            now));
-
-        Console.WriteLine(JsonSerializer.Serialize(
-            new BundleExportOutput(
-                result.BundleId,
+            await store.RecordExportBundleAsync(new ExportBundleCursor(
                 result.BundleSequence,
-                result.BundleHash,
+                result.BundleId,
                 result.FromLedgerSequence,
                 result.ToLedgerSequence,
-                result.EventCount,
-                result.Encrypted),
-            CliJsonContext.Default.BundleExportOutput));
-        return 0;
+                result.BundleHash,
+                now));
+
+            Console.WriteLine(JsonSerializer.Serialize(
+                new BundleExportOutput(
+                    result.BundleId,
+                    result.BundleSequence,
+                    result.BundleHash,
+                    result.FromLedgerSequence,
+                    result.ToLedgerSequence,
+                    result.EventCount,
+                    result.Encrypted),
+                CliJsonContext.Default.BundleExportOutput));
+            return 0;
+        }
+        finally
+        {
+            if (encryptionKey is not null)
+            {
+                CryptographicOperations.ZeroMemory(encryptionKey);
+            }
+        }
     }
 
     /// <summary>
@@ -117,9 +128,19 @@ internal static class BundleCommands
         byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
             ? AirGappedBundle.ReadEncryptionKeyFile(decFile)
             : null;
-
-        AirGappedBundleVerification verification = AirGappedBundle.Verify(
-            bundlePath, keys, expectedSeq, expectedPrev, decryptionKey);
+        AirGappedBundleVerification verification;
+        try
+        {
+            verification = AirGappedBundle.Verify(
+                bundlePath, keys, expectedSeq, expectedPrev, decryptionKey);
+        }
+        finally
+        {
+            if (decryptionKey is not null)
+            {
+                CryptographicOperations.ZeroMemory(decryptionKey);
+            }
+        }
         Console.WriteLine(JsonSerializer.Serialize(
             new BundleVerifyOutput(
                 verification.Valid,
@@ -165,8 +186,20 @@ internal static class BundleCommands
         string? collectorUrl = CliOptions.Get(args, "--collector-url");
         string? managementUrl = CliOptions.Get(args, "--management-url");
 
-        (AirGappedBundleVerification verification, IReadOnlyList<string>? verifiedEvents) =
-            AirGappedBundle.VerifyAndReadEvents(bundlePath, keys, decryptionKey);
+        AirGappedBundleVerification verification;
+        IReadOnlyList<string>? verifiedEvents;
+        try
+        {
+            (verification, verifiedEvents) = AirGappedBundle.VerifyAndReadEvents(bundlePath, keys, decryptionKey);
+        }
+        finally
+        {
+            if (decryptionKey is not null)
+            {
+                CryptographicOperations.ZeroMemory(decryptionKey);
+            }
+        }
+
         if (!verification.Valid || verification.Manifest is null || verification.OfflineReport is null || verifiedEvents is null)
         {
             output.WriteLine(JsonSerializer.Serialize(
@@ -183,7 +216,7 @@ internal static class BundleCommands
 
         if (!dryRun && !string.IsNullOrWhiteSpace(collectorUrl))
         {
-            Uri collectorBase = ParseHttpBaseUrl(collectorUrl, "--collector-url");
+            Uri collectorBase = CliOptions.ValidateEndpointUrl(collectorUrl, "--collector-url");
             using HttpClient client = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: handler is null)
             {
                 BaseAddress = collectorBase,
@@ -197,7 +230,9 @@ internal static class BundleCommands
             foreach (string payload in events)
             {
                 using StringContent content = new(payload, Encoding.UTF8, "application/json");
-                using HttpResponseMessage response = await client.PostAsync("v1/events", content);
+                using HttpRequestMessage post = new(HttpMethod.Post, "v1/events") { Content = content };
+                using HttpResponseMessage response = await client.SendAsync(post, HttpCompletionOption.ResponseHeadersRead);
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, CancellationToken.None);
                 string code = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 collectorResponses[code] = collectorResponses.GetValueOrDefault(code) + 1;
                 if (!response.IsSuccessStatusCode)
@@ -209,7 +244,7 @@ internal static class BundleCommands
 
         if (!dryRun && !string.IsNullOrWhiteSpace(managementUrl))
         {
-            Uri managementBase = ParseHttpBaseUrl(managementUrl, "--management-url");
+            Uri managementBase = CliOptions.ValidateEndpointUrl(managementUrl, "--management-url");
             using HttpClient mgmt = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: handler is null)
             {
                 BaseAddress = managementBase,
@@ -223,7 +258,9 @@ internal static class BundleCommands
             string reportJson = JsonSerializer.Serialize(
                 verification.OfflineReport, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport);
             using StringContent content = new(reportJson, Encoding.UTF8, "application/json");
-            using HttpResponseMessage response = await mgmt.PostAsync("api/fleet/offline-import", content);
+            using HttpRequestMessage post = new(HttpMethod.Post, "api/fleet/offline-import") { Content = content };
+            using HttpResponseMessage response = await mgmt.SendAsync(post, HttpCompletionOption.ResponseHeadersRead);
+            await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, CancellationToken.None);
             managementStatus = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
             if (!response.IsSuccessStatusCode)
             {
@@ -244,18 +281,6 @@ internal static class BundleCommands
     }
 
     private const int MaximumTokenFileBytes = 4096;
-
-    private static Uri ParseHttpBaseUrl(string url, string optionName)
-    {
-        string trimmed = url.Trim();
-        if (!Uri.TryCreate(trimmed.EndsWith('/') ? trimmed : trimmed + "/", UriKind.Absolute, out Uri? uri)
-            || uri.Scheme is not ("http" or "https"))
-        {
-            throw new ArgumentException($"{optionName} must be a valid HTTP(S) URL.");
-        }
-
-        return uri;
-    }
 
     private static string? ReadToken(string envName, string fileEnvName)
     {

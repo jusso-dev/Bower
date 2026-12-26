@@ -118,10 +118,11 @@ internal static class ArchiveCommands
             }
             envelope["labels"] = labels;
             using StringContent content = new(envelope.ToJsonString(), Encoding.UTF8, "application/json");
+            using HttpRequestMessage post = new(HttpMethod.Post, "v1/events") { Content = content };
             string outcome;
             try
             {
-                using HttpResponseMessage response = await client.PostAsync("v1/events", content);
+                using HttpResponseMessage response = await client.SendAsync(post, HttpCompletionOption.ResponseHeadersRead);
                 outcome = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 if (outcome == "400")
                 {
@@ -138,6 +139,10 @@ internal static class ArchiveCommands
                 }
             }
             catch (HttpRequestException)
+            {
+                outcome = "unreachable";
+            }
+            catch (TaskCanceledException exception) when (CliFailures.IsHttpTimeout(exception))
             {
                 outcome = "unreachable";
             }

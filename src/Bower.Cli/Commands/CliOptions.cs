@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 using Bower.Abstractions;
 
@@ -152,34 +151,25 @@ internal static partial class CliOptions
     }
 
     /// <summary>Reads a UTF-8 text file bounded to <paramref name="maximumBytes"/>.</summary>
-    public static string ReadBoundedText(string path, int maximumBytes, string label)
+    public static string ReadBoundedText(string path, int maximumBytes, string label, bool clearBuffer = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        FileInfo info = new(path);
-        if (!info.Exists)
+        string? text;
+        try
         {
-            throw new FileNotFoundException($"{label} file was not found.", path);
+            text = HttpGuardHelpers.ReadBoundedFileUtf8(path, maximumBytes, clearBuffer);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new FileNotFoundException($"{label} file was not found.", path, exception);
         }
 
-        if (info.Length > maximumBytes)
-        {
-            throw new InvalidDataException($"{label} exceeds the maximum size of {maximumBytes} bytes.");
-        }
-
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        byte[]? bytes = HttpGuardHelpers.ReadBoundedAsync(stream, maximumBytes, CancellationToken.None).GetAwaiter().GetResult();
-        if (bytes is null)
+        if (text is null)
         {
             throw new InvalidDataException($"{label} exceeds the maximum size of {maximumBytes} bytes.");
         }
 
-        ReadOnlySpan<byte> span = bytes;
-        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
-        {
-            span = span[3..];
-        }
-
-        return Encoding.UTF8.GetString(span);
+        return text;
     }
 
     /// <summary>Validates an absolute HTTP(S) base URL without credentials, query strings or fragments.</summary>
@@ -216,7 +206,7 @@ internal static partial class CliOptions
         string? tokenFile = readEnvironment("BOWER_INGEST_TOKEN_FILE");
         if (!string.IsNullOrWhiteSpace(tokenFile))
         {
-            string trimmed = ReadBoundedText(tokenFile.Trim(), MaximumTokenFileBytes, "BOWER_INGEST_TOKEN_FILE").Trim();
+            string trimmed = ReadBoundedText(tokenFile.Trim(), MaximumTokenFileBytes, "BOWER_INGEST_TOKEN_FILE", clearBuffer: true).Trim();
             return trimmed.Length > 0 ? trimmed : null;
         }
 
