@@ -114,6 +114,7 @@ public sealed class MicrosoftCloudHttp(
         && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
         && uri.IsDefaultPort
         && string.IsNullOrEmpty(uri.UserInfo)
+        && string.IsNullOrEmpty(uri.Fragment)
         && string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase)
         && uri.OriginalString.Length <= MaximumUriLength;
 
@@ -182,6 +183,7 @@ public sealed class MicrosoftCloudHttp(
                 HttpStatusCode status = response.StatusCode;
                 if (status == HttpStatusCode.Unauthorized && !refreshed)
                 {
+                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
                     refreshed = true;
                     forceRefresh = true;
                     continue;
@@ -218,6 +220,7 @@ public sealed class MicrosoftCloudHttp(
                     }
 
                     Interlocked.Increment(ref inputCounters.Retries);
+                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
                     // A zero or past Retry-After falls back to jittered backoff, never a burst.
                     await WaitAsync(retryAfter is { } after && after > TimeSpan.Zero ? after : Backoff(attempt), cancellationToken);
                     continue;

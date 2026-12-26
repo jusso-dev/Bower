@@ -92,6 +92,16 @@ public sealed partial record SqlServerSourceOptions
             throw new ArgumentException("Source identifier cannot exceed 128 characters.");
         }
 
+        if (!Enum.IsDefined(CursorKind))
+        {
+            throw new ArgumentOutOfRangeException(nameof(CursorKind), "SQL cursor kind is unsupported.");
+        }
+
+        if (!Enum.IsDefined(OversizedRecords))
+        {
+            throw new ArgumentOutOfRangeException(nameof(OversizedRecords), "Oversized record handling mode is unsupported.");
+        }
+
         ValidateIdentifier(Schema, nameof(Schema));
         ValidateIdentifier(Table, nameof(Table));
         ValidateIdentifier(Columns.Sequence, nameof(Columns.Sequence));
@@ -118,11 +128,11 @@ public sealed partial record SqlServerSourceOptions
                 "Command timeout must be between 1 and 300 seconds.");
         }
 
-        if (PollInterval < TimeSpan.FromSeconds(1))
+        if (PollInterval < TimeSpan.FromSeconds(1) || PollInterval > TimeSpan.FromDays(1))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(PollInterval),
-                "Poll interval must be at least one second.");
+                "Poll interval must be between one second and one day.");
         }
 
         if (TimestampOverlap < TimeSpan.Zero || TimestampOverlap > TimeSpan.FromDays(1))

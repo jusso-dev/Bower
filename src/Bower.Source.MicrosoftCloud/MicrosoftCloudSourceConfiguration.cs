@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Bower.Abstractions;
 
 namespace Bower.Source.MicrosoftCloud;
 
@@ -138,7 +140,20 @@ public static class MicrosoftCloudSourceConfigurationLoader
             throw new InvalidDataException("Microsoft cloud source configuration file exceeds 256 KiB.");
         }
 
-        return Parse(File.ReadAllText(path));
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[]? bytes = HttpGuardHelpers.ReadBoundedAsync(stream, MaximumBytes, CancellationToken.None).GetAwaiter().GetResult();
+        if (bytes is null)
+        {
+            throw new InvalidDataException("Microsoft cloud source configuration file exceeds 256 KiB.");
+        }
+
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        return Parse(Encoding.UTF8.GetString(span));
     }
 
     public static MicrosoftCloudSourceConfiguration Parse(string json)

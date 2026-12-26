@@ -32,9 +32,12 @@ public sealed record SqlServerPollBatch(
 
 public sealed class SqlServerSourceAdapter
 {
+    private const int MaximumCursorBytes = 16 * 1024;
+
     private static readonly JsonSerializerOptions CursorJsonOptions = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        MaxDepth = 8
     };
 
     private readonly SqlServerSourceOptions options;
@@ -300,6 +303,11 @@ public sealed class SqlServerSourceAdapter
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(value) || Encoding.UTF8.GetByteCount(value) > MaximumCursorBytes)
+            {
+                throw new JsonException("Cursor payload is empty or exceeds maximum size.");
+            }
+
             SqlServerSourceCursor cursor =
                 JsonSerializer.Deserialize<SqlServerSourceCursor>(value, CursorJsonOptions)
                 ?? throw new JsonException("Cursor is empty.");

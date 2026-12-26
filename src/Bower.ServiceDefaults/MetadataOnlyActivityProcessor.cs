@@ -40,7 +40,18 @@ public sealed class MetadataOnlyActivityProcessor : BaseProcessor<Activity>
             data.SetStatus(data.Status);
         }
 
-        // Caller-supplied, exported separately from tags.
+        // Caller-supplied W3C headers exported separately from tags.
         data.TraceStateString = null;
+        foreach (string key in data.Baggage.Select(item => item.Key).Distinct(StringComparer.Ordinal).ToArray())
+        {
+            data.SetBaggage(key, null);
+        }
+
+        // Never export query strings or full URLs that may have been placed into DisplayName.
+        if (data.DisplayName.Contains('?', StringComparison.Ordinal)
+            || data.DisplayName.Contains("://", StringComparison.Ordinal))
+        {
+            data.DisplayName = data.GetTagItem("http.request.method")?.ToString() ?? data.OperationName;
+        }
     }
 }

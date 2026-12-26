@@ -71,6 +71,8 @@ public sealed class ServiceDefaultsTests
         activity.SetTag("client.address", "192.0.2.1");
         activity.SetStatus(ActivityStatusCode.Error, "synthetic-private-marker");
         activity.TraceStateString = "bower=synthetic-private-marker";
+        activity.SetBaggage("tenant", "synthetic-private-marker");
+        activity.DisplayName = "POST https://collector.example.test/v1/events?token=synthetic-private-marker";
         activity.Stop();
 
         new MetadataOnlyActivityProcessor().OnEnd(activity);
@@ -80,7 +82,9 @@ public sealed class ServiceDefaultsTests
         Assert.Equal(ActivityStatusCode.Error, activity.Status);
         Assert.Null(activity.StatusDescription);
         Assert.Null(activity.TraceStateString);
-        Assert.DoesNotContain("synthetic-private-marker", string.Concat(activity.TagObjects.Select(tag => tag.Value)), StringComparison.Ordinal);
+        Assert.Empty(activity.Baggage);
+        Assert.Equal("POST", activity.DisplayName);
+        Assert.DoesNotContain("synthetic-private-marker", string.Concat(activity.TagObjects.Select(tag => tag.Value)) + activity.DisplayName, StringComparison.Ordinal);
     }
 
     [Fact]
