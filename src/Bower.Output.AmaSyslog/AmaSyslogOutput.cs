@@ -48,6 +48,11 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
     public const string MessagePrefix = "bower-b64:";
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly JsonDocumentOptions StrictJsonDocument = new()
+    {
+        AllowDuplicateProperties = false,
+        MaxDepth = 64
+    };
     private static readonly TimeSpan NoBufferRetry = TimeSpan.FromMilliseconds(10);
     private readonly AmaSyslogOutputOptions options;
     private readonly TimeProvider clock;
@@ -190,7 +195,7 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
         // The same record checks the Logs Ingestion output runs, against the same table.
         try
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using JsonDocument document = JsonDocument.Parse(json, StrictJsonDocument);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return (null, InvalidPayloadCode);
@@ -550,7 +555,7 @@ public sealed record AmaSyslogOutputOptions
     /// <summary>Null when the socket path is usable, otherwise why not.</summary>
     public static string? SocketPathProblem(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !path.StartsWith('/'))
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0') || !Path.IsPathFullyQualified(path) || !path.StartsWith('/'))
         {
             return "must be an absolute path";
         }

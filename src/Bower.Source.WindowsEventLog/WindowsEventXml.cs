@@ -37,6 +37,7 @@ public sealed record WindowsEvent(
 public static class WindowsEventXml
 {
     public const int MaximumXmlCharacters = 65_536;
+    public const int MaximumXmlDepth = 64;
     private const string EventNamespace = "http://schemas.microsoft.com/win/2004/08/events/event";
     private const int MaximumDataItems = 128;
 
@@ -109,6 +110,11 @@ public static class WindowsEventXml
     public static WindowsEvent Parse(string xml)
     {
         ArgumentNullException.ThrowIfNull(xml);
+        if (xml.StartsWith('\uFEFF'))
+        {
+            xml = xml[1..];
+        }
+
         if (xml.Length > MaximumXmlCharacters)
         {
             throw new WindowsEventFormatException(WindowsEventFailures.XmlTooLarge);
@@ -117,13 +123,12 @@ public static class WindowsEventXml
         XDocument document;
         try
         {
-            using StringReader text = new(EscapeForbiddenCharacters(xml));
-            using XmlReader reader = XmlReader.Create(text, new XmlReaderSettings
+            // Rendered event XML can carry characters XML 1.0 forbids (for example a
+            // control character an attacker typed as an account name). Refusing them
+            // would drop exactly that failed logon; values are still bounded, mapped by
+            // the signed pack and redacted before persistence.
+            XmlReaderSettings settings = new()
             {
-                // Rendered event XML can carry characters XML 1.0 forbids (for example a
-                // control character an attacker typed as an account name). Refusing them
-                // would drop exactly that failed logon; values are still bounded, mapped by
-                // the signed pack and redacted before persistence.
                 CheckCharacters = false,
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null,
@@ -132,8 +137,8 @@ public static class WindowsEventXml
                 MaxCharactersFromEntities = 0,
                 IgnoreComments = true,
                 IgnoreProcessingInstructions = true
-            });
-            document = XDocument.Load(reader, LoadOptions.None);
+            };
+            document = LoadBoundedDocument(EscapeForbiddenCharacters(xml), settings, MaximumXmlDepth);
         }
         catch (XmlException)
         {
@@ -268,6 +273,29 @@ public static class WindowsEventXml
     private static bool IsSid(string value) =>
         value.Length is >= 5 and <= 184 && value.StartsWith("S-1-", StringComparison.Ordinal)
         && value.All(character => char.IsAsciiDigit(character) || character is 'S' or '-');
+
+    /// <summary>
+    /// Enforces a non-recursive XML element depth cap before loading into <see cref="XDocument"/>
+    /// so deeply nested payloads fail cleanly with <see cref="XmlException"/> instead of overflowing the stack.
+    /// </summary>
+    internal static XDocument LoadBoundedDocument(string xml, XmlReaderSettings settings, int maxDepth = MaximumXmlDepth)
+    {
+        using (StringReader probeText = new(xml))
+        using (XmlReader probe = XmlReader.Create(probeText, settings))
+        {
+            while (probe.Read())
+            {
+                if (probe.Depth > maxDepth)
+                {
+                    throw new XmlException($"XML element depth exceeds maximum allowed depth ({maxDepth}).");
+                }
+            }
+        }
+
+        using StringReader loadText = new(xml);
+        using XmlReader loader = XmlReader.Create(loadText, settings);
+        return XDocument.Load(loader, LoadOptions.None);
+    }
 
     private static WindowsEventFormatException SystemInvalid() => new(WindowsEventFailures.SystemInvalid);
 }

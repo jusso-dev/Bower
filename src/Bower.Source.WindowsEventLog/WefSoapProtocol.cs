@@ -128,6 +128,11 @@ public static class WefSoapEnvelopeParser
     public static WefSoapEnvelope Parse(string soapXml)
     {
         ArgumentNullException.ThrowIfNull(soapXml);
+        if (soapXml.StartsWith('\uFEFF'))
+        {
+            soapXml = soapXml[1..];
+        }
+
         if (Encoding.UTF8.GetByteCount(soapXml) > WefSoapLimits.MaximumEnvelopeBytes)
         {
             throw new WefSoapException(WefSoapFailures.EnvelopeTooLarge);
@@ -136,8 +141,7 @@ public static class WefSoapEnvelopeParser
         XDocument document;
         try
         {
-            using StringReader readerText = new(soapXml);
-            using XmlReader reader = XmlReader.Create(readerText, new XmlReaderSettings
+            XmlReaderSettings settings = new()
             {
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null,
@@ -145,8 +149,8 @@ public static class WefSoapEnvelopeParser
                 MaxCharactersFromEntities = 0,
                 IgnoreComments = true,
                 IgnoreProcessingInstructions = true
-            });
-            document = XDocument.Load(reader, LoadOptions.None);
+            };
+            document = WindowsEventXml.LoadBoundedDocument(soapXml, settings, WindowsEventXml.MaximumXmlDepth);
         }
         catch (XmlException)
         {
@@ -346,16 +350,15 @@ public static class WefSoapEnvelopeParser
         // Validate that the bookmark is well-formed XML rooted at <BookmarkList> with no DTD.
         try
         {
-            using StringReader text = new(xml);
-            using XmlReader reader = XmlReader.Create(text, new XmlReaderSettings
+            XmlReaderSettings settings = new()
             {
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null,
                 MaxCharactersInDocument = WefSoapLimits.MaximumBookmarkLength,
                 MaxCharactersFromEntities = 0
-            });
-            XElement parsed = XElement.Load(reader, LoadOptions.None);
-            if (!string.Equals(parsed.Name.LocalName, "BookmarkList", StringComparison.Ordinal))
+            };
+            XDocument parsedDoc = WindowsEventXml.LoadBoundedDocument(xml, settings, maxDepth: 16);
+            if (parsedDoc.Root is null || !string.Equals(parsedDoc.Root.Name.LocalName, "BookmarkList", StringComparison.Ordinal))
             {
                 throw new WefSoapException(WefSoapFailures.BookmarkInvalid);
             }

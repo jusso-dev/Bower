@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Bower.Abstractions;
@@ -42,6 +43,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
     private readonly ManagedPrivacyProfileState? managedPrivacy;
     private readonly SemaphoreSlim requestSlots = new(MaximumConcurrentRequests, MaximumConcurrentRequests);
     private WebApplication? app;
+    private int disposed;
 
     internal WefListener(
         CollectorSettings settings,
@@ -85,6 +87,8 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = WefSoapLimits.MaximumEnvelopeBytes;
             options.Limits.MaxConcurrentConnections = 512;
+            options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
+            options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(60);
             Uri listen = settings.WefListenUrl!;
             Action<ListenOptions> configure = listenOptions =>
             {
@@ -140,6 +144,11 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
         if (app is not null)
         {
             await app.DisposeAsync();
@@ -147,7 +156,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         }
 
         certificate.Dispose();
-        requestSlots.Dispose();
+        // requestSlots is not disposed: an in-flight request still running after a forced shutdown releases it.
     }
 
     private async Task HandleRequestAsync(HttpContext context)
@@ -241,7 +250,16 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
                 return;
             }
 
-            WefEndpointResponse result = await handler.HandleAsync(body, machineId, context.RequestAborted);
+            WefEndpointResponse result;
+            try
+            {
+                result = await handler.HandleAsync(body, machineId, context.RequestAborted);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(body);
+            }
+
             if (result.StatusCode == StatusCodes.Status503ServiceUnavailable)
             {
                 context.Response.Headers.RetryAfter = "5";
@@ -289,6 +307,8 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
     {
         context.Response.StatusCode = statusCode;
         context.Response.ContentType = contentType;
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.XContentTypeOptions = "nosniff";
         return context.Response.WriteAsync(soapXml, Encoding.UTF8, context.RequestAborted);
     }
 

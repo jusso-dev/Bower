@@ -223,11 +223,17 @@ public sealed class S3Output : IOutputAdapter, IDisposable
     private static bool IsCredentialFailure(Exception exception)
     {
         Queue<Exception> queue = new();
+        HashSet<Exception> visited = new(ReferenceEqualityComparer.Instance);
         queue.Enqueue(exception);
         bool sawCredentialException = false;
-        while (queue.Count > 0)
+        while (queue.Count > 0 && visited.Count < 128)
         {
             Exception current = queue.Dequeue();
+            if (!visited.Add(current))
+            {
+                continue;
+            }
+
             if (current is HttpRequestException or IOException or TimeoutException or WebException
                 or System.Net.Sockets.SocketException or OperationCanceledException)
             {

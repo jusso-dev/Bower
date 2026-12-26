@@ -2,6 +2,8 @@ using System.Text;
 using System.Xml.Linq;
 using Bower.Abstractions;
 using Bower.Contracts;
+using Bower.Output.AmaSyslog;
+using Bower.Output.S3;
 using Bower.Source.Aws;
 using Bower.Source.File;
 using Bower.Source.Gcp;
@@ -340,6 +342,61 @@ public sealed class CloudAndWefEndpointHardeningTests
         Assert.Equal(1, status.Backpressure);
         Assert.Equal(1, status.Heartbeats);
         Assert.True(status.HasBookmark);
+    }
+
+    [Fact]
+    public void WefAndWindowsXml_RejectDeeplyNestedXmlBombsAndAcceptUtf8BomStrings()
+    {
+        // Deeply nested SOAP XML (> 64 levels) fails cleanly with XmlInvalid instead of overflowing the stack.
+        string deepSoap = new string('a', 0)
+            + string.Concat(Enumerable.Repeat("<a>", 80))
+            + string.Concat(Enumerable.Repeat("</a>", 80));
+        WefSoapException soapError = Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(deepSoap));
+        Assert.Equal(WefSoapFailures.XmlInvalid, soapError.Code);
+
+        // Deeply nested Windows Event XML (> 64 levels) fails cleanly with XmlInvalid.
+        WindowsEventFormatException evtError = Assert.Throws<WindowsEventFormatException>(() => WindowsEventXml.Parse(deepSoap));
+        Assert.Equal(WindowsEventFailures.XmlInvalid, evtError.Code);
+
+        // Deeply nested Bookmark XML (> 16 levels) fails cleanly with BookmarkInvalid.
+        string deepBookmark = "<BookmarkList>"
+            + string.Concat(Enumerable.Repeat("<b>", 20))
+            + string.Concat(Enumerable.Repeat("</b>", 20))
+            + "</BookmarkList>";
+        string soapWithDeepBookmark = BuildWefEventsSoap(
+            "bower-security-logon",
+            "dc01.corp.local",
+            "uuid:deep-bm",
+            deepBookmark,
+            [EventXml(4625, 1)]);
+        WefSoapException bmError = Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(soapWithDeepBookmark));
+        Assert.Equal(WefSoapFailures.BookmarkInvalid, bmError.Code);
+
+        // UTF-8 BOM-prefixed strings parse cleanly in both string entry points.
+        WindowsEvent bomEvent = WindowsEventXml.Parse("\uFEFF" + EventXml(4625, 99));
+        Assert.Equal(4625, bomEvent.EventId);
+        Assert.Equal(99, bomEvent.RecordId);
+
+        string okSoap = BuildWefEventsSoap("bower-security-logon", "dc01.corp.local", "uuid:bom-ok", null, [EventXml(4625, 99)]);
+        WefSoapEnvelope bomSoap = WefSoapEnvelopeParser.Parse("\uFEFF" + okSoap);
+        Assert.Equal(WefSoapAction.Events, bomSoap.Action);
+        Assert.Single(bomSoap.RawEvents);
+    }
+
+    [Fact]
+    public void AmaSyslogAndS3Options_RejectNulSocketPathAndEmptyKmsKeyId()
+    {
+        Assert.NotNull(AmaSyslogOutputOptions.SocketPathProblem("/dev/log\0extra"));
+
+        S3OutputOptions emptyKms = new()
+        {
+            Bucket = "bower-security-archive",
+            Region = "ap-southeast-2",
+            CollectorId = "edge-01",
+            ServerSideEncryption = S3OutputOptions.SseKms,
+            KmsKeyId = string.Empty
+        };
+        Assert.Throws<InvalidOperationException>(() => emptyKms.Validate());
     }
 
     private static string BuildWefEventsSoap(string subscriptionId, string machineId, string messageId, string? bookmarkXml, IEnumerable<string> events)
