@@ -3,12 +3,15 @@ namespace Bower.Pipeline;
 public static class PipelineValidator
 {
     private const int MaximumEdges = 256;
+    public const int MaximumFanOutPerNode = 16;
+    private const int MaximumConfigEntriesPerNode = 64;
+    private const int MaximumConfigKeyLength = 128;
 
     private static readonly string[] SourceTypes =
     [
         "http-collector", "sqlserver", "aws-cloudtrail", "aws-guardduty", "aws-securityhub",
         "aws-cloudwatch", "file-tail", "ama-companion", "ec2-host",
-        "syslog", "windows-eventlog", "docker", "microsoft-cloud", "gcp-audit", "gcp-scc"
+        "syslog", "windows-eventlog", "windows-wef", "docker", "microsoft-cloud", "gcp-audit", "gcp-scc"
     ];
 
     // Azure Monitor / Sentinel delivery is the "azure-logs-ingestion" output (Logs
@@ -40,15 +43,25 @@ public static class PipelineValidator
         "passphrase", "signingkey", "hmackey"
     };
 
+    private static readonly string[] SecretKeyFragments =
+    [
+        "password", "passphrase", "secret", "apikey", "connectionstring", "privatekey",
+        "accesskey", "signingkey", "hmackey", "sastoken", "authtoken", "ingesttoken",
+        "bearertoken", "accesstoken", "refreshtoken"
+    ];
+
     private static readonly string[] SecretValuePrefixes =
     [
-        "Bearer ", "Splunk ", "-----BEGIN ", "SharedAccessKey=", "AccountKey=", "@Microsoft.KeyVault("
+        "Bearer ", "Splunk ", "-----BEGIN ", "SharedAccessKey=", "AccountKey=", "@Microsoft.KeyVault(",
+        "DefaultEndpointsProtocol=", "ghp_", "github_pat_", "xoxb-", "xoxp-", "AKIA"
     ];
 
     public static PipelineValidationResult Validate(TelemetryPipeline pipeline)
     {
         ArgumentNullException.ThrowIfNull(pipeline);
         List<PipelineValidationIssue> issues = [];
+        IReadOnlyList<PipelineNode> nodeList = pipeline.Nodes ?? [];
+        IReadOnlyList<PipelineEdge> edgeList = pipeline.Edges ?? [];
 
         if (string.IsNullOrWhiteSpace(pipeline.Id) || pipeline.Id.Length > 128)
         {
@@ -65,23 +78,23 @@ public static class PipelineValidator
             issues.Add(new PipelineValidationIssue("pipeline-version", "Pipeline version is required."));
         }
 
-        if (pipeline.Nodes.Count == 0)
+        if (nodeList.Count == 0)
         {
             issues.Add(new PipelineValidationIssue("nodes-empty", "Pipeline must contain at least one node."));
         }
 
-        if (pipeline.Nodes.Count > 64)
+        if (nodeList.Count > 64)
         {
             issues.Add(new PipelineValidationIssue("nodes-too-many", "Pipeline cannot exceed 64 nodes."));
         }
 
-        if (pipeline.Edges.Count > MaximumEdges)
+        if (edgeList.Count > MaximumEdges)
         {
             issues.Add(new PipelineValidationIssue("edges-too-many", $"Pipeline cannot exceed {MaximumEdges} edges."));
         }
 
         Dictionary<string, PipelineNode> nodes = new(StringComparer.Ordinal);
-        foreach (PipelineNode node in pipeline.Nodes)
+        foreach (PipelineNode node in nodeList)
         {
             if (node is null || string.IsNullOrWhiteSpace(node.Id) || !nodes.TryAdd(node.Id, node))
             {
@@ -93,7 +106,8 @@ public static class PipelineValidator
         }
 
         HashSet<(string From, string To)> seenEdges = [];
-        foreach (PipelineEdge edge in pipeline.Edges)
+        Dictionary<string, int> fanOutCounts = new(StringComparer.Ordinal);
+        foreach (PipelineEdge edge in edgeList)
         {
             if (edge is null || string.IsNullOrWhiteSpace(edge.From) || string.IsNullOrWhiteSpace(edge.To)
                 || !nodes.ContainsKey(edge.From) || !nodes.ContainsKey(edge.To))
@@ -113,12 +127,27 @@ public static class PipelineValidator
             {
                 issues.Add(new PipelineValidationIssue("edge-duplicate", $"Duplicate edge '{edge.From}' -> '{edge.To}' is not allowed.", edge.From));
             }
+            else
+            {
+                fanOutCounts[edge.From] = fanOutCounts.GetValueOrDefault(edge.From) + 1;
+            }
+        }
+
+        foreach ((string nodeId, int outgoing) in fanOutCounts)
+        {
+            if (outgoing > MaximumFanOutPerNode)
+            {
+                issues.Add(new PipelineValidationIssue(
+                    "fan-out-exceeded",
+                    $"Node '{nodeId}' has {outgoing} outgoing edges; fan-out cannot exceed {MaximumFanOutPerNode}.",
+                    nodeId));
+            }
         }
 
         // A node with no edges is never reached and never delivers: flag it instead of
         // silently ignoring it. Duplicate and empty ids are reported above.
         HashSet<string> connected = new(StringComparer.Ordinal);
-        foreach (PipelineEdge edge in pipeline.Edges)
+        foreach (PipelineEdge edge in edgeList)
         {
             if (edge is null)
             {
@@ -137,7 +166,7 @@ public static class PipelineValidator
         }
 
         HashSet<string> reported = new(StringComparer.Ordinal);
-        foreach (PipelineNode node in pipeline.Nodes)
+        foreach (PipelineNode node in nodeList)
         {
             if (node is not null
                 && !string.IsNullOrWhiteSpace(node.Id)
@@ -153,18 +182,18 @@ public static class PipelineValidator
         }
 
         List<string> order = [];
-        if (nodes.Count == pipeline.Nodes.Count &&
-            pipeline.Edges.All(edge => edge is not null && edge.From is not null && edge.To is not null
+        if (nodes.Count == nodeList.Count &&
+            edgeList.All(edge => edge is not null && edge.From is not null && edge.To is not null
                 && nodes.ContainsKey(edge.From) && nodes.ContainsKey(edge.To)))
         {
-            if (!TryTopologicalSort(pipeline.Nodes, pipeline.Edges, out order, out string? cycleNode))
+            if (!TryTopologicalSort(nodeList, edgeList, out order, out string? cycleNode))
             {
                 issues.Add(new PipelineValidationIssue("cycle", "Pipeline graph contains a cycle.", cycleNode));
             }
         }
 
-        bool hasSource = pipeline.Nodes.Any(node => node.Kind == PipelineNodeKind.Source);
-        bool hasOutput = pipeline.Nodes.Any(node => node.Kind == PipelineNodeKind.Output);
+        bool hasSource = nodeList.Any(node => node is not null && node.Kind == PipelineNodeKind.Source);
+        bool hasOutput = nodeList.Any(node => node is not null && node.Kind == PipelineNodeKind.Output);
         if (!hasSource)
         {
             issues.Add(new PipelineValidationIssue("missing-source", "Pipeline needs at least one source node."));
@@ -180,23 +209,35 @@ public static class PipelineValidator
 
     /// <summary>
     /// Counts and the longest path through the graph. Edges that reference unknown nodes
-    /// are ignored. Throws <see cref="ArgumentException"/> for duplicate node ids and
+    /// are ignored. Throws <see cref="ArgumentException"/> for duplicate or invalid node ids and
     /// <see cref="InvalidOperationException"/> for a cyclic graph, which has no depth.
     /// </summary>
     public static PipelinePerformanceEstimate Estimate(TelemetryPipeline pipeline)
     {
         ArgumentNullException.ThrowIfNull(pipeline);
+        IReadOnlyList<PipelineNode> nodeList = pipeline.Nodes ?? [];
+        IReadOnlyList<PipelineEdge> edgeList = pipeline.Edges ?? [];
         Dictionary<string, int> depth = new(StringComparer.Ordinal);
-        foreach (PipelineNode node in pipeline.Nodes)
+        foreach (PipelineNode node in nodeList)
         {
+            if (node is null || string.IsNullOrWhiteSpace(node.Id))
+            {
+                throw new ArgumentException("Pipeline contains a null node or empty node id; no estimate.");
+            }
+
             if (!depth.TryAdd(node.Id, 0))
             {
                 throw new ArgumentException($"Duplicate node id '{node.Id}'; no estimate.");
             }
         }
 
-        List<PipelineEdge> edges = [.. pipeline.Edges.Where(edge => depth.ContainsKey(edge.From) && depth.ContainsKey(edge.To))];
-        if (!TryTopologicalSort(pipeline.Nodes, edges, out List<string> order, out _))
+        List<PipelineEdge> edges = [.. edgeList.Where(edge =>
+            edge is not null
+            && edge.From is not null
+            && edge.To is not null
+            && depth.ContainsKey(edge.From)
+            && depth.ContainsKey(edge.To))];
+        if (!TryTopologicalSort(nodeList, edges, out List<string> order, out _))
         {
             throw new InvalidOperationException("Pipeline graph contains a cycle; no estimate.");
         }
@@ -212,10 +253,10 @@ public static class PipelineValidator
         }
 
         return new PipelinePerformanceEstimate(
-            pipeline.Nodes.Count,
-            pipeline.Edges.Count,
-            pipeline.Nodes.Count(node => node.Kind == PipelineNodeKind.Source),
-            pipeline.Nodes.Count(node => node.Kind == PipelineNodeKind.Output),
+            nodeList.Count,
+            edgeList.Count,
+            nodeList.Count(node => node.Kind == PipelineNodeKind.Source),
+            nodeList.Count(node => node.Kind == PipelineNodeKind.Output),
             depth.Count == 0 ? 0 : depth.Values.Max());
     }
 
@@ -311,12 +352,30 @@ public static class PipelineValidator
             return;
         }
 
+        if (node.Config.Count > MaximumConfigEntriesPerNode)
+        {
+            issues.Add(new PipelineValidationIssue(
+                "config-too-many",
+                $"Node '{node.Id}' config cannot exceed {MaximumConfigEntriesPerNode} entries.",
+                node.Id));
+        }
+
         foreach ((string key, string value) in node.Config)
         {
+            if (key.Length > MaximumConfigKeyLength)
+            {
+                issues.Add(new PipelineValidationIssue(
+                    "config-key-too-long",
+                    $"Config key on node '{node.Id}' exceeds {MaximumConfigKeyLength} characters.",
+                    node.Id));
+            }
+
             string normalized = string.Concat(key.Where(char.IsLetterOrDigit));
+            bool looksLikeSecretKey = SecretKeys.Contains(normalized)
+                || SecretKeyFragments.Any(fragment => normalized.Contains(fragment, StringComparison.OrdinalIgnoreCase));
             bool looksLikeSecretValue = value is not null && SecretValuePrefixes.Any(
                 prefix => value.Contains(prefix, StringComparison.OrdinalIgnoreCase));
-            if (SecretKeys.Contains(normalized) || looksLikeSecretValue)
+            if (looksLikeSecretKey || looksLikeSecretValue)
             {
                 issues.Add(
                     new PipelineValidationIssue(

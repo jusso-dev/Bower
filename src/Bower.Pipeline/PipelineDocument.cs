@@ -52,13 +52,20 @@ public static class PipelineDocument
 
         public TelemetryPipeline ToModel()
         {
+            List<NodeDto> nodes = Nodes ?? [];
+            List<EdgeDto> edges = Edges ?? [];
+            if (nodes.Any(node => node is null) || edges.Any(edge => edge is null))
+            {
+                throw new InvalidDataException("Pipeline nodes and edges cannot contain null entries.");
+            }
+
             return new TelemetryPipeline(
                 Id ?? string.Empty,
                 Name ?? string.Empty,
                 Version ?? string.Empty,
                 Description ?? string.Empty,
-                (Nodes ?? []).Select(node => node.ToModel()).ToArray(),
-                (Edges ?? []).Select(edge => edge.ToModel()).ToArray(),
+                nodes.Select(node => node.ToModel()).ToArray(),
+                edges.Select(edge => edge.ToModel()).ToArray(),
                 Tags);
         }
 

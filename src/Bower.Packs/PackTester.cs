@@ -55,7 +55,8 @@ public static class PackTester
         foreach (string line in pack.SampleLines)
         {
             index++;
-            using JsonDocument document = JsonDocument.Parse(line);
+            JsonDocumentOptions parseOptions = new() { MaxDepth = 64 };
+            using JsonDocument document = JsonDocument.Parse(line, parseOptions);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 throw new InvalidDataException($"Sample {index} is not a JSON object.");
@@ -70,7 +71,7 @@ public static class PackTester
                 }
             }
 
-            JsonObject sample = JsonNode.Parse(line)!.AsObject();
+            JsonObject sample = JsonNode.Parse(line, documentOptions: parseOptions)!.AsObject();
             bool hasEvent = sample["event"] is not null;
             bool hasRaw = sample["raw"] is not null;
             bool hasRawLines = sample["rawLines"] is not null;
@@ -90,9 +91,10 @@ public static class PackTester
                 continue;
             }
 
-            string name = sample["name"]?.GetValue<string>() ?? $"sample-{index}";
+            string name = ReadOptionalString(sample["name"], $"Sample {index}", "name") ?? $"sample-{index}";
             IReadOnlyList<PackFieldExpectation>? expectations = PackFieldAssertions.Parse(document.RootElement, name);
-            string expected = (sample["expect"]?.GetValue<string>() ?? "accept").Replace("-", string.Empty, StringComparison.Ordinal);
+            string expected = (ReadOptionalString(sample["expect"], name, "expect") ?? "accept")
+                .Replace("-", string.Empty, StringComparison.Ordinal);
             List<string> problems = [];
             string? eventJson;
             string? rawJson = null;
@@ -111,8 +113,8 @@ public static class PackTester
                 }
 
                 List<string> actualDecisions = [];
-                string[] forbiddenValues = (sample["mustNotContain"] as JsonArray)?.Select(item => item!.GetValue<string>()).ToArray() ?? [];
-                string[]? expectedDetectionsList = (sample["expectedDetections"] as JsonArray)?.Select(item => item!.GetValue<string>()).ToArray();
+                string[] forbiddenValues = ReadOptionalStringArray(sample["mustNotContain"], name, "mustNotContain") ?? [];
+                string[]? expectedDetectionsList = ReadOptionalStringArray(sample["expectedDetections"], name, "expectedDetections");
                 for (int mergedIndex = 0; mergedIndex < mergedTexts.Length; mergedIndex++)
                 {
                     JsonObject recordObject = new()
@@ -174,8 +176,8 @@ public static class PackTester
                     .ToJsonString().Replace("{{now}}", now.ToString("O"), StringComparison.Ordinal);
             }
 
-            string[] singleForbiddenValues = (sample["mustNotContain"] as JsonArray)?.Select(item => item!.GetValue<string>()).ToArray() ?? [];
-            string[]? singleExpectedDetections = (sample["expectedDetections"] as JsonArray)?.Select(item => item!.GetValue<string>()).ToArray();
+            string[] singleForbiddenValues = ReadOptionalStringArray(sample["mustNotContain"], name, "mustNotContain") ?? [];
+            string[]? singleExpectedDetections = ReadOptionalStringArray(sample["expectedDetections"], name, "expectedDetections");
             string actual = EvaluateEvent(
                 engine,
                 evaluator,
@@ -340,7 +342,52 @@ public static class PackTester
                 ?? throw new InvalidDataException("Raw sample parser name is unknown or ambiguous.");
         }
 
-        int index = parser?.GetValue<int>() ?? throw new InvalidDataException("Raw samples require a parser index.");
+        if (parser is not JsonValue intValue || !intValue.TryGetValue(out int index))
+        {
+            throw new InvalidDataException("Raw samples require a parser index or name.");
+        }
+
         return index >= 0 && index < pack.Parsers.Count ? index : throw new InvalidDataException("Raw sample parser index is invalid.");
+    }
+
+    private static string? ReadOptionalString(JsonNode? node, string sampleName, string fieldName)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (node is JsonValue value && value.TryGetValue(out string? text))
+        {
+            return text;
+        }
+
+        throw new InvalidDataException($"Sample '{sampleName}' field '{fieldName}' must be a string.");
+    }
+
+    private static string[]? ReadOptionalStringArray(JsonNode? node, string sampleName, string fieldName)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (node is not JsonArray array)
+        {
+            throw new InvalidDataException($"Sample '{sampleName}' field '{fieldName}' must be an array of strings.");
+        }
+
+        string[] result = new string[array.Count];
+        for (int i = 0; i < array.Count; i++)
+        {
+            if (array[i] is not JsonValue value || !value.TryGetValue(out string? text))
+            {
+                throw new InvalidDataException($"Sample '{sampleName}' field '{fieldName}' must contain strings only.");
+            }
+
+            result[i] = text;
+        }
+
+        return result;
     }
 }
