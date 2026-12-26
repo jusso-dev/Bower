@@ -14,7 +14,7 @@ control plane, or runtime AI filter.
 - `src/Bower.Contracts`: immutable event contracts and serialization.
 - `src/Bower.Abstractions`: shared runtime interfaces and bounded HTTP helpers.
 - `src/Bower.PolicyEngine`: deterministic, explainable event selection.
-- `src/Bower.Redaction`: Privacy & Secret Protection Engine — modular detectors (AU identifiers, financial, secrets, crypto), policy actions, privacy metadata; redacts before persistence.
+- `src/Bower.Redaction`: Privacy & Secret Protection Engine with modular detectors (AU identifiers, financial, secrets, crypto), policy actions and privacy metadata; redacts before persistence.
 - `src/Bower.Persistence`: SQLite queue, cursors, delivery state and evidence.
 - `src/Bower.Core`: source-to-policy-to-queue orchestration.
 - `src/Bower.Jobs`: in-process cron scheduler for recurring maintenance and health jobs.

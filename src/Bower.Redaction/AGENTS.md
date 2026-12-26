@@ -7,11 +7,11 @@ arbitrary code from configuration.
 
 - Redact **before** persistence. Treat redaction failure as a security failure.
 - Never log original secrets, credentials, tokens, or unrestricted bodies.
-- Privacy metadata may list detector ids and actions only — never original values.
+- Privacy metadata may list detector ids and actions only, never original values.
 - Default-deny field-name secrets (password, token, body, headers, …).
 - Prefer checksum validation (TFN, ABN, ACN, Medicare, IHI, Luhn) to cut false positives.
 - New detectors implement `ISensitiveDetector` and register via `DetectorCatalog`
-  or constructor injection — do not hard-code detector lists inside `PrivacyEngine`.
+  or constructor injection; do not hard-code detector lists inside `PrivacyEngine`.
 - Keep detectors independently enable/disable-able through `PrivacyPolicy`.
 - Opt-in detectors (IP, hostname, username, address, GPS, markings) stay off unless enabled.
 - Value-detector exemptions are exactly two. (1) A Bower-generated record id proven by the
@@ -40,6 +40,6 @@ arbitrary code from configuration.
 
 ## Layout
 
-- `Privacy/` — engine, policy, interfaces, catalog, applicator
-- `Validation/` — checksum algorithms
-- `Detectors/` — modular detector implementations by domain
+- `Privacy/`: engine, policy, interfaces, catalog, applicator
+- `Validation/`: checksum algorithms
+- `Detectors/`: modular detector implementations by domain

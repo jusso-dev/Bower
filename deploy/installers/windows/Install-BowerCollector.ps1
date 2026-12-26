@@ -112,7 +112,7 @@ function Test-BowerManagementEndpoint {
     if (-not [System.Uri]::TryCreate($Endpoint, [System.UriKind]::Absolute, [ref] $uri)) {
         return $false
     }
-    if ($uri.UserInfo -or $uri.Query) {
+    if ($uri.UserInfo -or $uri.Query -or $uri.Fragment) {
         return $false
     }
     if ($uri.Scheme -eq 'https') {
@@ -249,7 +249,7 @@ function Install-BowerCollector {
         }
     }
     if ($ManagementEndpoint -and -not (Test-BowerManagementEndpoint -Endpoint $ManagementEndpoint)) {
-        Write-Error 'ManagementEndpoint must be an HTTPS URL (HTTP only to loopback) without credentials or a query.' -ErrorAction Continue
+        Write-Error 'ManagementEndpoint must be an HTTPS URL (HTTP only to loopback) without credentials, a query or a fragment.' -ErrorAction Continue
         return 2
     }
 

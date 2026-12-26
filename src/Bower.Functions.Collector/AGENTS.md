@@ -24,7 +24,7 @@ Service Bus ingest when `BOWER_SERVICEBUS_NAMESPACE` is configured (default in
   - Pre-check encoded envelope size against tier ceiling (`Standard`: 240 KiB, `Premium`:
     960 KiB) and answer permanent 413 (`servicebus-message-size-limit-exceeded`) before
     touching the identity store or Service Bus.
-  - Check `IEventIdentityStore` (`TableEventIdentityStore`, OAuth-only, hashes only — no
+  - Check `IEventIdentityStore` (`TableEventIdentityStore`, OAuth-only, hashes only; no
     raw `eventId` or event bodies) before Service Bus send and answer 409
     `event-identity-conflict` on conflicting envelopes. Fail closed with 503 on store outage.
   - Derive Service Bus `MessageId` strictly from `EventIdentity` (`QueuedEvent.Fingerprint`),

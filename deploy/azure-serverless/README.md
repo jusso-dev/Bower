@@ -2,9 +2,9 @@
 
 One-stack, plan-first Bicep deployment for teams that only want **serverless security telemetry collection** on Microsoft Azure:
 
-- **Azure API Management** (`BasicV2` by default, or `StandardV2` for private networking) — Pattern A (internal Entra JWT pass-through) and Pattern B (external partner mTLS + IP allow-list + rate limit + per-partner UAMI token exchange)
+- **Azure API Management** (`BasicV2` by default, or `StandardV2` for private networking): Pattern A (internal Entra JWT pass-through) and Pattern B (external partner mTLS + IP allow-list + rate limit + per-partner UAMI token exchange)
 - **Azure Functions Collector** (`Bower.Functions.Collector` on Flex Consumption, `.NET 11`, identity-only)
-- **Azure Service Bus** (durable queue with duplicate detection, DLQ, and Table Storage identity conflict guard — enabled by default so logs are not lost during Sentinel/DCR outages; set `enableDurableQueue = false` for minimal direct-to-DCR mode)
+- **Azure Service Bus** (durable queue with duplicate detection, DLQ, and Table Storage identity conflict guard; enabled by default so logs are not lost during Sentinel/DCR outages; set `enableDurableQueue = false` for minimal direct-to-DCR mode)
 - **Azure Key Vault** (RBAC-only, soft delete, purge protection, audit diagnostics, least-privilege `Key Vault Secrets User` for APIM and the Function App)
 - **Canonical Sentinel Pipeline** (`BowerSecurity_CL`, DCE, and DCR via `../bicep/main.bicep`, or attach to an existing DCR)
 

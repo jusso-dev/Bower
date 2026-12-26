@@ -88,8 +88,8 @@ credential cache and private identity material during final campaign cleanup.
 
 ## 3. Query after delivery has had time to complete
 
-After the phase finishes, wait for normal delivery—or fault removal and queue
-drain for the one-hour outage—then run:
+After the phase finishes, wait for normal delivery (or fault removal and queue
+drain for the one-hour outage), then run:
 
 ```bash
 python3 lab/aws/monitoring/query-wec.py \

@@ -37,7 +37,7 @@
   ansible.builtin.assert:
     that:
       - item.key is match('^BOWER_[A-Z0-9_]+$')
-      - item.key != 'BOWER_INGEST_TOKEN'
+      - item.key not in ['BOWER_INGEST_TOKEN', 'BOWER_HTTP_TOKEN']
       - (item.value | string) is match('^[A-Za-z0-9._:/@%+=,~-]*$')
     fail_msg: "Unsupported setting {{ item.key }}: use BOWER_ keys, plain values and secret files."
     quiet: true

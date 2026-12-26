@@ -69,6 +69,7 @@ if [ -f "$seed/settings.env" ]; then
     value="${line#*=}"
     [[ "$key" =~ ^BOWER_[A-Z0-9_]+$ ]] || die "seed/settings.env: not a BOWER_ setting: $key" 2
     [ "$key" != BOWER_INGEST_TOKEN ] || die "seed/settings.env: use BOWER_INGEST_TOKEN_FILE, never an inline token" 2
+    [ "$key" != BOWER_HTTP_TOKEN ] || die "seed/settings.env: use BOWER_HTTP_TOKEN_FILE, never an inline token" 2
     safe "$value" || die "seed/settings.env: unsupported characters in $key" 2
     settings["$key"]="$value"
   done <"$seed/settings.env"

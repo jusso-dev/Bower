@@ -1,4 +1,4 @@
-# Bower on Microsoft Azure — Infrastructure as Code
+# Bower on Microsoft Azure: Infrastructure as Code
 
 Plan-first Bicep templates and operational automation for self-hosting the full Bower platform (Management Console, Management API, durable Container Apps Collector/Relay, Sentinel `BowerSecurity_CL` table + DCE + DCR, Key Vault, and optional Application Gateway WAF v2) in a customer-owned Azure subscription.
 

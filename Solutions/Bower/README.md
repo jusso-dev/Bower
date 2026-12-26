@@ -42,16 +42,16 @@ the portal wizard defined in `Package/createUiDefinition.json`:
 
 ### Analytic Rules
 
-1. **Bower: Windows failed network logons from one address (replay-safe)** (`BowerWecBruteForce.yaml`) — Medium, `CredentialAccess` (`T1110`), IP entity mapping.
-2. **Bower: repeated firewall denials from one address (replay-safe)** (`BowerFirewallDeny.yaml`) — Low, `Discovery` (`T1046`), IP entity mapping.
-3. **Bower: events arrived later than the replay-safe rules evaluate** (`BowerEventsBeyondTolerance.yaml`) — Informational, Host entity mapping (`CollectorId`).
-4. **Bower ASVS: password spraying or credential stuffing from one address** (`BowerAsvsPasswordSpray.yaml`) — Medium, `CredentialAccess` (`T1110`), IP entity mapping.
-5. **Bower ASVS: privilege, role or permission change** (`BowerAsvsPrivilegeChange.yaml`) — Low, `PrivilegeEscalation`, `Persistence` (`T1098`), Account entity mapping.
-6. **Bower ASVS: administrative action outside business hours** (`BowerAsvsAdminAfterHours.yaml`) — Medium, `Persistence`, `DefenseEvasion` (`T1078`), Account entity mapping, `Australia/Sydney` default time zone.
-7. **Bower ASVS: mass export or bulk sensitive reads by one user** (`BowerAsvsMassExport.yaml`) — High, `Exfiltration`, `Collection` (`T1567`, `T1530`), Account entity mapping.
-8. **Bower ASVS: application stopped sending security events** (`BowerAsvsLogSilence.yaml`) — Medium, `DefenseEvasion` (`T1562`), CloudApplication entity mapping.
-9. **Bower collector health record missing** (`BowerCollectorHealthMissing.yaml`) — High, `DefenseEvasion` (`T1562`), Host entity mapping (`CollectorId`).
-10. **Bower source silent at the destination** (`BowerSourceSilentAtDestination.yaml`) — Medium, `DefenseEvasion` (`T1562`), Host entity mapping (`CollectorId`).
+1. **Bower: Windows failed network logons from one address (replay-safe)** (`BowerWecBruteForce.yaml`): Medium, `CredentialAccess` (`T1110`), IP entity mapping.
+2. **Bower: repeated firewall denials from one address (replay-safe)** (`BowerFirewallDeny.yaml`): Low, `Discovery` (`T1046`), IP entity mapping.
+3. **Bower: events arrived later than the replay-safe rules evaluate** (`BowerEventsBeyondTolerance.yaml`): Informational, Host entity mapping (`CollectorId`).
+4. **Bower ASVS: password spraying or credential stuffing from one address** (`BowerAsvsPasswordSpray.yaml`): Medium, `CredentialAccess` (`T1110`), IP entity mapping.
+5. **Bower ASVS: privilege, role or permission change** (`BowerAsvsPrivilegeChange.yaml`): Low, `PrivilegeEscalation`, `Persistence` (`T1098`), Account entity mapping.
+6. **Bower ASVS: administrative action outside business hours** (`BowerAsvsAdminAfterHours.yaml`): Medium, `Persistence`, `DefenseEvasion` (`T1078`), Account entity mapping, `Australia/Sydney` default time zone.
+7. **Bower ASVS: mass export or bulk sensitive reads by one user** (`BowerAsvsMassExport.yaml`): High, `Exfiltration`, `Collection` (`T1567`, `T1530`), Account entity mapping.
+8. **Bower ASVS: application stopped sending security events** (`BowerAsvsLogSilence.yaml`): Medium, `DefenseEvasion` (`T1562`), CloudApplication entity mapping.
+9. **Bower collector health record missing** (`BowerCollectorHealthMissing.yaml`): High, `DefenseEvasion` (`T1562`), Host entity mapping (`CollectorId`).
+10. **Bower source silent at the destination** (`BowerSourceSilentAtDestination.yaml`): Medium, `DefenseEvasion` (`T1562`), Host entity mapping (`CollectorId`).
 
 ### Hunting Queries
 

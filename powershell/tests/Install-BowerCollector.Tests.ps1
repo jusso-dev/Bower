@@ -42,12 +42,13 @@ Describe 'Install-BowerCollector.ps1 (Windows offline installer)' {
         { Get-BowerMsiArgument -Msi 'x.msi' -Log 'x.log" BOWERALLOWDOWNGRADE=1' -Property @{} } | Should -Throw '*log path*'
     }
 
-    It 'accepts HTTPS endpoints and HTTP only to loopback, without credentials or a query' {
+    It 'accepts HTTPS endpoints and HTTP only to loopback, without credentials, a query or a fragment' {
         Test-BowerManagementEndpoint -Endpoint 'https://bower-management.example.com/' | Should -BeTrue
         Test-BowerManagementEndpoint -Endpoint 'http://127.0.0.1:4320/' | Should -BeTrue
         Test-BowerManagementEndpoint -Endpoint 'http://bower-management.example.com/' | Should -BeFalse
         Test-BowerManagementEndpoint -Endpoint 'https://user:pass@bower-management.example.com/' | Should -BeFalse
         Test-BowerManagementEndpoint -Endpoint 'https://bower-management.example.com/?key=1' | Should -BeFalse
+        Test-BowerManagementEndpoint -Endpoint 'https://bower-management.example.com/#frag' | Should -BeFalse
         Test-BowerManagementEndpoint -Endpoint 'not a url' | Should -BeFalse
     }
 
