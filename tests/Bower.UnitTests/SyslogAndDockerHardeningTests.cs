@@ -193,4 +193,58 @@ public sealed class SyslogAndDockerHardeningTests
             """;
         Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(controlPackJson));
     }
+
+    [Fact]
+    public void DockerCatalogMapperAndRelp_HandleUtf8BomFallbackNamesControlLabelsAndMaxBound()
+    {
+        using SqliteTemporaryDirectory temp = new();
+        const string containerId = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        string containerDir = Path.Combine(temp.Path, containerId);
+        Directory.CreateDirectory(containerDir);
+
+        string configJson = """
+            {
+              "Name": "/",
+              "Config": {
+                "Image": "   ",
+                "Labels": {
+                  "bower.collect": "true",
+                  "bower.application": "  payments-api  ",
+                  "bower.environment": "prod\ninjected"
+                }
+              }
+            }
+            """;
+        string hostConfigJson = """{"LogConfig":{"Type":"json-file"}}""";
+        File.WriteAllBytes(Path.Combine(containerDir, "config.v2.json"), [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(configJson)]);
+        File.WriteAllBytes(Path.Combine(containerDir, "hostconfig.json"), [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(hostConfigJson)]);
+
+        DockerCatalogResult discovered = DockerContainerCatalog.Discover(new DockerCatalogOptions { Root = temp.Path });
+        DockerContainer container = Assert.Single(discovered.Containers);
+        Assert.Equal(containerId[..12], container.Name);
+        Assert.Equal("unknown", container.Image);
+
+        DockerLogEventMapper mapper = new(new DockerMapperOptions { SidecarId = "sidecar-test", DefaultEnvironment = "staging" });
+        string semanticLine = "\uFEFF{\"schemaVersion\":\"1.0\",\"eventId\":\"evt-1\",\"eventType\":\"authentication.failure\"}";
+        DockerMappedEvent semantic = mapper.Map(
+            container,
+            new DockerLogRecord(semanticLine, "stdout", TestEvents.Now, "fp", 0, semanticLine.Length),
+            TestEvents.Now);
+        Assert.Equal(DockerMappingKind.SemanticEvent, semantic.Kind);
+        Assert.NotNull(semantic.Json);
+
+        DockerMappedEvent signal = mapper.Map(
+            container,
+            new DockerLogRecord("Invalid user alice from 203.0.113.10", "stderr", TestEvents.Now, "fp", 0, 36),
+            TestEvents.Now);
+        Assert.Equal(DockerMappingKind.RecognisedSignal, signal.Kind);
+        Assert.Contains("\"name\":\"payments-api\"", signal.Json!, StringComparison.Ordinal);
+        Assert.Contains("\"environment\":\"staging\"", signal.Json!, StringComparison.Ordinal);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RelpFrameReader(Stream.Null, int.MaxValue));
+
+        string missingPath = Path.Combine(temp.Path, "missing.log");
+        (FileTailPathState state, _) = FileTailPaths.Resolve(missingPath, [temp.Path], allowSymlink: false);
+        Assert.Equal(FileTailPathState.Missing, state);
+    }
 }

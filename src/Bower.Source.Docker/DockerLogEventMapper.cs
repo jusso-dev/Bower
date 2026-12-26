@@ -56,7 +56,7 @@ public sealed partial class DockerLogEventMapper
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(record);
 
-        string text = record.Text.Trim();
+        string text = record.Text.TrimStart('\uFEFF').Trim();
         if (text.Length == 0)
         {
             return new DockerMappedEvent(DockerMappingKind.Unrecognised, null, null);
@@ -182,10 +182,18 @@ public sealed partial class DockerLogEventMapper
         (value.Contains('.', StringComparison.Ordinal) || value.Contains(':', StringComparison.Ordinal))
         && IPAddress.TryParse(value, out _);
 
-    private static string? Label(DockerContainer container, string name) =>
-        container.Labels.TryGetValue(name, out string? value) && !string.IsNullOrWhiteSpace(value)
-            ? (value.Length <= 128 ? value : value[..128])
-            : null;
+    private static string? Label(DockerContainer container, string name)
+    {
+        if (!container.Labels.TryGetValue(name, out string? value)
+            || string.IsNullOrWhiteSpace(value)
+            || value.Any(char.IsControl))
+        {
+            return null;
+        }
+
+        string trimmed = value.Trim();
+        return trimmed.Length <= 128 ? trimmed : trimmed[..128];
+    }
 
     private static string? Group(Match match, string name)
     {

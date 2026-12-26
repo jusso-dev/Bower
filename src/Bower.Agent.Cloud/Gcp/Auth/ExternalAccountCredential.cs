@@ -59,7 +59,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
         string universe = GoogleOAuth.UniverseDomain(file, environment);
 
         audience = file.Audience ?? string.Empty;
-        if (!AudiencePattern().IsMatch(audience))
+        if (audience.Length > 512 || !AudiencePattern().IsMatch(audience))
         {
             throw new InvalidOperationException(
                 "The external_account audience must be a workload or workforce identity pool provider "
@@ -270,7 +270,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
                 foreach ((string name, string value) in headers)
                 {
                     if (string.IsNullOrWhiteSpace(name)
-                        || name.Any(character => char.IsWhiteSpace(character) || char.IsControl(character))
+                        || name.Any(character => char.IsWhiteSpace(character) || char.IsControl(character) || character == ':')
                         || value.Any(char.IsControl)
                         || !request.Headers.TryAddWithoutValidation(name, value))
                     {
@@ -330,7 +330,21 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             bool permitted = roots.Any(root =>
             {
-                string canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+                string canonicalRoot;
+                try
+                {
+                    if (root.Any(char.IsControl))
+                    {
+                        throw new InvalidOperationException("BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS contains an invalid path.");
+                    }
+
+                    canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+                }
+                catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    throw new InvalidOperationException("BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS contains an invalid path.", exception);
+                }
+
                 return fullPath.StartsWith(canonicalRoot, comparison);
             });
             if (!permitted)
@@ -367,14 +381,17 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
 
     private static string Extract(byte[] body, bool json, string? field, string origin)
     {
+        ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+            ? body.AsMemory(3)
+            : body;
         if (!json)
         {
-            return Encoding.UTF8.GetString(body).Trim();
+            return Encoding.UTF8.GetString(payload.Span).Trim();
         }
 
         try
         {
-            using JsonDocument document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 16 });
+            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 16 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty(field!, out JsonElement value)
                 && value.ValueKind == JsonValueKind.String
@@ -392,6 +409,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
     /// //iam.{universe}/locations/{l}/workforcePools/{p}/providers/{id}.
     /// </summary>
     [GeneratedRegex(
-        "^//iam\\.[a-z0-9.-]+/(projects/[^/]+/locations/[^/]+/workloadIdentityPools|locations/[^/]+/workforcePools)/[^/]+/providers/[^/]+$")]
+        @"\A//iam\.[a-z0-9.-]+/(projects/[A-Za-z0-9._-]+/locations/[A-Za-z0-9._-]+/workloadIdentityPools|locations/[A-Za-z0-9._-]+/workforcePools)/[A-Za-z0-9._-]+/providers/[A-Za-z0-9._-]+\z",
+        RegexOptions.CultureInvariant)]
     private static partial Regex AudiencePattern();
 }

@@ -88,4 +88,32 @@ public sealed partial class SqlServerSourceAdapterTests
         Assert.Equal(7, upgraded.Sequence);
         Assert.Throws<InvalidSourceCursorException>(() => adapter.DeserializeCursor("""{"schemaVersion":4,"kind":0,"sequence":7,"eventTime":"2026-01-01T00:00:00Z"}"""));
     }
+
+    [Fact]
+    public void Options_RejectTrailingNewlineIdentifiersAndSanitiseMalformedConnectionStringErrors()
+    {
+        Assert.Throws<ArgumentException>(() => (ValidOptions() with { Table = "AuditEvents\n" }).Validate());
+        Assert.Throws<ArgumentException>(() => (ValidOptions() with { Schema = "dbo\n" }).Validate());
+        Assert.Throws<ArgumentException>(() =>
+            (ValidOptions() with { Columns = new SqlServerColumnMappings { Sequence = "AuditId\n" } }).Validate());
+
+        const string syntheticSecret = "Synthetic-Fake-Secret-Not-Real-98765";
+        ArgumentException badBool = Assert.Throws<ArgumentException>(() =>
+            (ValidOptions() with
+            {
+                ConnectionString = $"Server=sql.example;Database=Audit;Password={syntheticSecret};Encrypt=notabool;ApplicationIntent=ReadOnly"
+            }).Validate());
+        Assert.Equal("SQL Server connection string is invalid. (Parameter 'ConnectionString')", badBool.Message);
+        Assert.Null(badBool.InnerException);
+        Assert.DoesNotContain(syntheticSecret, badBool.Message, StringComparison.Ordinal);
+
+        ArgumentException badKeyword = Assert.Throws<ArgumentException>(() =>
+            (ValidOptions() with
+            {
+                ConnectionString = $"Server=sql.example;UnknownKey=1;Password={syntheticSecret};ApplicationIntent=ReadOnly"
+            }).Validate());
+        Assert.Equal("SQL Server connection string is invalid. (Parameter 'ConnectionString')", badKeyword.Message);
+        Assert.Null(badKeyword.InnerException);
+        Assert.DoesNotContain(syntheticSecret, badKeyword.Message, StringComparison.Ordinal);
+    }
 }

@@ -122,14 +122,33 @@ public static class FileTailPaths
 
             string next = Path.Combine(current, segment);
             DirectoryInfo info = new(next);
-            if (info.LinkTarget is { } target)
+            string? target;
+            try
             {
-                if (++hops > 40)
+                target = info.LinkTarget;
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return null;
+            }
+
+            if (target is not null)
+            {
+                if (++hops > 40 || target.Any(char.IsControl))
                 {
                     return null;
                 }
 
-                string? start = Path.IsPathRooted(target) ? Path.GetPathRoot(target) : current;
+                string? start;
+                try
+                {
+                    start = Path.IsPathRooted(target) ? Path.GetPathRoot(target) : current;
+                }
+                catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    return null;
+                }
+
                 if (start is null || Walk(start, Path.IsPathRooted(target) ? target[start.Length..] : target, ref hops) is not { } resolved)
                 {
                     return null;
@@ -166,14 +185,28 @@ public static class FileTailPaths
         }
 
         FileInfo file = new(path);
-        if (file.LinkTarget is { } target)
+        if (!TryGetLinkTarget(file, out FileTailPathState linkState, out string? target))
         {
-            if (!allowSymlink)
+            return (linkState, path);
+        }
+
+        if (target is not null)
+        {
+            if (!allowSymlink || target.Any(char.IsControl))
             {
                 return (FileTailPathState.Refused, path);
             }
 
-            string resolved = Path.GetFullPath(target, Path.GetDirectoryName(path)!);
+            string resolved;
+            try
+            {
+                resolved = Path.GetFullPath(target, Path.GetDirectoryName(path)!);
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return (FileTailPathState.Refused, path);
+            }
+
             string? targetRoot = RootOf(resolved, roots);
             if (targetRoot is null)
             {
@@ -194,7 +227,12 @@ public static class FileTailPaths
 
     private static (FileTailPathState State, string Path) Final(FileInfo file, string path)
     {
-        if (file.LinkTarget is not null)
+        if (!TryGetLinkTarget(file, out FileTailPathState linkState, out string? target))
+        {
+            return (linkState, path);
+        }
+
+        if (target is not null)
         {
             return (FileTailPathState.Refused, path);
         }
@@ -203,6 +241,28 @@ public static class FileTailPaths
         return state != FileTailPathState.Ready ? (state, path)
             : attributes.HasFlag(FileAttributes.Directory) ? (FileTailPathState.Refused, path)
             : (FileTailPathState.Ready, path);
+    }
+
+    private static bool TryGetLinkTarget(FileSystemInfo info, out FileTailPathState failureState, out string? target)
+    {
+        try
+        {
+            target = info.LinkTarget;
+            failureState = FileTailPathState.Ready;
+            return true;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            target = null;
+            failureState = FileTailPathState.Missing;
+            return false;
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            target = null;
+            failureState = FileTailPathState.Inaccessible;
+            return false;
+        }
     }
 
     /// <summary>
@@ -239,7 +299,12 @@ public static class FileTailPaths
         foreach (string segment in relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
         {
             current = Path.Combine(current, segment);
-            if (new DirectoryInfo(current).LinkTarget is not null)
+            if (!TryGetLinkTarget(new DirectoryInfo(current), out FileTailPathState linkState, out string? linkTarget))
+            {
+                return linkState;
+            }
+
+            if (linkTarget is not null)
             {
                 return FileTailPathState.Refused;
             }

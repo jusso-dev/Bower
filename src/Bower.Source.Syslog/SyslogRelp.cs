@@ -67,6 +67,7 @@ public sealed class RelpFrameReader
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumDataBytes, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumDataBytes, Array.MaxLength - Headroom);
         this.stream = stream;
         maximum = maximumDataBytes;
         buffer = new byte[maximumDataBytes + Headroom];

@@ -178,7 +178,7 @@ public sealed partial record SqlServerSourceOptions
         {
             connection = new SqlConnectionStringBuilder(ConnectionString);
         }
-        catch (ArgumentException)
+        catch (Exception exception) when (exception is ArgumentException or FormatException or KeyNotFoundException)
         {
             throw new ArgumentException(
                 "SQL Server connection string is invalid.",
@@ -220,7 +220,7 @@ public sealed partial record SqlServerSourceOptions
     }
 
     [GeneratedRegex(
-        "^[A-Za-z_][A-Za-z0-9_]*$",
+        @"\A[A-Za-z_][A-Za-z0-9_]*\z",
         RegexOptions.CultureInvariant,
         matchTimeoutMilliseconds: 100)]
     private static partial Regex IdentifierPattern();
