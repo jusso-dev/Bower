@@ -1,6 +1,10 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Bower.Cli.Commands;
+using Bower.Integrity;
+using Bower.Packs;
 
 namespace Bower.UnitTests;
 
@@ -102,5 +106,146 @@ public sealed class CliHardeningTests
             Content = new StringContent(new string('A', 80_000), Encoding.UTF8, "application/json")
         };
         Assert.Null(await TapAndTopCommands.ErrorCodeAsync(huge));
+    }
+
+    [Fact]
+    public void Doctor_CheckWefConfig_ValidatesConfigAndCrossChecksLoadedPacks()
+    {
+        using TemporaryDirectory temp = new();
+        string configPath = Path.Combine(temp.Path, "wef.json");
+        File.WriteAllText(configPath, """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "WindowsEventLogSource",
+              "subscriptions": [
+                {
+                  "id": "dc-security",
+                  "channel": "Security",
+                  "eventIds": [4625],
+                  "pack": "windows-security-logon",
+                  "parser": 0
+                }
+              ]
+            }
+            """);
+
+        List<(string Status, string Area, string Detail)> checks = [];
+        DoctorCommand.CheckWefConfig(configPath, [], (a, d) => checks.Add(("PASS", a, d)), (a, d) => checks.Add(("FAIL", a, d)));
+        Assert.Contains(checks, item => item.Status == "PASS" && item.Area == "wef");
+
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string archive = PackArchive.Build(Path.Combine(AppContext.BaseDirectory, "packs", "windows-security-logon"), privatePem, temp.Path);
+        LoadedPack loadedPack = PackArchive.Load(archive, [publicPem]);
+
+        checks.Clear();
+        DoctorCommand.CheckWefConfig(configPath, [loadedPack], (a, d) => checks.Add(("PASS", a, d)), (a, d) => checks.Add(("FAIL", a, d)));
+        Assert.Contains(checks, item => item.Status == "PASS" && item.Area == "wef");
+
+        string badParserConfig = Path.Combine(temp.Path, "wef-bad-parser.json");
+        File.WriteAllText(badParserConfig, """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "WindowsEventLogSource",
+              "subscriptions": [
+                {
+                  "id": "dc-security",
+                  "channel": "Security",
+                  "eventIds": [4625],
+                  "pack": "nonexistent-pack",
+                  "parser": 0
+                }
+              ]
+            }
+            """);
+        checks.Clear();
+        DoctorCommand.CheckWefConfig(badParserConfig, [loadedPack], (a, d) => checks.Add(("PASS", a, d)), (a, d) => checks.Add(("FAIL", a, d)));
+        Assert.Contains(checks, item => item.Status == "FAIL" && item.Area == "wef" && item.Detail.Contains("nonexistent-pack", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Doctor_CheckWefCaBundle_DetectsValidExpiringSoonAndExpiredCertificates()
+    {
+        using TemporaryDirectory temp = new();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        string validPath = Path.Combine(temp.Path, "valid-ca.pem");
+        File.WriteAllText(validPath, CreateSelfSignedCaPem(now.AddDays(-1), now.AddDays(90)));
+        List<(string Status, string Area, string Detail)> checks = [];
+        DoctorCommand.CheckWefCaBundle(
+            validPath, now,
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)));
+        Assert.Single(checks);
+        Assert.Equal("PASS", checks[0].Status);
+
+        string soonPath = Path.Combine(temp.Path, "soon-ca.pem");
+        File.WriteAllText(soonPath, CreateSelfSignedCaPem(now.AddDays(-1), now.AddDays(10)));
+        checks.Clear();
+        DoctorCommand.CheckWefCaBundle(
+            soonPath, now,
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)));
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Area == "wef" && item.Detail.Contains("30 days", StringComparison.Ordinal));
+
+        string expiredPath = Path.Combine(temp.Path, "expired-ca.pem");
+        File.WriteAllText(expiredPath, CreateSelfSignedCaPem(now.AddDays(-10), now.AddDays(-1)));
+        checks.Clear();
+        DoctorCommand.CheckWefCaBundle(
+            expiredPath, now,
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)));
+        Assert.Contains(checks, item => item.Status == "FAIL" && item.Area == "wef" && item.Detail.Contains("expired", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Doctor_CheckCollectorAsync_ReportsNativeWefEndpointStatusAndWarnings()
+    {
+        List<(string Status, string Area, string Detail)> checks = [];
+        using StubStatusHandler okHandler = new(
+            """{"policy":{"hash":"sha256:abc"},"queue":{"deadLettered":0},"wefEndpoint":[{"subscriptionId":"dc-security","machineId":"dc01.corp.example","eventsAccepted":42,"eventsMalformed":0,"eventsOversized":0,"backpressure":0}]}""");
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319", TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            okHandler, _ => null);
+        Assert.Contains(checks, item => item.Status == "PASS" && item.Area == "wef" && item.Detail.Contains("42 event(s) accepted", StringComparison.Ordinal));
+
+        checks.Clear();
+        using StubStatusHandler warnHandler = new(
+            """{"policy":{"hash":"sha256:abc"},"queue":{"deadLettered":0},"wefEndpoint":[{"subscriptionId":"dc-security","machineId":"dc01.corp.example","eventsAccepted":10,"eventsMalformed":2,"eventsOversized":1,"backpressure":3}]}""");
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319", TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            warnHandler, _ => null);
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Area == "wef" && item.Detail.Contains("2 malformed, 1 oversized and 3 backpressure", StringComparison.Ordinal));
+    }
+
+    private static string CreateSelfSignedCaPem(DateTimeOffset notBefore, DateTimeOffset notAfter)
+    {
+        using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        CertificateRequest request = new("CN=Bower Doctor Test CA", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using X509Certificate2 cert = request.CreateSelfSigned(notBefore, notAfter);
+        return cert.ExportCertificatePem();
+    }
+
+    private sealed class StubStatusHandler(string statusJson) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string body = request.RequestUri!.AbsolutePath.EndsWith("/health", StringComparison.Ordinal)
+                ? """{"status":"healthy"}"""
+                : statusJson;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        }
     }
 }

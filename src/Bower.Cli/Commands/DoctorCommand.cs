@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -75,11 +76,13 @@ internal static class DoctorCommand
 
         string[] trusted = [.. trustedKeys];
         string? packProfile = null;
+        List<LoadedPack> loadedPacks = [];
         foreach (string pack in CliOptions.All(args, "--pack"))
         {
             try
             {
                 LoadedPack loaded = PackArchive.Load(pack, trusted);
+                loadedPacks.Add(loaded);
                 policies.AddRange(loaded.Policies);
                 packProfile ??= loaded.PrivacyProfileYaml;
                 Pass("pack", $"{loaded.Manifest.Id}@{loaded.Manifest.Version} signature and hashes verified (key {loaded.SignedByKeyId}).");
@@ -192,6 +195,17 @@ internal static class DoctorCommand
                 Pass,
                 Warn,
                 Fail);
+        }
+
+        // Native mutual-TLS WEF endpoint configuration and client CA bundle readiness (#213).
+        if (CliOptions.Get(args, "--wef-config") is { } wefConfigPath)
+        {
+            CheckWefConfig(wefConfigPath, loadedPacks, Pass, Fail);
+        }
+
+        if (CliOptions.Get(args, "--wef-ca-bundle") is { } wefCaBundlePath)
+        {
+            CheckWefCaBundle(wefCaBundlePath, DateTimeOffset.UtcNow, Pass, Warn, Fail);
         }
 
         // Local queue ledger.
@@ -424,6 +438,35 @@ internal static class DoctorCommand
                 }
             }
 
+            if (status["wefEndpoint"] is JsonArray wefClients)
+            {
+                long accepted = 0;
+                long malformed = 0;
+                long oversized = 0;
+                long backpressure = 0;
+                foreach (JsonNode? entry in wefClients)
+                {
+                    if (entry is not JsonObject client)
+                    {
+                        continue;
+                    }
+
+                    accepted += TryGetLong(client["eventsAccepted"]) ?? 0;
+                    malformed += TryGetLong(client["eventsMalformed"]) ?? 0;
+                    oversized += TryGetLong(client["eventsOversized"]) ?? 0;
+                    backpressure += TryGetLong(client["backpressure"]) ?? 0;
+                }
+
+                if (malformed > 0 || oversized > 0 || backpressure > 0)
+                {
+                    warn("wef", $"Native WEF endpoint reports {malformed} malformed, {oversized} oversized and {backpressure} backpressure event(s) across {wefClients.Count} client(s).");
+                }
+                else
+                {
+                    pass("wef", $"Native WEF endpoint active ({wefClients.Count} client(s), {accepted} event(s) accepted).");
+                }
+            }
+
             string? policyHash = status["policy"] is JsonObject policy ? TryGetString(policy["hash"]) : null;
             pass("collector", $"Running policy bundle {policyHash ?? "unknown"}.");
         }
@@ -472,20 +515,19 @@ internal static class DoctorCommand
         {
             try
             {
-                FileInfo info = new(file.Trim());
-                if (!info.Exists)
-                {
-                    warn("collector", $"{fileEnvName} does not exist.");
-                    return null;
-                }
-
-                if (info.Length > MaximumTokenFileBytes)
+                string? content = HttpGuardHelpers.ReadBoundedFileUtf8(file.Trim(), MaximumTokenFileBytes, clearBuffer: true);
+                if (content is null)
                 {
                     warn("collector", $"{fileEnvName} exceeds the {MaximumTokenFileBytes}-byte limit.");
                     return null;
                 }
 
-                return File.ReadAllText(info.FullName).Trim();
+                return content.Trim();
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                warn("collector", $"{fileEnvName} does not exist.");
+                return null;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -542,6 +584,112 @@ internal static class DoctorCommand
         }
 
         pass("ama-syslog", $"{path} is a socket and accepts connections.");
+    }
+
+    internal static void CheckWefConfig(
+        string path,
+        IReadOnlyList<LoadedPack> loadedPacks,
+        Action<string, string> pass,
+        Action<string, string> fail)
+    {
+        WindowsEventLogSourceConfiguration configuration;
+        try
+        {
+            configuration = WindowsEventLogSourceConfigurationLoader.LoadFile(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            fail("wef", $"Native WEF config {Path.GetFileName(path)} is invalid: {exception.Message}");
+            return;
+        }
+
+        if (loadedPacks.Count > 0)
+        {
+            HashSet<(string Pack, int Parser)> available = [];
+            foreach (LoadedPack pack in loadedPacks)
+            {
+                for (int index = 0; index < pack.Parsers.Count; index++)
+                {
+                    available.Add((pack.Manifest.Id, index));
+                }
+            }
+
+            List<string> missing = [];
+            foreach (WindowsEventSubscriptionOptions subscription in configuration.Subscriptions)
+            {
+                if (!available.Contains((subscription.Pack, subscription.Parser)))
+                {
+                    missing.Add($"{subscription.Id} -> {subscription.Pack}:{subscription.Parser}");
+                }
+            }
+
+            if (missing.Count > 0)
+            {
+                fail("wef", $"Native WEF subscriptions reference parsers not in loaded packs: {string.Join(", ", missing)}.");
+                return;
+            }
+        }
+
+        pass("wef", $"Native WEF config loads cleanly with {configuration.Subscriptions.Count} subscription(s).");
+    }
+
+    internal static void CheckWefCaBundle(
+        string path,
+        DateTimeOffset now,
+        Action<string, string> pass,
+        Action<string, string> warn,
+        Action<string, string> fail)
+    {
+        X509Certificate2Collection roots;
+        try
+        {
+            roots = HttpGuardHelpers.ReadCaBundle(path, "BOWER_WEF_CLIENT_CA_BUNDLE");
+        }
+        catch (InvalidOperationException exception)
+        {
+            fail("wef", exception.Message);
+            return;
+        }
+
+        try
+        {
+            int expired = 0;
+            int expiringSoon = 0;
+            DateTimeOffset soonThreshold = now.AddDays(30);
+            foreach (X509Certificate2 cert in roots)
+            {
+                DateTimeOffset notAfter = new(cert.NotAfter.ToUniversalTime(), TimeSpan.Zero);
+                DateTimeOffset notBefore = new(cert.NotBefore.ToUniversalTime(), TimeSpan.Zero);
+                if (notAfter <= now || notBefore > now)
+                {
+                    expired++;
+                }
+                else if (notAfter <= soonThreshold)
+                {
+                    expiringSoon++;
+                }
+            }
+
+            if (expired > 0)
+            {
+                fail("wef", $"WEF client CA bundle contains {expired} expired or not-yet-valid certificate(s) out of {roots.Count}.");
+                return;
+            }
+
+            if (expiringSoon > 0)
+            {
+                warn("wef", $"WEF client CA bundle has {expiringSoon} certificate(s) expiring within 30 days ({roots.Count} total).");
+            }
+
+            pass("wef", $"WEF client CA bundle holds {roots.Count} valid CA certificate(s).");
+        }
+        finally
+        {
+            foreach (X509Certificate2 cert in roots)
+            {
+                cert.Dispose();
+            }
+        }
     }
 
     internal static async Task CheckWecHostAsync(

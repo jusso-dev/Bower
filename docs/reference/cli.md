@@ -34,6 +34,7 @@ Commands:
                [--hmac-key-file FILE] [--collector-url URL] [--database FILE]
                [--ingestion-endpoint URL] [--dcr-resource-id ID] [--workspace-resource-id ID]
                [--syslog-socket PATH] [--wec-subscription NAME]... [--wec-channel CHANNEL]
+               [--wef-config FILE] [--wef-ca-bundle FILE]
                [--credential azure-cli|managed-identity|workload-identity|environment] [--json]
 
   bower dcr generate [--out FILE] [--rule-name NAME] [--retention-days N] [--total-retention-days N]

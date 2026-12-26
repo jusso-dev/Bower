@@ -262,18 +262,22 @@ internal static class BundleCommands
         string? file = Environment.GetEnvironmentVariable(fileEnvName);
         if (!string.IsNullOrWhiteSpace(file))
         {
-            FileInfo info = new(file.Trim());
-            if (!info.Exists)
+            string? content;
+            try
             {
-                throw new ArgumentException($"{fileEnvName} does not exist.");
+                content = Bower.Abstractions.HttpGuardHelpers.ReadBoundedFileUtf8(file.Trim(), MaximumTokenFileBytes, clearBuffer: true);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                throw new ArgumentException($"{fileEnvName} does not exist.", exception);
             }
 
-            if (info.Length > MaximumTokenFileBytes)
+            if (content is null)
             {
                 throw new ArgumentException($"{fileEnvName} exceeds the {MaximumTokenFileBytes}-byte limit.");
             }
 
-            return File.ReadAllText(info.FullName).Trim();
+            return content.Trim();
         }
 
         string? direct = Environment.GetEnvironmentVariable(envName);

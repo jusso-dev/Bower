@@ -226,7 +226,7 @@ static void UpdateAgents(string path)
         return;
     }
 
-    string current = File.ReadAllText(path);
+    string current = CliOptions.ReadBoundedText(path, 1_048_576, "AGENTS.md");
     int startIndex = current.IndexOf(start, StringComparison.Ordinal);
     int endIndex = current.IndexOf(end, StringComparison.Ordinal);
     string updated = startIndex >= 0 && endIndex > startIndex

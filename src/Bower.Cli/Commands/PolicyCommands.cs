@@ -63,20 +63,24 @@ internal static class PolicyCommands
         List<(string File, string Json)> events = [];
         foreach (string file in files)
         {
-            FileInfo info = new(file);
-            if (!info.Exists)
+            string? content;
+            try
+            {
+                content = HttpGuardHelpers.ReadBoundedFileUtf8(file, JsonEventRedactor.MaximumPayloadBytes);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
                 Console.Error.WriteLine($"Event file not found: {file}");
                 return 1;
             }
 
-            if (info.Length > JsonEventRedactor.MaximumPayloadBytes)
+            if (content is null)
             {
                 Console.Error.WriteLine($"Event file exceeds {JsonEventRedactor.MaximumPayloadBytes} bytes: {file}");
                 return 1;
             }
 
-            events.Add((file, await File.ReadAllTextAsync(file)));
+            events.Add((file, content));
         }
 
         PolicyTestOutput output = await EvaluateAsync(bundle, events, TimeProvider.System);
@@ -106,20 +110,24 @@ internal static class PolicyCommands
         List<(string File, string Json)> events = [];
         foreach (string file in files)
         {
-            FileInfo info = new(file);
-            if (!info.Exists)
+            string? content;
+            try
+            {
+                content = HttpGuardHelpers.ReadBoundedFileUtf8(file, JsonEventRedactor.MaximumPayloadBytes);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
                 Console.Error.WriteLine($"Event file not found: {file}");
                 return 1;
             }
 
-            if (info.Length > JsonEventRedactor.MaximumPayloadBytes)
+            if (content is null)
             {
                 Console.Error.WriteLine($"Event file exceeds {JsonEventRedactor.MaximumPayloadBytes} bytes: {file}");
                 return 1;
             }
 
-            events.Add((file, await File.ReadAllTextAsync(file)));
+            events.Add((file, content));
         }
 
         if (IsBundleComparison(args))
