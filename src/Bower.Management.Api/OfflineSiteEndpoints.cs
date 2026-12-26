@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using Bower.Evidence;
+using Bower.Integrity;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Bower.Management.Api;
 
@@ -24,10 +26,12 @@ public sealed class OfflineSiteTrustKeys(IReadOnlyList<string> publicKeyPems)
             return new OfflineSiteTrustKeys([]);
         }
 
-        List<string> pems = [];
-        foreach (string path in raw.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        string[] paths = raw.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        List<string> pems = DetachedSigner.LoadTrustedPublicKeys(paths, out string? failureType);
+        if (failureType is not null || pems.Count == 0)
         {
-            pems.Add(File.ReadAllText(path));
+            throw new InvalidOperationException(
+                $"{SettingName} must name readable ECDSA P-256 public key PEM file(s).");
         }
 
         return new OfflineSiteTrustKeys(pems);
@@ -36,6 +40,7 @@ public sealed class OfflineSiteTrustKeys(IReadOnlyList<string> publicKeyPems)
 
 internal static class OfflineSiteEndpoints
 {
+    private const long BodyLimit = 256 * 1024;
     public static void Map(RouteGroupBuilder api)
     {
         api.MapPost(
@@ -80,6 +85,7 @@ internal static class OfflineSiteEndpoints
                         return Results.BadRequest(new ErrorResponse(exception.Message));
                     }
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Operate");
     }
 }

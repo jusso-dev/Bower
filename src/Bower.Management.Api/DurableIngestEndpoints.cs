@@ -227,8 +227,15 @@ internal static partial class DurableIngestEndpoints
 
     private static string ScrubEmbeddedCredentials(string text)
     {
-        string scrubbed = EmbeddedAuthHeaderRegex().Replace(text, "[REDACTED]");
-        return EmbeddedKeyParamRegex().Replace(scrubbed, "$1=[REDACTED]");
+        try
+        {
+            string scrubbed = EmbeddedAuthHeaderRegex().Replace(text, "[REDACTED]");
+            return EmbeddedKeyParamRegex().Replace(scrubbed, "$1=[REDACTED]");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return "[REDACTED]";
+        }
     }
 
     [GeneratedRegex(

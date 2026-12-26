@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Bower.Integrity;
 using Bower.Packs;
 using Bower.Redaction.Privacy;
 
@@ -244,9 +245,10 @@ public sealed class PackGalleryService
         List<string> keys = [];
         foreach (string path in _trustedKeyFiles)
         {
-            if (File.Exists(path))
+            List<string> loaded = DetachedSigner.LoadTrustedPublicKeys([path], out string? failureType);
+            if (failureType is null && loaded.Count > 0)
             {
-                keys.Add(File.ReadAllText(path));
+                keys.AddRange(loaded);
             }
         }
 

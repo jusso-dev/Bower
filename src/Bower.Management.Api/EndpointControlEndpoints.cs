@@ -141,7 +141,9 @@ internal static class EndpointControlEndpoints
         where T : class =>
         api.MapGet(route,
                 (string id, ClaimsPrincipal user, ManagementCommandSigner signer, ManagementStore store, TimeProvider clock, CancellationToken ct) =>
-                    !signer.Configured
+                    !CollectorEnrolment.MayActFor(user, id)
+                        ? Task.FromResult(Results.Forbid())
+                        : !signer.Configured
                         ? Task.FromResult(ApiResults.ServiceUnavailable("Collector signing key is not configured."))
                         : HandleAsync(async () =>
                         {

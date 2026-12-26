@@ -75,10 +75,13 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         ArgumentNullException.ThrowIfNull(collectorBaseUri);
         bool validScheme = collectorBaseUri.Scheme == Uri.UriSchemeHttps
             || (allowLoopbackHttp && collectorBaseUri.Scheme == Uri.UriSchemeHttp && collectorBaseUri.IsLoopback);
-        if (!validScheme || !string.IsNullOrEmpty(collectorBaseUri.UserInfo) || !string.IsNullOrEmpty(collectorBaseUri.Query))
+        if (!validScheme
+            || !string.IsNullOrEmpty(collectorBaseUri.UserInfo)
+            || !string.IsNullOrEmpty(collectorBaseUri.Query)
+            || !string.IsNullOrEmpty(collectorBaseUri.Fragment))
         {
             throw new InvalidOperationException(
-                $"{UrlSetting} must be an HTTPS URL without credentials or query parameters.");
+                $"{UrlSetting} must be an HTTPS URL without credentials, query parameters or fragments.");
         }
 
         Uri normalized = new(collectorBaseUri.GetLeftPart(UriPartial.Authority).TrimEnd('/') + "/");
@@ -146,14 +149,14 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         {
             if (!response.IsSuccessStatusCode)
             {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
                 throw new DurableIngestUnavailableException("Durable Azure ingest collector returned an error for dead-letter listing.");
             }
 
             byte[]? body = await HttpGuardHelpers.ReadBoundedAsync(
-                await response.Content.ReadAsStreamAsync(cancellationToken),
+                response.Content,
                 MaximumResponseBytes,
-                cancellationToken,
-                bufferSize: 8192);
+                cancellationToken);
             if (body is null)
             {
                 throw new DurableIngestUnavailableException("Dead-letter response exceeded the maximum allowed size.");
@@ -214,14 +217,14 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         {
             if (!response.IsSuccessStatusCode)
             {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
                 throw new DurableIngestUnavailableException("Durable Azure ingest collector refused or failed dead-letter replay.");
             }
 
             byte[]? body = await HttpGuardHelpers.ReadBoundedAsync(
-                await response.Content.ReadAsStreamAsync(cancellationToken),
+                response.Content,
                 MaximumResponseBytes,
-                cancellationToken,
-                bufferSize: 4096);
+                cancellationToken);
             if (body is null)
             {
                 throw new DurableIngestUnavailableException("Dead-letter replay response exceeded the maximum allowed size.");

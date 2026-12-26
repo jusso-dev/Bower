@@ -857,7 +857,7 @@ public static class ManagementApplication
             }
 
             return Results.BadRequest(new ErrorResponse(
-                "Unknown command. Allowed: fetch-bundle, run-canary, reload, rotate-credential."));
+                $"Unknown command. Allowed: {string.Join(", ", CollectorCommandTypes.All)}."));
         }
 
         if (CollectorCommandTypes.RequiresAdministrator(command) && !user.IsInRole(BowerRoles.Administrator))

@@ -55,7 +55,7 @@ public sealed partial class ManagementStore(string databasePath)
         }
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
-        await ExecuteAsync(connection, "PRAGMA journal_mode=WAL;", cancellationToken);
+        await ExecuteAsync(connection, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=1000;", cancellationToken);
 
         string? versionText = await ScalarAsync(connection, null, "PRAGMA user_version;", [], cancellationToken);
         if (int.TryParse(versionText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int schemaVersion)
