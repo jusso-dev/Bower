@@ -237,6 +237,8 @@ internal static class QueueLedger
         long expected = anchor + 1;
         long start = 0;
         long end = 0;
+        bool runNeedsWrite = false;
+        int runComponents = 0;
         string before = previous;
         string hash = previous;
         await using (SqliteCommand select = connection.CreateCommand())
@@ -270,8 +272,14 @@ internal static class QueueLedger
                 expected = rowEnd + 1;
                 if (start != 0 && (!purged || rowStart != end + 1))
                 {
-                    runs.Add((start, end, before, hash));
+                    if (runNeedsWrite || runComponents > 1)
+                    {
+                        runs.Add((start, end, before, hash));
+                    }
+
                     start = 0;
+                    runNeedsWrite = false;
+                    runComponents = 0;
                 }
                 if (purged)
                 {
@@ -282,11 +290,16 @@ internal static class QueueLedger
                     }
                     end = rowEnd;
                     hash = rowHash;
+                    runComponents++;
+                    if (!segment)
+                    {
+                        runNeedsWrite = true;
+                    }
                 }
                 previous = rowHash;
             }
         }
-        if (start != 0)
+        if (start != 0 && (runNeedsWrite || runComponents > 1))
         {
             runs.Add((start, end, before, hash));
         }

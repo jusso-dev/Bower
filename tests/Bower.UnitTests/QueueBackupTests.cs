@@ -207,6 +207,7 @@ public sealed class QueueBackupTests
     {
         using TemporaryDirectory directory = new();
         string live = await CreateQueueAsync(directory);
+        SqliteConnection.ClearAllPools();
         string sha = Sha256(live);
 
         IOException failure = await Assert.ThrowsAsync<IOException>(() =>

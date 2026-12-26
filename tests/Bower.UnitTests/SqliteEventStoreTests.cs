@@ -462,6 +462,88 @@ public sealed class SqliteEventStoreTests
         Assert.Equal(401, final.Entries);
     }
 
+    [Fact]
+    public async Task WalAutoCheckpoint_IsBoundedInsideStorageReserveInsteadOfEveryCommit()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(TestEvents.Now);
+        SqliteEventStore small = new(Path.Combine(directory.Path, "small.db"), 1_048_576, clock);
+        SqliteEventStore medium = CreateStore(directory, clock);
+        await small.InitializeAsync(cancellationToken);
+        await medium.InitializeAsync(cancellationToken);
+
+        long smallPages = small.WalAutoCheckpointPages(4_096);
+        long mediumPages = medium.WalAutoCheckpointPages(4_096);
+
+        Assert.InRange(smallPages, 16, 1_000);
+        Assert.InRange(mediumPages, 16, 1_000);
+        Assert.True(smallPages * 4_096 < small.StorageReserveBytes);
+        Assert.True(mediumPages * 4_096 < medium.StorageReserveBytes);
+    }
+
+    [Fact]
+    public async Task LeaseQueryPlan_UsesDeliveryAndPartialIndexesWithoutSortingQueuedBacklog()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(TestEvents.Now);
+        SqliteEventStore store = CreateStore(directory, clock);
+        await store.InitializeAsync(cancellationToken);
+
+        await using SqliteConnection connection = OpenRaw(directory);
+        await using SqliteCommand plan = connection.CreateCommand();
+
+        plan.CommandText = "EXPLAIN QUERY PLAN SELECT event_id FROM queue_events_v5 WHERE state = 0 AND next_attempt_at IS NULL ORDER BY received_at ASC LIMIT 10;";
+        string queuedPlan = await ReadPlanAsync(plan, cancellationToken);
+        Assert.Contains("ix_queue_events_delivery", queuedPlan, StringComparison.Ordinal);
+        Assert.DoesNotContain("TEMP B-TREE", queuedPlan, StringComparison.Ordinal);
+
+        plan.CommandText = "EXPLAIN QUERY PLAN SELECT 1 FROM queue_events_v5 WHERE state = 1 AND lease_until <= '2026-10-08T00:00:00Z' LIMIT 1;";
+        Assert.Contains("ix_queue_events_uploading_lease", await ReadPlanAsync(plan, cancellationToken), StringComparison.Ordinal);
+
+        plan.CommandText = "EXPLAIN QUERY PLAN SELECT 1 FROM queue_events_v5 WHERE state = 2 AND last_failure_code GLOB 'destination-*' AND next_attempt_at > '2026-10-08T00:00:00Z' LIMIT 1;";
+        Assert.Contains("ix_queue_events_outage", await ReadPlanAsync(plan, cancellationToken), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Lease_OrdersMixedQueuedRetryingAndExpiredLeasesByReceivedAt()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(TestEvents.Now);
+        SqliteEventStore store = CreateStore(directory, clock);
+        await store.InitializeAsync(cancellationToken);
+
+        // Enqueue 3 events with distinct received_at timestamps, then put them in 3 different leaseable states.
+        await store.EnqueueAsync(new QueuedEvent("oldest-expired", "f1", """{"eventId":"oldest-expired"}""", clock.UtcNow), cancellationToken);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await store.EnqueueAsync(new QueuedEvent("middle-retrying", "f2", """{"eventId":"middle-retrying"}""", clock.UtcNow), cancellationToken);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await store.EnqueueAsync(new QueuedEvent("newest-queued", "f3", """{"eventId":"newest-queued"}""", clock.UtcNow), cancellationToken);
+
+        IReadOnlyList<QueuedEvent> firstLease = await store.LeaseAsync(2, TimeSpan.FromSeconds(30), cancellationToken);
+        await store.MarkRetryingAsync("middle-retrying", "temporary", clock.UtcNow.AddSeconds(10), LeaseTestClaims.Token(firstLease, "middle-retrying"), cancellationToken);
+
+        // Advance past both retry deadline (10s) and lease expiry (30s).
+        clock.Advance(TimeSpan.FromSeconds(31));
+        IReadOnlyList<QueuedEvent> leased = await store.LeaseAsync(3, TimeSpan.FromMinutes(1), cancellationToken);
+
+        Assert.Equal(["oldest-expired", "middle-retrying", "newest-queued"], leased.Select(item => item.EventId).ToArray());
+    }
+
+    private static async Task<string> ReadPlanAsync(SqliteCommand command, CancellationToken cancellationToken)
+    {
+        List<string> lines = [];
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            lines.Add(reader.GetString(3));
+        }
+
+        return string.Join('\n', lines);
+    }
+
     private static async Task EnqueueAllAsync(
         SqliteEventStore store,
         FakeClock clock,

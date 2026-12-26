@@ -96,37 +96,91 @@ public sealed class RelayIntake(
             }
 
             DateTimeOffset now = clock.GetUtcNow();
-            List<RelayEventResult> results = new(candidates.Count);
+            // Validate every candidate in memory before taking the SQLite write lock so
+            // JSON parsing and SHA-256 fingerprint checks never stall other writers.
+            RelayEventResult?[] results = new RelayEventResult?[candidates.Count];
+            List<int> validIndices = new(candidates.Count);
             int accepted = 0;
             int duplicates = 0;
             int rejected = 0;
-            try
+            for (int index = 0; index < candidates.Count; index++)
             {
-                foreach (Candidate candidate in candidates)
+                if (ValidateCandidate(downstreamId, candidates[index]) is { } failure)
                 {
-                    RelayEventResult result = await AcceptOneAsync(downstreamId, candidate, now, cancellationToken);
-                    results.Add(result);
-                    switch (result.Status)
-                    {
-                        case RelayEventStatuses.Accepted:
-                            accepted++;
-                            break;
-                        case RelayEventStatuses.Duplicate:
-                            duplicates++;
-                            break;
-                        default:
-                            rejected++;
-                            break;
-                    }
+                    results[index] = failure;
+                    rejected++;
+                }
+                else
+                {
+                    validIndices.Add(index);
                 }
             }
-            catch (QueueCapacityExceededException)
+
+            if (validIndices.Count > 0)
             {
-                // Events committed before the queue filled answer duplicate on the retry.
-                telemetry.RecordBatch(downstreamId, accepted, duplicates, rejected, now);
-                return RelayIntakeOutcome.Error(
-                    StatusCodes.Status503ServiceUnavailable,
-                    "Relay queue is at capacity; retry later.");
+                // Group-commit the entire validated relay batch in one SQLite write transaction
+                // so a 500-event POST pays one fsync instead of 500 while preserving per-event
+                // savepoint rollback on conflict or capacity refusal.
+                QueueEnqueueBatch? batch = null;
+                try
+                {
+                    if (queue is SqliteEventStore sqlite)
+                    {
+                        batch = await sqlite.BeginEnqueueBatchAsync(cancellationToken);
+                        batch.Join();
+                    }
+
+                    foreach (int index in validIndices)
+                    {
+                        RelayEventResult result = await EnqueueValidatedAsync(candidates[index], now, cancellationToken);
+                        results[index] = result;
+                        switch (result.Status)
+                        {
+                            case RelayEventStatuses.Accepted:
+                                accepted++;
+                                break;
+                            case RelayEventStatuses.Duplicate:
+                                duplicates++;
+                                break;
+                            default:
+                                rejected++;
+                                break;
+                        }
+                    }
+
+                    if (batch is not null && !await batch.CommitAsync(cancellationToken))
+                    {
+                        telemetry.RecordBatch(downstreamId, 0, 0, rejected, now);
+                        return RelayIntakeOutcome.Error(
+                            StatusCodes.Status503ServiceUnavailable,
+                            "Relay queue is at capacity; retry later.");
+                    }
+                }
+                catch (QueueCapacityExceededException)
+                {
+                    // Commit any earlier candidates that already succeeded in this batch before
+                    // capacity filled; they answer duplicate idempotently on the downstream retry.
+                    if (batch is not null && batch.Pending > 0)
+                    {
+                        if (!await batch.CommitAsync(cancellationToken))
+                        {
+                            accepted = 0;
+                            duplicates = 0;
+                        }
+                    }
+
+                    telemetry.RecordBatch(downstreamId, accepted, duplicates, rejected, now);
+                    return RelayIntakeOutcome.Error(
+                        StatusCodes.Status503ServiceUnavailable,
+                        "Relay queue is at capacity; retry later.");
+                }
+                finally
+                {
+                    if (batch is not null)
+                    {
+                        await batch.DisposeAsync();
+                    }
+                }
             }
 
             telemetry.RecordBatch(downstreamId, accepted, duplicates, rejected, now);
@@ -137,16 +191,12 @@ public sealed class RelayIntake(
                     RelayProtocol.SchemaVersion,
                     settings.CollectorId,
                     new RelayLedgerHead(head.Sequence, head.Hash),
-                    results),
+                    Array.ConvertAll(results, item => item!)),
                 null);
         }
     }
 
-    private async Task<RelayEventResult> AcceptOneAsync(
-        string downstreamId,
-        Candidate candidate,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
+    private static RelayEventResult? ValidateCandidate(string downstreamId, Candidate candidate)
     {
         if (Encoding.UTF8.GetByteCount(candidate.Payload) > RelayProtocol.MaximumPayloadBytes)
         {
@@ -190,6 +240,14 @@ public sealed class RelayIntake(
             return Rejected(candidate, RelayRejectCodes.FingerprintMismatch);
         }
 
+        return null;
+    }
+
+    private async Task<RelayEventResult> EnqueueValidatedAsync(
+        Candidate candidate,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         try
         {
             EnqueueResult enqueue = await queue.EnqueueAsync(

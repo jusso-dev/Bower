@@ -148,6 +148,8 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         check.Transaction = repair;
         check.CommandText = """
             CREATE INDEX IF NOT EXISTS ix_queue_events_state_bytes ON queue_events_v5(state, payload_bytes, received_at);
+            CREATE INDEX IF NOT EXISTS ix_queue_events_uploading_lease ON queue_events_v5(state, lease_until, received_at) WHERE state = 1;
+            CREATE INDEX IF NOT EXISTS ix_queue_events_outage ON queue_events_v5(state, next_attempt_at) WHERE state = 2 AND last_failure_code GLOB 'destination-*';
             INSERT OR IGNORE INTO schema_history(version, applied_at, hash)
             VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'bower-queue-v4-capacity-index');
             """ + AuxiliarySchema + DeadLetterPurgeSchema + "\n" + ConfigReloadSchema + "\n" + CapacitySchema;
@@ -213,6 +215,12 @@ public sealed partial class SqliteEventStore : IDurableEventStore
 
             CREATE INDEX IF NOT EXISTS ix_queue_events_state_bytes
                 ON queue_events_v5(state, payload_bytes, received_at);
+
+            CREATE INDEX IF NOT EXISTS ix_queue_events_uploading_lease
+                ON queue_events_v5(state, lease_until, received_at) WHERE state = 1;
+
+            CREATE INDEX IF NOT EXISTS ix_queue_events_outage
+                ON queue_events_v5(state, next_attempt_at) WHERE state = 2 AND last_failure_code GLOB 'destination-*';
 
             CREATE UNIQUE INDEX IF NOT EXISTS ix_queue_events_incarnation
                 ON queue_events_v5(enqueue_sequence);
@@ -600,32 +608,100 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         string leaseValue = now.Add(leaseDuration).ToString(TimestampFormat, CultureInfo.InvariantCulture);
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
+
+        // Read-only probe before taking BEGIN IMMEDIATE so idle polls and destination
+        // outages never hold the exclusive write lock or stall WAL checkpoints.
+        await using (SqliteCommand probe = connection.CreateCommand())
+        {
+            probe.CommandText =
+                """
+                SELECT
+                    EXISTS (
+                        SELECT 1 FROM queue_events_v5
+                        WHERE state = 2 AND last_failure_code GLOB 'destination-*' AND next_attempt_at > $now
+                        LIMIT 1),
+                    (EXISTS (SELECT 1 FROM queue_events_v5 WHERE state = 0 AND next_attempt_at IS NULL LIMIT 1)
+                        OR EXISTS (SELECT 1 FROM queue_events_v5 WHERE state = 2 AND (next_attempt_at IS NULL OR next_attempt_at <= $now) LIMIT 1)
+                        OR EXISTS (SELECT 1 FROM queue_events_v5 WHERE state = 1 AND lease_until <= $now LIMIT 1));
+                """;
+            probe.Parameters.AddWithValue("$now", nowValue);
+            await using SqliteDataReader probeReader = await probe.ExecuteReaderAsync(cancellationToken);
+            if (await probeReader.ReadAsync(cancellationToken)
+                && (probeReader.GetInt64(0) != 0 || probeReader.GetInt64(1) == 0))
+            {
+                return [];
+            }
+        }
+
         await using SqliteTransaction transaction =
             await BeginWriteAsync(connection, true, cancellationToken);
 
+        await using (SqliteCommand outageCheck = connection.CreateCommand())
+        {
+            outageCheck.Transaction = transaction;
+            outageCheck.CommandText =
+                """
+                SELECT 1 FROM queue_events_v5
+                WHERE state = 2 AND last_failure_code GLOB 'destination-*' AND next_attempt_at > $now
+                LIMIT 1;
+                """;
+            outageCheck.Parameters.AddWithValue("$now", nowValue);
+            if (await outageCheck.ExecuteScalarAsync(cancellationToken) is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return [];
+            }
+        }
+
+        // Literal state constants let SQLite match ix_queue_events_delivery (state = 0 AND
+        // next_attempt_at IS NULL is an exact prefix in received_at order) and the partial
+        // indexes (ix_queue_events_uploading_lease, ix_queue_events_outage) without sorting
+        // the full backlog.
         await using SqliteCommand select = connection.CreateCommand();
         select.Transaction = transaction;
         select.CommandText =
             """
-            SELECT event_id, fingerprint, payload, received_at, state, delivery_attempts,
-                CAST(enqueue_sequence AS TEXT) || ':' || CAST(lease_generation + 1 AS TEXT)
-            FROM queue_events_v5
-            WHERE (
-                    state = $queued
-                    OR (state = $retrying AND (next_attempt_at IS NULL OR next_attempt_at <= $now))
-                    OR (state = $uploading AND lease_until <= $now)
-                  )
-              AND NOT EXISTS (
-                  SELECT 1 FROM queue_events_v5 AS outage
-                  WHERE outage.state = $retrying
-                    AND outage.last_failure_code GLOB 'destination-*'
-                    AND outage.next_attempt_at > $now)
+            SELECT event_id, fingerprint, payload, received_at, state, delivery_attempts, lease_token
+            FROM (
+                SELECT * FROM (
+                    SELECT event_id, fingerprint, payload, received_at, state, delivery_attempts,
+                        CAST(enqueue_sequence AS TEXT) || ':' || CAST(lease_generation + 1 AS TEXT) AS lease_token
+                    FROM queue_events_v5
+                    WHERE state = 0 AND next_attempt_at IS NULL
+                    ORDER BY received_at ASC
+                    LIMIT $maximum_count
+                )
+                UNION ALL
+                SELECT * FROM (
+                    SELECT event_id, fingerprint, payload, received_at, state, delivery_attempts,
+                        CAST(enqueue_sequence AS TEXT) || ':' || CAST(lease_generation + 1 AS TEXT) AS lease_token
+                    FROM queue_events_v5
+                    WHERE state = 2 AND next_attempt_at IS NULL
+                    ORDER BY received_at ASC
+                    LIMIT $maximum_count
+                )
+                UNION ALL
+                SELECT * FROM (
+                    SELECT event_id, fingerprint, payload, received_at, state, delivery_attempts,
+                        CAST(enqueue_sequence AS TEXT) || ':' || CAST(lease_generation + 1 AS TEXT) AS lease_token
+                    FROM queue_events_v5
+                    WHERE state = 2 AND next_attempt_at <= $now
+                    ORDER BY received_at ASC
+                    LIMIT $maximum_count
+                )
+                UNION ALL
+                SELECT * FROM (
+                    SELECT event_id, fingerprint, payload, received_at, state, delivery_attempts,
+                        CAST(enqueue_sequence AS TEXT) || ':' || CAST(lease_generation + 1 AS TEXT) AS lease_token
+                    FROM queue_events_v5
+                    WHERE state = 1 AND lease_until <= $now
+                    ORDER BY received_at ASC
+                    LIMIT $maximum_count
+                )
+            )
             ORDER BY received_at ASC
             LIMIT $maximum_count;
             """;
-        select.Parameters.AddWithValue("$queued", (int)QueueState.Queued);
-        select.Parameters.AddWithValue("$retrying", (int)QueueState.Retrying);
-        select.Parameters.AddWithValue("$uploading", (int)QueueState.Uploading);
         select.Parameters.AddWithValue("$now", nowValue);
         select.Parameters.AddWithValue("$maximum_count", maximumCount);
 
@@ -1345,6 +1421,13 @@ public sealed partial class SqliteEventStore : IDurableEventStore
     private long cachedPageSize;
     private long cachedCeilingPages;
 
+    internal long WalAutoCheckpointPages(long pageSize)
+    {
+        long journalLimit = Math.Max(65_536L, StorageReserveBytes / 4);
+        long effectivePageSize = pageSize > 0 ? pageSize : 4_096L;
+        return Math.Clamp(journalLimit / (effectivePageSize * 2), 16L, 1_000L);
+    }
+
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         SqliteConnection connection = new(connectionString);
@@ -1356,25 +1439,29 @@ public sealed partial class SqliteEventStore : IDurableEventStore
         long pageSize = Volatile.Read(ref cachedPageSize);
         long ceiling = Volatile.Read(ref cachedCeilingPages);
         await using SqliteCommand pragmas = connection.CreateCommand();
-        pragmas.CommandText =
-            $"""
-            PRAGMA busy_timeout = 5000;
-            PRAGMA synchronous = FULL;
-            PRAGMA foreign_keys = ON;
-            PRAGMA wal_autocheckpoint = 1;
-            PRAGMA journal_size_limit = {journalLimit};
-            PRAGMA cache_size = -1024;
-            PRAGMA cache_spill = OFF;
-            """;
-        await pragmas.ExecuteNonQueryAsync(cancellationToken);
         if (pageSize <= 0)
         {
+            pragmas.CommandText = "PRAGMA busy_timeout = 5000;";
+            await pragmas.ExecuteNonQueryAsync(cancellationToken);
             pragmas.CommandText = "PRAGMA page_size;";
             pageSize = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
             ceiling = SettlementCeilingPages(pageSize);
             Volatile.Write(ref cachedPageSize, pageSize);
             Volatile.Write(ref cachedCeilingPages, ceiling);
         }
+
+        long walAutoCheckpointPages = WalAutoCheckpointPages(pageSize);
+        pragmas.CommandText =
+            $"""
+            PRAGMA busy_timeout = 5000;
+            PRAGMA synchronous = FULL;
+            PRAGMA foreign_keys = ON;
+            PRAGMA wal_autocheckpoint = {walAutoCheckpointPages};
+            PRAGMA journal_size_limit = {journalLimit};
+            PRAGMA cache_size = -4096;
+            PRAGMA cache_spill = OFF;
+            """;
+        await pragmas.ExecuteNonQueryAsync(cancellationToken);
 
         pragmas.CommandText = $"PRAGMA max_page_count = {ceiling};";
         long effective = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
