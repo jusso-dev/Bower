@@ -160,6 +160,14 @@ public sealed class RelayUnitTests
     }
 
     [Fact]
+    public void RelayDownstreams_ParseHandlesUtf8Bom()
+    {
+        byte[] json = """{"downstreams":[{"collectorId":"edge-01","certificateSha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}"""u8.ToArray();
+        RelayDownstreams parsed = RelayDownstreams.Parse([0xEF, 0xBB, 0xBF, .. json]);
+        Assert.Equal(["edge-01"], parsed.CollectorIds);
+    }
+
+    [Fact]
     public void Downstreams_ParseStrictly()
     {
         string pin = new('a', 64);

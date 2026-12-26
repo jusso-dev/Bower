@@ -1025,6 +1025,46 @@ public sealed class HttpOutputTests
         Assert.True(injected.Disposed);
     }
 
+    [Fact]
+    public async Task SplunkHec_PreservesNon2xxStatusAndRetryAfterOnStalledBodyAndStripsBom()
+    {
+        Assert.Equal(0, HttpOutput.ReadHecCode([0xEF, 0xBB, 0xBF, .. """{"text":"Success","code":0}"""u8.ToArray()]));
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using HttpMessageHandler stalled429 = new StalledStatusHandler(System.Net.HttpStatusCode.TooManyRequests, retryAfterSeconds: 45);
+        using HttpOutput output = new(
+            new HttpOutputOptions
+            {
+                Endpoint = new Uri("https://hec.example.test/services/collector/event"),
+                Format = HttpOutputFormat.SplunkHec,
+                HecHost = "edge-01",
+                Timeout = TimeSpan.FromSeconds(1)
+            },
+            VectorToken,
+            stalled429,
+            clock: new FakeClock(Now));
+
+        DeliveryResult result = await output.DeliverAsync(
+            [new QueuedEvent("e1", "f1", """{"eventId":"e1"}""", Now)],
+            cancellationToken);
+
+        Assert.Empty(result.AcknowledgedEventIds);
+        DeliveryFailure failure = Assert.Single(result.Failures);
+        Assert.Equal("destination-http-429", failure.Code);
+        Assert.True(failure.IsRetryable);
+        Assert.Equal(Now.AddSeconds(45), failure.RetryAfter);
+    }
+
+    private sealed class StalledStatusHandler(System.Net.HttpStatusCode status, int retryAfterSeconds) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response = new(status) { Content = new StreamContent(new StalledStream()) };
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(retryAfterSeconds));
+            return Task.FromResult(response);
+        }
+    }
+
     private sealed class TrackingHandler : HttpMessageHandler
     {
         public bool Disposed { get; private set; }

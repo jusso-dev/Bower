@@ -16,6 +16,7 @@ public sealed class AmaSpoolOutput : IOutputAdapter
 
     public AmaSpoolOutput(AmaSpoolOptions options)
     {
+        ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         this.options = options;
         filePrefix = $"{Sanitize(options.CollectorId)}-{Sanitize(options.StreamName)}-";
@@ -39,6 +40,7 @@ public sealed class AmaSpoolOutput : IOutputAdapter
         IReadOnlyList<QueuedEvent> events,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(events);
         if (events.Count == 0)
         {
             return new DeliveryResult([], [], null);
@@ -170,7 +172,7 @@ public sealed class AmaSpoolOutput : IOutputAdapter
                         }
                         finally
                         {
-                            System.Buffers.ArrayPool<byte>.Shared.Return(large);
+                            System.Buffers.ArrayPool<byte>.Shared.Return(large, clearArray: true);
                         }
 
                         continue;
@@ -205,7 +207,7 @@ public sealed class AmaSpoolOutput : IOutputAdapter
         }
         finally
         {
-            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
 
         // The rename is durable only once the ready directory itself is on disk.

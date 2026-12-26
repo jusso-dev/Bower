@@ -617,11 +617,14 @@ public sealed class S3OutputTests
     }
 
     [Fact]
-    public void ProductionConstructor_ResolvesCredentialsLazilyFromTheDefaultChain()
+    public async Task ProductionConstructor_ResolvesCredentialsLazilyFromTheDefaultChain()
     {
+        Assert.Throws<ArgumentNullException>(() => new S3Output(null!));
+
         // No credential is read at construction: start-up never fails or logs over credentials.
         using S3Output output = new(Options());
         Assert.Equal("s3", output.Id);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => output.DeliverAsync(null!, TestContext.Current.CancellationToken));
     }
 
     /// <summary>

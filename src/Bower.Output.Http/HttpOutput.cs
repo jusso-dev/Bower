@@ -421,7 +421,10 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
 
         try
         {
-            using JsonDocument document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 64 });
+            ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+                ? body.AsMemory(3)
+                : body;
+            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 64 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("code", out JsonElement code)
                 && code.ValueKind == JsonValueKind.Number
@@ -479,7 +482,22 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             retryAfter = ReadRetryAfter(message.Headers.RetryAfter, time.GetUtcNow());
             if (options.Format == HttpOutputFormat.SplunkHec)
             {
-                response = await ReadBoundedAsync(message.Content, deadline.Token);
+                if (status is >= 200 and < 300)
+                {
+                    response = await ReadBoundedAsync(message.Content, deadline.Token);
+                }
+                else
+                {
+                    try
+                    {
+                        response = await ReadBoundedAsync(message.Content, deadline.Token);
+                    }
+                    catch (Exception exception) when (exception is HttpRequestException or IOException
+                        || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                    {
+                        // Preserve HTTP status and Retry-After even if the HEC error body stalls or resets.
+                    }
+                }
             }
             else if (status is >= 200 and < 300)
             {

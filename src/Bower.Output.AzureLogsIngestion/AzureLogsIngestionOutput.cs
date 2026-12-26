@@ -34,6 +34,8 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         LogsIngestionClientOptions? clientOptions = null,
         TimeProvider? timeProvider = null)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(credential);
         options.Validate();
         this.options = options;
         clock = timeProvider ?? TimeProvider.System;
@@ -89,6 +91,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         IReadOnlyList<QueuedEvent> events,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(events);
         if (events.Count == 0)
         {
             return new DeliveryResult([], [], null);
@@ -231,7 +234,15 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         HashSet<string> accepted = new(acknowledged, StringComparer.Ordinal);
         HashSet<string> isolated = new(isolatedBadRequests, StringComparer.Ordinal);
         HashSet<string> isolatedTooLarge = new(isolatedPayloadTooLarge, StringComparer.Ordinal);
-        Dictionary<string, int> recordSizes = records.ToDictionary(record => record.EventId, record => record.Utf8Json.Length, StringComparer.Ordinal);
+        Dictionary<string, int> recordSizes = new(records.Count, StringComparer.Ordinal);
+        foreach (PreparedRecord record in records)
+        {
+            int length = record.Utf8Json.Length;
+            if (!recordSizes.TryGetValue(record.EventId, out int existing) || length > existing)
+            {
+                recordSizes[record.EventId] = length;
+            }
+        }
         failures.AddRange(uploadFailures.Select(failure =>
         {
             if (accepted.Count > 0 && isolated.Contains(failure.EventId))
@@ -504,7 +515,8 @@ public sealed record AzureLogsIngestionOptions
         {
             throw new ArgumentException("Azure ingestion identifiers must not contain control characters.");
         }
-        if (!string.Equals(Endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
+        if (!Endpoint.IsAbsoluteUri
+            || !string.Equals(Endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
         {
             throw new ArgumentException("Azure ingestion endpoint must use HTTPS.");
         }

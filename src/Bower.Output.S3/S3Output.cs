@@ -46,6 +46,7 @@ public sealed class S3Output : IOutputAdapter, IDisposable
         IReadOnlyList<QueuedEvent> events,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(events);
         if (events.Count == 0)
         {
             return new DeliveryResult([], [], null);
@@ -276,6 +277,7 @@ public sealed class S3Output : IOutputAdapter, IDisposable
 
     private static AmazonS3Client CreateClient(S3OutputOptions options)
     {
+        ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         AmazonS3Config config = new()
         {
