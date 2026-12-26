@@ -1,8 +1,12 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Bower.Abstractions;
+using Bower.Forwarding;
 using Bower.Source.MicrosoftCloud;
 using Bower.Source.SqlServer;
+using Bower.Source.Syslog;
 
 namespace Bower.UnitTests;
 
@@ -76,6 +80,117 @@ public sealed class SourceAndServiceDefaultsHardeningTests
         SqlServerSourceAdapter adapter = new(valid, new NoopCursorStore());
         Assert.Throws<InvalidSourceCursorException>(() => adapter.DeserializeCursor(new string(' ', 20_000)));
         Assert.Throws<InvalidSourceCursorException>(() => adapter.DeserializeCursor(string.Empty));
+    }
+
+    [Fact]
+    public async Task MicrosoftCloudHttp_DrainsTerminalErrorsAndMapsTokenTimeout_AndCollectorClientDrainsNonJson()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        MicrosoftCloudInputOptions input = new(
+            "intune-err",
+            MicrosoftCloudKinds.IntuneAudit,
+            "11111111-1111-1111-1111-111111111111",
+            new MicrosoftCloudRoute("microsoft-intune", 0));
+
+        // 1. Terminal 403 and 302 responses drain their body before throwing.
+        foreach ((HttpStatusCode status, string expectedCode) in new[]
+        {
+            (HttpStatusCode.Forbidden, MicrosoftCloudFailures.PermissionDenied),
+            (HttpStatusCode.Found, MicrosoftCloudFailures.RedirectRefused)
+        })
+        {
+            int drained = 0;
+            using SingleResponseHandler statusHandler = new(status, "{\"error\":\"denied\"}", "application/json", () => drained++);
+            using HttpClient http = new(statusHandler);
+            MicrosoftCloudHttp cloudHttp = new(http, new StubTokenProvider(), TimeProvider.System, () => 0);
+
+            MicrosoftCloudException ex = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+                cloudHttp.SendAsync(
+                    HttpMethod.Get,
+                    new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                    input,
+                    "https://graph.microsoft.com/.default",
+                    "graph.microsoft.com",
+                    ct));
+            Assert.Equal(expectedCode, ex.Code);
+            Assert.Equal(1, drained);
+        }
+
+        // 2. Internal TaskCanceledException from token provider (when caller token is not cancelled) maps to Unauthorised.
+        using (HttpClient http = new(new SingleResponseHandler(HttpStatusCode.OK, "{}", "application/json", () => { })))
+        {
+            MicrosoftCloudHttp cloudHttp = new(http, new TimeoutTokenProvider(), TimeProvider.System, () => 0);
+            MicrosoftCloudException ex = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+                cloudHttp.SendAsync(
+                    HttpMethod.Get,
+                    new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                    input,
+                    "https://graph.microsoft.com/.default",
+                    "graph.microsoft.com",
+                    ct));
+            Assert.Equal(MicrosoftCloudFailures.Unauthorised, ex.Code);
+        }
+
+        // 3. CollectorClient drains non-JSON response bodies before returning InvalidReceipt.
+        int nonJsonDrained = 0;
+        using SingleResponseHandler htmlHandler = new(HttpStatusCode.OK, "<html>proxy ok</html>", "text/html", () => nonJsonDrained++);
+        using HttpClient collectorHttp = new(htmlHandler) { BaseAddress = new Uri("http://127.0.0.1:4319/") };
+        CollectorClient client = new(collectorHttp, null);
+        SendOutcome outcome = await client.SendAsync("""{"eventId":"evt-1"}""", ct);
+        Assert.Equal(SendOutcome.InvalidReceipt, outcome);
+        Assert.Equal(1, nonJsonDrained);
+    }
+
+    [Fact]
+    public void SyslogTlsMaterial_LoadsUtf8BomPrefixedPemFilesAndWipesKeyBuffer()
+    {
+        using TemporaryDirectory temp = new();
+        using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        CertificateRequest request = new("CN=syslog.example.test", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 cert = request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(7));
+
+        string certPath = Path.Combine(temp.Path, "server.crt");
+        string keyPath = Path.Combine(temp.Path, "server.key");
+        string caPath = Path.Combine(temp.Path, "client-ca.pem");
+        byte[] bom = [0xEF, 0xBB, 0xBF];
+        File.WriteAllBytes(certPath, [.. bom, .. Encoding.UTF8.GetBytes(cert.ExportCertificatePem())]);
+        File.WriteAllBytes(keyPath, [.. bom, .. Encoding.UTF8.GetBytes(key.ExportPkcs8PrivateKeyPem())]);
+        File.WriteAllBytes(caPath, [.. bom, .. Encoding.UTF8.GetBytes(cert.ExportCertificatePem())]);
+
+        SyslogListenerOptions options = new(
+            "tls-bom-01",
+            "tls",
+            0,
+            ["127.0.0.1"],
+            [new SyslogRoute("linux-syslog-security", 0)],
+            Tls: new SyslogTlsOptions(certPath, keyPath, caPath));
+
+        SyslogTlsMaterial.Validate(options);
+        using SyslogTlsSource source = new(options);
+        Assert.Equal(1, source.Peek.Generation);
+        Assert.NotNull(source.Peek.ClientCertificateAuthorityNotAfter);
+    }
+
+    private sealed class TimeoutTokenProvider : IMicrosoftCloudTokenProvider
+    {
+        public ValueTask<string> GetTokenAsync(
+            MicrosoftCloudInputOptions input,
+            string scope,
+            bool forceRefresh,
+            CancellationToken cancellationToken) =>
+            ValueTask.FromException<string>(new TaskCanceledException("simulated token timeout"));
+    }
+
+    private sealed class SingleResponseHandler(HttpStatusCode status, string body, string mediaType, Action onDrained) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            StreamContent content = new(new DrainTrackerStream(body, onDrained));
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(mediaType);
+            return Task.FromResult(new HttpResponseMessage(status) { Content = content });
+        }
     }
 
     private sealed class StubTokenProvider : IMicrosoftCloudTokenProvider

@@ -141,6 +141,7 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
     {
         if (!string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
         {
+            await HttpGuardHelpers.DrainBoundedAsync(content, 16 * 1024, token);
             return null;
         }
 

@@ -145,7 +145,7 @@ public sealed class MicrosoftCloudHttp(
                 // Refresh exactly once after a 401, never on the retries that follow it.
                 forceRefresh = false;
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 // The credential's own message can name files or claims; report the code only.
                 throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, innerException: null);
@@ -191,16 +191,19 @@ public sealed class MicrosoftCloudHttp(
 
                 if (status == HttpStatusCode.Unauthorized)
                 {
+                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, status);
                 }
 
                 if (status == HttpStatusCode.Forbidden)
                 {
+                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.PermissionDenied, status);
                 }
 
                 if ((int)status is >= 300 and < 400)
                 {
+                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.RedirectRefused, status);
                 }
 
@@ -215,6 +218,7 @@ public sealed class MicrosoftCloudHttp(
                     TimeSpan? retryAfter = RetryAfter(response.Headers.RetryAfter);
                     if (attempt >= MaximumAttempts || retryAfter > MaximumRetryAfter)
                     {
+                        await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
                         throw new MicrosoftCloudException(
                             throttled ? MicrosoftCloudFailures.Throttled : MicrosoftCloudFailures.Unavailable, status);
                     }
@@ -231,6 +235,11 @@ public sealed class MicrosoftCloudHttp(
                     if (status == HttpStatusCode.BadRequest && await IsSubscriptionMissingAsync(response, cancellationToken))
                     {
                         throw new MicrosoftCloudException(MicrosoftCloudFailures.SubscriptionMissing, status);
+                    }
+
+                    if (status != HttpStatusCode.BadRequest)
+                    {
+                        await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
                     }
 
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.RequestRefused, status);

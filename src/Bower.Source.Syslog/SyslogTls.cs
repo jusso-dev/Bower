@@ -31,8 +31,15 @@ internal sealed class SyslogTlsSource : IDisposable
     {
         this.options = options;
         SyslogTlsFiles files = SyslogTlsMaterial.ReadFilesOrThrow(options);
-        current = SyslogTlsMaterial.Load(options, files, 1, Track());
-        stamp = files.Stamp;
+        try
+        {
+            current = SyslogTlsMaterial.Load(options, files, 1, Track());
+            stamp = files.Stamp;
+        }
+        finally
+        {
+            files.ClearSensitive();
+        }
     }
 
     public long Reloads => Interlocked.Read(ref reloads);
@@ -76,32 +83,39 @@ internal sealed class SyslogTlsSource : IDisposable
             return;
         }
 
-        if (files.Stamp.AsSpan().SequenceEqual(stamp))
-        {
-            lastFailure = null;
-            return;
-        }
-
-        SyslogTlsMaterial next;
         try
         {
-            next = SyslogTlsMaterial.Load(options, files, Peek.Generation + 1, Track());
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // The stamp stays put, so the same files are tried again next interval (a
-            // rotation that is still being written completes) but counted once.
-            Failed(Convert.ToHexString(files.Stamp));
-            return;
-        }
+            if (files.Stamp.AsSpan().SequenceEqual(stamp))
+            {
+                lastFailure = null;
+                return;
+            }
 
-        SyslogTlsMaterial previous = Interlocked.Exchange(ref current, next);
-        stamp = files.Stamp;
-        lastFailure = null;
-        // Report completion after the source releases its previous reference.
-        // An in-flight handshake may still hold that material independently.
-        previous.Release();
-        Interlocked.Increment(ref reloads);
+            SyslogTlsMaterial next;
+            try
+            {
+                next = SyslogTlsMaterial.Load(options, files, Peek.Generation + 1, Track());
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // The stamp stays put, so the same files are tried again next interval (a
+                // rotation that is still being written completes) but counted once.
+                Failed(Convert.ToHexString(files.Stamp));
+                return;
+            }
+
+            SyslogTlsMaterial previous = Interlocked.Exchange(ref current, next);
+            stamp = files.Stamp;
+            lastFailure = null;
+            // Report completion after the source releases its previous reference.
+            // An in-flight handshake may still hold that material independently.
+            previous.Release();
+            Interlocked.Increment(ref reloads);
+        }
+        finally
+        {
+            files.ClearSensitive();
+        }
     }
 
     public void Dispose()
@@ -129,7 +143,10 @@ internal sealed class SyslogTlsSource : IDisposable
 }
 
 /// <summary>Every configured TLS file, read once, and the digest of exactly those bytes.</summary>
-internal sealed record SyslogTlsFiles(byte[] Certificate, byte[] Key, byte[]? Authorities, byte[]? RevocationLists, byte[] Stamp);
+internal sealed record SyslogTlsFiles(byte[] Certificate, byte[] Key, byte[]? Authorities, byte[]? RevocationLists, byte[] Stamp)
+{
+    public void ClearSensitive() => CryptographicOperations.ZeroMemory(Key);
+}
 
 /// <summary>
 /// Loaded TLS material for one generation. Reference counted: the source holds one
@@ -255,8 +272,18 @@ internal sealed class SyslogTlsMaterial
     }
 
     /// <summary>Checks that a listener's TLS files load, as start-up and a reload pre-check do.</summary>
-    public static void Validate(SyslogListenerOptions options) =>
-        Load(options, ReadFilesOrThrow(options), 0, null).Release();
+    public static void Validate(SyslogListenerOptions options)
+    {
+        SyslogTlsFiles files = ReadFilesOrThrow(options);
+        try
+        {
+            Load(options, files, 0, null).Release();
+        }
+        finally
+        {
+            files.ClearSensitive();
+        }
+    }
 
     public static SyslogTlsMaterial Load(SyslogListenerOptions options, SyslogTlsFiles files, long generation, Action? disposed)
     {
@@ -264,20 +291,29 @@ internal sealed class SyslogTlsMaterial
         X509Certificate2? server = null;
         try
         {
-            string certificateText = Encoding.UTF8.GetString(files.Certificate);
+            string certificateText = DecodeUtf8(files.Certificate);
             X509Certificate2Collection chain = [];
             chain.ImportFromPem(certificateText);
             owned.AddRange(chain);
-            using X509Certificate2 pem = X509Certificate2.CreateFromPem(certificateText, Encoding.UTF8.GetString(files.Key));
+            using X509Certificate2 pem = X509Certificate2.CreateFromPem(certificateText, DecodeUtf8(files.Key));
             // Re-import so the key is usable by SslStream on every platform (PEM keys are ephemeral).
-            server = X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), null);
+            byte[] pkcs12 = pem.Export(X509ContentType.Pkcs12);
+            try
+            {
+                server = X509CertificateLoader.LoadPkcs12(pkcs12, null);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(pkcs12);
+            }
+
             X509Certificate2Collection intermediates = [.. chain.Skip(1)];
             X509ChainPolicy? clientPolicy = null;
             DateTimeOffset? authorityNotAfter = null;
             if (files.Authorities is { } authorityBytes)
             {
                 X509Certificate2Collection authorities = [];
-                authorities.ImportFromPem(Encoding.UTF8.GetString(authorityBytes));
+                authorities.ImportFromPem(DecodeUtf8(authorityBytes));
                 owned.AddRange(authorities);
                 if (authorities.Count == 0)
                 {
@@ -326,6 +362,17 @@ internal sealed class SyslogTlsMaterial
 
             disposed?.Invoke();
         }
+    }
+
+    private static string DecodeUtf8(byte[] bytes)
+    {
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        return Encoding.UTF8.GetString(span);
     }
 
     /// <summary>
