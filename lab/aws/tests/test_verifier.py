@@ -56,4 +56,18 @@ class VerifierTests(unittest.TestCase):
         self.assertFalse(verify.consistency_passed(rows,events,True,{'seed':1}))
         self.assertFalse(verify.consistency_passed([],events,True,{}))
 
+    def test_crash_deadline_rejects_boolean_and_persisted_scan_handles_single_byte_and_chunk_boundaries(self):
+        receipts=[(host,'crash.acks.json',{'acknowledged':[host],'recoveryDeadlineUnix':True,'recoveryDeadlineSeconds':120}) for host in ('Collector','Linux1','Linux2')]
+        with self.assertRaises(ValueError):
+            verify.crash_deadline(receipts)
+
+        with tempfile.TemporaryDirectory() as folder:
+            sample=Path(folder)/'queue.bin'
+            sample.write_bytes(b'xxxxSECRETyyyySECRETzzzzX')
+            hits=verify.scan_persisted_bytes([sample],{'token':b'SECRET','single':b'X','empty':b''},chunk_bytes=6)
+        self.assertEqual(2,hits['token'])
+        self.assertEqual(1,hits['single'])
+        self.assertEqual(0,hits['empty'])
+        self.assertEqual(Counter(),verify.scan_persisted_bytes([],{}))
+
 if __name__=='__main__':unittest.main()

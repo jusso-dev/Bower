@@ -32,12 +32,15 @@ def snapshot():
     output_times={}
     corpus=json.loads(aws('secretsmanager','get-secret-value','--secret-id','bower-lab/'+RUN+'/corpus')['SecretString'])
     for path in Path('/var/lib/bower/spool/ready').glob('*.jsonl'):
+        mtime=path.stat().st_mtime
         with path.open() as stream:
             for line in stream:
+                if not line.strip():
+                    continue
                 event=json.loads(line)
                 events[event['eventId']]+=1
                 identity=event['eventId']
-                output_times[identity]=min(output_times.get(identity,float('inf')),path.stat().st_mtime)
+                output_times[identity]=min(output_times.get(identity,float('inf')),mtime)
                 correlation=event.get('request',{}).get('correlationId')
                 # Privacy alerts intentionally inherit correlation IDs; they are distinct events.
                 if correlation and event['eventType']=='authentication_failure': correlations[correlation]+=1
@@ -51,7 +54,7 @@ def snapshot():
                     elif isinstance(value,dict): detectors[value.get('detectorId','unknown')]+=1
                 timestamp=event.get('timeGenerated')
                 if timestamp:
-                    latencies.append(max(0,path.stat().st_mtime-datetime.fromisoformat(re.sub(r'\.(\d+)', lambda m: '.'+m[1][:6].ljust(6,'0'), timestamp.replace('Z','+00:00'))).timestamp()))
+                    latencies.append(max(0,mtime-datetime.fromisoformat(re.sub(r'\.(\d+)', lambda m: '.'+m[1][:6].ljust(6,'0'), timestamp.replace('Z','+00:00'))).timestamp()))
     return events,correlations,positive,negative,detectors,latencies,leaks,corpus,output_times
 
 def receipt_summary(receipts,events,correlations,output_times=None,enforce_deadline=False):
@@ -76,7 +79,7 @@ def crash_deadline(receipts):
         raise ValueError('Final deadline check requires all three Linux crash receipts')
     for receipt in crashes.values():
         cutoff=receipt.get('recoveryDeadlineUnix')
-        if not isinstance(cutoff,(int,float)) or not math.isfinite(cutoff) or cutoff<=0 or cutoff>time.time()+120 or receipt.get('recoveryDeadlineSeconds')!=120:
+        if not isinstance(cutoff,(int,float)) or isinstance(cutoff,bool) or not math.isfinite(cutoff) or cutoff<=0 or cutoff>time.time()+120 or receipt.get('recoveryDeadlineSeconds')!=120:
             raise ValueError('Final deadline check requires recorded crash timestamps')
     return max(receipt['recoveryDeadlineUnix'] for receipt in crashes.values())
 
@@ -96,6 +99,24 @@ def validate_receipts(receipts):
     if {host for host,_,_ in receipts}!=required or populated!=required:
         raise ValueError('Missing or empty source receipts')
 
+def scan_persisted_bytes(paths,values,chunk_bytes=1024*1024):
+    stored_hits=Counter()
+    patterns={name:value for name,value in values.items() if value}
+    if not patterns:
+        return stored_hits
+    overlap=max(len(value) for value in patterns.values())-1
+    for path in paths:
+        tail=b''
+        with path.open('rb') as stream:
+            while True:
+                chunk=stream.read(chunk_bytes)
+                if not chunk: break
+                data=tail+chunk
+                for name,value in patterns.items(): stored_hits[name]+=data.count(value)-tail.count(value)
+                tail=data[-overlap:] if overlap>0 else b''
+    return stored_hits
+
+
 def main():
     os.umask(0o077)
     parser=argparse.ArgumentParser(description=__doc__)
@@ -114,23 +135,16 @@ def main():
         if not any(r['missing'] for r in rows) or finished: break
         time.sleep(2)
     # Scan persisted collector files without uploading any data. Raw source logs are deliberately excluded.
-    stored_hits=Counter()
     values={name:value.encode() for name,value in corpus['values'].items()}
-    overlap=max(map(len,values.values()))-1
-    for path in Path('/var/lib/bower').rglob('*'):
-        if not path.is_file() or 'spool' in path.parts or path.name=='.lab-disk-fill': continue
-        tail=b''
-        with path.open('rb') as stream:
-            while True:
-                chunk=stream.read(1024*1024)
-                if not chunk: break
-                data=tail+chunk
-                for name,value in values.items(): stored_hits[name]+=data.count(value)-tail.count(value)
-                tail=data[-overlap:]
+    persisted_paths=[path for path in Path('/var/lib/bower').rglob('*') if path.is_file() and 'spool' not in path.parts and path.name!='.lab-disk-fill']
+    stored_hits=scan_persisted_bytes(persisted_paths,values)
     journal=subprocess.run(['journalctl','-u','bower','--no-pager','-o','cat'],capture_output=True,check=True).stdout
-    log_hits={name:journal.count(value) for name,value in values.items()}
+    log_hits={name:journal.count(value) for name,value in values.items() if value}
     database=sqlite3.connect('file:/var/lib/bower/queue.db?mode=ro',uri=True)
-    integrity=database.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; database.close()
+    try:
+        integrity=database.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+    finally:
+        database.close()
     latencies.sort()
     report={'phase':args.phase,'timingBasis':'recorded-crash-cutoff' if deadline is not None else 'verification-window','sentinel':'deferred','destination':'local-ama-spool','scope':'delivery-consistency-and-redaction; performance-scored-separately','receipts':rows,
         'outputRows':sum(events.values()),'uniqueEvents':len(events),'duplicateOutputEvents':sum(v-1 for v in events.values()),

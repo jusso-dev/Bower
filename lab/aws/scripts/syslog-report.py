@@ -52,7 +52,7 @@ def main():
         print("| `{scenario}` | {phase} | `{listener}` ({transport}) | {expected:,} | {accepted:,} | {missing:,} | {result} |".format(
             result="invalid (harness)" if row["invalid"] else "pass" if row["passed"] else "**fail**", **row))
     if args.json:
-        args.json.write_text(json.dumps({"rows": rows, "passed": all(r["passed"] for r in rows)}, indent=1) + "\n",
+        args.json.write_text(json.dumps({"rows": rows, "passed": bool(rows) and all(r["passed"] for r in rows)}, indent=1) + "\n",
                              encoding="utf-8")
 
 

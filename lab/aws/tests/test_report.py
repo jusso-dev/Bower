@@ -60,4 +60,26 @@ class ReportTests(unittest.TestCase):
         self.assertEqual('failed',claim['status'])
         self.assertIsNone(claim['measured'])
 
+    def test_missing_latency_outage_crash_and_empty_resources_fail_closed_without_crashing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);state,manifest,thresholds=self.fixtures(root)
+            (root/'verification/baseline-drained-verification.json').write_text(json.dumps({'outputLatencyP95Seconds':None}))
+            (root/'hosts/Collector/outage-recovery.json').write_text(json.dumps({'recoverySeconds':180,'status':'passed'}))
+            (root/'hosts/Linux1/crash-recovery.json').write_text(json.dumps({'healthy':True,'recoverySeconds':True}))
+            (root/'hosts/Collector/resources.json').write_text(json.dumps([]))
+            result=report.build(root,state,manifest,thresholds)
+        self.assertEqual('failed',result['status'])
+        by_name={c['claim']:c for c in result['claims']}
+        self.assertEqual('failed',by_name['Load output p95 latency seconds']['status'])
+        self.assertIsNone(by_name['Load output p95 latency seconds']['measured'])
+        self.assertEqual('failed',by_name['Relay outage drain seconds']['status'])
+        self.assertEqual('failed',by_name['SIGKILL process health recovery seconds']['status'])
+        self.assertIsNone(by_name['SIGKILL process health recovery seconds']['measured'])
+        self.assertIn('https://github.com/jusso-dev/Bower/issues/153',result['findings'])
+        collector_res=next(r for r in result['resources'] if r['host']=='Collector')
+        self.assertEqual(0,collector_res['sampleCount'])
+        self.assertIsNone(collector_res['peakMemoryUsedPercent'])
+        self.assertIsNone(collector_res['peakOneMinuteLoad'])
+        self.assertIsNone(collector_res['minimumDiskAvailableBytes'])
+
 if __name__=='__main__':unittest.main()

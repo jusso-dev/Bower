@@ -1,0 +1,91 @@
+"""Hardening tests for AWS lab load, storage summariser, and syslog report helpers (Refs #153, #136)."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+
+def load_module(name, filename, env=None):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / filename)
+    module = importlib.util.module_from_spec(spec)
+    if env:
+        with patch.dict(os.environ, env):
+            spec.loader.exec_module(module)
+    else:
+        spec.loader.exec_module(module)
+    return module
+
+
+class LabScoringHardeningTests(unittest.TestCase):
+    def test_load_send_returns_none_latency_on_connection_error(self):
+        load_mod = load_module(
+            "lab_load",
+            "load.py",
+            {
+                "BOWER_LAB_RUN": "test-run",
+                "BOWER_LAB_HOST": "Collector",
+                "AWS_DEFAULT_REGION": "ap-southeast-2",
+                "BOWER_LAB_BUCKET": "test-bucket",
+            },
+        )
+        with patch.object(load_mod.http.client, "HTTPConnection", side_effect=OSError("refused")):
+            identity, status, denied, latency = load_mod.send(("ev-1", b"{}", False))
+        self.assertEqual("ev-1", identity)
+        self.assertEqual(0, status)
+        self.assertFalse(denied)
+        self.assertIsNone(latency)
+
+    def test_storage_summarise_ignores_booleans_and_non_finite_metrics(self):
+        mod = load_module("lab_storage_summarise", "storage-summarise.py")
+        summary = mod.summarise(
+            {
+                "events": [{"kind": "event", "event": "generating", "at": "2026-11-01T00:00:00Z"}],
+                "samples": [
+                    {
+                        "at": "2026-11-01T00:01:00Z",
+                        "pageUtilisation": True,
+                        "undeliveredBytes": float("nan"),
+                        "queueFileBytes": 2048,
+                        "freeBytes": 4096,
+                        "forwardedRecords": True,
+                        "bookmarkRecordId": 0,
+                    },
+                    {
+                        "at": "2026-11-01T00:02:00Z",
+                        "pageUtilisation": 0.42,
+                        "undeliveredBytes": 512,
+                        "queueFileBytes": 4096,
+                        "freeBytes": 2048,
+                        "forwardedRecords": 100,
+                        "bookmarkRecordId": 90,
+                    },
+                ],
+            }
+        )
+        self.assertEqual(0.42, summary["maximumPageUtilisation"])
+        self.assertEqual(512, summary["maximumUndeliveredBytes"])
+        self.assertEqual(4096, summary["maximumQueueFileBytes"])
+        self.assertEqual(2048, summary["minimumFreeBytes"])
+        self.assertEqual(10, summary["maximumForwardedLag"])
+
+    def test_syslog_report_marks_empty_measurements_as_failed(self):
+        mod = load_module("lab_syslog_report", "syslog-report.py")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "empty.json").write_text(json.dumps({"measurements": {}}), encoding="utf-8")
+            out = root / "summary.json"
+            with patch.object(sys, "argv", ["syslog-report.py", str(root), "empty", "--json", str(out)]):
+                mod.main()
+            summary = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual([], summary["rows"])
+        self.assertFalse(summary["passed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

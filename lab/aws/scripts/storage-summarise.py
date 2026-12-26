@@ -7,6 +7,7 @@ event); every run is summarised separately so failed attempts stay visible.
 import argparse
 import datetime as dt
 import json
+import math
 import re
 from pathlib import Path
 
@@ -38,14 +39,18 @@ def summarise(run):
     events, samples = run["events"], run["samples"]
     at = {event["event"]: event["at"] for event in events}
     first = lambda predicate: next((row["at"] for row in samples if predicate(row)), None)
-    numbers = lambda key: [row[key] for row in samples if isinstance(row.get(key), (int, float))]
+    numbers = lambda key: [
+        row[key] for row in samples
+        if isinstance(row.get(key), (int, float)) and not isinstance(row.get(key), bool) and math.isfinite(row[key])
+    ]
     refusal_key = "listenerRetries" if any("listenerRetries" in row for row in samples) else "sourceRetries"
     baseline = samples[0].get(refusal_key) or 0 if samples else 0
     blocked, restored = at.get("destination-blocked"), at.get("destination-restored") or at.get("destination-restored-while-full")
     lag = [row["forwardedRecords"] - row["bookmarkRecordId"] for row in samples
-           if isinstance(row.get("forwardedRecords"), int) and isinstance(row.get("bookmarkRecordId"), int)]
+           if isinstance(row.get("forwardedRecords"), int) and not isinstance(row.get("forwardedRecords"), bool)
+           and isinstance(row.get("bookmarkRecordId"), int) and not isinstance(row.get("bookmarkRecordId"), bool)]
     summary = {
-        "startedAt": events[0]["at"], "endedAt": samples[-1]["at"] if samples else None,
+        "startedAt": events[0]["at"] if events else None, "endedAt": samples[-1]["at"] if samples else None,
         "events": [{key: value for key, value in event.items() if key != "kind"} for event in events],
         "samples": len(samples),
         "firstRefusalAt": first(lambda row: (row.get(refusal_key) or 0) > baseline),

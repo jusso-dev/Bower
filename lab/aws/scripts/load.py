@@ -39,7 +39,7 @@ def send(item):
         if hasattr(LOCAL,'connection'):
             LOCAL.connection.close()
             del LOCAL.connection
-        return identity,0,denied,0
+        return identity,0,denied,None
 
 
 def event(sequence,phase,deny_every,seed_every,corpus):
@@ -87,7 +87,8 @@ def main():
         if status not in ((422,) if denied else (200,202)):
             unexpected_statuses+=1
         outcomes[str(status)]=outcomes.get(str(status),0)+1
-        latencies.append(latency)
+        if latency is not None:
+            latencies.append(latency)
         if status in (200,202): acknowledged.append(identity)
         if denied: denied_ids.append(identity)
         if denied and status in (200,202): unexpected.append(identity)
@@ -106,7 +107,7 @@ def main():
     elapsed=time.monotonic()-started
     latencies.sort()
     report={'phase':args.phase,'host':HOST,'targetEps':args.rate,'durationSeconds':elapsed,'issued':issued,
-        'acknowledged':len(acknowledged),'acknowledgedEps':len(acknowledged)/elapsed,'httpStatuses':outcomes,
+        'acknowledged':len(acknowledged),'acknowledgedEps':len(acknowledged)/elapsed if elapsed>0 else 0.0,'httpStatuses':outcomes,
         'producerP95Seconds':latencies[int((len(latencies)-1)*0.95)] if latencies else None,
         'unexpectedStatusCount':unexpected_statuses,'deniedInputCount':len(denied_ids),'unexpectedAccepted':len(unexpected),'sentinel':'deferred'}
     directory=ROOT/'results';directory.mkdir(exist_ok=True)

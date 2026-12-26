@@ -3,6 +3,7 @@
 import argparse
 import datetime as dt
 import json
+import math
 import re
 from pathlib import Path
 
@@ -19,15 +20,25 @@ WINDOWS_CHECKS = ['completed', 'outageAtLeastOneHour', 'backlogRetained',
                   'backlogDrainedWithinTenMinutes', 'noDeadLetters', 'noPendingAtEnd']
 
 
+def _finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _exact_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def phase_checks(phases, windows=False):
     if len(phases) != len(PHASES):
         return False
     for phase, (name, rate, seconds) in zip(phases, PHASES):
         count = phase.get('completed' if windows else 'sent')
-        if (phase.get('name') != name or count != rate * seconds
+        duration = phase.get('seconds', 0)
+        actual_rate = phase.get('actualRate', 0)
+        if (phase.get('name') != name or not _exact_int(count) or count != rate * seconds
                 or phase.get('targetRate' if windows else 'rate') != rate
-                or phase.get('seconds', 0) < seconds
-                or not rate * .99 <= phase.get('actualRate', 0) <= rate * 1.01):
+                or not _finite_number(duration) or duration < seconds
+                or not _finite_number(actual_rate) or not rate * .99 <= actual_rate <= rate * 1.01):
             return False
         if windows and (not phase.get('allCallsCompleted')
                         or phase.get('attempted') != count
@@ -51,7 +62,7 @@ def distinct_destination_matches(group, count, digest):
     return (count > 0 and isinstance(digest, str) and len(digest) == 64
             and group.get('distinctIds') == count
             and group.get('identitySetSha256') == digest
-            and isinstance(rows, int) and isinstance(duplicates, int)
+            and _exact_int(rows) and _exact_int(duplicates)
             and rows >= count and duplicates == rows - count
             and group.get('rawPrivacyMatches') == 0)
 
@@ -67,11 +78,13 @@ def same_window(*values):
 
 
 def host_checks(report, required, drain_seconds):
+    outage_seconds = report.get('outageSeconds', 0)
+    backlog = report.get('backlogAtRestore', 0)
     return (all(report.get('checks', {}).get(key) is True for key in required)
             and report.get('passed') is True and report.get('failureType') is None
-            and report.get('outageSeconds', 0) >= 3600
-            and report.get('backlogAtRestore', 0) >= 41400
-            and isinstance(drain_seconds, (int, float)) and 0 <= drain_seconds <= 600)
+            and _finite_number(outage_seconds) and outage_seconds >= 3600
+            and _finite_number(backlog) and backlog >= 41400
+            and _finite_number(drain_seconds) and 0 <= drain_seconds <= 600)
 
 
 def policy_hashes_match(expected, *observed):

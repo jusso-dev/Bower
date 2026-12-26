@@ -7,6 +7,10 @@ import math
 from pathlib import Path
 
 
+def _finite_non_negative(value):
+    return isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value) and value>=0
+
+
 def build(root,state,manifest,thresholds):
     read=lambda path:json.loads((root/path).read_text())
     final=read('verification/final-drained-verification.json')
@@ -35,17 +39,22 @@ def build(root,state,manifest,thresholds):
     intact=sum(r.get('intact') is True for r in ledgers.values())
     claim('Queue ledgers intact',intact,6,intact==6,'All six collectors after faults/reboots')
     claim('Remote administration and invalid assertion denied',p0['negativeAuth'],{'anonymous-admin':401,'invalid-assertion':401,'remote-dashboard':403},p0['status']=='passed','Ephemeral TLS proxy; isolated development administration, not production Entra login')
-    latency=baseline['outputLatencyP95Seconds']
-    claim('Load output p95 latency seconds',latency,thresholds['normalOutputP95LatencySeconds'],latency<=thresholds['normalOutputP95LatencySeconds'],'Event timestamp to local spool file publication; not Sentinel ingestion')
+    latency=baseline.get('outputLatencyP95Seconds')
+    valid_latency=_finite_non_negative(latency)
+    claim('Load output p95 latency seconds',latency if valid_latency else None,thresholds['normalOutputP95LatencySeconds'],valid_latency and latency<=thresholds['normalOutputP95LatencySeconds'],'Event timestamp to local spool file publication; not Sentinel ingestion')
     outage=read('hosts/Collector/outage-recovery.json')
-    claim('Relay outage drain seconds',outage['recoverySeconds'],thresholds['recoveryDeadlineSeconds'],outage['status']=='passed','Accepted source events buffered by two Linux edges during the relay stop')
+    outage_seconds=outage.get('recoverySeconds')
+    valid_outage=_finite_non_negative(outage_seconds)
+    claim('Relay outage drain seconds',outage_seconds if valid_outage else None,thresholds['recoveryDeadlineSeconds'],outage.get('status')=='passed' and valid_outage and outage_seconds<=thresholds['recoveryDeadlineSeconds'],'Accepted source events buffered by two Linux edges during the relay stop')
     crash={host:read('hosts/'+host+'/crash-recovery.json') for host in ('Collector','Linux1','Linux2')}
-    health=max(r['recoverySeconds'] for r in crash.values())
-    claim('SIGKILL process health recovery seconds',health,thresholds['recoveryDeadlineSeconds'],all(r['healthy'] for r in crash.values()) and health<=thresholds['recoveryDeadlineSeconds'],'Three Linux collectors under HTTP load; transport errors during downtime are recorded separately')
+    crash_timings=[r.get('recoverySeconds') for r in crash.values()]
+    valid_crash=len(crash_timings)==3 and all(_finite_non_negative(t) for t in crash_timings)
+    health=max(crash_timings) if valid_crash else None
+    claim('SIGKILL process health recovery seconds',health,thresholds['recoveryDeadlineSeconds'],all(r.get('healthy') is True for r in crash.values()) and valid_crash and health<=thresholds['recoveryDeadlineSeconds'],'Three Linux collectors under HTTP load; transport errors during downtime are recorded separately')
     delayed=sum(r['missing'] for r in timed['receipts'] if r['phase']=='crash.acks.json')
     claim('Acknowledged events still pending after crash drain deadline',delayed,0,delayed==0,f'{delayed} acknowledged events pending or late in the saved deadline check; eventual delivery is scored separately')
     timings=[r.get('bootToProcessSeconds') for r in windows.values()]
-    valid_timings=len(timings)==3 and all(isinstance(t,(int,float)) and not isinstance(t,bool) and math.isfinite(t) and t>=0 for t in timings)
+    valid_timings=len(timings)==3 and all(_finite_non_negative(t) for t in timings)
     win=max(timings) if valid_timings else None
     claim('Windows boot-to-process seconds',win,thresholds['recoveryDeadlineSeconds'],valid_timings and win<=thresholds['recoveryDeadlineSeconds'],'Delayed automatic startup; health was verified after startup, so this is a lower bound on recovery')
     disk=read('hosts/Collector/disk.json')
@@ -55,13 +64,18 @@ def build(root,state,manifest,thresholds):
     load=[]
     for phase,target in [('load1k',1000),('load5k',5000)]:
         sources=[read('hosts/'+host+'/'+phase+'.json') for host in ('Linux1','Linux2')]
-        load.append({'phase':phase,'aggregateTargetEps':target,'accepted':sum(s['acknowledged'] for s in sources),'sumPerSourceAcceptedEps':sum(s['acknowledgedEps'] for s in sources),'sourceReports':sources,'status':'exploratory-target-met' if sum(s['acknowledgedEps'] for s in sources)>=target else 'exploratory-below-target','note':'Compare achieved rate with the requested target. Bounded generator concurrency may limit offered rate; this does not isolate collector-only capacity.'})
+        valid_eps=all(_finite_non_negative(s.get('acknowledgedEps')) for s in sources)
+        total_eps=sum(s['acknowledgedEps'] for s in sources) if valid_eps else None
+        load.append({'phase':phase,'aggregateTargetEps':target,'accepted':sum(s['acknowledged'] for s in sources),'sumPerSourceAcceptedEps':total_eps,'sourceReports':sources,'status':'exploratory-target-met' if valid_eps and total_eps>=target else 'exploratory-below-target','note':'Compare achieved rate with the requested target. Bounded generator concurrency may limit offered rate; this does not isolate collector-only capacity.'})
     resource=[]
     for host in ('Collector','Linux1','Linux2'):
         samples=read('hosts/'+host+'/resources.json')
-        resource.append({'host':host,'sampleCount':len(samples),'peakMemoryUsedPercent':max(s['memoryUsedPercent'] for s in samples),'peakOneMinuteLoad':max(s['loadAverage'][0] for s in samples),'minimumDiskAvailableBytes':min(s['diskAvailableBytes'] for s in samples)})
+        mem_values=[s['memoryUsedPercent'] for s in samples if _finite_non_negative(s.get('memoryUsedPercent'))]
+        load_values=[s['loadAverage'][0] for s in samples if isinstance(s.get('loadAverage'),list) and s['loadAverage'] and _finite_non_negative(s['loadAverage'][0])]
+        disk_values=[s['diskAvailableBytes'] for s in samples if _finite_non_negative(s.get('diskAvailableBytes'))]
+        resource.append({'host':host,'sampleCount':len(samples),'peakMemoryUsedPercent':max(mem_values,default=None),'peakOneMinuteLoad':max(load_values,default=None),'minimumDiskAvailableBytes':min(disk_values,default=None)})
     findings=[]
-    if latency>thresholds['normalOutputP95LatencySeconds'] or any(step['status']=='exploratory-below-target' for step in load):
+    if not valid_latency or latency>thresholds['normalOutputP95LatencySeconds'] or any(step['status']=='exploratory-below-target' for step in load):
         findings.append('https://github.com/jusso-dev/Bower/issues/153')
     if delayed or not valid_timings or win>thresholds['recoveryDeadlineSeconds']:
         findings.append('https://github.com/jusso-dev/Bower/issues/154')

@@ -135,3 +135,16 @@ class PilotAssessmentTests(unittest.TestCase):
                 data = copy.deepcopy(self.reports())
                 data['policies']['linux'] = hashes
                 self.assertFalse(assessment.assess(**data)['passed'])
+
+    def test_boolean_and_non_finite_timings_fail_closed(self):
+        for bad_drain in [True, False, float('nan'), float('inf'), -1]:
+            with self.subTest(drain=bad_drain):
+                data = copy.deepcopy(self.reports())
+                data['monitor']['drainSeconds'] = bad_drain
+                self.assertFalse(assessment.assess(**data)['passed'])
+
+        group = self.reports()['destination']['windowsCampaign']
+        group['distinctIds'] = 1
+        group['rows'] = True
+        group['duplicateRows'] = False
+        self.assertFalse(assessment.distinct_destination_matches(group, 1, 'a' * 64))
