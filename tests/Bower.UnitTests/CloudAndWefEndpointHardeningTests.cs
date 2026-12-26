@@ -499,4 +499,43 @@ public sealed class CloudAndWefEndpointHardeningTests
             return Task.FromResult(true);
         }
     }
+
+    [Fact]
+    public void RelayHttp_CreateBatchHandler_DisablesDecompressionAndEnforcesTls12Floor()
+    {
+        using TemporaryDirectory directory = new();
+        using System.Security.Cryptography.ECDsa key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        System.Security.Cryptography.X509Certificates.CertificateRequest req = new("CN=relay-downstream", key, System.Security.Cryptography.HashAlgorithmName.SHA256);
+        using System.Security.Cryptography.X509Certificates.X509Certificate2 cert = req.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+        string certPath = Path.Combine(directory.Path, "client.pem");
+        string keyPath = Path.Combine(directory.Path, "client.key");
+        File.WriteAllText(certPath, cert.ExportCertificatePem());
+        File.WriteAllText(keyPath, key.ExportPkcs8PrivateKeyPem());
+
+        Bower.Collector.CollectorSettings settings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "queue.db"),
+            PolicyDirectory = directory.Path,
+            CollectorId = "edge-01",
+            RelayUrl = new Uri("https://relay.example.test:8443"),
+            RelayClientCertificateFile = certPath,
+            RelayClientKeyFile = keyPath
+        };
+
+        using Bower.Collector.Relay.RelayHttp relayHttp = new(settings);
+        using SocketsHttpHandler handler = relayHttp.CreateBatchHandler();
+        Assert.Equal(System.Net.DecompressionMethods.None, handler.AutomaticDecompression);
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+        Assert.False(handler.UseProxy);
+        Assert.Equal(
+            System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13,
+            handler.SslOptions.EnabledSslProtocols);
+
+        // Idempotent disposal must not throw.
+        relayHttp.Dispose();
+        relayHttp.Dispose();
+    }
 }

@@ -31,6 +31,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
     public const int MaximumConcurrentRequests = 16;
     public const string WsmanPath = "/wsman";
     public const string SubscriptionManagerPath = "/wsman/SubscriptionManager/WEC";
+    private static readonly TimeSpan BodyReadTimeout = TimeSpan.FromSeconds(30);
 
     private readonly CollectorSettings settings;
     private readonly WefClientCertificateAuthenticator authenticator;
@@ -222,23 +223,35 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
             }
 
             byte[]? body;
-            try
+            using (CancellationTokenSource readTimeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted))
             {
-                body = await HttpGuardHelpers.ReadBoundedAsync(
-                    context.Request.Body,
-                    WefSoapLimits.MaximumEnvelopeBytes,
-                    context.RequestAborted);
-            }
-            catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)
-            {
-                int statusCode = exception.StatusCode == StatusCodes.Status413PayloadTooLarge
-                    ? StatusCodes.Status413PayloadTooLarge
-                    : StatusCodes.Status400BadRequest;
-                string code = statusCode == StatusCodes.Status413PayloadTooLarge
-                    ? WefSoapFailures.EnvelopeTooLarge
-                    : WefSoapFailures.XmlInvalid;
-                await WriteSoapAsync(context, statusCode, WefSoapResponses.Fault(null, code, "WEF request body could not be read."));
-                return;
+                readTimeout.CancelAfter(BodyReadTimeout);
+                try
+                {
+                    body = await HttpGuardHelpers.ReadBoundedAsync(
+                        context.Request.Body,
+                        WefSoapLimits.MaximumEnvelopeBytes,
+                        readTimeout.Token);
+                }
+                catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)
+                {
+                    int statusCode = exception.StatusCode == StatusCodes.Status413PayloadTooLarge
+                        ? StatusCodes.Status413PayloadTooLarge
+                        : StatusCodes.Status400BadRequest;
+                    string code = statusCode == StatusCodes.Status413PayloadTooLarge
+                        ? WefSoapFailures.EnvelopeTooLarge
+                        : WefSoapFailures.XmlInvalid;
+                    await WriteSoapAsync(context, statusCode, WefSoapResponses.Fault(null, code, "WEF request body could not be read."));
+                    return;
+                }
+                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested && readTimeout.IsCancellationRequested)
+                {
+                    await WriteSoapAsync(
+                        context,
+                        StatusCodes.Status408RequestTimeout,
+                        WefSoapResponses.Fault(null, WefSoapFailures.XmlInvalid, "WEF request body timed out."));
+                    return;
+                }
             }
 
             if (body is null)
@@ -270,11 +283,14 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         catch (Exception exception) when (exception is not OperationCanceledException || !context.RequestAborted.IsCancellationRequested)
         {
             LogRequestFailure(logger, exception.GetType().Name);
-            context.Response.Headers.RetryAfter = "5";
-            await WriteSoapAsync(
-                context,
-                StatusCodes.Status503ServiceUnavailable,
-                WefSoapResponses.Fault(null, WefEndpointFailures.SubmitFailed, "WEF collector is temporarily unavailable; retry later."));
+            if (!context.Response.HasStarted)
+            {
+                context.Response.Headers.RetryAfter = "5";
+                await WriteSoapAsync(
+                    context,
+                    StatusCodes.Status503ServiceUnavailable,
+                    WefSoapResponses.Fault(null, WefEndpointFailures.SubmitFailed, "WEF collector is temporarily unavailable; retry later."));
+            }
         }
         finally
         {

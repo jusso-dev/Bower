@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using Bower.Abstractions;
 using Bower.Forwarding;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -35,6 +36,7 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
     public static readonly TimeSpan TunnelConnectTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan TunnelIdleTimeout = TimeSpan.FromMinutes(2);
     public static readonly TimeSpan TunnelLifetime = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan BatchReadTimeout = TimeSpan.FromSeconds(30);
 
     private readonly CollectorSettings settings;
     private readonly RelayDownstreams downstreams;
@@ -48,6 +50,7 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
     private readonly ConcurrentDictionary<string, int> tunnelsByDownstream = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource stopping = new();
     private int tunnels;
+    private int disposed;
     private WebApplication? app;
 
     public RelayListener(
@@ -91,6 +94,8 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
             options.Limits.MaxRequestBodySize = RelayProtocol.MaximumRequestBytes;
             options.Limits.MaxConcurrentConnections = 512;
             options.Limits.MaxConcurrentUpgradedConnections = MaximumTunnels;
+            options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
+            options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(60);
             Uri listen = settings.RelayListenUrl!;
             Action<ListenOptions> configure = listenOptions =>
             {
@@ -149,6 +154,12 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
+        await stopping.CancelAsync();
         if (app is not null)
         {
             await app.DisposeAsync();
@@ -188,14 +199,32 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
 
         try
         {
-            byte[] body;
-            try
+            byte[]? body;
+            using (CancellationTokenSource readTimeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted))
             {
-                body = await ReadBodyAsync(context.Request, context.RequestAborted);
+                readTimeout.CancelAfter(BatchReadTimeout);
+                try
+                {
+                    body = await HttpGuardHelpers.ReadBoundedAsync(
+                        context.Request.Body,
+                        RelayProtocol.MaximumRequestBytes,
+                        readTimeout.Token);
+                }
+                catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)
+                {
+                    await WriteErrorAsync(context, exception.StatusCode, "Relay batch could not be read.");
+                    return;
+                }
+                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested && readTimeout.IsCancellationRequested)
+                {
+                    await WriteErrorAsync(context, StatusCodes.Status408RequestTimeout, "Relay batch request body timed out.");
+                    return;
+                }
             }
-            catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)
+
+            if (body is null)
             {
-                await WriteErrorAsync(context, exception.StatusCode, "Relay batch could not be read.");
+                await WriteErrorAsync(context, StatusCodes.Status413PayloadTooLarge, "Relay batch exceeds maximum size.");
                 return;
             }
 
@@ -219,8 +248,11 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
             // Storage errors (for example SQLITE_BUSY): nothing is acknowledged, the
             // downstream keeps the batch and retries.
             LogBatchFailure(logger, exception.GetType().Name);
-            context.Response.Headers.RetryAfter = "5";
-            await WriteErrorAsync(context, StatusCodes.Status503ServiceUnavailable, "Relay storage is unavailable; retry later.");
+            if (!context.Response.HasStarted)
+            {
+                context.Response.Headers.RetryAfter = "5";
+                await WriteErrorAsync(context, StatusCodes.Status503ServiceUnavailable, "Relay storage is unavailable; retry later.");
+            }
         }
         finally
         {
@@ -380,7 +412,7 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
             }
         }
 
@@ -398,14 +430,6 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
             {
             }
         }
-    }
-
-    private static async Task<byte[]> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
-    {
-        using MemoryStream copy = new();
-        // Kestrel enforces MaxRequestBodySize (413) while this reads.
-        await request.Body.CopyToAsync(copy, cancellationToken);
-        return copy.ToArray();
     }
 
     private static Task WriteErrorAsync(HttpContext context, int statusCode, string message)

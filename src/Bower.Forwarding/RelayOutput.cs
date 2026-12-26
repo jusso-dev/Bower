@@ -23,6 +23,7 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
     /// <summary>Maximum non-destination 400/413 batch splits per delivery.</summary>
     public const int SplitBudget = 16;
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly TimeSpan MaximumRequestDuration = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan MaximumRetryAfter = TimeSpan.FromHours(1);
     private readonly HttpClient client;
@@ -58,7 +59,17 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
         int bytes = 0;
         foreach (QueuedEvent item in events)
         {
-            byte[] payload = Encoding.UTF8.GetBytes(item.Payload);
+            byte[] payload;
+            try
+            {
+                payload = StrictUtf8.GetBytes(item.Payload);
+            }
+            catch (EncoderFallbackException)
+            {
+                failures.Add(new DeliveryFailure(item.EventId, "payload-invalid-json", false, null));
+                continue;
+            }
+
             if (payload.Length > RelayProtocol.MaximumPayloadBytes)
             {
                 failures.Add(new DeliveryFailure(item.EventId, "payload-too-large", false, null));
@@ -177,7 +188,16 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
             }
             else
             {
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
+                try
+                {
+                    await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
+                }
+                catch (Exception exception) when (
+                    exception is HttpRequestException or IOException
+                        || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    // Preserve the relay's HTTP status code and Retry-After header when an error body stalls.
+                }
             }
         }
         catch (Exception exception) when (

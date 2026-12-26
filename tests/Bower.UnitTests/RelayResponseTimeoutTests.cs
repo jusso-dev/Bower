@@ -142,6 +142,46 @@ public sealed class RelayResponseTimeoutTests
         Assert.True(requests >= 3);
     }
 
+    [Fact]
+    public async Task Stalled429ErrorBodyPreservesStatusCodeAndRetryAfter_AndLoneSurrogateDeadLetters()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FakeClock clock = new(new DateTimeOffset(2026, 12, 27, 0, 0, 0, TimeSpan.Zero));
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using HttpClient client = new(new LambdaHandler((_, _) =>
+        {
+            HttpResponseMessage message = new(HttpStatusCode.TooManyRequests)
+            {
+                Content = new StreamContent(new StalledBody(started))
+            };
+            message.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(45));
+            return Task.FromResult(message);
+        }))
+        {
+            BaseAddress = new Uri("https://relay.example.test"),
+            Timeout = TimeSpan.FromMilliseconds(100)
+        };
+
+        RelayOutput output = new(client, "edge-01", clock);
+        QueuedEvent[] events =
+        [
+            new("bad-surrogate", "f0", "{\"a\":\"\uD800\"}", clock.UtcNow),
+            new("e1", "f1", "{}", clock.UtcNow)
+        ];
+
+        DeliveryResult result = await output.DeliverAsync(events, ct);
+
+        Assert.Empty(result.AcknowledgedEventIds);
+        DeliveryFailure poison = Assert.Single(result.Failures, item => item.EventId == "bad-surrogate");
+        Assert.Equal("payload-invalid-json", poison.Code);
+        Assert.False(poison.IsRetryable);
+
+        DeliveryFailure rateLimited = Assert.Single(result.Failures, item => item.EventId == "e1");
+        Assert.Equal("destination-relay-http-429", rateLimited.Code);
+        Assert.True(rateLimited.IsRetryable);
+        Assert.Equal(clock.UtcNow.AddSeconds(45), rateLimited.RetryAfter);
+    }
+
     private sealed class LambdaHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
