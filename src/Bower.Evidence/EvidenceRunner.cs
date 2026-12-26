@@ -106,6 +106,12 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
             catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
             {
             }
+            catch (Exception exception) when (!response.IsSuccessStatusCode
+                && !cancellationToken.IsCancellationRequested
+                && exception is IOException or HttpRequestException or OperationCanceledException)
+            {
+                // Preserve non-2xx HTTP status (e.g. 401/403/503) if the error body stalls or resets.
+            }
 
             return ((int)response.StatusCode, body);
         }
@@ -160,6 +166,13 @@ public sealed partial class EvidenceRunner(
         if (!TableName().IsMatch(options.Table))
         {
             throw new ArgumentException("Table must be a Log Analytics table name such as BowerSecurity_CL.");
+        }
+
+        if (BoundedResponseReader.ContainsControlCharacter(options.ApplicationName)
+            || BoundedResponseReader.ContainsControlCharacter(options.Environment)
+            || (options.WorkspaceId is not null && BoundedResponseReader.ContainsControlCharacter(options.WorkspaceId)))
+        {
+            throw new ArgumentException("Evidence options contain invalid control characters.", nameof(options));
         }
 
         if (!string.Equals(options.ProbeProfile ?? ProbeProfiles.Generic, ProbeProfiles.Generic, StringComparison.Ordinal))
@@ -507,15 +520,20 @@ public sealed partial class EvidenceRunner(
     /// </summary>
     public static SignedEvidence Parse(string json)
     {
+        if (json is not null && json.StartsWith('\uFEFF'))
+        {
+            json = json[1..];
+        }
+
         try
         {
-            SignedEvidence? evidence = JsonSerializer.Deserialize(json, EvidenceJsonContext.Default.SignedEvidence);
+            SignedEvidence? evidence = JsonSerializer.Deserialize(json!, EvidenceJsonContext.Default.SignedEvidence);
             if (evidence?.Bundle is not null)
             {
                 return evidence;
             }
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException or ArgumentNullException)
         {
         }
 

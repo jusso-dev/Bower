@@ -198,7 +198,7 @@ public static class HttpGuardHelpers
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        byte[] buffer = new byte[Math.Min(maximumBytes + 1, 8192)];
+        byte[] buffer = new byte[(int)Math.Min((long)maximumBytes + 1, 8192)];
         using MemoryStream copy = new();
         try
         {

@@ -84,14 +84,15 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
         try
         {
             using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
-            string? body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, attemptCts.Token);
             if (!response.IsSuccessStatusCode)
             {
+                string? errorBody = await ReadBestEffortErrorBodyAsync(response.Content, attemptCts.Token, cancellationToken);
                 // Only the error code is kept; bodies can echo query text. Gateways can answer
-                // with an empty, oversized or HTML body: fall back to the status code.
-                return new QueryRows([], (body is null ? null : ErrorCode(body)) ?? $"http-{(int)response.StatusCode}");
+                // with an empty, oversized, stalled or HTML body: fall back to the status code.
+                return new QueryRows([], (errorBody is null ? null : ErrorCode(errorBody)) ?? $"http-{(int)response.StatusCode}");
             }
 
+            string? body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, attemptCts.Token);
             return body is null ? Invalid : Parse(body);
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && attemptCts.IsCancellationRequested)
@@ -100,14 +101,36 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
         }
     }
 
+    private static async Task<string?> ReadBestEffortErrorBodyAsync(
+        HttpContent content,
+        CancellationToken attemptToken,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            return await BoundedResponseReader.ReadStringAsync(content, MaximumResponseBytes, attemptToken);
+        }
+        catch (Exception exception) when ((exception is IOException or HttpRequestException && !callerToken.IsCancellationRequested)
+            || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
+        {
+            return null;
+        }
+    }
+
     private static string? ErrorCode(string body)
     {
         try
         {
-            return JsonNode.Parse(body, documentOptions: QueryDocumentOptions)?["error"]?["code"] is JsonValue code
+            if (JsonNode.Parse(body, documentOptions: QueryDocumentOptions)?["error"]?["code"] is JsonValue code
                 && code.TryGetValue(out string? text)
-                    ? text
-                    : null;
+                && !string.IsNullOrWhiteSpace(text)
+                && text.Length <= 128
+                && !BoundedResponseReader.ContainsControlCharacter(text))
+            {
+                return text;
+            }
+
+            return null;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
         {
@@ -309,8 +332,13 @@ internal static class BoundedResponseReader
             $"The request was canceled due to the configured timeout of {timeout.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)} seconds elapsing.",
             new TimeoutException($"HTTP request timed out after {timeout.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)} seconds.", inner));
 
-    public static bool ContainsControlCharacter(string value)
+    public static bool ContainsControlCharacter(string? value)
     {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
         foreach (char character in value)
         {
             if (char.IsControl(character))

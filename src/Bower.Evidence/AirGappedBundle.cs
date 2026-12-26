@@ -126,6 +126,12 @@ public static class AirGappedBundle
             throw new ArgumentException($"Encryption key must be exactly {AesKeyBytes} bytes (AES-256-GCM).", nameof(encryptionKey));
         }
 
+        if (BoundedResponseReader.ContainsControlCharacter(manifestTemplate.BundleId)
+            || BoundedResponseReader.ContainsControlCharacter(manifestTemplate.CollectorId))
+        {
+            throw new ArgumentException("Bundle manifest identity fields contain invalid control characters.", nameof(manifestTemplate));
+        }
+
         StringBuilder ndjson = new();
         long count = 0;
         foreach (string line in redactedEventJsonLines)
@@ -354,6 +360,8 @@ public static class AirGappedBundle
 
                 if (string.IsNullOrWhiteSpace(manifest.BundleId)
                     || string.IsNullOrWhiteSpace(manifest.CollectorId)
+                    || BoundedResponseReader.ContainsControlCharacter(manifest.BundleId)
+                    || BoundedResponseReader.ContainsControlCharacter(manifest.CollectorId)
                     || manifest.BundleSequence < 1
                     || manifest.EventCount < 0
                     || manifest.FromLedgerSequence < 0
@@ -421,22 +429,32 @@ public static class AirGappedBundle
                     plainBytes = rawPayload;
                 }
 
-                string actualEventsHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(plainBytes));
-                if (!string.Equals(actualEventsHash, manifest.EventsSha256, StringComparison.Ordinal))
+                bool transferred = false;
+                try
                 {
-                    CryptographicOperations.ZeroMemory(plainBytes);
-                    return Invalid("Event payload digest does not match signed manifest.");
-                }
+                    string actualEventsHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(plainBytes));
+                    if (!string.Equals(actualEventsHash, manifest.EventsSha256, StringComparison.Ordinal))
+                    {
+                        return Invalid("Event payload digest does not match signed manifest.");
+                    }
 
-                long actualLines = CountNonEmptyLines(plainBytes);
-                if (actualLines != manifest.EventCount)
+                    long actualLines = CountNonEmptyLines(plainBytes);
+                    if (actualLines != manifest.EventCount)
+                    {
+                        return Invalid($"Event count mismatch: manifest declares {manifest.EventCount}, payload has {actualLines}.");
+                    }
+
+                    verifiedPlainBytes = plainBytes;
+                    transferred = true;
+                    return new AirGappedBundleVerification(true, null, manifest, bundleHash, signedReport);
+                }
+                finally
                 {
-                    CryptographicOperations.ZeroMemory(plainBytes);
-                    return Invalid($"Event count mismatch: manifest declares {manifest.EventCount}, payload has {actualLines}.");
+                    if (!transferred)
+                    {
+                        CryptographicOperations.ZeroMemory(plainBytes);
+                    }
                 }
-
-                verifiedPlainBytes = plainBytes;
-                return new AirGappedBundleVerification(true, null, manifest, bundleHash, signedReport);
             }
         }
         catch (Exception exception) when (exception is InvalidDataException or JsonException or CryptographicException or IOException or UnauthorizedAccessException)
