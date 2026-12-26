@@ -29,6 +29,8 @@ export function EndpointControlsPage() {
   const api = useApi();
   const { canApprove, canAdminister } = useAccess();
   const [tab, setTab] = useState<ControlTab>("scopes");
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [scopeDecisionReason, setScopeDecisionReason] = useState("");
@@ -66,7 +68,29 @@ export function EndpointControlsPage() {
   const [bulkReason, setBulkReason] = useState("");
   const [bulkResult, setBulkResult] = useState<FleetBulkActionResult | null>(null);
 
+  async function refreshAll() {
+    setRefreshing(true);
+    try {
+      await Promise.all([scopes.revalidate(), configs.revalidate()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  function parseIntegerInRange(raw: string, min: number, max: number): number | null {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+      return null;
+    }
+    return parsed;
+  }
+
   async function runAction(action: () => Promise<void>, successText: string) {
+    setBusy(true);
     setError(null);
     setMessage(null);
     try {
@@ -74,6 +98,8 @@ export function EndpointControlsPage() {
       setMessage(successText);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -82,6 +108,22 @@ export function EndpointControlsPage() {
       title="Endpoint controls"
       description="Manage signed producer scopes, collector AMA/output settings, and fleet bulk operations."
     >
+      <div className="fleet-updated">
+        <p>Managed scopes, collector configs and fleet operations</p>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || scopes.loading || configs.loading}
+          onClick={() => void refreshAll()}
+        >
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {((scopes.refreshError && scopes.data) || (configs.refreshError && configs.data)) && (
+        <div className="alert" role="status">
+          Could not refresh endpoint controls. Showing what was last loaded.
+        </div>
+      )}
       <div className="button-row" role="tablist" aria-label="Control sections">
         {(
           [
@@ -92,8 +134,10 @@ export function EndpointControlsPage() {
         ).map(([id, label]) => (
           <button
             key={id}
+            id={`endpoint-tab-${id}`}
             role="tab"
             aria-selected={tab === id}
+            aria-controls={`endpoint-panel-${id}`}
             type="button"
             className={`button ${tab === id ? "button--primary" : "button--secondary"}`}
             onClick={() => setTab(id)}
@@ -115,7 +159,12 @@ export function EndpointControlsPage() {
       )}
 
       {tab === "scopes" && (
-        <section className="sheet sheet-body section-gap" aria-label="Managed producer scopes">
+        <section
+          id="endpoint-panel-scopes"
+          role="tabpanel"
+          aria-labelledby="endpoint-tab-scopes"
+          className="sheet sheet-body section-gap"
+        >
           <h2>Request producer scope (dev-team app onboarding)</h2>
           <p>
             Propose an exact application identity tuple. A second reviewer with Approver or
@@ -125,21 +174,30 @@ export function EndpointControlsPage() {
             className="parser-form"
             onSubmit={(event) => {
               event.preventDefault();
+              const env = scopeEnv.trim();
+              const producer = scopeProducer.trim();
+              const app = scopeApp.trim();
+              const appEnv = scopeAppEnv.trim();
+              const reason = scopeReason.trim();
+              if (!env || !producer || !app || !appEnv || !reason) {
+                setError("Complete all required producer scope fields and enter a reason.");
+                return;
+              }
               void runAction(async () => {
                 await api("/api/producer-scopes", {
                   method: "POST",
                   body: JSON.stringify({
-                    environment: scopeEnv,
-                    producer: scopeProducer,
-                    applicationName: scopeApp,
-                    applicationEnvironment: scopeAppEnv,
-                    collectorId: scopeCollectorId || null,
-                    reason: scopeReason
+                    environment: env,
+                    producer,
+                    applicationName: app,
+                    applicationEnvironment: appEnv,
+                    collectorId: scopeCollectorId.trim() || null,
+                    reason
                   })
                 });
                 setScopeApp("");
                 setScopeReason("");
-                scopes.reload();
+                void scopes.reload();
               }, "Producer scope request submitted for approval.");
             }}
           >
@@ -181,8 +239,8 @@ export function EndpointControlsPage() {
                 required
               />
             </label>
-            <button className="button button--primary" type="submit">
-              Request scope
+            <button className="button button--primary" type="submit" disabled={busy}>
+              {busy ? "Submitting…" : "Request scope"}
             </button>
           </form>
 
@@ -232,87 +290,91 @@ export function EndpointControlsPage() {
                         <td data-label="Actions" className="button-row">
                           {item.status === "Pending" && canApprove && (
                             <>
-                              <button
-                                className="button button--primary"
-                                type="button"
-                                onClick={() => {
-                                  const reason = scopeDecisionReason.trim();
-                                  if (!reason) {
-                                    setError("Enter a decision reason before approving.");
-                                    return;
-                                  }
-                                  void runAction(async () => {
-                                    await api(`/api/producer-scopes/${encodeURIComponent(item.id)}/approve`, {
-                                      method: "POST",
-                                      body: JSON.stringify({ reason })
-                                    });
-                                    setScopeDecisionReason("");
-                                    scopes.reload();
-                                  }, `Approved scope for ${item.applicationName}.`);
-                                }}
-                              >
-                                Approve
-                              </button>
+                                <button
+                                  className="button button--primary"
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    const reason = scopeDecisionReason.trim();
+                                    if (!reason) {
+                                      setError("Enter a decision reason before approving.");
+                                      return;
+                                    }
+                                    void runAction(async () => {
+                                      await api(`/api/producer-scopes/${encodeURIComponent(item.id)}/approve`, {
+                                        method: "POST",
+                                        body: JSON.stringify({ reason })
+                                      });
+                                      setScopeDecisionReason("");
+                                      void scopes.reload();
+                                    }, `Approved scope for ${item.applicationName}.`);
+                                  }}
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  className="button button--secondary"
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    const reason = scopeDecisionReason.trim();
+                                    if (!reason) {
+                                      setError("Enter a decision reason before rejecting.");
+                                      return;
+                                    }
+                                    void runAction(async () => {
+                                      await api(`/api/producer-scopes/${encodeURIComponent(item.id)}/reject`, {
+                                        method: "POST",
+                                        body: JSON.stringify({ reason })
+                                      });
+                                      setScopeDecisionReason("");
+                                      void scopes.reload();
+                                    }, `Rejected scope for ${item.applicationName}.`);
+                                  }}
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {item.status === "Approved" && canAdminister && (
                               <button
                                 className="button button--secondary"
                                 type="button"
+                                disabled={busy}
                                 onClick={() => {
                                   const reason = scopeDecisionReason.trim();
                                   if (!reason) {
-                                    setError("Enter a decision reason before rejecting.");
+                                    setError("Enter a decision reason before revoking.");
                                     return;
                                   }
                                   void runAction(async () => {
-                                    await api(`/api/producer-scopes/${encodeURIComponent(item.id)}/reject`, {
+                                    await api(`/api/producer-scopes/${encodeURIComponent(item.id)}/revoke`, {
                                       method: "POST",
                                       body: JSON.stringify({ reason })
                                     });
                                     setScopeDecisionReason("");
-                                    scopes.reload();
-                                  }, `Rejected scope for ${item.applicationName}.`);
+                                    void scopes.reload();
+                                  }, `Revoked scope for ${item.applicationName}.`);
                                 }}
                               >
-                                Reject
+                                Revoke
                               </button>
-                            </>
-                          )}
-                          {item.status === "Approved" && canAdminister && (
+                            )}
                             <button
                               className="button button--secondary"
                               type="button"
-                              onClick={() => {
-                                const reason = scopeDecisionReason.trim();
-                                if (!reason) {
-                                  setError("Enter a decision reason before revoking.");
-                                  return;
-                                }
+                              disabled={busy}
+                              onClick={() =>
                                 void runAction(async () => {
-                                  await api(`/api/producer-scopes/${encodeURIComponent(item.id)}/revoke`, {
-                                    method: "POST",
-                                    body: JSON.stringify({ reason })
-                                  });
-                                  setScopeDecisionReason("");
-                                  scopes.reload();
-                                }, `Revoked scope for ${item.applicationName}.`);
-                              }}
+                                  const kit = await api<ProducerScopeOnboardingKit>(
+                                    `/api/producer-scopes/${encodeURIComponent(item.id)}/onboarding`
+                                  );
+                                  setOnboarding(kit);
+                                }, `Loaded dev onboarding kit for ${item.applicationName}.`)
+                              }
                             >
-                              Revoke
+                              Dev kit
                             </button>
-                          )}
-                          <button
-                            className="button button--secondary"
-                            type="button"
-                            onClick={() =>
-                              void runAction(async () => {
-                                const kit = await api<ProducerScopeOnboardingKit>(
-                                  `/api/producer-scopes/${encodeURIComponent(item.id)}/onboarding`
-                                );
-                                setOnboarding(kit);
-                              }, `Loaded dev onboarding kit for ${item.applicationName}.`)
-                            }
-                          >
-                            Dev kit
-                          </button>
                         </td>
                       </tr>
                     ))}
@@ -331,11 +393,15 @@ export function EndpointControlsPage() {
               <p>
                 <strong>Target:</strong> {onboarding.collectorHint} · <strong>Pack:</strong> {onboarding.packId}
               </p>
-              <h4>.NET (`Bower.Sdk`)</h4>
+              <h4>
+                .NET (<code>Bower.Sdk</code>)
+              </h4>
               <pre className="code-block" tabIndex={0}>
                 {onboarding.dotNetSnippet}
               </pre>
-              <h4>Smoke test (`curl`)</h4>
+              <h4>
+                Smoke test (<code>curl</code>)
+              </h4>
               <pre className="code-block" tabIndex={0}>
                 {onboarding.curlSnippet}
               </pre>
@@ -349,28 +415,50 @@ export function EndpointControlsPage() {
       )}
 
       {tab === "configs" && (
-        <section className="sheet sheet-body section-gap" aria-label="Managed collector endpoint configuration">
+        <section
+          id="endpoint-panel-configs"
+          role="tabpanel"
+          aria-labelledby="endpoint-tab-configs"
+          className="sheet sheet-body section-gap"
+        >
           <h2>Propose collector endpoint & AMA output configuration</h2>
           <form
             className="parser-form"
             onSubmit={(event) => {
               event.preventDefault();
+              const env = cfgEnv.trim();
+              const reason = cfgReason.trim();
+              if (!env || !reason) {
+                setError("Enter an environment and a reason before proposing configuration.");
+                return;
+              }
+              const parsedRate = parseIntegerInRange(cfgRate, 1, 100000);
+              if (parsedRate === null) {
+                setError("Ingest rate per minute must be a whole number between 1 and 100000.");
+                return;
+              }
+              const parsedMaxBytes =
+                cfgOutput === "ama-syslog" ? parseIntegerInRange(cfgMaxBytes, 1024, 65507) : null;
+              if (cfgOutput === "ama-syslog" && parsedMaxBytes === null) {
+                setError("AMA syslog max bytes must be a whole number between 1024 and 65507.");
+                return;
+              }
               void runAction(async () => {
                 await api("/api/endpoint-configs", {
                   method: "POST",
                   body: JSON.stringify({
-                    environment: cfgEnv,
-                    collectorId: cfgCollectorId || null,
+                    environment: env,
+                    collectorId: cfgCollectorId.trim() || null,
                     outputMode: cfgOutput,
                     amaSyslogFacility: cfgOutput === "ama-syslog" ? cfgFacility : null,
-                    amaSyslogMaxBytes: cfgOutput === "ama-syslog" ? Number(cfgMaxBytes) : null,
-                    ingestRatePerMinute: Number(cfgRate),
+                    amaSyslogMaxBytes: parsedMaxBytes,
+                    ingestRatePerMinute: parsedRate,
                     intakePaused: cfgPaused,
-                    reason: cfgReason
+                    reason
                   })
                 });
                 setCfgReason("");
-                configs.reload();
+                void configs.reload();
               }, "Endpoint configuration submitted for four-eyes approval.");
             }}
           >
@@ -448,8 +536,8 @@ export function EndpointControlsPage() {
                 required
               />
             </label>
-            <button className="button button--primary" type="submit">
-              Propose config
+            <button className="button button--primary" type="submit" disabled={busy}>
+              {busy ? "Submitting…" : "Propose config"}
             </button>
           </form>
 
@@ -498,6 +586,7 @@ export function EndpointControlsPage() {
                               <button
                                 className="button button--primary"
                                 type="button"
+                                disabled={busy}
                                 onClick={() => {
                                   const reason = cfgDecisionReason.trim();
                                   if (!reason) {
@@ -510,7 +599,7 @@ export function EndpointControlsPage() {
                                       body: JSON.stringify({ reason })
                                     });
                                     setCfgDecisionReason("");
-                                    configs.reload();
+                                    void configs.reload();
                                   }, `Approved endpoint config ${item.id}.`);
                                 }}
                               >
@@ -519,6 +608,7 @@ export function EndpointControlsPage() {
                               <button
                                 className="button button--secondary"
                                 type="button"
+                                disabled={busy}
                                 onClick={() => {
                                   const reason = cfgDecisionReason.trim();
                                   if (!reason) {
@@ -531,7 +621,7 @@ export function EndpointControlsPage() {
                                       body: JSON.stringify({ reason })
                                     });
                                     setCfgDecisionReason("");
-                                    configs.reload();
+                                    void configs.reload();
                                   }, `Rejected endpoint config ${item.id}.`);
                                 }}
                               >
@@ -542,6 +632,7 @@ export function EndpointControlsPage() {
                           <button
                             className="button button--secondary"
                             type="button"
+                            disabled={busy}
                             onClick={() =>
                               void runAction(async () => {
                                 const preview = await api<CollectorEndpointConfigEnvPreview>(
@@ -565,7 +656,9 @@ export function EndpointControlsPage() {
 
           {envPreview && (
             <div className="sheet sheet-body section-gap">
-              <h3>Exportable `/etc/bower/bower.env`</h3>
+              <h3>
+                Exportable <code>/etc/bower/bower.env</code>
+              </h3>
               <pre className="code-block" tabIndex={0}>
                 {envPreview.envContent}
               </pre>
@@ -575,7 +668,12 @@ export function EndpointControlsPage() {
       )}
 
       {tab === "bulk" && (
-        <section className="sheet sheet-body section-gap" aria-label="Fleet bulk actions">
+        <section
+          id="endpoint-panel-bulk"
+          role="tabpanel"
+          aria-labelledby="endpoint-tab-bulk"
+          className="sheet sheet-body section-gap"
+        >
           <h2>Fleet & environment bulk controls</h2>
           <div className="parser-form">
             <label>
@@ -583,7 +681,7 @@ export function EndpointControlsPage() {
               <input value={bulkEnv} onChange={(e) => setBulkEnv(e.target.value)} required />
             </label>
             <label>
-              Max collectors (canary batch cap, 1–100)
+              Max collectors (canary batch cap, 1 to 100)
               <input
                 type="number"
                 min={1}
@@ -619,20 +717,31 @@ export function EndpointControlsPage() {
             <button
               className="button button--primary"
               type="button"
-              onClick={() =>
+              disabled={busy}
+              onClick={() => {
+                const env = bulkEnv.trim();
+                const maxCollectors = parseIntegerInRange(bulkMaxCollectors, 1, 100);
+                if (!env) {
+                  setError("Enter a target environment first.");
+                  return;
+                }
+                if (maxCollectors === null) {
+                  setError("Max collectors must be a whole number between 1 and 100.");
+                  return;
+                }
                 void runAction(async () => {
                   const res = await api<FleetBulkActionResult>("/api/fleet/bulk/command", {
                     method: "POST",
                     body: JSON.stringify({
-                      environment: bulkEnv,
+                      environment: env,
                       command: bulkCommand,
-                      maxCollectors: Number(bulkMaxCollectors),
-                      reason: bulkReason || `Bulk ${bulkCommand}`
+                      maxCollectors,
+                      reason: bulkReason.trim() || `Bulk ${bulkCommand}`
                     })
                   });
                   setBulkResult(res);
-                }, `Issued bulk command '${bulkCommand}' to ${bulkEnv}.`)
-              }
+                }, `Issued bulk command '${bulkCommand}' to ${env}.`);
+              }}
             >
               Run bulk command
             </button>
@@ -649,20 +758,36 @@ export function EndpointControlsPage() {
             <button
               className="button button--secondary"
               type="button"
-              onClick={() =>
+              disabled={busy}
+              onClick={() => {
+                const env = bulkEnv.trim();
+                const policyHash = bulkPolicyHash.trim();
+                const maxCollectors = parseIntegerInRange(bulkMaxCollectors, 1, 100);
+                if (!env) {
+                  setError("Enter a target environment first.");
+                  return;
+                }
+                if (!policyHash) {
+                  setError("Enter a policy hash before assigning.");
+                  return;
+                }
+                if (maxCollectors === null) {
+                  setError("Max collectors must be a whole number between 1 and 100.");
+                  return;
+                }
                 void runAction(async () => {
                   const res = await api<FleetBulkActionResult>("/api/fleet/bulk/policy", {
                     method: "POST",
                     body: JSON.stringify({
-                      environment: bulkEnv,
-                      policyHash: bulkPolicyHash,
-                      maxCollectors: Number(bulkMaxCollectors),
-                      reason: bulkReason || "Bulk policy rollout"
+                      environment: env,
+                      policyHash,
+                      maxCollectors,
+                      reason: bulkReason.trim() || "Bulk policy rollout"
                     })
                   });
                   setBulkResult(res);
-                }, `Assigned policy hash across ${bulkEnv}.`)
-              }
+                }, `Assigned policy hash across ${env}.`);
+              }}
             >
               Assign policy
             </button>
@@ -679,20 +804,36 @@ export function EndpointControlsPage() {
             <button
               className="button button--secondary"
               type="button"
-              onClick={() =>
+              disabled={busy}
+              onClick={() => {
+                const env = bulkEnv.trim();
+                const versionId = bulkProfileVersionId.trim();
+                const maxCollectors = parseIntegerInRange(bulkMaxCollectors, 1, 100);
+                if (!env) {
+                  setError("Enter a target environment first.");
+                  return;
+                }
+                if (!versionId) {
+                  setError("Enter an approved privacy profile version ID before assigning.");
+                  return;
+                }
+                if (maxCollectors === null) {
+                  setError("Max collectors must be a whole number between 1 and 100.");
+                  return;
+                }
                 void runAction(async () => {
                   const res = await api<FleetBulkActionResult>("/api/fleet/bulk/privacy-profile", {
                     method: "POST",
                     body: JSON.stringify({
-                      environment: bulkEnv,
-                      versionId: bulkProfileVersionId,
-                      maxCollectors: Number(bulkMaxCollectors),
-                      reason: bulkReason || "Bulk privacy profile rollout"
+                      environment: env,
+                      versionId,
+                      maxCollectors,
+                      reason: bulkReason.trim() || "Bulk privacy profile rollout"
                     })
                   });
                   setBulkResult(res);
-                }, `Assigned privacy profile across ${bulkEnv}.`)
-              }
+                }, `Assigned privacy profile across ${env}.`);
+              }}
             >
               Assign privacy profile
             </button>

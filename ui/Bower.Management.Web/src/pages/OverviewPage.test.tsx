@@ -265,6 +265,40 @@ describe("Overview page", () => {
     expect(await screen.findByText("No fleet exceptions")).toBeTruthy();
     expect(attempts).toBe(2);
   });
+
+  it("refreshes fleet posture on demand and keeps stale data visible if refresh fails", async () => {
+    let attempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return json({
+            objectId: "viewer-oid",
+            roles: ["Bower.Viewer"],
+            displayName: "Morgan Lee",
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/overview") {
+          attempts += 1;
+          return attempts === 1
+            ? json(healthyOverview)
+            : json({ error: "Upstream refresh timeout." }, 503);
+        }
+        return json({}, 404);
+      })
+    );
+    renderApp();
+
+    expect(await screen.findByText("No fleet exceptions")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    const notice = await screen.findByText("Could not refresh fleet posture. Showing what was last loaded.");
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(screen.getByText("No fleet exceptions")).toBeTruthy();
+    expect(attempts).toBe(2);
+  });
 });
 
 function renderApp() {

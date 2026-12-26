@@ -149,4 +149,91 @@ describe("EndpointControlsPage", () => {
       body: JSON.stringify({ reason: "CHG-4219 decommissioned" })
     });
   });
+
+  it("validates bulk policy/profile inputs and max collectors before posting", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/access/me")) {
+        return json({
+          objectId: "admin-1",
+          displayName: "Admin",
+          roles: ["Bower.Administrator"],
+          developmentAuthentication: true
+        });
+      }
+      if (url.includes("/api/producer-scopes") || url.includes("/api/endpoint-configs")) {
+        return json([]);
+      }
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <EndpointControlsPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Fleet bulk actions" }));
+    expect(screen.getByRole("tabpanel")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Assign policy" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Enter a policy hash before assigning.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Assign privacy profile" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Enter an approved privacy profile version ID before assigning."
+    );
+
+    fireEvent.change(screen.getByLabelText("Max collectors (canary batch cap, 1 to 100)"), {
+      target: { value: "0" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run bulk command" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Max collectors must be a whole number between 1 and 100."
+    );
+
+    const bulkCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/fleet/bulk/"));
+    expect(bulkCalls).toHaveLength(0);
+  });
+
+  it("shows a stale banner when refreshing scopes fails", async () => {
+    let scopeLoads = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/access/me")) {
+          return json({
+            objectId: "admin-1",
+            displayName: "Admin",
+            roles: ["Bower.Administrator"],
+            developmentAuthentication: true
+          });
+        }
+        if (url.includes("/api/producer-scopes")) {
+          scopeLoads += 1;
+          return scopeLoads === 1 ? json([]) : json({ error: "Scope refresh error" }, 503);
+        }
+        if (url.includes("/api/endpoint-configs")) {
+          return json([]);
+        }
+        return json({});
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <EndpointControlsPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText("No managed producer scopes yet.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect((await screen.findByRole("status")).textContent).toContain("Could not refresh endpoint controls.");
+  });
 });

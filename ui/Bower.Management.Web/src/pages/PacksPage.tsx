@@ -22,8 +22,18 @@ export function PacksPage() {
   const [targetEnvironment, setTargetEnvironment] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<PackInstallRequestRecord | null>(null);
+
+  async function refreshAll() {
+    setRefreshing(true);
+    try {
+      await Promise.all([gallery.revalidate(), requests.revalidate()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function startInstall(pack: PackGalleryItem, defaultGroup: string) {
     setInstallingKey(`${pack.id}@${pack.version}`);
@@ -72,6 +82,22 @@ export function PacksPage() {
       title="Signed packs"
       description="Browse cryptographically verified telemetry packs, inspect what events they keep and redact, and request installation to a collector group through Approvals."
     >
+      <div className="fleet-updated">
+        <p>Verified pack gallery and install requests</p>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || gallery.loading || requests.loading}
+          onClick={() => void refreshAll()}
+        >
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {((gallery.refreshError && gallery.data) || (requests.refreshError && requests.data)) && (
+        <div className="alert" role="status">
+          Could not refresh pack gallery or install requests. Showing what was last loaded.
+        </div>
+      )}
       {error && (
         <div className="alert alert--danger" role="alert">
           {error}
@@ -217,6 +243,7 @@ export function PacksPage() {
                                 <label htmlFor={`group-${key}`}>Collector group</label>
                                 <select
                                   id={`group-${key}`}
+                                  autoFocus
                                   value={targetEnvironment}
                                   onChange={(event) => setTargetEnvironment(event.target.value)}
                                 >

@@ -197,4 +197,53 @@ describe("PacksPage", () => {
       expect(screen.getByText(/Pack install submitted for approval/i)).toBeTruthy();
     });
   });
+
+  it("refreshes the gallery on demand and shows a stale banner when refresh fails", async () => {
+    let packFetches = 0;
+    fetchMock.mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/access/me")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              objectId: "op-1",
+              displayName: "Alex Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: true
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      if (url.endsWith("/api/packs")) {
+        packFetches += 1;
+        return Promise.resolve(
+          packFetches === 1
+            ? new Response(JSON.stringify(galleryFixture), { status: 200 })
+            : new Response(JSON.stringify({ error: "Gallery temporarily unavailable" }), { status: 503 })
+        );
+      }
+      if (url.endsWith("/api/packs/install-requests")) {
+        return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+      }
+      return Promise.resolve(new Response("Not found", { status: 404 }));
+    });
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/packs"]}>
+          <App />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText("Linux SSH Gateway")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    const notice = await screen.findByText(
+      "Could not refresh pack gallery or install requests. Showing what was last loaded."
+    );
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(screen.getByText("Linux SSH Gateway")).toBeTruthy();
+  });
 });
