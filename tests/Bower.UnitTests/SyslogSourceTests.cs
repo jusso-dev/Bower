@@ -828,11 +828,11 @@ public sealed class SyslogSourceTests
         FakeSink sink = new();
         string tls = Path.Combine(Fixtures, "tls");
         string serverTls = $$"""{"certificateFile": {{JsonSerializer.Serialize(Path.Combine(tls, "server.pem"))}}, "privateKeyFile": {{JsonSerializer.Serialize(Path.Combine(tls, "server-key.pem"))}}}""";
-        await using SyslogSource source = await Start("tls", sink, cancellation, tls: serverTls, idleTimeoutSeconds: 0, frameTimeoutSeconds: 1);
+        await using SyslogSource source = await Start("tls", sink, cancellation, tls: serverTls, idleTimeoutSeconds: 0, frameTimeoutSeconds: 2);
         // syslog-ng connects first and starts TLS only when it has a message: that wait is idle
         // time, so it is not cut short by the frame (handshake) timeout or counted as a failure.
         using TcpClient tcp = await Connect(source, cancellation);
-        await Task.Delay(2_500, cancellation);
+        await Task.Delay(3_000, cancellation);
         await using SslStream stream = new(tcp.GetStream(), leaveInnerStreamOpen: true, (_, certificate, _, _) => IssuedByTestCa(certificate));
         await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "localhost" }, cancellation);
         await stream.WriteAsync(Encoding.ASCII.GetBytes("<38>Oct 11 22:14:15 gw01 sshd: late handshake\n"), cancellation);

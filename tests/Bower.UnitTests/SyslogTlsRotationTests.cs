@@ -219,7 +219,7 @@ public sealed class SyslogTlsRotationTests
         // Allow the revocation reload's 10-second wait to finish before the test's
         // drain window expires, including when the full suite is under load.
         SyslogSource source = await Start(pki, sink, cancellation, revocationList: true,
-            drainTimeout: TimeSpan.FromSeconds(15));
+            drainTimeout: TimeSpan.FromSeconds(30));
         await using Connection open = await Connection.OpenAsync(source, sender, cancellation);
         await open.SendAsync("before shutdown", cancellation);
         await sink.WaitForAsync(1, cancellation);

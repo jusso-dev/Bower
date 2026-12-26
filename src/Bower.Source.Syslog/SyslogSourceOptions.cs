@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -188,7 +189,32 @@ public static class SyslogSourceConfigurationLoader
             throw new InvalidDataException("Syslog source configuration file exceeds 256 KiB.");
         }
 
-        return Parse(File.ReadAllText(path));
+        return Parse(ReadBoundedUtf8(path, MaximumBytes));
+    }
+
+    private static string ReadBoundedUtf8(string path, int maximumBytes)
+    {
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using MemoryStream copy = new();
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (copy.Length + read > maximumBytes)
+            {
+                throw new InvalidDataException("Syslog source configuration file exceeds 256 KiB.");
+            }
+
+            copy.Write(buffer, 0, read);
+        }
+
+        ReadOnlySpan<byte> span = copy.GetBuffer().AsSpan(0, (int)copy.Length);
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        return Encoding.UTF8.GetString(span);
     }
 
     public static SyslogSourceConfiguration Parse(string json)

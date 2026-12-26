@@ -25,12 +25,13 @@ public sealed record DockerLogCursor(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FileId = null)
 {
     public const int CurrentSchemaVersion = 1;
+    private const int MaximumCursorChars = 16 * 1024;
 
     public string Serialize() => JsonSerializer.Serialize(this, DockerCursorJsonContext.Default.DockerLogCursor);
 
     public static DockerLogCursor? Deserialize(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value) || value.Length > MaximumCursorChars)
         {
             return null;
         }
@@ -103,6 +104,9 @@ public static class DockerJsonLogReader
     {
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumLineBytes, 0);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumRecordsPerBatch, 0);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumBytesPerBatch, 0);
 
         using FileTailHandle? current = FileTailHandle.OpenWithPrefixIdentity(container.LogPath);
         FileTailHandle? rotated = null;

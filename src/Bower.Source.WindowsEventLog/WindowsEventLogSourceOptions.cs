@@ -1,5 +1,7 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Bower.Abstractions;
 
 namespace Bower.Source.WindowsEventLog;
 
@@ -68,7 +70,20 @@ public static class WindowsEventLogSourceConfigurationLoader
             throw new InvalidDataException("Windows Event Log source configuration file exceeds 256 KiB.");
         }
 
-        return Parse(File.ReadAllText(path));
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[]? bytes = HttpGuardHelpers.ReadBoundedAsync(stream, MaximumBytes, CancellationToken.None).GetAwaiter().GetResult();
+        if (bytes is null)
+        {
+            throw new InvalidDataException("Windows Event Log source configuration file exceeds 256 KiB.");
+        }
+
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        return Parse(Encoding.UTF8.GetString(span));
     }
 
     public static WindowsEventLogSourceConfiguration Parse(string json)
