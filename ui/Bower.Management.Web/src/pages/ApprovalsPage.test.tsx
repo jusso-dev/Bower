@@ -1,0 +1,121 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AuthenticationProvider } from "../auth";
+import { AccessProvider } from "../hooks/useAccess";
+import type { Access, Collector } from "../types";
+import { ApprovalsPage } from "./ApprovalsPage";
+
+const pendingCollector: Collector = {
+  id: "edge-syd-01",
+  machineName: "app-syd-01",
+  environment: "production",
+  version: "0.1.0",
+  status: "Pending",
+  principalObjectId: "enrolled:edge-syd-01",
+  firstSeenAt: "2026-12-26T01:00:00Z",
+  lastSeenAt: "2026-12-26T01:05:00Z",
+  configurationHash: "sha256:cfg",
+  policyHash: "sha256:pol",
+  queueDepth: 0,
+  deliveryStatus: "unknown",
+  sources: [],
+  outputs: []
+};
+
+function respond(value: unknown, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "Content-Type": "application/json" }
+  });
+}
+
+function renderApprovals(access: Access) {
+  return render(
+    <AuthenticationProvider>
+      <MemoryRouter>
+        <AccessProvider data={access} loading={false} error={null} reload={() => {}}>
+          <ApprovalsPage />
+        </AccessProvider>
+      </MemoryRouter>
+    </AuthenticationProvider>
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("ApprovalsPage", () => {
+  it("shows read-only guidance for viewers and hides decision buttons", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/collectors?status=Pending")) {
+          return respond([pendingCollector]);
+        }
+        return respond([]);
+      })
+    );
+
+    renderApprovals({
+      objectId: "viewer-1",
+      displayName: "Casey Viewer",
+      roles: ["Bower.Viewer"],
+      developmentAuthentication: false
+    });
+
+    expect(await screen.findByText("app-syd-01")).toBeTruthy();
+    expect(screen.getByText(/Viewing only/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+  });
+
+  it("validates reasons and announces recorded approval for approvers", async () => {
+    let pendingList: Collector[] = [pendingCollector];
+    let recordedReason: string | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/api/collectors?status=Pending")) {
+          return respond(pendingList);
+        }
+        if (url.includes("/api/approvals/edge-syd-01/approve") && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { reason: string };
+          recordedReason = body.reason;
+          pendingList = [];
+          return respond({ ok: true });
+        }
+        return respond([]);
+      })
+    );
+
+    renderApprovals({
+      objectId: "approver-1",
+      displayName: "Sam Approver",
+      roles: ["Bower.Approver"],
+      developmentAuthentication: false
+    });
+
+    expect(await screen.findByText("app-syd-01")).toBeTruthy();
+
+    // Clicking Reject with a blank reason reports a validation error without calling the API.
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/Enter a reason/i);
+
+    fireEvent.change(screen.getByLabelText("Decision reason"), {
+      target: { value: "Matched asset register BWR-210" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe("Recorded approval for app-syd-01.");
+    });
+    expect(recordedReason).toBe("Matched asset register BWR-210");
+    expect(await screen.findByText("Approval queue clear")).toBeTruthy();
+  });
+});

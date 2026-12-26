@@ -24,25 +24,33 @@ export function ApprovalsPage() {
   const canApprove = access.canApprove;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   async function decide(
     formElement: HTMLFormElement,
-    collectorId: string,
+    collector: Collector,
     action: "approve" | "reject"
   ) {
     const form = new FormData(formElement);
     const reason = String(form.get("reason") ?? "").trim();
     if (!reason) {
+      setStatusMessage(null);
       setActionError("Enter a reason before recording the decision.");
       return;
     }
-    setBusyId(collectorId);
+    setBusyId(collector.id);
     setActionError(null);
+    setStatusMessage(null);
     try {
-      await api(`/api/approvals/${encodeURIComponent(collectorId)}/${action}`, {
+      await api(`/api/approvals/${encodeURIComponent(collector.id)}/${action}`, {
         method: "POST",
         body: JSON.stringify({ reason })
       });
+      setStatusMessage(
+        action === "approve"
+          ? `Recorded approval for ${collector.machineName}.`
+          : `Recorded rejection for ${collector.machineName}.`
+      );
       setRefresh((value) => value + 1);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Decision failed.");
@@ -56,6 +64,7 @@ export function ApprovalsPage() {
       title="Enrolment approvals"
       description="A collector cannot heartbeat as active, and a new source cannot be installed, until an authorised approver records a decision."
     >
+      {statusMessage && <div className="alert" role="status">{statusMessage}</div>}
       {actionError && <div className="alert alert--danger" role="alert">{actionError}</div>}
       <ResourceState loading={pending.loading} error={pending.error} data={pending.data} onRetry={() => void pending.reload()}>
         {(collectors) =>
@@ -86,7 +95,7 @@ export function ApprovalsPage() {
                       className="approval-form"
                       onSubmit={(event) => {
                         event.preventDefault();
-                        void decide(event.currentTarget, collector.id, "approve");
+                        void decide(event.currentTarget, collector, "approve");
                       }}
                     >
                     <label htmlFor={`reason-${collector.id}`}>Decision reason</label>
@@ -119,7 +128,7 @@ export function ApprovalsPage() {
                         onClick={(event) => {
                           const form = event.currentTarget.form;
                           if (form) {
-                            void decide(form, collector.id, "reject");
+                            void decide(form, collector, "reject");
                           }
                         }}
                       >
