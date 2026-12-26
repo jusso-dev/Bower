@@ -142,87 +142,111 @@ public static class AirGappedBundle
         }
 
         byte[] plainBytes = Encoding.UTF8.GetBytes(ndjson.ToString());
-        string eventsSha256 = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(plainBytes));
-        bool encrypted = encryptionKey is not null;
-
-        AirGappedBundleManifest manifest = manifestTemplate with
-        {
-            Kind = AirGappedBundleManifest.CurrentKind,
-            EventCount = count,
-            EventsSha256 = eventsSha256,
-            Encrypted = encrypted
-        };
-
-        byte[] manifestCanonical = CanonicalJson.Bytes(
-            JsonSerializer.SerializeToNode(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)!);
-        string bundleHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(manifestCanonical));
-        DetachedSignature manifestSignature = DetachedSigner.Sign(manifestCanonical, signingPrivateKeyPem);
-
-        OfflineSiteReportDocument reportDoc = new(
-            OfflineSiteReportDocument.CurrentKind,
-            manifest.BundleId,
-            manifest.CollectorId,
-            manifest.MachineName,
-            manifest.Environment,
-            manifest.Version,
-            manifest.PolicyHash,
-            manifest.PrivacyProfileHash,
-            manifest.BundleSequence,
-            manifest.PreviousBundleHash,
-            bundleHash,
-            manifest.ToLedgerSequence,
-            manifest.LedgerHeadHash,
-            manifest.EventCount,
-            manifest.QueueDepth,
-            manifest.DeadLettered,
-            manifest.CreatedAt);
-        byte[] reportCanonical = CanonicalJson.Bytes(
-            JsonSerializer.SerializeToNode(reportDoc, AirGappedBundleJsonContext.Default.OfflineSiteReportDocument)!);
-        DetachedSignature reportSignature = DetachedSigner.Sign(reportCanonical, signingPrivateKeyPem);
-        SignedOfflineSiteReport signedReport = new(reportDoc, reportSignature);
-
-        byte[] payloadBytes = encrypted
-            ? EncryptPayload(plainBytes, encryptionKey!, manifestCanonical)
-            : plainBytes;
-
-        string fullOutput = Path.GetFullPath(outputPath);
-        string? directory = Path.GetDirectoryName(fullOutput);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        string tempPath = fullOutput + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            using (FileStream fs = new(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (ZipArchive zip = new(fs, ZipArchiveMode.Create, leaveOpen: false))
+            string eventsSha256 = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(plainBytes));
+            bool encrypted = encryptionKey is not null;
+
+            AirGappedBundleManifest manifest = manifestTemplate with
             {
-                WriteEntry(zip, ManifestEntry, JsonSerializer.SerializeToUtf8Bytes(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest));
-                WriteEntry(zip, ManifestSigEntry, JsonSerializer.SerializeToUtf8Bytes(manifestSignature, AirGappedBundleJsonContext.Default.DetachedSignature));
-                WriteEntry(zip, encrypted ? EncryptedEventsEntry : PlainEventsEntry, payloadBytes);
-                WriteEntry(zip, StatusReportEntry, JsonSerializer.SerializeToUtf8Bytes(signedReport, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport));
+                Kind = AirGappedBundleManifest.CurrentKind,
+                EventCount = count,
+                EventsSha256 = eventsSha256,
+                Encrypted = encrypted
+            };
+
+            byte[] manifestCanonical = CanonicalJson.Bytes(
+                JsonSerializer.SerializeToNode(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)!);
+            string bundleHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(manifestCanonical));
+            DetachedSignature manifestSignature = DetachedSigner.Sign(manifestCanonical, signingPrivateKeyPem);
+
+            OfflineSiteReportDocument reportDoc = new(
+                OfflineSiteReportDocument.CurrentKind,
+                manifest.BundleId,
+                manifest.CollectorId,
+                manifest.MachineName,
+                manifest.Environment,
+                manifest.Version,
+                manifest.PolicyHash,
+                manifest.PrivacyProfileHash,
+                manifest.BundleSequence,
+                manifest.PreviousBundleHash,
+                bundleHash,
+                manifest.ToLedgerSequence,
+                manifest.LedgerHeadHash,
+                manifest.EventCount,
+                manifest.QueueDepth,
+                manifest.DeadLettered,
+                manifest.CreatedAt);
+            byte[] reportCanonical = CanonicalJson.Bytes(
+                JsonSerializer.SerializeToNode(reportDoc, AirGappedBundleJsonContext.Default.OfflineSiteReportDocument)!);
+            DetachedSignature reportSignature = DetachedSigner.Sign(reportCanonical, signingPrivateKeyPem);
+            SignedOfflineSiteReport signedReport = new(reportDoc, reportSignature);
+
+            byte[] payloadBytes = encrypted
+                ? EncryptPayload(plainBytes, encryptionKey!, manifestCanonical)
+                : plainBytes;
+
+            string fullOutput = Path.GetFullPath(outputPath);
+            string? directory = Path.GetDirectoryName(fullOutput);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
             }
 
-            File.Move(tempPath, fullOutput, overwrite: true);
+            string tempPath = fullOutput + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                using (FileStream fs = CreatePrivateBundleStream(tempPath))
+                using (ZipArchive zip = new(fs, ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    WriteEntry(zip, ManifestEntry, JsonSerializer.SerializeToUtf8Bytes(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest));
+                    WriteEntry(zip, ManifestSigEntry, JsonSerializer.SerializeToUtf8Bytes(manifestSignature, AirGappedBundleJsonContext.Default.DetachedSignature));
+                    WriteEntry(zip, encrypted ? EncryptedEventsEntry : PlainEventsEntry, payloadBytes);
+                    WriteEntry(zip, StatusReportEntry, JsonSerializer.SerializeToUtf8Bytes(signedReport, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport));
+                }
+
+                File.Move(tempPath, fullOutput, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+
+            return new AirGappedExportResult(
+                fullOutput,
+                manifest.BundleId,
+                manifest.BundleSequence,
+                bundleHash,
+                manifest.FromLedgerSequence,
+                manifest.ToLedgerSequence,
+                manifest.EventCount,
+                encrypted);
         }
         finally
         {
-            if (File.Exists(tempPath))
-            {
-                File.Delete(tempPath);
-            }
+            CryptographicOperations.ZeroMemory(plainBytes);
+        }
+    }
+
+    private static FileStream CreatePrivateBundleStream(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         }
 
-        return new AirGappedExportResult(
-            fullOutput,
-            manifest.BundleId,
-            manifest.BundleSequence,
-            bundleHash,
-            manifest.FromLedgerSequence,
-            manifest.ToLedgerSequence,
-            manifest.EventCount,
-            encrypted);
+        // Create with 0600 atomically on Unix so security event bundles are owner-only from creation.
+        return new FileStream(path, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        });
     }
 
     private const int MaximumBundleEntries = 16;
@@ -451,18 +475,30 @@ public static class AirGappedBundle
             out byte[]? plain);
         if (!verification.Valid || verification.Manifest is null || plain is null)
         {
+            if (plain is not null)
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
+
             return (verification, null);
         }
 
         List<string> lines = [];
-        using MemoryStream stream = new(plain);
-        using StreamReader reader = new(stream, Encoding.UTF8);
-        while (reader.ReadLine() is { } line)
+        try
         {
-            if (!string.IsNullOrWhiteSpace(line))
+            using MemoryStream stream = new(plain);
+            using StreamReader reader = new(stream, Encoding.UTF8);
+            while (reader.ReadLine() is { } line)
             {
-                lines.Add(line);
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    lines.Add(line);
+                }
             }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
         }
 
         return (verification, lines);
@@ -582,9 +618,17 @@ public static class AirGappedBundle
         ReadOnlySpan<byte> tag = span[NonceBytes..(NonceBytes + TagBytes)];
         ReadOnlySpan<byte> ciphertext = span[(NonceBytes + TagBytes)..];
         byte[] plaintext = new byte[ciphertext.Length];
-        using AesGcm aes = new(key, TagBytes);
-        aes.Decrypt(nonce, ciphertext, tag, plaintext, associatedData);
-        return plaintext;
+        try
+        {
+            using AesGcm aes = new(key, TagBytes);
+            aes.Decrypt(nonce, ciphertext, tag, plaintext, associatedData);
+            return plaintext;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+            throw;
+        }
     }
 
     private static void WriteEntry(ZipArchive zip, string name, byte[] bytes)

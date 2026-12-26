@@ -647,4 +647,158 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
             return read;
         }
     }
+
+    [Fact]
+    public async Task EvidenceClients_TimeOutStalledResponseBodiesRejectControlCharsAndStripUtf8Bom()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using HttpClient stalledHttp = new(new StalledBodyHandler()) { Timeout = TimeSpan.FromMilliseconds(150) };
+
+        HttpCanarySender sender = new(stalledHttp);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            sender.SendAsync(new Uri("https://collector.example.test/"), "bad\r\ntoken", "{}", cancellation));
+        TaskCanceledException canaryTimeout = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            sender.SendAsync(new Uri("https://collector.example.test/"), "ok-token", "{}", cancellation));
+        Assert.IsType<TimeoutException>(canaryTimeout.InnerException);
+
+        LogAnalyticsQueryClient queryClient = new(stalledHttp, new StaticTokenCredential());
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            queryClient.QueryAsync("ws\r\ninjected", "BowerSecurity_CL | take 1", TimeSpan.FromMinutes(5), cancellation));
+        TaskCanceledException queryTimeout = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            queryClient.QueryAsync("ws-1", "BowerSecurity_CL | take 1", TimeSpan.FromMinutes(5), cancellation));
+        Assert.IsType<TimeoutException>(queryTimeout.InnerException);
+
+        ArmReader armReader = new(stalledHttp, new StaticTokenCredential());
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            armReader.GetAsync("/subscriptions/s/resourceGroups/r", "2025-07-01\r\n", cancellation));
+        TaskCanceledException armTimeout = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            armReader.GetAsync("/subscriptions/s/resourceGroups/r", "2025-07-01", cancellation));
+        Assert.IsType<TimeoutException>(armTimeout.InnerException);
+
+        byte[] bomQueryBody = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"tables":[{"name":"PrimaryResult","columns":[{"name":"EventId","type":"string"}],"rows":[["e-1"]]}]}""")];
+        using HttpClient bomHttp = new(new CustomContentHandler(HttpStatusCode.OK, new ByteArrayContent(bomQueryBody)));
+        LogAnalyticsQueryClient bomClient = new(bomHttp, new StaticTokenCredential());
+        QueryRows rows = await bomClient.QueryAsync("ws-1", "BowerSecurity_CL | take 1", TimeSpan.FromMinutes(5), cancellation);
+        Assert.Null(rows.Error);
+        Assert.Single(rows.Rows);
+    }
+
+    [Fact]
+    public void AirGappedBundle_CreatesOwnerOnlyBundleOnUnix()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using TemporaryDirectory directory = new();
+        (string privatePem, _, _) = DetachedSigner.GenerateKeyPair();
+        string bundlePath = Path.Combine(directory.Path, "owner-only.bowerbundle");
+        AirGappedBundle.Create(
+            bundlePath,
+            new AirGappedBundleManifest(
+                AirGappedBundleManifest.CurrentKind, "b-perm", "site-1", "host-1", "env",
+                "1.0.0", "sha256:p", "default", 1, AirGappedBundleManifest.GenesisBundleHash,
+                1, 1, "sha256:h", 1, 0, 0, string.Empty, false, "2026-11-22T09:00:00Z"),
+            ["{\"eventId\":\"e1\"}"],
+            privatePem);
+
+        UnixFileMode mode = File.GetUnixFileMode(bundlePath);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
+    }
+
+    [Fact]
+    public async Task SdkDelivery_TimesOutStalledResponseBodyAndRetries()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        int attempts = 0;
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        await using WebApplication server = builder.Build();
+        server.Urls.Add("http://127.0.0.1:0");
+        server.MapPost("/v1/events", async context =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                context.Response.StatusCode = 202;
+                await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes("{\"queued\":"), context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(10), context.RequestAborted);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+
+                return;
+            }
+
+            context.Response.StatusCode = 202;
+            await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes("""{"queued":true}"""), context.RequestAborted);
+        });
+        await server.StartAsync(cancellation);
+
+        ServiceCollection services = new();
+        services.AddBower(options =>
+        {
+            options.Application.Name = "sdk-body-timeout";
+            options.Application.Environment = "test";
+            options.LocalCollector.Endpoint = server.Urls.Single();
+            options.LocalCollector.RequestTimeout = TimeSpan.FromMilliseconds(350);
+            options.RetryDelay = TimeSpan.FromMilliseconds(10);
+            options.MaximumSendAttempts = 2;
+        });
+
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IBowerTelemetry client = provider.GetRequiredService<IBowerTelemetry>();
+        IBowerTelemetryDiagnostics diagnostics = provider.GetRequiredService<IBowerTelemetryDiagnostics>();
+
+        EmitResult emitted = await client.AuthenticationFailedAsync(new AuthenticationFailedEvent
+        {
+            Username = "alice",
+            FailureReason = "bad-password",
+            CorrelationId = Guid.NewGuid().ToString()
+        }, cancellation);
+        Assert.True(emitted.AcceptedForDelivery);
+
+        using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        wait.CancelAfter(TimeSpan.FromSeconds(10));
+        while (diagnostics.DeliveryStatus.Pending > 0)
+        {
+            await Task.Delay(20, wait.Token);
+        }
+
+        Assert.Equal(2, attempts);
+        Assert.Equal(1, diagnostics.DeliveryStatus.Delivered);
+        Assert.Equal(1, diagnostics.DeliveryStatus.Retries);
+    }
+
+    private sealed class StalledBodyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new HangingStream())
+            });
+
+        private sealed class HangingStream : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return 0;
+            }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
 }

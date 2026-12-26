@@ -12,11 +12,13 @@ internal sealed class LocalCollectorTransport : IDisposable
     private readonly HttpClient client;
     private readonly string? ingestToken;
     private readonly TimeProvider clock;
+    private readonly TimeSpan requestTimeout;
 
     public LocalCollectorTransport(LocalCollectorOptions options, TimeProvider? clock = null)
     {
         this.clock = clock ?? TimeProvider.System;
         ingestToken = options.IngestToken;
+        requestTimeout = options.RequestTimeout;
         Uri baseAddress = new(EnsureTrailingSlash(options.Endpoint));
         SocketsHttpHandler handler = new()
         {
@@ -48,7 +50,9 @@ internal sealed class LocalCollectorTransport : IDisposable
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ingestToken);
         }
 
-        using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attemptCts.CancelAfter(requestTimeout);
+        using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
         if (!response.IsSuccessStatusCode)
         {
             TimeSpan? retryAfter = response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
@@ -56,18 +60,18 @@ internal sealed class LocalCollectorTransport : IDisposable
                 : null;
             try
             {
-                await DrainBoundedAsync(response.Content, cancellationToken);
+                await DrainBoundedAsync(response.Content, attemptCts.Token);
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
-                // Keep the original HTTP status code if draining the error body fails.
+                // Keep the original HTTP status code if draining the error body fails or times out.
             }
 
             throw new CollectorHttpException(response.StatusCode, retryAfter);
         }
 
-        // Drain the small JSON response body so HTTP/1.1 returns the connection to the pool.
-        await DrainBoundedAsync(response.Content, cancellationToken);
+        // Drain the small JSON response body within the request timeout so HTTP/1.1 returns the connection to the pool.
+        await DrainBoundedAsync(response.Content, attemptCts.Token);
     }
 
     internal static TimeSpan? ParseRetryAfter(RetryConditionHeaderValue? header, DateTimeOffset now)

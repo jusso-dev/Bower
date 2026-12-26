@@ -71,6 +71,7 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
     private async Task<(int Status, JsonObject? Body)> SendAsync(
         HttpMethod method, Uri uri, string? token, string? json, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(http);
         using HttpRequestMessage request = new(method, uri);
         if (json is not null)
         {
@@ -79,24 +80,39 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
 
         if (!string.IsNullOrEmpty(token))
         {
+            if (BoundedResponseReader.ContainsControlCharacter(token))
+            {
+                throw new ArgumentException("Ingest token contains invalid control characters.", nameof(token));
+            }
+
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
 
-        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        JsonObject? body = null;
+        TimeSpan timeout = BoundedResponseReader.ResolveTimeout(http);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attemptCts.CancelAfter(timeout);
         try
         {
-            string? raw = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(raw))
+            using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+            JsonObject? body = null;
+            try
             {
-                body = JsonSerializer.Deserialize(raw, EvidenceWebJsonContext.Default.JsonObject);
+                string? raw = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, attemptCts.Token);
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    body = JsonSerializer.Deserialize(raw, EvidenceWebJsonContext.Default.JsonObject);
+                }
             }
-        }
-        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
-        {
-        }
+            catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
+            {
+            }
 
-        return ((int)response.StatusCode, body);
+            return ((int)response.StatusCode, body);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && attemptCts.IsCancellationRequested)
+        {
+            throw BoundedResponseReader.CreateTimeoutException(timeout, exception);
+        }
     }
 }
 

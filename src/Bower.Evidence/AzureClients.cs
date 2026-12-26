@@ -48,9 +48,21 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
 
     public async Task<QueryRows> QueryAsync(string workspaceId, string kql, TimeSpan timespan, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(credential);
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(kql);
+        if (BoundedResponseReader.ContainsControlCharacter(workspaceId))
+        {
+            throw new ArgumentException("Workspace ID contains invalid control characters.", nameof(workspaceId));
+        }
+
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
+        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsControlCharacter(token.Token))
+        {
+            throw new InvalidOperationException("Log Analytics credential returned an invalid bearer token.");
+        }
+
         using HttpRequestMessage request = new(
             HttpMethod.Post,
             new Uri($"https://api.loganalytics.azure.com/v1/workspaces/{Uri.EscapeDataString(workspaceId)}/query"))
@@ -66,16 +78,26 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
         // Log Analytics caches query responses by default. Polling must see fresh
         // destination state rather than repeatedly receiving a cached empty result.
         request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
-        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        string? body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+        TimeSpan timeout = BoundedResponseReader.ResolveTimeout(http);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attemptCts.CancelAfter(timeout);
+        try
         {
-            // Only the error code is kept; bodies can echo query text. Gateways can answer
-            // with an empty, oversized or HTML body: fall back to the status code.
-            return new QueryRows([], (body is null ? null : ErrorCode(body)) ?? $"http-{(int)response.StatusCode}");
-        }
+            using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+            string? body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, attemptCts.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                // Only the error code is kept; bodies can echo query text. Gateways can answer
+                // with an empty, oversized or HTML body: fall back to the status code.
+                return new QueryRows([], (body is null ? null : ErrorCode(body)) ?? $"http-{(int)response.StatusCode}");
+            }
 
-        return body is null ? Invalid : Parse(body);
+            return body is null ? Invalid : Parse(body);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && attemptCts.IsCancellationRequested)
+        {
+            throw BoundedResponseReader.CreateTimeoutException(timeout, exception);
+        }
     }
 
     private static string? ErrorCode(string body)
@@ -190,26 +212,50 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
 
     public async Task<JsonObject?> GetAsync(string resourceId, string apiVersion, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(credential);
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(apiVersion);
+        if (BoundedResponseReader.ContainsControlCharacter(apiVersion))
+        {
+            throw new ArgumentException("API version contains invalid control characters.", nameof(apiVersion));
+        }
+
         if (!IsSafeResourceId(resourceId))
         {
             throw new ArgumentException("Resource id must start with /subscriptions/ and contain only path segments.", nameof(resourceId));
         }
 
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
+        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsControlCharacter(token.Token))
+        {
+            throw new InvalidOperationException("ARM credential returned an invalid bearer token.");
+        }
+
         using HttpRequestMessage request = new(
             HttpMethod.Get,
             new Uri($"https://management.azure.com{resourceId}?api-version={Uri.EscapeDataString(apiVersion)}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
-        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+        TimeSpan timeout = BoundedResponseReader.ResolveTimeout(http);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attemptCts.CancelAfter(timeout);
+        string? body;
+        try
         {
-            await BoundedResponseReader.DrainBoundedAsync(response.Content, MaximumErrorDrainBytes, cancellationToken);
-            return null;
+            using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                await BoundedResponseReader.DrainBoundedAsync(response.Content, MaximumErrorDrainBytes, attemptCts.Token, cancellationToken);
+                return null;
+            }
+
+            body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, attemptCts.Token);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && attemptCts.IsCancellationRequested)
+        {
+            throw BoundedResponseReader.CreateTimeoutException(timeout, exception);
         }
 
-        string? body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, cancellationToken);
         if (body is null)
         {
             return null;
@@ -253,6 +299,29 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
 
 internal static class BoundedResponseReader
 {
+    public static TimeSpan ResolveTimeout(HttpClient http) =>
+        http.Timeout is { } configured && configured > TimeSpan.Zero && configured != Timeout.InfiniteTimeSpan
+            ? configured
+            : TimeSpan.FromSeconds(100);
+
+    public static TaskCanceledException CreateTimeoutException(TimeSpan timeout, Exception inner) =>
+        new(
+            $"The request was canceled due to the configured timeout of {timeout.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)} seconds elapsing.",
+            new TimeoutException($"HTTP request timed out after {timeout.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)} seconds.", inner));
+
+    public static bool ContainsControlCharacter(string value)
+    {
+        foreach (char character in value)
+        {
+            if (char.IsControl(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static async Task<string?> ReadStringAsync(HttpContent content, int maxBytes, CancellationToken cancellationToken)
     {
         if (content.Headers.ContentLength is { } length && length > maxBytes)
@@ -276,10 +345,20 @@ internal static class BoundedResponseReader
             buffer.Write(chunk, 0, read);
         }
 
-        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+        ReadOnlySpan<byte> span = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        return Encoding.UTF8.GetString(span);
     }
 
-    public static async Task DrainBoundedAsync(HttpContent content, int maxBytes, CancellationToken cancellationToken)
+    public static async Task DrainBoundedAsync(
+        HttpContent content,
+        int maxBytes,
+        CancellationToken attemptToken,
+        CancellationToken callerToken)
     {
         try
         {
@@ -288,12 +367,12 @@ internal static class BoundedResponseReader
                 return;
             }
 
-            await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
+            await using Stream stream = await content.ReadAsStreamAsync(attemptToken);
             byte[] buffer = new byte[4096];
             int drained = 0;
             while (drained < maxBytes)
             {
-                int read = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, maxBytes - drained)), cancellationToken);
+                int read = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, maxBytes - drained)), attemptToken);
                 if (read == 0)
                 {
                     break;
@@ -302,7 +381,8 @@ internal static class BoundedResponseReader
                 drained += read;
             }
         }
-        catch (Exception exception) when (exception is IOException or HttpRequestException && !cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when ((exception is IOException or HttpRequestException && !callerToken.IsCancellationRequested)
+            || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
         {
             // Keep-alive draining is best effort and must not mask the HTTP status.
         }
