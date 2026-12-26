@@ -480,3 +480,17 @@ Describe 'Disconnect-BowerManagement' {
         InModuleScope Bower.Management { $script:BowerManagementConnection } | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Management input validation hardening' {
+    It 'rejects trailing newlines in API paths and privacy profile version IDs' {
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ objectId = 'oid-1'; displayName = 'Alex'; roles = @() } }
+        Connect-TestManagement
+        { Invoke-BowerManagementRequest -Method GET -Path "/collectors`n" } | Should -Throw
+        { Get-BowerPrivacyProfileVersion -Id ("a" * 32 + "`n") } | Should -Throw
+        Disconnect-BowerManagement
+    }
+
+    It 'rejects control characters in management decision reasons' {
+        { InModuleScope Bower.Management { Assert-BowerReason -Reason "Approved`nwith control" } } | Should -Throw '*control characters*'
+    }
+}

@@ -71,7 +71,7 @@ function Invoke-BowerManagementApi {
         [string] $Method = 'GET',
 
         [Parameter(Mandatory)]
-        [ValidatePattern('^/[A-Za-z0-9._~%/-]*$')]
+        [ValidatePattern('^/[A-Za-z0-9._~%/-]*\z')]
         [string] $Path,
 
         [AllowNull()]
@@ -165,8 +165,8 @@ function Assert-BowerReason {
         [string] $Name = 'Reason'
     )
 
-    if ([string]::IsNullOrWhiteSpace($Reason) -or $Reason.Trim().Length -gt 500) {
-        throw [System.ArgumentException]::new("$Name must be 1-500 characters.")
+    if ([string]::IsNullOrWhiteSpace($Reason) -or $Reason.Trim().Length -gt 500 -or $Reason -match '[\x00-\x1F\x7F]') {
+        throw [System.ArgumentException]::new("$Name must be 1-500 characters without control characters.")
     }
 }
 

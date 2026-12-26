@@ -88,25 +88,25 @@ function Deploy-BowerAzureFunction {
     [OutputType('Bower.DeploymentPlan')]
     param(
         [Parameter(Mandatory)]
-        [ValidatePattern('^[-\w\._\(\)]{1,90}$')]
+        [ValidatePattern('^[-\w\._\(\)]{1,90}\z')]
         [string] $ResourceGroupName,
 
         [Parameter(Mandatory)]
-        [ValidateScript({ $_ -cmatch '^[a-z][a-z0-9]{1,39}$' }, ErrorMessage = 'Use an Azure region identifier, such as australiaeast.')]
+        [ValidateScript({ $_ -cmatch '^[a-z][a-z0-9]{1,39}\z' }, ErrorMessage = 'Use an Azure region identifier, such as australiaeast.')]
         [string] $Location,
 
-        [ValidateScript({ $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9-]{2,39}$' }, ErrorMessage = 'Name prefix must contain 3-40 letters, digits or hyphens.')]
+        [ValidateScript({ $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9-]{2,39}\z' }, ErrorMessage = 'Name prefix must contain 3-40 letters, digits or hyphens.')]
         [string] $NamePrefix = 'bower',
 
         [Parameter(Mandatory)]
-        [ValidatePattern('^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\.Insights/dataCollectionRules/[^/]+$')]
+        [ValidatePattern('^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/\s\x00-\x1F\x7F]+/providers/Microsoft\.Insights/dataCollectionRules/[^/\s\x00-\x1F\x7F]+\z')]
         [string] $DcrResourceId,
 
         [Parameter(Mandatory)]
-        [ValidateScript({ ([uri]$_).IsAbsoluteUri -and ([uri]$_).Scheme -eq 'https' -and -not ([uri]$_).UserInfo -and -not ([uri]$_).Query -and -not ([uri]$_).Fragment }, ErrorMessage = 'Logs ingestion endpoint must be an https URI without query or fragment.')]
+        [ValidateScript({ $_ -notmatch '[\x00-\x1F\x7F]' -and ([uri]$_).IsAbsoluteUri -and ([uri]$_).Scheme -eq 'https' -and -not ([uri]$_).UserInfo -and -not ([uri]$_).Query -and -not ([uri]$_).Fragment }, ErrorMessage = 'Logs ingestion endpoint must be an https URI without query or fragment.')]
         [string] $LogsIngestionEndpoint,
 
-        [ValidatePattern('^Custom-[A-Za-z0-9_]{1,100}$')]
+        [ValidatePattern('^Custom-[A-Za-z0-9_]{1,100}\z')]
         [string] $StreamName = 'Custom-BowerSecurity',
 
         [Parameter(Mandatory)]
@@ -124,15 +124,15 @@ function Deploy-BowerAzureFunction {
         [ValidateSet('oid', 'azp')]
         [string] $ProducerClaim = 'oid',
 
-        [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$')]
+        [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}\z')]
         [string] $PrivacyProfilePath,
 
-        [ValidatePattern('^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/[^/]+$')]
+        [ValidatePattern('^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/\s\x00-\x1F\x7F]+/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/[^/\s\x00-\x1F\x7F]+\z')]
         [string] $UserAssignedIdentityResourceId,
 
         [guid] $SubscriptionId,
 
-        [ValidatePattern('^[-\w\.\(\)]{1,64}$')]
+        [ValidatePattern('^[-\w\.\(\)]{1,64}\z')]
         [string] $DeploymentName = 'bower-azure-function',
 
         [string] $TemplatePath,

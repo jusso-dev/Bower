@@ -435,3 +435,38 @@ Describe 'Get-BowerAzAccessToken' {
     }
 }
 
+Describe 'Input validation and error sanitisation hardening' {
+    It 'rejects trailing newlines in EventType and TimeGenerated' {
+        { New-BowerSecurityEvent -EventCategory authentication -EventType "authentication_failure`n" -EventAction login -EventResult failure -ApplicationName billing -ApplicationEnvironment prod } | Should -Throw
+
+        $event = New-TestEvent 'trailing-nl'
+        $event.eventType = "authentication_failure`n"
+        $event | Test-BowerSecurityEvent | Should -BeFalse
+
+        $badTime = New-TestEvent 'trailing-time-nl'
+        $badTime.timeGenerated = "2026-10-07T01:00:00Z`n"
+        $badTime | Test-BowerSecurityEvent | Should -BeFalse
+    }
+
+    It 'rejects control characters in string tokens without disclosing the value and sanitises API errors' {
+        $marker = "synthetic-secret-canary`nwith-newline"
+        $thrown = $null
+        try {
+            InModuleScope Bower.Events -Parameters @{ Raw = $marker } {
+                param($Raw)
+                Resolve-BowerToken -Result $Raw -Source 'UnitTestProvider'
+            }
+        }
+        catch {
+            $thrown = $_.Exception.Message
+        }
+        $thrown | Should -Match 'control characters'
+        $thrown | Should -Not -Match 'synthetic-secret-canary'
+
+        $sanitised = InModuleScope Bower.Events {
+            Get-BowerApiErrorMessage -StatusCode 400 -Body '{"error":"bad\u0007input\r\nline"}'
+        }
+        $sanitised | Should -Be 'HTTP 400 (BadRequest): bad input line'
+    }
+}
+

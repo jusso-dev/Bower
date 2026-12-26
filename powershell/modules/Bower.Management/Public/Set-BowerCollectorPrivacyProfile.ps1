@@ -42,7 +42,7 @@ function Set-BowerCollectorPrivacyProfile {
         [string] $CollectorId,
 
         [Parameter(Mandatory)]
-        [ValidatePattern('^[0-9a-f]{32}$')]
+        [ValidatePattern('^[0-9a-f]{32}\z')]
         [string] $VersionId,
 
         [Parameter(Mandatory)]

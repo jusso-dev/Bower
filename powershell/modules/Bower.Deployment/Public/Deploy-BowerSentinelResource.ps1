@@ -91,17 +91,17 @@ function Deploy-BowerSentinelResource {
     [OutputType('Bower.DeploymentPlan')]
     param(
         [Parameter(Mandatory)]
-        [ValidatePattern('^[-\w\._\(\)]{1,90}$')]
+        [ValidatePattern('^[-\w\._\(\)]{1,90}\z')]
         [string] $ResourceGroupName,
 
         [Parameter(Mandatory)]
-        [ValidateScript({ $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9-]{2,62}$' }, ErrorMessage = 'Workspace name must contain 3-63 letters, digits or hyphens.')]
+        [ValidateScript({ $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9-]{2,62}\z' }, ErrorMessage = 'Workspace name must contain 3-63 letters, digits or hyphens.')]
         [string] $WorkspaceName,
 
-        [ValidateScript({ $_ -cmatch '^[a-z][a-z0-9]{1,39}$' }, ErrorMessage = 'Use an Azure region identifier, such as australiaeast.')]
+        [ValidateScript({ $_ -cmatch '^[a-z][a-z0-9]{1,39}\z' }, ErrorMessage = 'Use an Azure region identifier, such as australiaeast.')]
         [string] $Location,
 
-        [ValidateScript({ $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9-]{2,39}$' }, ErrorMessage = 'Name prefix must contain 3-40 letters, digits or hyphens.')]
+        [ValidateScript({ $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9-]{2,39}\z' }, ErrorMessage = 'Name prefix must contain 3-40 letters, digits or hyphens.')]
         [string] $NamePrefix = 'bower',
 
         [Parameter(Mandatory, ParameterSetName = 'ExistingPrincipal')]
@@ -122,15 +122,15 @@ function Deploy-BowerSentinelResource {
         [ValidateSet('Enabled', 'Disabled')]
         [string] $PublicNetworkAccess = 'Enabled',
 
-        [ValidateScript({ $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' }, ErrorMessage = 'Private Link scope name must contain 1-80 letters, digits, periods, hyphens or underscores.')]
+        [ValidateScript({ $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z' }, ErrorMessage = 'Private Link scope name must contain 1-80 letters, digits, periods, hyphens or underscores.')]
         [string] $PrivateLinkScopeName,
 
-        [ValidateScript({ $_ -cmatch '^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[-\w\._\(\)]{1,90}/providers/Microsoft\.Network/virtualNetworks/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/subnets/[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' }, ErrorMessage = 'Private endpoint subnet must be a full subnet resource ID.')]
+        [ValidateScript({ $_ -cmatch '^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[-\w\._\(\)]{1,90}/providers/Microsoft\.Network/virtualNetworks/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/subnets/[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z' }, ErrorMessage = 'Private endpoint subnet must be a full subnet resource ID.')]
         [string] $PrivateEndpointSubnetId,
 
         [guid] $SubscriptionId,
 
-        [ValidatePattern('^[-\w\.\(\)]{1,64}$')]
+        [ValidatePattern('^[-\w\.\(\)]{1,64}\z')]
         [string] $DeploymentName = 'bower-sentinel',
 
         [string] $TemplatePath,
@@ -147,7 +147,7 @@ function Deploy-BowerSentinelResource {
         if ($FederationIssuer) {
             $issuer = [uri]$FederationIssuer
             if (-not $issuer.IsAbsoluteUri -or $issuer.Scheme -ne 'https' -or $issuer.UserInfo -or $issuer.Query -or $issuer.Fragment -or
-                $FederationIssuer -match '[\s*]' -or $FederationSubject -match '[\s*]' -or $FederationSubject -match '[\x00-\x1F]') {
+                $FederationIssuer -match '[\s*\x00-\x1F\x7F]' -or $FederationSubject -match '[\s*\x00-\x1F\x7F]') {
                 throw [System.ArgumentException]::new('Federation needs a new identity, HTTPS issuer and bounded exact subject.')
             }
         }

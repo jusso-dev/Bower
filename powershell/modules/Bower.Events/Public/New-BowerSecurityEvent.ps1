@@ -112,7 +112,7 @@ function New-BowerSecurityEvent {
         [string] $EventCategory,
 
         [Parameter(Mandatory)]
-        [ValidateScript({ $_ -cmatch '^[a-z][a-z0-9_]{2,127}$' }, ErrorMessage = 'EventType must match ^[a-z][a-z0-9_]{{2,127}}$.')]
+        [ValidateScript({ $_ -cmatch '^[a-z][a-z0-9_]{2,127}\z' }, ErrorMessage = 'EventType must match ^[a-z][a-z0-9_]{{2,127}}$.')]
         [string] $EventType,
 
         [Parameter(Mandatory)]

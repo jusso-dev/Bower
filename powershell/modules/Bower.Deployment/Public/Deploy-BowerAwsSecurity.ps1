@@ -59,10 +59,10 @@ function Deploy-BowerAwsSecurity {
 
         [System.Collections.IDictionary] $ParameterOverride = @{},
 
-        [ValidatePattern('^[A-Za-z][A-Za-z0-9-]{0,127}$')]
+        [ValidatePattern('^[A-Za-z][A-Za-z0-9-]{0,127}\z')]
         [string] $StackName,
 
-        [ValidatePattern('^[a-z]{2}(-[a-z]+)+-\d+$')]
+        [ValidatePattern('^[a-z]{2}(-[a-z]+)+-\d+\z')]
         [string] $Region = 'ap-southeast-2',
 
         [ValidateNotNullOrEmpty()]

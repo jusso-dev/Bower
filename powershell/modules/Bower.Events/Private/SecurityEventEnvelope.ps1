@@ -116,7 +116,7 @@ function Test-BowerDateTimeString {
     }
     $parsed = [datetimeoffset]::MinValue
     # RFC 3339 date-time: require a date, a time and an explicit offset or Z.
-    $Value -match '^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$' -and
+    $Value -match '^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})\z' -and
     [datetimeoffset]::TryParse($Value, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsed)
 }
 
@@ -300,7 +300,7 @@ function Get-BowerSecurityEventProblem {
     if ($Envelope.Contains('eventCategory') -and $null -ne $Envelope['eventCategory'] -and $script:EventCategories -cnotcontains $Envelope['eventCategory']) {
         "eventCategory must be one of: $($script:EventCategories -join ', ')."
     }
-    if ($Envelope.Contains('eventType') -and $null -ne $Envelope['eventType'] -and -not ($Envelope['eventType'] -is [string] -and $Envelope['eventType'] -cmatch $script:EventTypePattern)) {
+    if ($Envelope.Contains('eventType') -and $null -ne $Envelope['eventType'] -and -not ($Envelope['eventType'] -is [string] -and $Envelope['eventType'] -cmatch ($script:EventTypePattern -replace '\$$', '\z'))) {
         'eventType must match ^[a-z][a-z0-9_]{2,127}$ (lowercase letters, digits and underscores).'
     }
     if ($Envelope.Contains('eventAction') -and $null -ne $Envelope['eventAction']) {
