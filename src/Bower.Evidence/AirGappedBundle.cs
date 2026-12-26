@@ -308,6 +308,16 @@ public static class AirGappedBundle
                 return Invalid("Unsupported bundle manifest kind.");
             }
 
+            if (string.IsNullOrWhiteSpace(manifest.BundleId)
+                || string.IsNullOrWhiteSpace(manifest.CollectorId)
+                || manifest.BundleSequence < 1
+                || manifest.EventCount < 0
+                || manifest.FromLedgerSequence < 0
+                || manifest.ToLedgerSequence < manifest.FromLedgerSequence)
+            {
+                return Invalid("Bundle manifest contains invalid identity or sequence bounds.");
+            }
+
             byte[] manifestCanonical = CanonicalJson.Bytes(
                 JsonSerializer.SerializeToNode(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)!);
             if (!DetachedSigner.Verify(manifestCanonical, signature, keys))
@@ -450,9 +460,10 @@ public static class AirGappedBundle
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         byte[] bytes;
-        using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        byte[] buffer = new byte[MaximumKeyFileBytes + 1];
+        try
         {
-            byte[] buffer = new byte[MaximumKeyFileBytes + 1];
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             int total = 0;
             while (total < buffer.Length)
             {
@@ -472,31 +483,45 @@ public static class AirGappedBundle
 
             bytes = buffer.AsSpan(0, total).ToArray();
         }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+        }
 
         if (bytes.Length == AesKeyBytes)
         {
             return bytes;
         }
 
-        string text = Encoding.UTF8.GetString(bytes).Trim();
-        if (text.Length == 64 && text.All(char.IsAsciiHexDigit))
-        {
-            return Convert.FromHexString(text);
-        }
-
         try
         {
-            byte[] decoded = Convert.FromBase64String(text);
-            if (decoded.Length == AesKeyBytes)
+            ReadOnlySpan<byte> textSpan = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+                ? bytes.AsSpan(3)
+                : bytes;
+            string text = Encoding.UTF8.GetString(textSpan).Trim();
+            if (text.Length == 64 && text.All(char.IsAsciiHexDigit))
             {
-                return decoded;
+                return Convert.FromHexString(text);
             }
-        }
-        catch (FormatException)
-        {
-        }
 
-        throw new ArgumentException("Encryption key file must contain 32 raw bytes, 64 hex chars, or 32-byte base64.");
+            try
+            {
+                byte[] decoded = Convert.FromBase64String(text);
+                if (decoded.Length == AesKeyBytes)
+                {
+                    return decoded;
+                }
+            }
+            catch (FormatException)
+            {
+            }
+
+            throw new ArgumentException("Encryption key file must contain 32 raw bytes, 64 hex chars, or 32-byte base64.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
     }
 
     private static byte[] EncryptPayload(byte[] plaintext, byte[] key, byte[] associatedData)

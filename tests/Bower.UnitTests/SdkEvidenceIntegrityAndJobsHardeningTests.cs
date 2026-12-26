@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Azure.Core;
+using Bower.Core;
 using Bower.Dcr;
 using Bower.Detection;
 using Bower.Evidence;
@@ -36,6 +37,8 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
 
     [Theory]
     [InlineData("   ")]
+    [InlineData("tok en")]
+    [InlineData("tok\ttab")]
     [InlineData("tok\r\nX-Injected: 1")]
     [InlineData("tok\0null")]
     public void SdkOptions_RejectsWhitespaceOrControlCharactersInIngestToken(string token)
@@ -47,6 +50,19 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
             options.Application.Environment = "test";
             options.LocalCollector.Endpoint = "https://collector.example.test";
             options.LocalCollector.IngestToken = token;
+        }));
+    }
+
+    [Fact]
+    public void SdkOptions_RejectsOversizedIngestToken()
+    {
+        ServiceCollection services = new();
+        Assert.Throws<ArgumentException>(() => services.AddBower(options =>
+        {
+            options.Application.Name = "app";
+            options.Application.Environment = "test";
+            options.LocalCollector.Endpoint = "https://collector.example.test";
+            options.LocalCollector.IngestToken = new string('a', 4097);
         }));
     }
 
@@ -82,6 +98,7 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
             options.Application.Name = "sdk-retry";
             options.Application.Environment = "test";
             options.LocalCollector.Endpoint = server.Urls.Single();
+            options.LocalCollector.RequestTimeout = TimeSpan.FromSeconds(15);
             options.RetryDelay = TimeSpan.FromMilliseconds(5);
             options.MaximumSendAttempts = 2;
         });
@@ -212,6 +229,8 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
     [InlineData("/subscriptions/s/resourceGroups/r?extra=1")]
     [InlineData("/subscriptions/s/resourceGroups/r#frag")]
     [InlineData("/subscriptions/s/../other")]
+    [InlineData("/subscriptions/s/%2e%2e/other")]
+    [InlineData("/subscriptions/s/resourceGroups/my group")]
     [InlineData("/subscriptions//s")]
     public async Task ArmReader_RejectsUnsafeResourceIdsAndHandlesInvalidJson(string unsafeResourceId)
     {
@@ -226,6 +245,103 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
             "2025-07-01",
             cancellation);
         Assert.Null(nonJson);
+    }
+
+    [Fact]
+    public async Task ArmReader_DrainsNonSuccessResponseBodyForConnectionReuse()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        TrackingStreamContent errorContent = new("""{"error":{"code":"NotFound"}}""");
+        using HttpClient http = new(new CustomContentHandler(HttpStatusCode.NotFound, errorContent));
+        ArmReader reader = new(http, new StaticTokenCredential());
+
+        JsonObject? result = await reader.GetAsync(
+            "/subscriptions/s/resourceGroups/r/providers/Microsoft.OperationalInsights/workspaces/w",
+            "2025-07-01",
+            cancellation);
+
+        Assert.Null(result);
+        Assert.True(errorContent.FullyDrained);
+    }
+
+    [Fact]
+    public async Task EvidenceRunner_RejectsUnsafeCollectorUrlAndMismatchedCanaryEventId()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        EvidenceRunner runner = new(new OddJsonSender(), new WrongEventIdQuery(), arm: null, new FakeClock(TestEvents.Now));
+
+        foreach (string badUrl in new[]
+        {
+            "https://user:secret-cred@collector.test:4319/",
+            "https://collector.test:4319/?k=1",
+            "https://collector.test:4319/#frag"
+        })
+        {
+            ArgumentException ex = await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(new EvidenceOptions
+            {
+                CollectorUrl = new Uri(badUrl)
+            }, cancellation));
+            Assert.DoesNotContain("secret-cred", ex.Message, StringComparison.Ordinal);
+        }
+
+        EvidenceBundle bundle = await runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri("https://collector.test:4319/"),
+            WorkspaceId = "ws-1",
+            Timeout = TimeSpan.FromSeconds(5),
+            PollInterval = TimeSpan.Zero
+        }, cancellation);
+
+        Assert.Equal(EvidenceModes.Failed, bundle.Mode);
+        Assert.False(bundle.Arrival.Found);
+        Assert.Equal(ProbeOutcomes.DestinationWrongEvent, bundle.Arrival.QueryError);
+    }
+
+    [Fact]
+    public void KeysAndScopes_AcceptUtf8BomAndRejectInvalidAirGappedManifestBounds()
+    {
+        using TemporaryDirectory directory = new();
+        byte[] bom = [0xEF, 0xBB, 0xBF];
+
+        // 1. UTF-8 BOM-prefixed hex AES key file.
+        byte[] rawKey = Enumerable.Range(0, 32).Select(index => (byte)(index + 1)).ToArray();
+        string hexKeyPath = Path.Combine(directory.Path, "aes-bom.key");
+        File.WriteAllBytes(hexKeyPath, [.. bom, .. Encoding.UTF8.GetBytes(Convert.ToHexStringLower(rawKey) + "\n")]);
+        Assert.Equal(rawKey, AirGappedBundle.ReadEncryptionKeyFile(hexKeyPath));
+
+        // 2. UTF-8 BOM-prefixed ECDSA P-256 PEM files.
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string privPath = Path.Combine(directory.Path, "priv-bom.pem");
+        string pubPath = Path.Combine(directory.Path, "pub-bom.pem");
+        File.WriteAllBytes(privPath, [.. bom, .. Encoding.UTF8.GetBytes(privatePem)]);
+        File.WriteAllBytes(pubPath, [.. bom, .. Encoding.UTF8.GetBytes(publicPem)]);
+        Assert.NotNull(DetachedSigner.LoadOptionalPrivateKey(privPath, "TEST_BOM_KEY"));
+        List<string> trusted = DetachedSigner.LoadTrustedPublicKeys([pubPath], out string? failure);
+        Assert.Null(failure);
+        Assert.Single(trusted);
+
+        // 3. Signed air-gapped bundle with invalid sequence bounds fails verification.
+        string badSeqPath = Path.Combine(directory.Path, "bad-seq.bowerbundle");
+        AirGappedBundle.Create(
+            badSeqPath,
+            new AirGappedBundleManifest(
+                AirGappedBundleManifest.CurrentKind, "b-bad", "site-1", "host-1", "env",
+                "1.0.0", "sha256:p", "default", 0, AirGappedBundleManifest.GenesisBundleHash,
+                5, 2, "sha256:h", 1, 0, 0, string.Empty, false, "2026-11-22T09:00:00Z"),
+            ["{\"eventId\":\"e1\"}"],
+            privatePem);
+        AirGappedBundleVerification badVerification = AirGappedBundle.Verify(badSeqPath, [publicPem]);
+        Assert.False(badVerification.Valid);
+
+        // 4. UTF-8 BOM-prefixed producer scopes file loads cleanly and authorizes in O(1).
+        string scopesPath = Path.Combine(directory.Path, "scopes-bom.json");
+        const string scopesJson = """[{"producer":"p1","application":{"name":"app-a","environment":"prod"}}]""";
+        File.WriteAllBytes(scopesPath, [.. bom, .. Encoding.UTF8.GetBytes(scopesJson)]);
+        ProducerAuthorization auth = new(scopesPath);
+        Assert.Equal(1, auth.ScopeCount);
+        using System.Text.Json.JsonDocument candidate = System.Text.Json.JsonDocument.Parse("""{"application":{"name":"app-a","environment":"prod"}}""");
+        Assert.True(auth.IsAuthorized("p1", candidate.RootElement));
+        Assert.False(auth.IsAuthorized("p2", candidate.RootElement));
     }
 
     [Fact]
@@ -375,5 +491,59 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
     {
         public Task<JsonObject?> GetAsync(string resourceId, string apiVersion, CancellationToken cancellationToken) =>
             throw new HttpRequestException("transient-arm-outage");
+    }
+
+    private sealed class WrongEventIdQuery : ILogAnalyticsQuery
+    {
+        public Task<QueryRows> QueryAsync(string workspaceId, string kql, TimeSpan timespan, CancellationToken cancellationToken) =>
+            Task.FromResult(kql.StartsWith("DCRLogErrors", StringComparison.Ordinal)
+                ? new QueryRows([], null)
+                : new QueryRows(
+                    [new Dictionary<string, JsonNode?>
+                    {
+                        ["TimeGenerated"] = "2026-07-26T02:14:19Z",
+                        ["IngestionTime"] = "2026-07-26T02:15:19Z",
+                        ["EventId"] = "wrong-canary-id",
+                        ["PolicyHash"] = "sha256:ok"
+                    }],
+                    null));
+    }
+
+    private sealed class CustomContentHandler(HttpStatusCode status, HttpContent content) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status) { Content = content });
+    }
+
+    private sealed class TrackingStreamContent(string body) : HttpContent
+    {
+        private readonly byte[] bytes = Encoding.UTF8.GetBytes(body);
+        public bool FullyDrained { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(bytes, 0, bytes.Length);
+
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new TrackingMemoryStream(bytes, () => FullyDrained = true));
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = bytes.Length;
+            return true;
+        }
+    }
+
+    private sealed class TrackingMemoryStream(byte[] bytes, Action onEof) : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int read = await base.ReadAsync(buffer, cancellationToken);
+            if (read == 0)
+            {
+                onEof();
+            }
+
+            return read;
+        }
     }
 }

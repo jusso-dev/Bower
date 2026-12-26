@@ -184,6 +184,7 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
 public sealed class ArmReader(HttpClient http, TokenCredential credential) : IArmReader
 {
     private const int MaximumResponseBytes = 4 * 1024 * 1024;
+    private const int MaximumErrorDrainBytes = 64 * 1024;
     private static readonly string[] Scopes = ["https://management.azure.com/.default"];
     private static readonly JsonDocumentOptions ArmDocumentOptions = new() { AllowDuplicateProperties = false, MaxDepth = 64 };
 
@@ -204,6 +205,7 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
         using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
+            await BoundedResponseReader.DrainBoundedAsync(response.Content, MaximumErrorDrainBytes, cancellationToken);
             return null;
         }
 
@@ -230,8 +232,8 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
             return false;
         }
 
-        if (resourceId.IndexOfAny(['?', '#', '\\', '@']) >= 0
-            || resourceId.Any(char.IsControl)
+        if (resourceId.IndexOfAny(['?', '#', '\\', '@', '%']) >= 0
+            || resourceId.Any(character => char.IsControl(character) || char.IsWhiteSpace(character))
             || resourceId.Contains("//", StringComparison.Ordinal))
         {
             return false;
@@ -275,5 +277,34 @@ internal static class BoundedResponseReader
         }
 
         return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+    }
+
+    public static async Task DrainBoundedAsync(HttpContent content, int maxBytes, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (content.Headers.ContentLength is { } length && length > maxBytes)
+            {
+                return;
+            }
+
+            await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
+            byte[] buffer = new byte[4096];
+            int drained = 0;
+            while (drained < maxBytes)
+            {
+                int read = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, maxBytes - drained)), cancellationToken);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                drained += read;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or HttpRequestException && !cancellationToken.IsCancellationRequested)
+        {
+            // Keep-alive draining is best effort and must not mask the HTTP status.
+        }
     }
 }

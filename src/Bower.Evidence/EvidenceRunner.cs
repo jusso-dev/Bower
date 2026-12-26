@@ -119,6 +119,18 @@ public sealed partial class EvidenceRunner(
     public async Task<EvidenceBundle> RunAsync(EvidenceOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (options.CollectorUrl is null
+            || !options.CollectorUrl.IsAbsoluteUri
+            || options.CollectorUrl.Scheme is not ("http" or "https")
+            || !string.IsNullOrEmpty(options.CollectorUrl.UserInfo)
+            || !string.IsNullOrEmpty(options.CollectorUrl.Query)
+            || !string.IsNullOrEmpty(options.CollectorUrl.Fragment))
+        {
+            throw new ArgumentException(
+                "CollectorUrl must be an absolute http:// or https:// URL without credentials, query parameters or a fragment.",
+                nameof(options));
+        }
+
         if (options.Timeout < TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(options), "Timeout cannot be negative.");
@@ -538,6 +550,13 @@ public sealed partial class EvidenceRunner(
 
             if (result.Error is null && result.Rows.Count > 0 && result.Rows[0] is { } row)
             {
+                // When the destination returns EventId, fail closed if it does not match this canary.
+                if (row.TryGetValue("EventId", out JsonNode? rowEventIdNode)
+                    && !string.Equals(ProbeOutcomes.Text(rowEventIdNode), eventId, StringComparison.Ordinal))
+                {
+                    return new ArrivalRecord(false, options.WorkspaceId, options.Table, kql, attempts, null, null, null, null, ProbeOutcomes.DestinationWrongEvent);
+                }
+
                 DateTimeOffset? generated = ReadTime(row, "TimeGenerated");
                 DateTimeOffset? ingested = ReadTime(row, "IngestionTime");
                 return new ArrivalRecord(

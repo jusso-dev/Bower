@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Bower.Abstractions;
 
 namespace Bower.Core;
 
@@ -13,7 +14,7 @@ public sealed class ProducerAuthorization
         string Name, string Environment, string? TenantId, string? Instance,
         string? Hostname, string? IpAddress, int? Port);
 
-    private readonly List<(string Producer, Identity Identity)> scopes = [];
+    private readonly HashSet<(string Producer, Identity Identity)> scopes = [];
     private readonly bool singleTrustDomain;
 
     public ProducerAuthorization(string? path, bool singleTrustDomain = false)
@@ -109,7 +110,7 @@ public sealed class ProducerAuthorization
         try
         {
             Identity identity = ReadIdentity(candidate, configuration: false);
-            return scopes.Any(scope => scope.Producer == producer && scope.Identity == identity);
+            return scopes.Contains((producer, identity));
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
         {
@@ -127,14 +128,8 @@ public sealed class ProducerAuthorization
         }
 
         ProducerAuthorization merged = new();
-        merged.scopes.AddRange(scopes);
-        foreach ((string Producer, Identity Identity) item in additional.scopes)
-        {
-            if (!merged.scopes.Contains(item))
-            {
-                merged.scopes.Add(item);
-            }
-        }
+        merged.scopes.UnionWith(scopes);
+        merged.scopes.UnionWith(additional.scopes);
 
         return merged;
     }
@@ -164,29 +159,8 @@ public sealed class ProducerAuthorization
             parsedPort);
     }
 
-    private static string ReadBoundedScopesText(string path)
-    {
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        byte[] buffer = new byte[MaximumScopesBytes + 1];
-        int total = 0;
-        while (total < buffer.Length)
-        {
-            int read = stream.Read(buffer, total, buffer.Length - total);
-            if (read == 0)
-            {
-                break;
-            }
-
-            total += read;
-        }
-
-        if (total > MaximumScopesBytes)
-        {
-            throw new FormatException();
-        }
-
-        return System.Text.Encoding.UTF8.GetString(buffer, 0, total);
-    }
+    private static string ReadBoundedScopesText(string path) =>
+        HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumScopesBytes) ?? throw new FormatException();
 
     private static void CheckObject(JsonElement value, string[]? allowed = null)
     {

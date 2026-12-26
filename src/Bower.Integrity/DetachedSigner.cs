@@ -171,26 +171,34 @@ public static class DetachedSigner
 
     private static string ReadBoundedPemText(string path)
     {
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         byte[] buffer = new byte[MaximumPemFileBytes + 1];
-        int total = 0;
-        while (total < buffer.Length)
+        try
         {
-            int read = stream.Read(buffer, total, buffer.Length - total);
-            if (read == 0)
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            int total = 0;
+            while (total < buffer.Length)
             {
-                break;
+                int read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
             }
 
-            total += read;
-        }
+            if (total > MaximumPemFileBytes)
+            {
+                throw new InvalidDataException($"PEM key file exceeds {MaximumPemFileBytes} bytes.");
+            }
 
-        if (total > MaximumPemFileBytes)
+            int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            return Encoding.UTF8.GetString(buffer, offset, total - offset);
+        }
+        finally
         {
-            throw new InvalidDataException($"PEM key file exceeds {MaximumPemFileBytes} bytes.");
+            CryptographicOperations.ZeroMemory(buffer);
         }
-
-        return Encoding.UTF8.GetString(buffer, 0, total);
     }
 
     private static void RequireP256(ECDsa key)
