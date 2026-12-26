@@ -136,6 +136,114 @@ public sealed class CloudAndWefEndpointHardeningTests
         File.WriteAllBytes(big, new byte[300 * 1024]);
 
         Assert.Throws<InvalidDataException>(() => FileTailSourceConfigurationLoader.LoadFile(big));
+
+        // UTF-8 BOM-prefixed configuration file loads cleanly.
+        string root = Path.GetFullPath(directory.Path);
+        string logFile = Path.Combine(root, "auth.log");
+        string bomConfigPath = Path.Combine(root, "file-config-bom.json");
+        string configJson = $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "FileTailSource",
+              "allowedRoots": [{{System.Text.Json.JsonSerializer.Serialize(root)}}],
+              "inputs": [
+                {
+                  "id": "auth",
+                  "path": {{System.Text.Json.JsonSerializer.Serialize(logFile)}},
+                  "route": { "pack": "linux-authlog-ssh", "parser": 0 }
+                }
+              ]
+            }
+            """;
+        File.WriteAllBytes(bomConfigPath, [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(configJson)]);
+        FileTailSourceConfiguration parsed = FileTailSourceConfigurationLoader.LoadFile(bomConfigPath);
+        Assert.Single(parsed.Inputs);
+    }
+
+    [Fact]
+    public void CloudSources_HandleMalformedEscapesRecursiveTrustPoliciesUndefinedKindsAndUnicodeAccountIds()
+    {
+        // Undefined AWS source kind and non-ASCII Unicode digits in account ID fail closed.
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AwsSourceOptions
+        {
+            SourceId = "aws-bad-kind",
+            Kind = (AwsTelemetrySourceKind)99
+        }.Validate());
+        Assert.Throws<ArgumentException>(() => new AwsSourceOptions
+        {
+            SourceId = "aws-unicode-acct",
+            Kind = AwsTelemetrySourceKind.CloudTrail,
+            AccountId = "٠١٢٣٤٥٦٧٨٩٠١"
+        }.Validate());
+
+        AwsSecurityEventMapper ctMapper = new(new AwsSourceOptions
+        {
+            SourceId = "aws-iam",
+            Kind = AwsTelemetrySourceKind.CloudTrail,
+            MaximumBatchEvents = 2
+        });
+
+        // Malformed percent-escape in UpdateAssumeRolePolicy trust policy throws typed malformed error.
+        const string badEscapePolicy = """
+            {
+              "Records": [{
+                "eventID": "evt-esc",
+                "eventName": "UpdateAssumeRolePolicy",
+                "eventSource": "iam.amazonaws.com",
+                "eventTime": "2026-10-01T00:00:00Z",
+                "requestParameters": { "roleName": "app-role", "policyDocument": "%ZZbad" }
+              }]
+            }
+            """;
+        Assert.Throws<AwsTelemetryPermissionContextException>(() => ctMapper.MapJsonDocument(badEscapePolicy, TestEvents.Now));
+
+        // Doubly JSON-encoded string trust policy is refused without unbounded recursion.
+        const string nestedStringPolicy = """
+            {
+              "Records": [{
+                "eventID": "evt-nest",
+                "eventName": "UpdateAssumeRolePolicy",
+                "eventSource": "iam.amazonaws.com",
+                "eventTime": "2026-10-01T00:00:00Z",
+                "requestParameters": { "roleName": "app-role", "policyDocument": "\"{\\\"Statement\\\":[]}\"" }
+              }]
+            }
+            """;
+        Assert.Throws<AwsTelemetryPermissionContextException>(() => ctMapper.MapJsonDocument(nestedStringPolicy, TestEvents.Now));
+
+        // Oversized batch fails fast before expanding the array.
+        const string oversizedBatch = """{"Records":[{},{},{}]}""";
+        Assert.Throws<AwsTelemetryBatchTooLargeException>(() => ctMapper.MapJsonDocument(oversizedBatch, TestEvents.Now));
+
+        // NUL-byte key, empty bucket, or negative object size in S3 notifications throw typed malformed record exceptions.
+        AwsQueueMessageParser queueParser = new(new AwsQueueOptions { SourceId = "aws-q" });
+        foreach (string badS3Message in new[]
+        {
+            """{"Records":[{"eventSource":"aws:s3","eventName":"ObjectCreated:Put","s3":{"bucket":{"name":"b"},"object":{"key":"logs/a%00b.json"}}}]}""",
+            """{"Records":[{"eventSource":"aws:s3","eventName":"ObjectCreated:Put","s3":{"bucket":{"name":"   "},"object":{"key":"logs/ok.json"}}}]}""",
+            """{"Records":[{"eventSource":"aws:s3","eventName":"ObjectCreated:Put","s3":{"bucket":{"name":"b"},"object":{"key":"logs/ok.json","size":-1}}}]}"""
+        })
+        {
+            Assert.Throws<AwsTelemetryMalformedRecordException>(() => queueParser.Parse(badS3Message, TestEvents.Now));
+        }
+
+        // Malformed percent-escape in GCP logName falls back safely instead of throwing UriFormatException.
+        GcpSecurityEventMapper gcpMapper = new(new GcpSourceOptions { SourceId = "gcp-esc" });
+        const string badGcpLogName = """
+            {
+              "insertId": "ins-esc",
+              "logName": "projects/proj-1/logs/%ZZactivity",
+              "timestamp": "2026-10-01T00:00:00Z",
+              "protoPayload": {
+                "@type": "type.googleapis.com/google.cloud.audit.AuditLog",
+                "serviceName": "iam.googleapis.com",
+                "methodName": "CreateServiceAccount"
+              }
+            }
+            """;
+        GcpMappedMessage mapped = gcpMapper.Map(Encoding.UTF8.GetBytes(badGcpLogName), TestEvents.Now);
+        Assert.NotNull(mapped.Event);
+        Assert.Equal("projects/proj-1/logs/%ZZactivity", mapped.Event!.Labels?["gcp.logName"]);
     }
 
     [Fact]

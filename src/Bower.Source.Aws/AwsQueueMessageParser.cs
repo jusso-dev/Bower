@@ -220,7 +220,9 @@ public sealed class AwsQueueMessageParser
 
             if (!record.TryGetProperty("s3", out JsonElement s3)
                 || ReadNested(s3, "bucket", "name") is not { } bucket
-                || ReadNested(s3, "object", "key") is not { } encodedKey)
+                || string.IsNullOrWhiteSpace(bucket)
+                || ReadNested(s3, "object", "key") is not { } encodedKey
+                || string.IsNullOrWhiteSpace(encodedKey))
             {
                 throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.Undefined);
             }
@@ -230,7 +232,27 @@ public sealed class AwsQueueMessageParser
                 && sizeElement.TryGetInt64(out long parsed)
                     ? parsed
                     : null;
-            objects.Add(new AwsS3ObjectReference(bucket, DecodeKey(encodedKey), size, ReadString(record, "awsRegion")));
+            if (size is < 0)
+            {
+                throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.Number);
+            }
+
+            string decodedKey;
+            try
+            {
+                decodedKey = DecodeKey(encodedKey);
+            }
+            catch (UriFormatException)
+            {
+                throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.String);
+            }
+
+            if (string.IsNullOrWhiteSpace(decodedKey) || decodedKey.Contains('\0', StringComparison.Ordinal))
+            {
+                throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.String);
+            }
+
+            objects.Add(new AwsS3ObjectReference(bucket, decodedKey, size, ReadString(record, "awsRegion")));
         }
 
         return objects.Count == 0

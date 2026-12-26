@@ -161,7 +161,7 @@ public sealed partial class GcpSecurityEventMapper
             ["gcp.source"] = "cloud-audit",
             ["gcp.service"] = serviceName,
             ["gcp.method"] = methodName,
-            ["gcp.logName"] = Uri.UnescapeDataString(logName),
+            ["gcp.logName"] = SafeUnescape(logName),
             ["gcp.auditLog"] = AuditLogKind(logName)
         };
         AddIfPresent(labels, "gcp.projectId", projectId);
@@ -197,6 +197,18 @@ public sealed partial class GcpSecurityEventMapper
             || methodName.EndsWith(".SetIamPolicy", StringComparison.OrdinalIgnoreCase)
             ? MapIamPermissionChange(envelope, payload, resourceName)
             : envelope;
+    }
+
+    private static string SafeUnescape(string value)
+    {
+        try
+        {
+            return Uri.UnescapeDataString(value);
+        }
+        catch (UriFormatException)
+        {
+            return value;
+        }
     }
 
     private SecurityEventEnvelope MapSccFinding(JsonElement message, JsonElement finding, DateTimeOffset observedAt)

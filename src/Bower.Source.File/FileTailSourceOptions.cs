@@ -106,7 +106,8 @@ public static class FileTailSourceConfigurationLoader
                 throw new InvalidDataException("File tail source configuration file exceeds 256 KiB.");
             }
 
-            json = System.Text.Encoding.UTF8.GetString(buffer, 0, total);
+            int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            json = System.Text.Encoding.UTF8.GetString(buffer, offset, total - offset);
         }
 
         FileTailSourceConfiguration configuration = Parse(json);

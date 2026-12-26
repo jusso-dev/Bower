@@ -55,6 +55,11 @@ public sealed record AwsSourceOptions
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(SourceId);
 
+        if (!Enum.IsDefined(Kind))
+        {
+            throw new ArgumentOutOfRangeException(nameof(Kind), "AWS telemetry source kind is unsupported.");
+        }
+
         if (SourceId.Length > 128)
         {
             throw new ArgumentException("Source identifier cannot exceed 128 characters.");
@@ -75,9 +80,9 @@ public sealed record AwsSourceOptions
         }
 
         if (AccountId is not null &&
-            (AccountId.Length != 12 || !AccountId.All(char.IsDigit)))
+            (AccountId.Length != 12 || !AccountId.All(char.IsAsciiDigit)))
         {
-            throw new ArgumentException("AWS account id must be 12 digits when provided.");
+            throw new ArgumentException("AWS account id must be 12 ASCII digits when provided.");
         }
     }
 }

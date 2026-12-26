@@ -94,15 +94,32 @@ public sealed partial class AwsSecurityEventMapper
             AwsTelemetrySourceKind.CloudTrail when root.ValueKind == JsonValueKind.Object &&
                                                    root.TryGetProperty("Records", out JsonElement records) &&
                                                    records.ValueKind == JsonValueKind.Array
-                => records.EnumerateArray().ToList(),
+                => ExpandBoundedArray(records),
             AwsTelemetrySourceKind.CloudWatchLogs when root.ValueKind == JsonValueKind.Object &&
                                                        root.TryGetProperty("logEvents", out JsonElement logEvents) &&
                                                        logEvents.ValueKind == JsonValueKind.Array
-                => logEvents.EnumerateArray().ToList(),
+                => ExpandBoundedArray(logEvents),
             _ when root.ValueKind == JsonValueKind.Array
-                => root.EnumerateArray().ToList(),
+                => ExpandBoundedArray(root),
             _ => [root]
         };
+    }
+
+    private List<JsonElement> ExpandBoundedArray(JsonElement array)
+    {
+        int length = array.GetArrayLength();
+        if (length > options.MaximumBatchEvents)
+        {
+            throw new AwsTelemetryBatchTooLargeException(options.SourceId, length, options.MaximumBatchEvents);
+        }
+
+        List<JsonElement> items = new(length);
+        foreach (JsonElement element in array.EnumerateArray())
+        {
+            items.Add(element);
+        }
+
+        return items;
     }
 
     private SecurityEventEnvelope MapSingle(JsonElement element, DateTimeOffset observedAt)

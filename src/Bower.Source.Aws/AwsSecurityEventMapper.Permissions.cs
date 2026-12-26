@@ -77,12 +77,18 @@ public sealed partial class AwsSecurityEventMapper
         };
     }
 
-    private void ReadTrustPolicy(JsonElement policy, JsonArray entries)
+    private void ReadTrustPolicy(JsonElement policy, JsonArray entries, bool allowString = true)
     {
         // CloudTrail commonly emits an object; the IAM API also accepts a JSON string
-        // (sometimes URL encoded). Never carry the document or condition values onward.
+        // (sometimes URL encoded). Allow at most one string unwrap so nested JSON-encoded
+        // strings cannot recurse unboundedly, and never carry the document or conditions onward.
         if (policy.ValueKind == JsonValueKind.String)
         {
+            if (!allowString)
+            {
+                throw PermissionContextError();
+            }
+
             string text = policy.GetString()!;
             if (text.Length > 131_072)
             {
@@ -93,10 +99,10 @@ public sealed partial class AwsSecurityEventMapper
             {
                 using JsonDocument parsed = JsonDocument.Parse(text.TrimStart().StartsWith('{') ? text : Uri.UnescapeDataString(text),
                     new JsonDocumentOptions { MaxDepth = 32 });
-                ReadTrustPolicy(parsed.RootElement, entries);
+                ReadTrustPolicy(parsed.RootElement, entries, allowString: false);
                 return;
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or UriFormatException)
             {
                 throw PermissionContextError();
             }
