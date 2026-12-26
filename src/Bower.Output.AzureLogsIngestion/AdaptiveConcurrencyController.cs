@@ -112,6 +112,11 @@ public sealed class AdaptiveConcurrencyController
     {
         lock (gate)
         {
+            if (inFlight <= 0)
+            {
+                throw new InvalidOperationException("Cannot release an adaptive concurrency slot when none are in flight.");
+            }
+
             inFlight--;
             Signal();
         }

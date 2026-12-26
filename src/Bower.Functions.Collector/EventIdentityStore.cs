@@ -36,7 +36,7 @@ public sealed class EventIdentityStoreUnavailableException(string message) : Exc
 
 /// <summary>
 /// Durable identity record store (<c>eventId</c> hash to canonical fingerprint, key-rotation-safe
-/// normalized content hash, and enqueue completion flag). Stores hashes and state only — never
+/// normalized content hash, and enqueue completion flag). Stores hashes and state only: never
 /// event bodies, payloads or secrets.
 /// </summary>
 public interface IEventIdentityStore
@@ -233,13 +233,25 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             throw new ArgumentException("Table endpoint must be an HTTPS URL without credentials, query parameters or a fragment.", nameof(tableEndpoint));
         }
 
+        if (tableName.Length is < 3 or > 63
+            || !char.IsAsciiLetter(tableName[0])
+            || !tableName.All(char.IsAsciiLetterOrDigit))
+        {
+            throw new ArgumentException("Table name must be 3-63 ASCII alphanumeric characters starting with a letter.", nameof(tableName));
+        }
+
+        if (operationTimeout is { } configuredTimeout && configuredTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(operationTimeout), "Operation timeout must be positive.");
+        }
+
         baseUri = new Uri(tableEndpoint.GetLeftPart(UriPartial.Authority).TrimEnd('/') + "/");
         this.tableName = tableName;
         this.credential = credential;
         this.operationTimeout = operationTimeout ?? TimeSpan.FromSeconds(15);
         if (httpClient is null)
         {
-            this.httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+            this.httpClient = new HttpClient(CreateHttpHandler(), disposeHandler: true)
             {
                 Timeout = Timeout.InfiniteTimeSpan
             };
@@ -251,6 +263,15 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             ownsClient = false;
         }
     }
+
+    internal static SocketsHttpHandler CreateHttpHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = DecompressionMethods.None,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        ConnectTimeout = TimeSpan.FromSeconds(10)
+    };
 
     public async Task<EventIdentityCheckOutcome> CheckAndRecordAsync(
         string eventId,

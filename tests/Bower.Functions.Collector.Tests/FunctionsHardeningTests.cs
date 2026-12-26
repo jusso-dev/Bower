@@ -123,6 +123,76 @@ public sealed class FunctionsHardeningTests
         Assert.Null(outcome.Caller);
     }
 
+    [Fact]
+    public void TableEventIdentityStore_validates_table_name_timeout_and_hardens_http_handler()
+    {
+        Assert.Throws<ArgumentException>(() => new TableEventIdentityStore(
+            new Uri("https://example.table.core.windows.net/"),
+            "Bad'Table",
+            new StaticCredential()));
+        Assert.Throws<ArgumentException>(() => new TableEventIdentityStore(
+            new Uri("https://example.table.core.windows.net/"),
+            "1StartsWithDigit",
+            new StaticCredential()));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TableEventIdentityStore(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            operationTimeout: TimeSpan.Zero));
+
+        using SocketsHttpHandler handler = TableEventIdentityStore.CreateHttpHandler();
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+        Assert.Equal(DecompressionMethods.None, handler.AutomaticDecompression);
+        Assert.Equal(TimeSpan.FromMinutes(10), handler.PooledConnectionLifetime);
+        Assert.Equal(TimeSpan.FromSeconds(10), handler.ConnectTimeout);
+    }
+
+    [Fact]
+    public async Task ReplayDeadLettersAsync_accepts_utf8_bom_prefixed_request_body()
+    {
+        using Harness harness = new(
+            durableQueue: new NoOpDurableBroker(),
+            operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+        byte[] bomBody = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"maxCount":5}""")];
+        using MemoryStream body = new(bomBody);
+        CollectorResponse response = await harness.Collector.ReplayDeadLettersAsync(
+            new IngestRequest(null, "application/json", body.Length, body),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(200, response.StatusCode);
+    }
+
+    private sealed class NoOpDurableBroker : IDurableIngestBroker
+    {
+        public string QueueName => "bower-events";
+
+        public int MaximumMessageBytes => 240 * 1024;
+
+        public Task<DurableEnqueueResult> EnqueueAsync(IReadOnlyList<Bower.Abstractions.QueuedEvent> events, CancellationToken cancellationToken) =>
+            Task.FromResult(DurableEnqueueResult.Success);
+
+        public Task<DurableQueueMetrics?> GetMetricsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<DurableQueueMetrics?>(new DurableQueueMetrics(0, 0, 0));
+
+        public Task<DurableDeadLetterSnapshot> PeekDeadLettersAsync(int maxCount, CancellationToken cancellationToken) =>
+            Task.FromResult(new DurableDeadLetterSnapshot("bower-events", 0, 0, 0, [], []));
+
+        public Task<DurableDeadLetterReplayResult> ReplayDeadLettersAsync(
+            DurableDeadLetterReplayRequest request,
+            string operatorId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new DurableDeadLetterReplayResult(0, 0, []));
+
+        public Task ScheduleRetryAsync(
+            Bower.Abstractions.QueuedEvent item,
+            string sourceMessageId,
+            DateTimeOffset scheduledEnqueueTimeUtc,
+            int deferredRetryAttempt,
+            CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+    }
+
     private sealed class StaticCredential : TokenCredential
     {
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>

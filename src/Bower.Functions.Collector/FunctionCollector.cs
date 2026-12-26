@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -209,8 +210,14 @@ public sealed partial class FunctionCollector(
         DurableDeadLetterReplayRequest? replayRequest;
         try
         {
+            string replayJson = StrictUtf8.GetString(body);
+            if (replayJson.StartsWith('\uFEFF'))
+            {
+                replayJson = replayJson[1..];
+            }
+
             replayRequest = JsonSerializer.Deserialize(
-                StrictUtf8.GetString(body), FunctionJsonContext.Default.DurableDeadLetterReplayRequest);
+                replayJson, FunctionJsonContext.Default.DurableDeadLetterReplayRequest);
         }
         catch (Exception exception) when (exception is JsonException or DecoderFallbackException or ArgumentException)
         {
@@ -218,7 +225,7 @@ public sealed partial class FunctionCollector(
         }
         finally
         {
-            Array.Clear(body);
+            CryptographicOperations.ZeroMemory(body);
         }
 
         if (replayRequest is null)
@@ -311,7 +318,7 @@ public sealed partial class FunctionCollector(
         }
         finally
         {
-            Array.Clear(body);
+            CryptographicOperations.ZeroMemory(body);
         }
 
         // Per-request buffer: nothing outlives this call, so nothing is persisted on failure.

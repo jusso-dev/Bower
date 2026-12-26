@@ -656,7 +656,31 @@ public sealed class AzureLogsIngestionOutputTests
         using SocketsHttpHandler handler = AzureLogsIngestionOutput.CreateHttpHandler();
         Assert.False(handler.AllowAutoRedirect);
         Assert.False(handler.UseCookies);
+        Assert.Equal(DecompressionMethods.None, handler.AutomaticDecompression);
         Assert.Equal(TimeSpan.FromMinutes(10), handler.PooledConnectionLifetime);
+        Assert.Equal(TimeSpan.FromSeconds(10), handler.ConnectTimeout);
+    }
+
+    [Fact]
+    public void Options_RejectUndefinedConcurrencyScopeAndNullSchema_AndControllerRejectsUnderflowRelease()
+    {
+        AzureLogsIngestionOptions baseOptions = new()
+        {
+            Id = "sentinel",
+            Endpoint = new Uri("https://example.ingest.monitor.azure.com"),
+            DcrImmutableId = "dcr-0123456789abcdef0123456789abcdef",
+            StreamName = "Custom-BowerSecurity"
+        };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AzureLogsIngestionOutput(
+            baseOptions with { ConcurrencyScope = (ConcurrencyScope)99 },
+            new ThrowingCredential(null)));
+        Assert.Throws<ArgumentNullException>(() => new AzureLogsIngestionOutput(
+            baseOptions with { Schema = null! },
+            new ThrowingCredential(null)));
+
+        AdaptiveConcurrencyController controller = new(4);
+        Assert.Throws<InvalidOperationException>(() => controller.Release());
     }
 
     private sealed class ThrowingHandler : HttpMessageHandler

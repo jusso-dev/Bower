@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using Azure;
@@ -18,6 +19,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
 {
     private const int TargetBatchBytes = 1_000_000;
     private const int LargeSingletonPayloadBytes = 256 * 1024;
+    private static readonly string[] RetryAfterHeaders = ["retry-after-ms", "x-ms-retry-after-ms", "Retry-After"];
     private readonly AzureLogsIngestionOptions options;
     private readonly LogsIngestionClient client;
     private readonly HttpClient? ownedHttpClient;
@@ -59,7 +61,9 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
     {
         AllowAutoRedirect = false,
         UseCookies = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+        AutomaticDecompression = DecompressionMethods.None,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        ConnectTimeout = TimeSpan.FromSeconds(10)
     };
 
     public string Id => options.Id;
@@ -440,7 +444,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
 
     internal static DateTimeOffset? ReadRetryAfter(Response response, DateTimeOffset now)
     {
-        foreach (string name in new[] { "retry-after-ms", "x-ms-retry-after-ms", "Retry-After" })
+        foreach (string name in RetryAfterHeaders)
         {
             if (!response.Headers.TryGetValue(name, out string? value)) continue;
             if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
@@ -499,6 +503,13 @@ public sealed record AzureLogsIngestionOptions
         {
             throw new ArgumentOutOfRangeException(nameof(MaximumConcurrency));
         }
+
+        if (!Enum.IsDefined(ConcurrencyScope))
+        {
+            throw new ArgumentOutOfRangeException(nameof(ConcurrencyScope));
+        }
+
+        ArgumentNullException.ThrowIfNull(Schema);
     }
 }
 

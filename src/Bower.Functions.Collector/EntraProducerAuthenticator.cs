@@ -90,7 +90,9 @@ internal sealed class EntraJwtValidator
         {
             AllowAutoRedirect = false,
             UseCookies = false,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+            AutomaticDecompression = System.Net.DecompressionMethods.None,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            ConnectTimeout = TimeSpan.FromSeconds(10)
         })
         {
             Timeout = TimeSpan.FromSeconds(15),

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Azure.Core;
 using Azure.Monitor.Ingestion;
 using Bower.Abstractions;
@@ -142,7 +143,7 @@ public static class FunctionCollectorServices
         }
         finally
         {
-            Array.Clear(bytes);
+            CryptographicOperations.ZeroMemory(bytes);
         }
 
         byte[] decoded;
@@ -157,6 +158,7 @@ public static class FunctionCollectorServices
 
         if (decoded.Length < 32)
         {
+            CryptographicOperations.ZeroMemory(decoded);
             throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE must contain at least 32 bytes of key material.");
         }
 
