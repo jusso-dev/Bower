@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Bower.Integrity;
 using Bower.Packs;
@@ -11,9 +12,8 @@ internal static class KeyCommands
     public static int Generate(string[] args)
     {
         string directory = CliOptions.Required(args, "--out-dir");
-        string name = CliOptions.Get(args, "--name") ?? "bower-signing";
+        string name = ValidateKeyName(CliOptions.Get(args, "--name") ?? "bower-signing");
         Directory.CreateDirectory(directory);
-        (string privatePem, string publicPem, string keyId) = DetachedSigner.GenerateKeyPair();
         string privatePath = Path.Combine(directory, $"{name}.key.pem");
         string publicPath = Path.Combine(directory, $"{name}.pub.pem");
         if (File.Exists(privatePath))
@@ -21,12 +21,39 @@ internal static class KeyCommands
             throw new InvalidOperationException($"{privatePath} already exists; refusing to overwrite a signing key.");
         }
 
+        if (File.Exists(publicPath))
+        {
+            throw new InvalidOperationException($"{publicPath} already exists; refusing to overwrite an existing public key.");
+        }
+
+        (string privatePem, string publicPem, string keyId) = DetachedSigner.GenerateKeyPair();
         WritePrivateFile(privatePath, privatePem);
         File.WriteAllText(publicPath, publicPem);
         Console.WriteLine($"Key id:      {keyId}");
         Console.WriteLine($"Private key: {privatePath} (keep secret; store in a vault or HSM)");
         Console.WriteLine($"Public key:  {publicPath} (distribute to collectors and verifiers)");
         return 0;
+    }
+
+    internal static string ValidateKeyName(string name)
+    {
+        if (string.IsNullOrEmpty(name)
+            || name.Length > 128
+            || !char.IsAsciiLetterOrDigit(name[0])
+            || name.Contains("..", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("--name must be 1 to 128 ASCII letters, digits, dots, hyphens or underscores, starting with a letter or digit, without '..'.");
+        }
+
+        foreach (char character in name)
+        {
+            if (!char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-' or '_'))
+            {
+                throw new ArgumentException("--name must be 1 to 128 ASCII letters, digits, dots, hyphens or underscores, starting with a letter or digit, without '..'.");
+            }
+        }
+
+        return name;
     }
 
     private static void WritePrivateFile(string path, string content)
@@ -56,7 +83,7 @@ internal static class PackCommands
     public static int Build(string[] args)
     {
         string source = CliOptions.Positional(args) ?? throw new ArgumentException("Provide the pack source directory.");
-        string key = CliOptions.ReadBoundedText(CliOptions.Required(args, "--key"), CliOptions.MaximumPemKeyBytes, "Signing key");
+        string key = CliOptions.ReadBoundedText(CliOptions.Required(args, "--key"), CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true);
         string output = PackArchive.Build(source, key, CliOptions.Get(args, "--out") ?? "artifacts/packs");
         Console.WriteLine($"Built and signed {output}");
         return 0;
@@ -113,11 +140,31 @@ internal static class PackCommands
         }
 
         LoadedPack pack = Load(args);
-        PrivacyPolicy privacy = CliOptions.Get(args, "--hmac-key-file") is { } keyFile && pack.PrivacyProfileYaml is not null
-            ? PrivacyProfileLoader.Load(pack.PrivacyProfileYaml, PrivacyProfileLoader.ReadKeyFile(keyFile)).Policy
-            : PackArchive.TestPrivacyPolicy(pack.PrivacyProfileYaml);
+        byte[]? hmacKey = null;
+        IReadOnlyList<PackSampleResult> results;
         string? parser = CliOptions.Get(args, "--parser");
-        IReadOnlyList<PackSampleResult> results = PackTester.Run(pack, privacy, parser: parser);
+        try
+        {
+            PrivacyPolicy privacy;
+            if (CliOptions.Get(args, "--hmac-key-file") is { } keyFile && pack.PrivacyProfileYaml is not null)
+            {
+                hmacKey = PrivacyProfileLoader.ReadKeyFile(keyFile);
+                privacy = PrivacyProfileLoader.Load(pack.PrivacyProfileYaml, hmacKey).Policy;
+            }
+            else
+            {
+                privacy = PackArchive.TestPrivacyPolicy(pack.PrivacyProfileYaml);
+            }
+
+            results = PackTester.Run(pack, privacy, parser: parser);
+        }
+        finally
+        {
+            if (hmacKey is not null)
+            {
+                CryptographicOperations.ZeroMemory(hmacKey);
+            }
+        }
         foreach (PackSampleResult result in results)
         {
             Console.WriteLine($"{(result.Passed ? "PASS" : "FAIL"),-5} {result.Name} (expected {result.ExpectedDecision}, got {result.ActualDecision})");

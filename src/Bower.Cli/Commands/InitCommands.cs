@@ -69,7 +69,7 @@ internal static partial class InitCommands
         string? generatedPrivateKeyPath = null;
         if (!string.IsNullOrWhiteSpace(existingSigningKeyPath))
         {
-            privateKeyPem = CliOptions.ReadBoundedText(existingSigningKeyPath, CliOptions.MaximumPemKeyBytes, "Signing key");
+            privateKeyPem = CliOptions.ReadBoundedText(existingSigningKeyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true);
             using ECDsa key = ECDsa.Create();
             key.ImportFromPem(privateKeyPem);
             publicKeyPem = key.ExportSubjectPublicKeyInfoPem();
@@ -98,8 +98,16 @@ internal static partial class InitCommands
         string hmacKeyPath = Path.Combine(secretsDir, "bower-hmac.key");
         if (!File.Exists(hmacKeyPath))
         {
-            string hmacKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-            WriteSecretFile(hmacKeyPath, hmacKey + "\n");
+            byte[] hmacBytes = RandomNumberGenerator.GetBytes(32);
+            try
+            {
+                string hmacKey = Convert.ToBase64String(hmacBytes);
+                WriteSecretFile(hmacKeyPath, hmacKey + "\n");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(hmacBytes);
+            }
         }
 
         // 4. Write syslog.json, source-expectations.json, bower.env, rsyslog snippet, and apply-linux.sh.
@@ -618,11 +626,6 @@ internal static partial class InitCommands
         }
 
         // Create with 0600 atomically so private key / HMAC bytes are never exposed under a wider umask.
-        if (File.Exists(path))
-        {
-            File.Delete(path);
-        }
-
         FileStreamOptions options = new()
         {
             Mode = FileMode.CreateNew,

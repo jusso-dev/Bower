@@ -66,12 +66,13 @@ internal static class ArchiveCommands
         bool dryRun = CliOptions.Has(args, "--dry-run");
         string collector = CliOptions.Required(args, "--collector-url");
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector-url");
+        TimeSpan requestTimeout = TimeSpan.FromSeconds(30);
         using HttpClient client = new(
-            handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false },
+            handler ?? CliOptions.CreateDefaultHandler(),
             disposeHandler: handler is null)
         {
             BaseAddress = collectorUri,
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = requestTimeout
         };
         if (CliOptions.ReadIngestToken() is { Length: > 0 } token)
         {
@@ -126,7 +127,7 @@ internal static class ArchiveCommands
                 outcome = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 if (outcome == "400")
                 {
-                    byte[]? errorBytes = await HttpGuardHelpers.ReadBoundedAsync(response.Content, 64 * 1024, CancellationToken.None);
+                    byte[]? errorBytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 64 * 1024, requestTimeout);
                     if (errorBytes is not null
                         && Encoding.UTF8.GetString(errorBytes).Contains("archive-replay-collector-mismatch", StringComparison.Ordinal))
                     {
@@ -135,7 +136,7 @@ internal static class ArchiveCommands
                 }
                 else
                 {
-                    await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, CancellationToken.None);
+                    await CliOptions.DrainBoundedWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
                 }
             }
             catch (HttpRequestException)

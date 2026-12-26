@@ -29,11 +29,20 @@ internal static class PrivacyCommands
         string? keyFile = CliOptions.Get(args, "--hmac-key-file");
         string? samplePath = CliOptions.Get(args, "--sample");
         byte[] key = keyFile is null ? RandomNumberGenerator.GetBytes(32) : PrivacyProfileLoader.ReadKeyFile(keyFile);
-        PrivacyValidationOutput output = Describe(
-            CliOptions.ReadBoundedText(path, CliOptions.MaximumPrivacyProfileBytes, "Privacy profile"),
-            key,
-            keyFile is null ? ValidationKeyId : null,
-            samplePath is null ? null : CliOptions.ReadBoundedText(samplePath, CliOptions.MaximumJsonInputBytes, "Sample file"));
+        PrivacyValidationOutput output;
+        try
+        {
+            output = Describe(
+                CliOptions.ReadBoundedText(path, CliOptions.MaximumPrivacyProfileBytes, "Privacy profile"),
+                key,
+                keyFile is null ? ValidationKeyId : null,
+                samplePath is null ? null : CliOptions.ReadBoundedText(samplePath, CliOptions.MaximumJsonInputBytes, "Sample file"));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+
         Console.WriteLine(JsonSerializer.Serialize(output, CliJsonContext.Default.PrivacyValidationOutput));
         return output.Sample is { Succeeded: false } ? 2 : 0;
     }

@@ -103,7 +103,8 @@ internal static class TapAndTopCommands
         }
 
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector");
-        using HttpClient http = CliOptions.CreateHttpClient(collectorUri, TimeSpan.FromSeconds(10));
+        TimeSpan statusTimeout = TimeSpan.FromSeconds(10);
+        using HttpClient http = CliOptions.CreateHttpClient(collectorUri, statusTimeout);
         JsonDocument? previous = null;
         Stopwatch watch = Stopwatch.StartNew();
         long previousAt = 0;
@@ -112,26 +113,35 @@ internal static class TapAndTopCommands
             // --once samples twice, an interval apart, so rates are real.
             for (int sample = 0; ; sample++)
             {
-                JsonDocument current = await StatusAsync(http);
-                long at = watch.ElapsedMilliseconds;
-                if (!once || previous is not null)
+                JsonDocument? current = await StatusAsync(http, statusTimeout);
+                try
                 {
-                    string view = TopView.Render(collector, previous?.RootElement, current.RootElement, at - previousAt, DateTimeOffset.UtcNow);
-                    if (!once && !Console.IsOutputRedirected)
+                    long at = watch.ElapsedMilliseconds;
+                    if (!once || previous is not null)
                     {
-                        Console.Write("\u001b[H\u001b[2J");
+                        string view = TopView.Render(collector, previous?.RootElement, current.RootElement, at - previousAt, DateTimeOffset.UtcNow);
+                        if (!once && !Console.IsOutputRedirected)
+                        {
+                            Console.Write("\u001b[H\u001b[2J");
+                        }
+
+                        Console.Write(view);
+                        if (once || (iterations is { } limit && sample + 1 >= limit))
+                        {
+                            return 0;
+                        }
                     }
 
-                    Console.Write(view);
-                    if (once || (iterations is { } limit && sample + 1 >= limit))
-                    {
-                        return 0;
-                    }
+                    previous?.Dispose();
+                    previous = current;
+                    current = null;
+                    previousAt = at;
+                }
+                finally
+                {
+                    current?.Dispose();
                 }
 
-                previous?.Dispose();
-                previous = current;
-                previousAt = at;
                 await Task.Delay(TimeSpan.FromSeconds(interval));
             }
         }
@@ -141,20 +151,20 @@ internal static class TapAndTopCommands
         }
     }
 
-    private static async Task<JsonDocument> StatusAsync(HttpClient http)
+    private static async Task<JsonDocument> StatusAsync(HttpClient http, TimeSpan timeout)
     {
         using HttpRequestMessage request = new(HttpMethod.Get, "v1/status");
         Authorize(request);
         using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
         if (!response.IsSuccessStatusCode)
         {
-            await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, CancellationToken.None);
+            await CliOptions.DrainBoundedWithTimeoutAsync(response.Content, 16 * 1024, timeout);
             throw new InvalidOperationException(response.StatusCode == HttpStatusCode.Unauthorized
                 ? "/v1/status returned HTTP 401: set BOWER_INGEST_TOKEN."
                 : $"/v1/status returned HTTP {(int)response.StatusCode}.");
         }
 
-        byte[]? bytes = await HttpGuardHelpers.ReadBoundedAsync(response.Content, 2 * 1024 * 1024, CancellationToken.None)
+        byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 2 * 1024 * 1024, timeout)
             ?? throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
         return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 64 });
     }
@@ -172,7 +182,7 @@ internal static class TapAndTopCommands
     {
         try
         {
-            byte[]? bytes = await HttpGuardHelpers.ReadBoundedAsync(response.Content, 64 * 1024, CancellationToken.None);
+            byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 64 * 1024, TimeSpan.FromSeconds(15));
             if (bytes is null || bytes.Length == 0)
             {
                 return null;
@@ -185,7 +195,7 @@ internal static class TapAndTopCommands
                 ? error.GetString()
                 : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException || CliFailures.IsHttpTimeout(exception))
         {
             return null;
         }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.RegularExpressions;
 using Bower.Abstractions;
 
@@ -191,13 +192,80 @@ internal static partial class CliOptions
         return new Uri(text.EndsWith('/') ? text : text + "/");
     }
 
+    /// <summary>Creates a hardened CLI <see cref="SocketsHttpHandler"/> with redirects, cookies, and decompression disabled.</summary>
+    public static SocketsHttpHandler CreateDefaultHandler() =>
+        new()
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+
     /// <summary>Creates a CLI <see cref="HttpClient"/> that never follows HTTP redirects with bearer tokens.</summary>
     public static HttpClient CreateHttpClient(Uri? baseAddress, TimeSpan timeout) =>
-        new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: true)
+        new(CreateDefaultHandler(), disposeHandler: true)
         {
             BaseAddress = baseAddress,
             Timeout = timeout
         };
+
+    /// <summary>Reads at most <paramref name="maximumBytes"/> from <paramref name="content"/> within <paramref name="timeout"/>.</summary>
+    public static async Task<byte[]?> ReadBoundedWithTimeoutAsync(
+        HttpContent content,
+        int maximumBytes,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linked.CancelAfter(timeout);
+        try
+        {
+            return await HttpGuardHelpers.ReadBoundedAsync(content, maximumBytes, linked.Token);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && linked.IsCancellationRequested)
+        {
+            throw CreateBodyTimeoutException(timeout, exception);
+        }
+    }
+
+    /// <summary>Drains up to <paramref name="maximumBytes"/> from <paramref name="content"/> within <paramref name="timeout"/>.</summary>
+    public static async Task DrainBoundedWithTimeoutAsync(
+        HttpContent content,
+        int maximumBytes,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linked.CancelAfter(timeout);
+        try
+        {
+            await HttpGuardHelpers.DrainBoundedAsync(content, maximumBytes, linked.Token);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && linked.IsCancellationRequested)
+        {
+            throw CreateBodyTimeoutException(timeout, exception);
+        }
+    }
+
+    private static TaskCanceledException CreateBodyTimeoutException(TimeSpan timeout, Exception inner) =>
+        new(
+            $"The response body was canceled due to the configured timeout of {timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds elapsing.",
+            new TimeoutException($"Response body timed out after {timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds.", inner));
+
+    /// <summary>Returns true when <paramref name="value"/> contains any control character.</summary>
+    public static bool ContainsControlCharacter(string value)
+    {
+        foreach (char character in value)
+        {
+            if (char.IsControl(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Reads the ingest bearer token from BOWER_INGEST_TOKEN_FILE (bounded 4 KiB) or BOWER_INGEST_TOKEN.</summary>
     public static string? ReadIngestToken(Func<string, string?>? readEnvironment = null)
@@ -207,10 +275,31 @@ internal static partial class CliOptions
         if (!string.IsNullOrWhiteSpace(tokenFile))
         {
             string trimmed = ReadBoundedText(tokenFile.Trim(), MaximumTokenFileBytes, "BOWER_INGEST_TOKEN_FILE", clearBuffer: true).Trim();
-            return trimmed.Length > 0 ? trimmed : null;
+            if (trimmed.Length == 0)
+            {
+                return null;
+            }
+
+            if (ContainsControlCharacter(trimmed))
+            {
+                throw new ArgumentException("BOWER_INGEST_TOKEN_FILE contains invalid control characters.");
+            }
+
+            return trimmed;
         }
 
         string? token = readEnvironment("BOWER_INGEST_TOKEN");
-        return string.IsNullOrWhiteSpace(token) ? null : token.Trim();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return null;
+        }
+
+        string trimmedDirect = token.Trim();
+        if (ContainsControlCharacter(trimmedDirect))
+        {
+            throw new ArgumentException("BOWER_INGEST_TOKEN contains invalid control characters.");
+        }
+
+        return trimmedDirect;
     }
 }

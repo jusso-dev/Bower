@@ -266,6 +266,139 @@ public sealed class CliHardeningTests
         Assert.True(oversized.BytesServed < 2 * 1024 * 1024, $"Expected bounded streaming read, served {oversized.BytesServed} bytes.");
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("..")]
+    [InlineData("../escape")]
+    [InlineData("sub/key")]
+    [InlineData("sub\\key")]
+    [InlineData("a..b")]
+    [InlineData("-leading")]
+    [InlineData("bad name")]
+    [InlineData("bad\0name")]
+    public void KeyCommands_Generate_RejectsUnsafeKeyNamesAndExistingPublicKey(string badName)
+    {
+        using TemporaryDirectory temp = new();
+        Assert.Throws<ArgumentException>(() => KeyCommands.Generate(["--out-dir", temp.Path, "--name", badName]));
+        Assert.Empty(Directory.GetFiles(temp.Path));
+    }
+
+    [Fact]
+    public void KeyCommands_Generate_RefusesToOverwriteExistingPublicKey()
+    {
+        using TemporaryDirectory temp = new();
+        string pubPath = Path.Combine(temp.Path, "prod-key.pub.pem");
+        File.WriteAllText(pubPath, "EXISTING-PUBLIC-KEY");
+
+        InvalidOperationException ex = Assert.Throws<InvalidOperationException>(
+            () => KeyCommands.Generate(["--out-dir", temp.Path, "--name", "prod-key"]));
+        Assert.Contains("public key", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("EXISTING-PUBLIC-KEY", File.ReadAllText(pubPath));
+        Assert.False(File.Exists(Path.Combine(temp.Path, "prod-key.key.pem")));
+    }
+
+    [Fact]
+    public void CliOptions_ReadIngestToken_RejectsEmbeddedControlCharactersWithoutEchoingToken()
+    {
+        using SqliteTemporaryDirectory temp = new();
+        string badFile = Path.Combine(temp.Path, "bad.token");
+        File.WriteAllText(badFile, "super-secret-value\r\nX-Injected: yes\n");
+
+        ArgumentException fileEx = Assert.Throws<ArgumentException>(
+            () => CliOptions.ReadIngestToken(name => name == "BOWER_INGEST_TOKEN_FILE" ? badFile : null));
+        Assert.DoesNotContain("super-secret-value", fileEx.Message, StringComparison.Ordinal);
+
+        ArgumentException envEx = Assert.Throws<ArgumentException>(
+            () => CliOptions.ReadIngestToken(name => name == "BOWER_INGEST_TOKEN" ? "env-secret\0tail" : null));
+        Assert.DoesNotContain("env-secret", envEx.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("not-a-number")]
+    [InlineData("-1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    [InlineData("5")]
+    [InlineData("5:short")]
+    [InlineData("5:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF")]
+    public void QueueCommands_ParseExpectedHead_RejectsMalformedValues(string input)
+    {
+        Assert.Throws<ArgumentException>(() => QueueCommands.ParseExpectedHead(input));
+    }
+
+    [Fact]
+    public void QueueCommands_ParseExpectedHead_ParsesValidSequenceAndHash()
+    {
+        string hash = new('a', 64);
+        var head = QueueCommands.ParseExpectedHead($"42:{hash}");
+        Assert.Equal(42, head.Sequence);
+        Assert.Equal(hash, head.Hash);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("prod\r\ninjected")]
+    public void TokenCommands_Generate_RejectsInvalidProducerId(string producer)
+    {
+        Assert.Throws<ArgumentException>(() => TokenCommands.Generate(["--id", producer]));
+    }
+
+    [Fact]
+    public async Task Doctor_CheckCollectorAsync_TimesOutStalledResponseBodyAndWarnsOnControlCharToken()
+    {
+        List<(string Status, string Area, string Detail)> checks = [];
+        using StalledBodyHandler stalled = new();
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromMilliseconds(150),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            stalled,
+            _ => null);
+        Assert.Contains(checks, item => item.Status == "FAIL" && item.Area == "collector" && item.Detail.Contains("Unreachable:", StringComparison.Ordinal));
+
+        checks.Clear();
+        using StubStatusHandler okHandler = new("""{"policy":{"hash":"sha256:abc"},"queue":{"deadLettered":0}}""");
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            okHandler,
+            name => name == "BOWER_INGEST_TOKEN" ? "secret\r\nheader" : null);
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Area == "collector" && item.Detail.Contains("control characters", StringComparison.Ordinal));
+        Assert.DoesNotContain(checks, item => item.Detail.Contains("secret", StringComparison.Ordinal));
+    }
+
+    private sealed class StalledBodyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new HangingStream())
+            });
+
+        private sealed class HangingStream : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return 0;
+            }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+
     private sealed class OversizedStatusHandler : HttpMessageHandler
     {
         public long BytesServed { get; private set; }

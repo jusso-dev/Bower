@@ -343,7 +343,7 @@ internal static class DoctorCommand
             return;
         }
 
-        using HttpClient http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: handler is null)
+        using HttpClient http = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
         {
             BaseAddress = baseAddress,
             Timeout = timeout
@@ -351,7 +351,7 @@ internal static class DoctorCommand
         try
         {
             using HttpResponseMessage health = await http.GetAsync("health", HttpCompletionOption.ResponseHeadersRead);
-            string? healthBody = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes);
+            string? healthBody = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes, timeout);
             if (!health.IsSuccessStatusCode)
             {
                 fail("collector", $"/health returned HTTP {(int)health.StatusCode}.");
@@ -375,7 +375,7 @@ internal static class DoctorCommand
             }
 
             using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-            string? statusBody = await ReadBoundedTextAsync(response, MaximumStatusResponseBytes);
+            string? statusBody = await ReadBoundedTextAsync(response, MaximumStatusResponseBytes, timeout);
             if (!response.IsSuccessStatusCode)
             {
                 warn("collector", $"/v1/status returned HTTP {(int)response.StatusCode} (set BOWER_INGEST_TOKEN or BOWER_INGEST_TOKEN_FILE for details).");
@@ -495,10 +495,9 @@ internal static class DoctorCommand
         }
     }
 
-    private static async Task<string?> ReadBoundedTextAsync(HttpResponseMessage response, int maximumBytes)
+    private static async Task<string?> ReadBoundedTextAsync(HttpResponseMessage response, int maximumBytes, TimeSpan timeout)
     {
-        await using Stream stream = await response.Content.ReadAsStreamAsync();
-        byte[]? bytes = await HttpGuardHelpers.ReadBoundedAsync(stream, maximumBytes, CancellationToken.None);
+        byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, maximumBytes, timeout);
         return bytes is null ? null : Encoding.UTF8.GetString(bytes);
     }
 
@@ -537,7 +536,19 @@ internal static class DoctorCommand
                     return null;
                 }
 
-                return content.Trim();
+                string trimmed = content.Trim();
+                if (trimmed.Length == 0)
+                {
+                    return null;
+                }
+
+                if (CliOptions.ContainsControlCharacter(trimmed))
+                {
+                    warn("collector", $"{fileEnvName} contains invalid control characters.");
+                    return null;
+                }
+
+                return trimmed;
             }
             catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
@@ -552,7 +563,19 @@ internal static class DoctorCommand
         }
 
         string? direct = readEnv(envName);
-        return string.IsNullOrWhiteSpace(direct) ? null : direct.Trim();
+        if (string.IsNullOrWhiteSpace(direct))
+        {
+            return null;
+        }
+
+        string trimmedDirect = direct.Trim();
+        if (CliOptions.ContainsControlCharacter(trimmedDirect))
+        {
+            warn("collector", $"{envName} contains invalid control characters.");
+            return null;
+        }
+
+        return trimmedDirect;
     }
 
     private static string? TryGetString(JsonNode? node) =>
