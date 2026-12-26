@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Bower.Abstractions;
 using Bower.Contracts;
 using Bower.PolicyEngine.Yaml;
 using YamlDotNet.Core;
@@ -29,18 +30,21 @@ public static class PolicyLoader
 
     public static LoadedPolicy LoadFile(string path)
     {
-        FileInfo info = new(path);
-        if (!info.Exists)
+        string? yaml;
+        try
         {
-            throw new FileNotFoundException("Policy file does not exist.", path);
+            yaml = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumPolicyBytes);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new FileNotFoundException("Policy file does not exist.", path, exception);
         }
 
-        if (info.Length > MaximumPolicyBytes)
+        if (yaml is null)
         {
             throw new InvalidDataException("Policy exceeds maximum size.");
         }
 
-        string yaml = File.ReadAllText(path, Encoding.UTF8);
         return LoadYaml(yaml, path);
     }
 

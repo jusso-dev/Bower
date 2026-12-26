@@ -269,20 +269,19 @@ public sealed partial record CloudAgentSettings
 
     private static string ReadBoundedSecretFile(string path, string name)
     {
-        FileInfo info = new(path);
-        if (!info.Exists)
-        {
-            throw new InvalidOperationException($"{name} does not exist.");
-        }
-
-        if (info.Length > MaximumSecretFileBytes)
-        {
-            throw new InvalidOperationException($"{name} exceeds the {MaximumSecretFileBytes}-byte limit.");
-        }
-
         try
         {
-            return File.ReadAllText(path).Trim();
+            string? content = Bower.Abstractions.HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumSecretFileBytes, clearBuffer: true);
+            if (content is null)
+            {
+                throw new InvalidOperationException($"{name} exceeds the {MaximumSecretFileBytes}-byte limit.");
+            }
+
+            return content.Trim();
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new InvalidOperationException($"{name} does not exist.", exception);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

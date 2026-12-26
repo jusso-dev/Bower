@@ -26,7 +26,13 @@ public static class CloudHealth
         {
             try
             {
-                string value = File.ReadAllText(settings.HeartbeatPath(source)).Trim();
+                string? raw = Bower.Abstractions.HttpGuardHelpers.ReadBoundedFileUtf8(settings.HeartbeatPath(source), 128);
+                if (raw is null)
+                {
+                    return 1;
+                }
+
+                string value = raw.Trim();
                 DateTimeOffset last = DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
                 if (clock.GetUtcNow() - last > Allowed)
                 {

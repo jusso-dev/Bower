@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Bower.Abstractions;
 using Bower.Dcr;
 using Bower.Detection;
 using Bower.Integrity;
@@ -56,18 +57,22 @@ public static partial class PackArchive
         void Add(string relative, string role)
         {
             string full = SafeJoin(root, relative);
-            FileInfo info = new(full);
-            if (!info.Exists)
+            byte[]? content;
+            try
             {
-                throw new FileNotFoundException($"Pack file not found: {relative}");
+                content = HttpGuardHelpers.ReadBoundedFileBytes(full, (int)MaximumFileBytes);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                throw new FileNotFoundException($"Pack file not found: {relative}", full, exception);
             }
 
-            if (info.Length > MaximumFileBytes)
+            if (content is null)
             {
                 throw new InvalidDataException($"Pack file exceeds 1 MiB: {relative}");
             }
 
-            files.Add((NormaliseRelative(relative), role, File.ReadAllBytes(full)));
+            files.Add((NormaliseRelative(relative), role, content));
         }
 
         source.Policies.ForEach(path => Add(path, PackRoles.Policy));
@@ -204,10 +209,19 @@ public static partial class PackArchive
         byte[] manifestBytes = ReadBoundedEntry(manifestEntry, ref remainingBytes);
         byte[] signatureBytes = ReadBoundedEntry(signatureEntry, ref remainingBytes);
 
-        DetachedSignature signature = JsonSerializer.Deserialize(signatureBytes, PackJsonContext.Default.DetachedSignature)
-            ?? throw new PackVerificationException("Pack signature is unreadable.");
-        PackManifest manifest = JsonSerializer.Deserialize(manifestBytes, PackJsonContext.Default.PackManifest)
-            ?? throw new PackVerificationException("Pack manifest is unreadable.");
+        DetachedSignature signature;
+        PackManifest manifest;
+        try
+        {
+            signature = JsonSerializer.Deserialize(signatureBytes, PackJsonContext.Default.DetachedSignature)
+                ?? throw new PackVerificationException("Pack signature is unreadable.");
+            manifest = JsonSerializer.Deserialize(manifestBytes, PackJsonContext.Default.PackManifest)
+                ?? throw new PackVerificationException("Pack manifest is unreadable.");
+        }
+        catch (JsonException)
+        {
+            throw new PackVerificationException("Pack manifest or signature is not valid JSON.");
+        }
         byte[] canonical = CanonicalJson.Bytes(JsonSerializer.SerializeToNode(manifest, PackJsonContext.Default.PackManifest));
         if (!canonical.AsSpan().SequenceEqual(manifestBytes)
             || !DetachedSigner.Verify(canonical, signature, trustedPublicKeyPems))
@@ -443,8 +457,9 @@ public static partial class PackArchive
 
     private static string SafeJoin(string root, string relative)
     {
+        string prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         string full = Path.GetFullPath(Path.Combine(root, relative));
-        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        if (!full.StartsWith(prefix, StringComparison.Ordinal))
         {
             throw new InvalidDataException($"Pack path escapes the pack directory: {relative}");
         }

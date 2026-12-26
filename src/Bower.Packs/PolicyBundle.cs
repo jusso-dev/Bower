@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using Bower.Abstractions;
+using Bower.Integrity;
 using Bower.PolicyEngine;
 using Bower.Redaction.Privacy;
 
@@ -75,7 +77,11 @@ public sealed record PolicyBundle(
             throw new DirectoryNotFoundException($"Policy directory does not exist: {settings.PolicyDirectory}");
         }
 
-        string[] trusted = settings.PackTrustedKeyFiles.Select(File.ReadAllText).ToArray();
+        List<string> trusted = settings.PackTrustedKeyFiles.Count == 0
+            ? []
+            : DetachedSigner.LoadTrustedPublicKeys(settings.PackTrustedKeyFiles, out string? keyError) is { } loadedKeys && keyError is null
+                ? loadedKeys
+                : throw new PackVerificationException(keyError!);
         List<LoadedPack> packs = settings.Packs.Select(path => PackArchive.Load(path, trusted)).ToList();
         if (packs.Select(pack => pack.Manifest.Id).Distinct(StringComparer.Ordinal).Count() != packs.Count
             || packs.Sum(pack => pack.Parsers.Count) > 64 || packs.Sum(pack => pack.Detections.Count) > 64
@@ -96,7 +102,10 @@ public sealed record PolicyBundle(
 
         PolicyLoader.ValidateSet(policies);
 
-        string? profileYaml = settings.PrivacyProfilePath is null ? null : File.ReadAllText(settings.PrivacyProfilePath);
+        string? profileYaml = settings.PrivacyProfilePath is null
+            ? null
+            : HttpGuardHelpers.ReadBoundedFileUtf8(settings.PrivacyProfilePath, 262_144)
+                ?? throw new InvalidDataException("Privacy profile exceeds 256 KiB.");
         string[] packProfiles = packs.Where(pack => pack.PrivacyProfileYaml is not null).Select(pack => pack.PrivacyProfileYaml!).ToArray();
         if (packProfiles.Length + (profileYaml is null ? 0 : 1) > 1)
         {

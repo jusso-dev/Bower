@@ -691,13 +691,11 @@ public sealed class QueueArchive
         List<ArchiveManifest> manifests = [];
         foreach (string path in Directory.EnumerateFiles(directory, "segment-*" + ManifestSuffix))
         {
-            if (new FileInfo(path).Length > MaximumManifestBytes)
-            {
-                throw new InvalidDataException($"Archive manifest too large: {Path.GetFileName(path)}");
-            }
+            string manifestJson = HttpGuardHelpers.ReadBoundedFileUtf8(path, (int)MaximumManifestBytes)
+                ?? throw new InvalidDataException($"Archive manifest too large: {Path.GetFileName(path)}");
 
             ArchiveManifest manifest = JsonSerializer.Deserialize(
-                    File.ReadAllText(path, Encoding.UTF8),
+                    manifestJson,
                     ArchiveJsonContext.Default.ArchiveManifest)
                 ?? throw new InvalidDataException($"Archive manifest empty: {Path.GetFileName(path)}");
             if (!string.Equals(manifest.Kind, ManifestKind, StringComparison.Ordinal)
