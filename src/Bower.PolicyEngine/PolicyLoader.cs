@@ -52,6 +52,11 @@ public static class PolicyLoader
     public static LoadedPolicy LoadYaml(string yaml, string sourceName)
     {
         ArgumentNullException.ThrowIfNull(yaml);
+        if (yaml.StartsWith('\uFEFF'))
+        {
+            yaml = yaml[1..];
+        }
+
         if (Encoding.UTF8.GetByteCount(yaml) > MaximumPolicyBytes)
         {
             throw new InvalidDataException("Policy exceeds maximum size.");

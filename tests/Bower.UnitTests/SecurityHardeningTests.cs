@@ -6,10 +6,14 @@ using Bower.Detection;
 using Bower.Evidence;
 using Bower.Integrity;
 using Bower.Management.Api;
+using Bower.Output.AmaSpool;
 using Bower.Packs;
 using Bower.Persistence;
+using Bower.Pipeline;
 using Bower.PolicyEngine;
 using Bower.Redaction;
+using Bower.Redaction.Privacy;
+using Bower.Source.SqlServer;
 
 namespace Bower.UnitTests;
 
@@ -275,6 +279,72 @@ public sealed class SecurityHardeningTests
         Assert.True(second.Succeeded);
         Assert.Contains("BWR-DET-CACHE-001", first.RedactedJson, StringComparison.Ordinal);
         Assert.Contains("BWR-DET-CACHE-001", second.RedactedJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void YamlLoaders_RejectDeeplyNestedYamlAndPolicyLoaderAcceptsUtf8Bom()
+    {
+        string deeplyNested = new string('[', 80) + "1" + new string(']', 80);
+
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(deeplyNested, "deep.yaml"));
+        Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(deeplyNested));
+        Assert.Throws<YamlDotNet.Core.YamlException>(() => PipelineDocument.ParseYaml(deeplyNested));
+
+        LoadedPolicy bomPolicy = PolicyLoader.LoadYaml(
+            "\uFEFF" +
+            """
+            apiVersion: bower.security/v1
+            kind: TelemetryPolicy
+            metadata:
+              id: BWR-POL-BOM-DIRECT
+              name: BOM Direct
+              version: 1.0.0
+              owner: Test
+            match:
+              eventTypes:
+                - authentication_failure
+            requirements:
+              requiredFields:
+                - eventType
+            decision:
+              action: accept
+              minimumValueScore: 0
+              neverSample: true
+            """,
+            "bom.yaml");
+        Assert.Equal("BWR-POL-BOM-DIRECT", bomPolicy.Policy.Metadata.Id);
+    }
+
+    [Fact]
+    public void AmaSpoolAndSqlServerOptions_RejectNulPathsOversizedFilesAndControlSourceId()
+    {
+        using TemporaryDirectory directory = new();
+        Assert.Throws<ArgumentException>(() => new AmaSpoolOutput(new AmaSpoolOptions
+        {
+            Id = "ama",
+            CollectorId = "edge-01",
+            StreamName = "Custom-BowerSecurity",
+            ActiveDirectory = Path.Combine(directory.Path, "active\0bad"),
+            ReadyDirectory = Path.Combine(directory.Path, "ready")
+        }));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AmaSpoolOutput(new AmaSpoolOptions
+        {
+            Id = "ama",
+            CollectorId = "edge-01",
+            StreamName = "Custom-BowerSecurity",
+            ActiveDirectory = Path.Combine(directory.Path, "active"),
+            ReadyDirectory = Path.Combine(directory.Path, "ready"),
+            MaximumFileBytes = 2L * 1024 * 1024 * 1024
+        }));
+
+        SqlServerSourceOptions badSql = new()
+        {
+            SourceId = "sql\r\nbad",
+            ConnectionString = "Server=localhost;Database=Audit;ApplicationIntent=ReadOnly;",
+            Table = "SecurityAudit"
+        };
+        Assert.Throws<ArgumentException>(() => badSql.Validate());
     }
 
     private sealed class FakeClock(DateTimeOffset now) : TimeProvider

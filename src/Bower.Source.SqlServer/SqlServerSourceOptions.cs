@@ -87,9 +87,9 @@ public sealed partial record SqlServerSourceOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(Table);
         ArgumentNullException.ThrowIfNull(Columns);
 
-        if (SourceId.Length > 128)
+        if (SourceId.Length > 128 || SourceId.Any(char.IsControl))
         {
-            throw new ArgumentException("Source identifier cannot exceed 128 characters.");
+            throw new ArgumentException("Source identifier must be at most 128 non-control characters.");
         }
 
         if (!Enum.IsDefined(CursorKind))

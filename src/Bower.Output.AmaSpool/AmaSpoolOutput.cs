@@ -345,6 +345,11 @@ public sealed record AmaSpoolOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(StreamName);
         ArgumentException.ThrowIfNullOrWhiteSpace(ActiveDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(ReadyDirectory);
+        if (ActiveDirectory.Contains('\0') || ReadyDirectory.Contains('\0'))
+        {
+            throw new ArgumentException("Spool directories must not contain NUL characters.");
+        }
+
         // "/a/b" and "/a/b/" are the same directory; Windows and default macOS filesystems are case-insensitive.
         StringComparison pathComparison = OperatingSystem.IsLinux()
             ? StringComparison.Ordinal
@@ -357,7 +362,7 @@ public sealed record AmaSpoolOptions
             throw new ArgumentException("Active and ready directories must differ.");
         }
 
-        if (MaximumFileBytes < 1_024)
+        if (MaximumFileBytes is < 1_024 or > 1_073_741_824)
         {
             throw new ArgumentOutOfRangeException(nameof(MaximumFileBytes));
         }
