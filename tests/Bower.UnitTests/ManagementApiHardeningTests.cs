@@ -90,6 +90,16 @@ public sealed class ManagementApiHardeningTests
 
         await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => client.GetDeadLettersAsync(10, ct));
         Assert.True(handler.BodyDrained);
+
+        // A response that stalls while streaming the body after headers must time out via the linked deadline.
+        using HttpClient stalledHttp = new(new StallingBodyHandler()) { Timeout = TimeSpan.FromMilliseconds(150) };
+        using HttpDurableIngestClient stalledClient = HttpDurableIngestClient.Create(
+            new Uri("https://ingest.example.test"),
+            null,
+            null,
+            httpClient: stalledHttp);
+        await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => stalledClient.GetDeadLettersAsync(10, ct));
+        stalledClient.Dispose();
     }
 
     [Fact]
@@ -224,6 +234,33 @@ public sealed class ManagementApiHardeningTests
         await Assert.ThrowsAsync<HttpRequestException>(() => channel.SendAsync(message, ct));
         Assert.True(handler.BodyDrained);
 
+        // Reject control characters or whitespace in SMTP host and control characters in addresses.
+        foreach (Dictionary<string, string?> badSmtp in new[]
+        {
+            new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = "smtp\r\n.example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test"
+            },
+            new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = "smtp example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test"
+            },
+            new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = "smtp.example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts\0@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test"
+            }
+        })
+        {
+            IConfiguration badConfig = new ConfigurationBuilder().AddInMemoryCollection(badSmtp).Build();
+            Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badConfig));
+        }
+
         // SMTP header sanitisation strips CRLF/control chars and clamps length.
         string cleaned = SmtpEmailAlertChannel.SanitizeHeaderValue("Alert\r\nBcc: evil@example.test\t\0  " + new string('x', 250));
         Assert.DoesNotContain('\r', cleaned);
@@ -251,6 +288,44 @@ public sealed class ManagementApiHardeningTests
                 new CustomLogInput(null, Path.Combine(temp.Path, "bad\0path.log")),
                 temp.Path,
                 ct));
+
+        // Multibyte UTF-8 sample whose UTF-16 char count is below the limit but UTF-8 byte length exceeds it must fail closed.
+        string utf8OversizedPath = Path.Combine(temp.Path, "utf8-big.log");
+        string multibyte = new('\u4E2D', (CustomLogParser.MaximumSampleBytes / 2) + 16);
+        File.WriteAllText(utf8OversizedPath, multibyte, Encoding.UTF8);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            CustomLogSampleReader.ReadAsync(new CustomLogInput(null, utf8OversizedPath), temp.Path, ct));
+    }
+
+    private sealed class StallingBodyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response = new(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StallingStream())
+            };
+            return Task.FromResult(response);
+        }
+    }
+
+    private sealed class StallingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class SingleClientFactory(HttpMessageHandler handler) : IHttpClientFactory

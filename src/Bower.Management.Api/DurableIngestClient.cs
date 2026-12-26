@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -39,11 +40,13 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
     public const string ClientIdSetting = "BOWER_AZURE_INGEST_CLIENT_ID";
     public const int MaximumResponseBytes = 256 * 1024;
 
+    private static readonly TimeSpan FallbackRequestTimeout = TimeSpan.FromSeconds(20);
     private readonly Uri? baseUri;
     private readonly TokenRequestContext? tokenContext;
     private readonly TokenCredential? credential;
     private readonly HttpClient? httpClient;
     private readonly bool ownsClient;
+    private int disposed;
 
     private HttpDurableIngestClient(
         Uri? baseUri,
@@ -95,9 +98,15 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             scope = new TokenRequestContext([scopeValue]);
         }
 
-        HttpClient client = httpClient ?? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+        HttpClient client = httpClient ?? new HttpClient(new SocketsHttpHandler
         {
-            Timeout = TimeSpan.FromSeconds(20)
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            UseCookies = false
+        })
+        {
+            Timeout = FallbackRequestTimeout
         };
         return new HttpDurableIngestClient(normalized, scope, credential, client, ownsClient: httpClient is null);
     }
@@ -144,19 +153,17 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         await AttachBearerAsync(request, cancellationToken);
 
-        HttpResponseMessage response = await SendAsync(request, cancellationToken);
+        using CancellationTokenSource deadline = CreateRequestDeadline(cancellationToken);
+        HttpResponseMessage response = await SendAsync(request, deadline.Token, cancellationToken);
         using (response)
         {
             if (!response.IsSuccessStatusCode)
             {
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+                await DrainOrThrowUnavailableAsync(response.Content, deadline.Token, cancellationToken);
                 throw new DurableIngestUnavailableException("Durable Azure ingest collector returned an error for dead-letter listing.");
             }
 
-            byte[]? body = await HttpGuardHelpers.ReadBoundedAsync(
-                response.Content,
-                MaximumResponseBytes,
-                cancellationToken);
+            byte[]? body = await ReadBodyOrThrowUnavailableAsync(response.Content, deadline.Token, cancellationToken);
             if (body is null)
             {
                 throw new DurableIngestUnavailableException("Dead-letter response exceeded the maximum allowed size.");
@@ -212,19 +219,17 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         httpRequest.Content = new StringContent(payload, Encoding.UTF8, "application/json");
         await AttachBearerAsync(httpRequest, cancellationToken);
 
-        HttpResponseMessage response = await SendAsync(httpRequest, cancellationToken);
+        using CancellationTokenSource deadline = CreateRequestDeadline(cancellationToken);
+        HttpResponseMessage response = await SendAsync(httpRequest, deadline.Token, cancellationToken);
         using (response)
         {
             if (!response.IsSuccessStatusCode)
             {
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+                await DrainOrThrowUnavailableAsync(response.Content, deadline.Token, cancellationToken);
                 throw new DurableIngestUnavailableException("Durable Azure ingest collector refused or failed dead-letter replay.");
             }
 
-            byte[]? body = await HttpGuardHelpers.ReadBoundedAsync(
-                response.Content,
-                MaximumResponseBytes,
-                cancellationToken);
+            byte[]? body = await ReadBodyOrThrowUnavailableAsync(response.Content, deadline.Token, cancellationToken);
             if (body is null)
             {
                 throw new DurableIngestUnavailableException("Dead-letter replay response exceeded the maximum allowed size.");
@@ -284,13 +289,28 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    private CancellationTokenSource CreateRequestDeadline(CancellationToken cancellationToken)
+    {
+        CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        TimeSpan timeout = httpClient is not null
+            && httpClient.Timeout != Timeout.InfiniteTimeSpan
+            && httpClient.Timeout > TimeSpan.Zero
+            ? httpClient.Timeout
+            : FallbackRequestTimeout;
+        deadline.CancelAfter(timeout);
+        return deadline;
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken deadlineToken,
+        CancellationToken callerToken)
     {
         try
         {
-            return await httpClient!.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            return await httpClient!.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadlineToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
         {
             throw;
         }
@@ -300,9 +320,47 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
     }
 
+    private static async Task<byte[]?> ReadBodyOrThrowUnavailableAsync(
+        HttpContent content,
+        CancellationToken deadlineToken,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            return await HttpGuardHelpers.ReadBoundedAsync(content, MaximumResponseBytes, deadlineToken);
+        }
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            throw new DurableIngestUnavailableException("Timed out or failed while reading response from the durable Azure ingest collector.");
+        }
+    }
+
+    private static async Task DrainOrThrowUnavailableAsync(
+        HttpContent content,
+        CancellationToken deadlineToken,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            await HttpGuardHelpers.DrainBoundedAsync(content, 16 * 1024, deadlineToken);
+        }
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Ignore body drain timeout on error paths so the caller receives the error classification.
+        }
+    }
+
     public void Dispose()
     {
-        if (ownsClient)
+        if (Interlocked.Exchange(ref disposed, 1) == 0 && ownsClient)
         {
             httpClient?.Dispose();
         }

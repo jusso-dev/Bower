@@ -121,6 +121,8 @@ internal sealed class SetupEvidenceClientFactory : ISetupEvidenceClientFactory, 
     private readonly HttpClient http = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
+        AutomaticDecompression = System.Net.DecompressionMethods.None,
+        ConnectTimeout = TimeSpan.FromSeconds(10),
         UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(10)
     })

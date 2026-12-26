@@ -23,6 +23,8 @@ public static class ManagementHttp
         SocketsHttpHandler handler = new()
         {
             AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
             UseCookies = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5)
         };

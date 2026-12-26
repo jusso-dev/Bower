@@ -280,6 +280,8 @@ public static class ManagementApplication
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
+                AutomaticDecompression = System.Net.DecompressionMethods.None,
+                ConnectTimeout = TimeSpan.FromSeconds(10),
                 UseCookies = false,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(10)
             });
