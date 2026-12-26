@@ -328,6 +328,22 @@ describe("Setup page", () => {
     const button = within(step).getByRole("button", { name: "Test in progress…" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("refreshes setup progress manually and rejects whitespace-only workspace IDs", async () => {
+    stubSetup([baseStatus, "error"]);
+    renderSetup();
+
+    const workspaceInput = await screen.findByLabelText("Workspace ID");
+    fireEvent.change(workspaceInput, { target: { value: "   " } });
+    fireEvent.submit(workspaceInput.closest("form")!);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/Enter a workspace ID/i);
+    expect(requests.some((req) => req.path === "/api/setup/destination")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+    expect(await screen.findByText(/Could not refresh setup progress/i)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Choose where events go" })).toBeTruthy();
+  });
 });
 
 function liveRegion(): HTMLElement {

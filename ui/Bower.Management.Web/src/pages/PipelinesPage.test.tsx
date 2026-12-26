@@ -135,4 +135,40 @@ describe("PipelinesPage visual flow", () => {
     expect(await screen.findByText("Sample cannot exceed 256 KiB.")).toBeTruthy();
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/custom-logs/generate"))).toBe(false);
   });
+
+  it("refreshes pipeline templates manually and shows a stale notice on failure", async () => {
+    let templateCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return json({ objectId: "u1", displayName: "Alex", roles: ["Bower.Viewer"], developmentAuthentication: true });
+        }
+        if (path === "/api/pipelines/live") {
+          return json([sampleFlow]);
+        }
+        if (path === "/api/pipelines/templates") {
+          templateCalls += 1;
+          return templateCalls === 1
+            ? json([{ id: "t1", name: "Sentinel app", version: "1.0.0", description: "HTTP to Sentinel", nodes: [], edges: [] }])
+            : json({ error: "Service unavailable" }, 503);
+        }
+        return json({ error: `Unexpected ${path}` }, 500);
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Sentinel app")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Refresh templates/i }));
+    expect(await screen.findByText(/Could not refresh pipeline templates/i)).toBeTruthy();
+    expect(screen.getByText("Sentinel app")).toBeTruthy();
+  });
 });

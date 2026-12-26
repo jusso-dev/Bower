@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "../api";
 import {
   Page,
@@ -25,18 +25,22 @@ export function ApprovalsPage() {
   const canApprove = access.canApprove;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const busyInFlight = useRef(false);
+  const refreshInFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   async function handleRefresh() {
-    if (refreshing || pending.loading || history.loading) {
+    if (refreshInFlight.current || refreshing || pending.loading || history.loading) {
       return;
     }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       setChildRefresh((value) => value + 1);
       await Promise.all([pending.revalidate(), history.revalidate()]);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }
@@ -46,7 +50,7 @@ export function ApprovalsPage() {
     collector: Collector,
     action: "approve" | "reject"
   ) {
-    if (busyId !== null) {
+    if (busyInFlight.current || busyId !== null) {
       return;
     }
     const form = new FormData(formElement);
@@ -56,6 +60,7 @@ export function ApprovalsPage() {
       setActionError("Enter a reason before recording the decision.");
       return;
     }
+    busyInFlight.current = true;
     setBusyId(collector.id);
     setActionError(null);
     setStatusMessage(null);
@@ -73,6 +78,7 @@ export function ApprovalsPage() {
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Decision failed.");
     } finally {
+      busyInFlight.current = false;
       setBusyId(null);
     }
   }
@@ -151,14 +157,14 @@ export function ApprovalsPage() {
                       <button
                         className="button button--primary"
                         type="submit"
-                        disabled={busyId === collector.id}
+                        disabled={busyId !== null}
                       >
                         {busyId === collector.id ? "Recording…" : "Approve"}
                       </button>
                       <button
                         className="button button--danger"
                         type="button"
-                        disabled={busyId === collector.id}
+                        disabled={busyId !== null}
                         onClick={(event) => {
                           const form = event.currentTarget.form;
                           if (form) {

@@ -1,4 +1,4 @@
-import { type ChangeEvent, useState } from "react";
+import { type ChangeEvent, useRef, useState } from "react";
 import { downloadBlob } from "../lib/format";
 import { useApi } from "../api";
 import { EmptyState } from "../components/ui";
@@ -13,6 +13,7 @@ export function CustomLogWorkbench() {
   const [configuration, setConfiguration] = useState("");
   const [preview, setPreview] = useState<CustomLogPreview | null>(null);
   const [busy, setBusy] = useState<"generate" | "preview" | null>(null);
+  const busyInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -38,10 +39,15 @@ export function CustomLogWorkbench() {
   }
 
   async function generate() {
-    if (busy !== null) {
+    if (busyInFlight.current || busy !== null) {
       return;
     }
     if (sourceMode === "sample") {
+      if (!sample.trim()) {
+        setStatusMessage(null);
+        setError("Paste or upload sample records before inferring.");
+        return;
+      }
       if (new TextEncoder().encode(sample).length > 256 * 1024) {
         setStatusMessage(null);
         setError("Sample cannot exceed 256 KiB.");
@@ -53,6 +59,7 @@ export function CustomLogWorkbench() {
       return;
     }
 
+    busyInFlight.current = true;
     setBusy("generate");
     setError(null);
     setStatusMessage(null);
@@ -72,12 +79,13 @@ export function CustomLogWorkbench() {
         requestError instanceof Error ? requestError.message : "Parser generation failed."
       );
     } finally {
+      busyInFlight.current = false;
       setBusy(null);
     }
   }
 
   async function validatePreview() {
-    if (busy !== null) {
+    if (busyInFlight.current || busy !== null) {
       return;
     }
     const parsedConfiguration = parseConfigurationJson();
@@ -85,6 +93,7 @@ export function CustomLogWorkbench() {
       return;
     }
 
+    busyInFlight.current = true;
     setBusy("preview");
     setError(null);
     setStatusMessage(null);
@@ -104,6 +113,7 @@ export function CustomLogWorkbench() {
         requestError instanceof Error ? requestError.message : "Preview validation failed."
       );
     } finally {
+      busyInFlight.current = false;
       setBusy(null);
     }
   }

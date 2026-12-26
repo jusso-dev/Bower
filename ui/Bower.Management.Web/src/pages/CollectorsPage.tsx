@@ -144,12 +144,18 @@ function CollectorDetail({ id }: { id: string }) {
   const summary = useResource<FleetCollector>(`/api/fleet/${encodeURIComponent(id)}`);
   const detail = useResource<Collector>(`/api/collectors/${encodeURIComponent(id)}`);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
 
   async function refreshDetail() {
+    if (refreshInFlight.current || (summary.loading && detail.loading)) {
+      return;
+    }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await Promise.all([summary.revalidate(), detail.revalidate()]);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }

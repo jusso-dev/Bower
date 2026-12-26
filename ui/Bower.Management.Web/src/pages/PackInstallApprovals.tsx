@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "../api";
 import { EmptyState, ResourceState } from "../components/ui";
 import { useResource } from "../hooks/useResource";
@@ -26,6 +26,11 @@ export function PackInstallApprovals({
         <h2 id="pack-approvals-heading">Pack installation requests</h2>
         <span>Two people: one asks, another decides</span>
       </div>
+      {requests.refreshError && requests.data && (
+        <div className="alert" role="status">
+          Could not refresh pack installation requests: {requests.refreshError}. Showing what was last loaded.
+        </div>
+      )}
       <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
         {(items) => {
           const pending = Array.isArray(items)
@@ -73,17 +78,19 @@ function PackInstallApprovalCard({
   const api = useApi();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const own = access !== null && access.objectId === item.requestedByObjectId;
 
   async function decide(action: "approve" | "reject") {
-    if (busy) {
+    if (busyInFlight.current || busy) {
       return;
     }
     if (!reason.trim()) {
       setError("Enter a reason before recording the decision.");
       return;
     }
+    busyInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -99,6 +106,7 @@ function PackInstallApprovalCard({
     } catch (decisionError) {
       setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(false);
     }
   }

@@ -1,5 +1,5 @@
 import { FilePlus2, KeyRound, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api";
 import {
@@ -58,6 +58,8 @@ export function PrivacyProfilesPage() {
   );
   const [opening, setOpening] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
+  const openInFlight = useRef(false);
   const [guided, setGuided] = useState(false);
   const Editor = guided ? GuidedPrivacyEditor : PrivacyProfileEditor;
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
@@ -66,13 +68,15 @@ export function PrivacyProfilesPage() {
   const canAuthor = access.canOperate;
 
   async function handleRefresh() {
-    if (refreshing || versions.loading || collectors.loading || assignments.loading) {
+    if (refreshInFlight.current || refreshing || versions.loading || collectors.loading || assignments.loading) {
       return;
     }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await Promise.all([versions.revalidate(), collectors.revalidate(), assignments.revalidate()]);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }
@@ -83,6 +87,9 @@ export function PrivacyProfilesPage() {
   }
 
   async function openEditor(useForms = false) {
+    if (openInFlight.current) {
+      return;
+    }
     setGuided(useForms);
     const sourceId = selectedId ?? versions.data?.[0]?.id ?? null;
     setMessage(null);
@@ -90,6 +97,7 @@ export function PrivacyProfilesPage() {
       setEditor({ content: starterProfile, basedOn: null });
       return;
     }
+    openInFlight.current = true;
     setOpening(true);
     try {
       const source = await api<PrivacyProfileVersionDetail>(
@@ -102,6 +110,7 @@ export function PrivacyProfilesPage() {
         text: error instanceof Error ? error.message : "Could not load the version to prefill."
       });
     } finally {
+      openInFlight.current = false;
       setOpening(false);
     }
   }

@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { SourcePlanView } from "../components/SourcePlanView";
@@ -32,6 +32,11 @@ export function SourceSetupApprovals({
         <h2 id="source-approvals-heading">Source setup requests</h2>
         <span>Two people: one asks, another decides</span>
       </div>
+      {requests.refreshError && requests.data && (
+        <div className="alert" role="status">
+          Could not refresh source setup requests: {requests.refreshError}. Showing what was last loaded.
+        </div>
+      )}
       <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
         {(items) => {
           const pending = items.filter((item) => item.status === "pending-review");
@@ -78,16 +83,18 @@ function SourceSetupApproval({
   const request = useResource<SourceSetupRequestDetail>(`/api/sources/requests/${encodeURIComponent(id)}`);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   async function decide(action: "approve" | "reject", label: string) {
-    if (busy) {
+    if (busyInFlight.current || busy) {
       return;
     }
     if (!reason.trim()) {
       setError("Enter a reason before recording the decision.");
       return;
     }
+    busyInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -103,6 +110,7 @@ function SourceSetupApproval({
     } catch (decisionError) {
       setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(false);
     }
   }

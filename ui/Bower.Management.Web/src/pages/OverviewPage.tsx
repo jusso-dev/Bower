@@ -1,5 +1,5 @@
 import { ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Page,
@@ -16,12 +16,18 @@ import type { Overview, PrivacyProfileDrift } from "../types";
 export function OverviewPage() {
   const { data, loading, error, refreshError, reload, revalidate } = useResource<Overview>("/api/overview");
   const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
 
   async function refreshOverview() {
+    if (refreshInFlight.current || loading) {
+      return;
+    }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await revalidate();
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }

@@ -1,5 +1,5 @@
 import { BellOff, CheckCircle2, CircleDashed, Clock3, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { GlossaryText } from "../components/glossary";
@@ -37,6 +37,8 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
   const [muteError, setMuteError] = useState<string | null>(null);
   const [muteStatus, setMuteStatus] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
+  const muteInFlight = useRef(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => void revalidate(), refreshMilliseconds);
@@ -44,19 +46,21 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
   }, [revalidate]);
 
   async function handleRefresh() {
-    if (loading || refreshing) {
+    if (refreshInFlight.current || loading || refreshing) {
       return;
     }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await revalidate();
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }
 
   async function submitMute(conditionId: string) {
-    if (muteBusy) {
+    if (muteInFlight.current || muteBusy) {
       return;
     }
     if (!muteReason.trim()) {
@@ -64,6 +68,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
       setMuteError("Enter a reason before muting this alert.");
       return;
     }
+    muteInFlight.current = true;
     setMuteBusy(true);
     setMuteError(null);
     setMuteStatus(null);
@@ -83,14 +88,16 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
     } catch (err) {
       setMuteError(err instanceof Error ? err.message : "Could not mute alert.");
     } finally {
+      muteInFlight.current = false;
       setMuteBusy(false);
     }
   }
 
   async function unmute(item: HomeAttention) {
-    if (muteBusy || !item.muteId) {
+    if (muteInFlight.current || muteBusy || !item.muteId) {
       return;
     }
+    muteInFlight.current = true;
     setMuteBusy(true);
     setMuteError(null);
     setMuteStatus(null);
@@ -103,6 +110,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
     } catch (err) {
       setMuteError(err instanceof Error ? err.message : "Could not unmute alert.");
     } finally {
+      muteInFlight.current = false;
       setMuteBusy(false);
     }
   }
