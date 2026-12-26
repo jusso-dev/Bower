@@ -326,7 +326,7 @@ export function EndpointControlsPage() {
           {onboarding && (
             <div className="sheet sheet-body section-gap">
               <h3>
-                Developer onboarding kit — {onboarding.applicationName} ({onboarding.applicationEnvironment})
+                Developer onboarding kit: {onboarding.applicationName} ({onboarding.applicationEnvironment})
               </h3>
               <p>
                 <strong>Target:</strong> {onboarding.collectorHint} · <strong>Pack:</strong> {onboarding.packId}

@@ -38,5 +38,9 @@ need for a Linux-only collector in a Windows estate.
 - The WEC host is a high-value system: restrict the `ForwardedEvents` ACL, bound its size,
   and run the collector as a least-privilege account (see the
   [deployment guide](../deployment/windows-event-forwarding.md)).
-- Bower does not see per-forwarder WinRM state directly. `wecutil gr` runtime status is the
-  source of truth until the collector reports it.
+- Bower does not terminate WinRM itself, so `wecutil gr` remains the source of truth for
+  per-forwarder WinRM state. The collector now polls `wecutil gr` on a 1-minute schedule,
+  exposes `wecRuntime` in `/v1/status` and management heartbeats, and `bower doctor` checks
+  Wecsvc, subscriptions, channel fill and WinRM HTTPS certificate expiry. A platform-neutral
+  SOAP 1.2 protocol core (`WefSoapProtocol.cs`) has been started for #213 while the native
+  network/auth listener remains follow-on work.

@@ -14,7 +14,7 @@ export function AuditPage() {
   return (
     <Page
       title="Management audit"
-      description="Enrollment and lifecycle decisions. Event payloads and credentials are never displayed."
+      description="Enrolment and lifecycle decisions. Event payloads and credentials are never displayed."
     >
       <ResourceState loading={loading} error={error} data={data}>
         {(records) =>

@@ -93,6 +93,19 @@ export function App() {
     localStorage.setItem("bower-theme", dark ? "dark" : "light");
   }, [dark]);
 
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [menuOpen]);
+
   if (!authenticated) {
     return (
       <main className="sign-in-shell">
@@ -100,7 +113,7 @@ export function App() {
           <Brand />
           <h1>Sign in to Bower</h1>
           <p>
-            Use your organization’s Microsoft Entra ID account. Access is granted
+            Use your organisation’s Microsoft Entra ID account. Access is granted
             through assigned Bower app roles.
           </p>
           <button
@@ -117,6 +130,9 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
       <header className="mobile-header">
         <Brand />
         <button
@@ -124,13 +140,22 @@ export function App() {
           type="button"
           aria-label={menuOpen ? "Close navigation" : "Open navigation"}
           aria-expanded={menuOpen}
+          aria-controls="side-navigation"
           onClick={() => setMenuOpen((value) => !value)}
         >
           {menuOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
         </button>
       </header>
 
-      <aside className={`side-rail${menuOpen ? " side-rail--open" : ""}`}>
+      {menuOpen && (
+        <div
+          className="side-rail-backdrop"
+          aria-hidden="true"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
+
+      <aside id="side-navigation" className={`side-rail${menuOpen ? " side-rail--open" : ""}`}>
         <Brand />
         <nav aria-label="Primary navigation">
           {navItems.filter(item => view.detailed || simplePaths.includes(item.to)).map(({ to, label, icon: Icon }) => (
@@ -153,6 +178,7 @@ export function App() {
           <button
             className="rail-action"
             type="button"
+            aria-pressed={dark}
             onClick={() => setDark((value) => !value)}
           >
             {dark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}

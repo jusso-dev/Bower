@@ -6,14 +6,14 @@ export function AccessPage() {
   const roles = [
     ["Bower.Viewer", "Read fleet, health, approvals and audit records."],
     ["Bower.Operator", "Operate collectors and investigate delivery conditions."],
-    ["Bower.Approver", "Approve or reject collector enrollment."],
+    ["Bower.Approver", "Approve or reject collector enrolment."],
     ["Bower.Administrator", "Suspend, revoke and administer the management plane."],
     ["Bower.Collector", "Machine-only role for registration and heartbeat."]
   ];
   return (
     <Page
       title="Access control"
-      description="Entra groups receive Bower app roles; validated role claims drive API authorization."
+      description="Entra groups receive Bower app roles; validated role claims drive API authorisation."
     >
       <ResourceState loading={loading} error={error} data={data}>
         {(access) => (

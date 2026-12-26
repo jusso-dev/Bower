@@ -36,12 +36,12 @@ applied before persistence and forwarding.**
 
 ## Part of the Microsoft security logging stack
 
-1. **[microsoft-security-logging-guide](https://github.com/jusso-dev/microsoft-security-logging-guide)** — What to log: practical, product-by-product guidance on getting high-value security logs from Microsoft products into Microsoft Sentinel and Microsoft Defender XDR.
-2. **[soc-ready-logging](https://github.com/jusso-dev/soc-ready-logging)** — How to instrument custom applications: OWASP and ACSC ISM schemas, CLI validators, language wrappers, starter detections, and AI agent skills for high-value, low-noise security logging.
-3. **[Bower](https://github.com/jusso-dev/Bower)** *(you are here)* — How to normalise, redact, and ship logs: self-hosted security telemetry normaliser and Australian privacy gateway with default-deny selection, host-side PII redaction, tamper-evident buffering, and signed Sentinel arrival proof.
+1. **[microsoft-security-logging-guide](https://github.com/jusso-dev/microsoft-security-logging-guide):** What to log: practical, product-by-product guidance on getting high-value security logs from Microsoft products into Microsoft Sentinel and Microsoft Defender XDR.
+2. **[soc-ready-logging](https://github.com/jusso-dev/soc-ready-logging):** How to instrument custom applications: OWASP and ACSC ISM schemas, CLI validators, language wrappers, starter detections, and AI agent skills for high-value, low-noise security logging.
+3. **[Bower](https://github.com/jusso-dev/Bower)** *(you are here)*: How to normalise, redact, and ship logs: self-hosted security telemetry normaliser and Australian privacy gateway with default-deny selection, host-side PII redaction, tamper-evident buffering, and signed Sentinel arrival proof.
 4. **Operate on the logs in Microsoft Defender XDR and Microsoft Sentinel:**
-   - **[blueboard](https://github.com/jusso-dev/blueboard)** — Shared board where AI agents and SOC analysts work incidents together across Microsoft Defender XDR and Microsoft Sentinel, with human-approved containment and eradication.
-   - **[crosswire](https://github.com/jusso-dev/crosswire)** — Open-source SOC kit for GitHub Copilot and Squad agents that hunt in Microsoft Defender XDR and Microsoft Sentinel, cross-compare threat intelligence, and propose gated responses for human approval.
+   - **[blueboard](https://github.com/jusso-dev/blueboard):** Shared board where AI agents and SOC analysts work incidents together across Microsoft Defender XDR and Microsoft Sentinel, with human-approved containment and eradication.
+   - **[crosswire](https://github.com/jusso-dev/crosswire):** Open-source SOC kit for GitHub Copilot and Squad agents that hunt in Microsoft Defender XDR and Microsoft Sentinel, cross-compare threat intelligence, and propose gated responses for human approval.
 
 ## Why Bower
 
@@ -102,7 +102,7 @@ markings (OFFICIAL through TOP SECRET).
 
 Configurable actions per detector: Allow, Remove, Replace, Mask, SHA-256, HMAC,
 Encrypt, AlertOnly. Events emit `privacy` metadata describing what was detected
-and which action ran — **never** the original values.
+and which action ran, **never** the original values.
 
 Your own identifiers need no code: a **privacy profile** can add custom detectors
 (custom redaction rules) and secret field names, tested on load and reviewed and
@@ -136,7 +136,7 @@ ledger, per-key suppression with summary events, selection metrics, source silen
 detection, policy population diff, a ledger-verified long-term archive with replay,
 CLI tooling, schemas and deployment examples.
 
-Production readiness is tracked against a specific deployment and release artifact,
+Production readiness is tracked against a specific deployment and release artefact,
 not feature count. The first candidate is the C# Windows WEC and TLS firewall
 syslog path to Microsoft Sentinel. See the
 [production readiness gates](docs/operations/production-readiness.md) for current
@@ -288,7 +288,7 @@ queue/output state only; it does not prove Sentinel queryability.
 
 Any non-loopback listener requires a shared ingest token; the collector refuses to
 start without one. Configure `BOWER_PRODUCER_SCOPES_FILE` before ingesting;
-a valid token alone does not authorize an application, tenant or source.
+a valid token alone does not authorise an application, tenant or source.
 
 ```bash
 export BOWER_INGEST_TOKEN="$(dotnet run --project src/Bower.Cli -- token generate)"
@@ -348,11 +348,11 @@ authentication. Then walk through the console:
    pending `hr-app-02`, the degraded `claims-api-03` with 1,294 queued events,
    and the suspended `records-app-04`.
 
-2. **Approvals** — a pending collector cannot send heartbeats until an approver
+2. **Approvals:** a pending collector cannot send heartbeats until an approver
    records a reason. Enter one and approve `hr-app-02`; the decision appears in
    history and in **Audit**.
 
-   ![Enrollment approvals in dark mode: pending hr-app-02 with a required decision reason, Approve and Reject buttons, and decision history](docs/images/bower-management-approvals-dark.png)
+   ![Enrolment approvals in dark mode: pending hr-app-02 with a required decision reason, Approve and Reject buttons, and decision history](docs/images/bower-management-approvals-dark.png)
 
    Hosts without an Azure identity enrol with a one-time token from **Enrolment**
    (administrators only, shown once, stored hashed). They still land here in
@@ -364,7 +364,7 @@ authentication. Then walk through the console:
 
    ![Background jobs: collector-staleness with Run now, and per-collector queue retention, maintenance and heartbeat states including one failed run](docs/images/bower-management-jobs.png)
 
-4. **Pipelines** — paste JSON log lines and choose *Infer parser and schema*.
+4. **Pipelines:** paste JSON log lines and choose *Infer parser and schema*.
    Bower infers field types and OCSF/ASIM mappings, generates parser tests, and
    shows a live preview with identities and IP addresses redacted.
 
@@ -381,7 +381,7 @@ This starts a collector on `127.0.0.1:4319` and the development-auth console on
 `127.0.0.1:4320`. It is a homelab preview; production management requires Entra ID
 (see [management identity and RBAC](docs/security/management-identity-and-rbac.md)).
 
-For production, run the console as its own container configured at start-up —
+For production, run the console as its own container configured at start-up;
 `deploy/docker/compose.console.yaml` pairs it with the management API. See
 [standalone console image](docs/deployment/console-image.md).
 
@@ -513,16 +513,16 @@ PowerShell). It has not been exercised against a live tenant yet.
 | `BOWER_LISTEN_URL` | `http://127.0.0.1:4319` | HTTP listener. Non-loopback requires a token. |
 | `BOWER_SETTINGS_FILE` | MSI: `%ProgramData%\Bower\bower.env` | C#: `KEY=VALUE` file (`BOWER_*` and `AZURE_*` only; other keys stop startup) that installer upgrades keep; its values override the service environment. Windows: only SYSTEM, Administrators or TrustedInstaller may own or write it. Linux: owned by root or the collector account, not group- or world-writable. An untrusted file stops startup. [Details](docs/deployment/installers.md) |
 | `BOWER_COLLECTOR_ID` | `collector-id` file beside the queue, else the host name | Stable collector identity; Sentinel deduplication keys on `(CollectorId, EventId)`. When unset, the first start records the host name in `collector-id` beside the queue and later starts reuse it, so a recreated container keeps its id if the data volume persists. [Details](docs/production-readiness/04-upgrade-backup-recovery.md) |
-| `BOWER_INGEST_TOKEN` / `BOWER_INGEST_TOKEN_FILE` | — | Shared bearer token (≥ 32 characters) for `/v1/events` and `/v1/status`. An unresolved App Service `@Microsoft.KeyVault(...)` reference stops startup. |
-| `BOWER_INGEST_TOKENS_FILE` | — | Per-producer revocable credentials (`<producer> sha256:<hex>` lines, hot reloaded). |
-| `BOWER_PRODUCER_SCOPES_FILE` | — | Exact per-producer application/environment/tenant/instance/source tuples; restart to reload. Missing scope denies ingest. |
-| `BOWER_PRODUCER_SCOPES_JSON` | — | The same scopes as an inline JSON array, for hosts without a mounted file. `[]` denies all. Mutually exclusive with the scopes file. [Details](docs/security/producer-scopes.md) |
+| `BOWER_INGEST_TOKEN` / `BOWER_INGEST_TOKEN_FILE` | (unset) | Shared bearer token (≥ 32 characters) for `/v1/events` and `/v1/status`. An unresolved App Service `@Microsoft.KeyVault(...)` reference stops startup. |
+| `BOWER_INGEST_TOKENS_FILE` | (unset) | Per-producer revocable credentials (`<producer> sha256:<hex>` lines, hot reloaded). |
+| `BOWER_PRODUCER_SCOPES_FILE` | (unset) | Exact per-producer application/environment/tenant/instance/source tuples; restart to reload. Missing scope denies ingest. |
+| `BOWER_PRODUCER_SCOPES_JSON` | (unset) | The same scopes as an inline JSON array, for hosts without a mounted file. `[]` denies all. Mutually exclusive with the scopes file. [Details](docs/security/producer-scopes.md) |
 | `BOWER_SINGLE_TRUST_DOMAIN` | `false` | Explicit legacy trust mode; every producer may assert any identity. Mutually exclusive with scopes file and inline scopes. |
-| `BOWER_PACKS` / `BOWER_PACK_TRUSTED_KEYS` | — | Signed `.bowerpack` files to load, and the public keys trusted to sign them. |
-| `BOWER_PRIVACY_PROFILE` | — | Privacy profile YAML (detector actions, custom detectors, secret field names, field rules, length limits). |
+| `BOWER_PACKS` / `BOWER_PACK_TRUSTED_KEYS` | (unset) | Signed `.bowerpack` files to load, and the public keys trusted to sign them. |
+| `BOWER_PRIVACY_PROFILE` | (unset) | Privacy profile YAML (detector actions, custom detectors, secret field names, field rules, length limits). |
 | `BOWER_PRIVACY_PROFILE_SOURCE` | `local` | `management` takes the privacy profile from the management console (signed, verified, cached). |
-| `BOWER_MANAGED_PRIVACY_TRUSTED_KEYS` / `BOWER_MANAGED_PRIVACY_DIRECTORY` | — / `managed-privacy` next to the queue | Public keys trusted to sign managed privacy profiles, and the verified cache directory. |
-| `BOWER_PRIVACY_HMAC_KEY_FILE` / `BOWER_PRIVACY_HMAC_KEY_ID` | — / `k1` | Pseudonymisation key (32+ bytes, base64) and the id embedded in HMAC output. |
+| `BOWER_MANAGED_PRIVACY_TRUSTED_KEYS` / `BOWER_MANAGED_PRIVACY_DIRECTORY` | (unset) / `managed-privacy` next to the queue | Public keys trusted to sign managed privacy profiles, and the verified cache directory. |
+| `BOWER_PRIVACY_HMAC_KEY_FILE` / `BOWER_PRIVACY_HMAC_KEY_ID` | (unset) / `k1` | Pseudonymisation key (32+ bytes, base64) and the id embedded in HMAC output. |
 | `BOWER_ALLOW_UNAUTHENTICATED_INGEST` | `false` | Explicit opt-out for isolated networks only. |
 | `BOWER_INGEST_RATE_PER_SECOND` | `500` | Token-bucket limit (burst 2×); excess returns HTTP 429. |
 | `BOWER_QUEUE_PATH` | `./data/bower.db` | SQLite queue. |
@@ -538,27 +538,27 @@ PowerShell). It has not been exercised against a live tenant yet.
 | `BOWER_POLICY_DIRECTORY` | `./policies/default` | Versioned policy YAML. |
 | `BOWER_OUTPUT` | `none` | `none`, `ama-spool`, `azure-logs-ingestion`, `ama-syslog` (local syslog for Azure Monitor Agent on Linux), `relay` (deliver through a relay collector), `s3` (NDJSON objects in Amazon S3; not Sentinel delivery) or `http` (Splunk HEC or an NDJSON endpoint; not Sentinel delivery). |
 | `BOWER_AMA_SYSLOG_SOCKET` / `BOWER_AMA_SYSLOG_FACILITY` / `BOWER_AMA_SYSLOG_MAX_BYTES` / `BOWER_AMA_SYSLOG_BUSY_WAIT_SECONDS` | `/dev/log` / `local4` / `7680` / `2` | `BOWER_OUTPUT=ama-syslog`: one message per redacted envelope, base64-encoded after `bower-b64:`, for the AMA syslog collection rule `deploy/bicep/ama-syslog-dcr.bicep`. Facility `local0` to `local7` (16 to 23 also accepted), the same name as the rule's `facility` parameter. The size limit covers the whole message: the default fits 5,730 bytes of event JSON and leaves room for the header rsyslog adds when it forwards (it cuts lines at 8,096 characters by default); keep it at least 512 below rsyslog's `MaxMessageSize`. An envelope over the limit is dead-lettered, never truncated. Busy wait is how long one message may wait for a full daemon queue (1 to 30, below `BOWER_DELIVERY_TIMEOUT_SECONDS`). Delivery means the local daemon accepted it. [Reference](docs/deployment/ama-syslog-output.md) |
-| `BOWER_S3_BUCKET` / `BOWER_S3_REGION` / `BOWER_S3_PREFIX` / `BOWER_S3_SSE` / `BOWER_S3_KMS_KEY_ID` / `BOWER_S3_EXPECTED_BUCKET_OWNER` / `BOWER_S3_MAX_OBJECT_BYTES` / `BOWER_S3_MAX_OBJECT_EVENTS` / `BOWER_S3_GZIP` | — / — / `bower` / unset (bucket default) / — / — / `8388608` / `1000` / `true` | S3 output (`BOWER_OUTPUT=s3`). Keys are namespaced by `BOWER_COLLECTOR_ID`. Credentials come only from the AWS default chain; key settings are refused. [S3 output](docs/deployment/s3-output.md) |
-| `BOWER_HTTP_URL` / `BOWER_HTTP_FORMAT` / `BOWER_HTTP_TOKEN_FILE` / `BOWER_HTTP_TOKEN` / `BOWER_HTTP_CA_BUNDLE` / `BOWER_HTTP_HEC_*` / `BOWER_HTTP_MAX_BATCH_*` | — / `splunk-hec` | `BOWER_OUTPUT=http`: HTTPS endpoint, `splunk-hec` or `ndjson`, token (file preferred, never logged or hashed), extra CA roots, HEC index/sourcetype/source/host/channel and batch caps. Delivery means accepted by the endpoint, not Sentinel or indexed. [HTTP output](docs/deployment/http-splunk-hec-output.md) |
-| `BOWER_RELAY_URL` / `BOWER_RELAY_CLIENT_CERTIFICATE_FILE` / `BOWER_RELAY_CLIENT_KEY_FILE` / `BOWER_RELAY_CA_BUNDLE` | — | Downstream of a relay (`BOWER_OUTPUT=relay`): the relay's https URL and the mutual TLS client certificate. [Relay mode](docs/deployment/relay.md) |
+| `BOWER_S3_BUCKET` / `BOWER_S3_REGION` / `BOWER_S3_PREFIX` / `BOWER_S3_SSE` / `BOWER_S3_KMS_KEY_ID` / `BOWER_S3_EXPECTED_BUCKET_OWNER` / `BOWER_S3_MAX_OBJECT_BYTES` / `BOWER_S3_MAX_OBJECT_EVENTS` / `BOWER_S3_GZIP` | (unset) / (unset) / `bower` / unset (bucket default) / (unset) / (unset) / `8388608` / `1000` / `true` | S3 output (`BOWER_OUTPUT=s3`). Keys are namespaced by `BOWER_COLLECTOR_ID`. Credentials come only from the AWS default chain; key settings are refused. [S3 output](docs/deployment/s3-output.md) |
+| `BOWER_HTTP_URL` / `BOWER_HTTP_FORMAT` / `BOWER_HTTP_TOKEN_FILE` / `BOWER_HTTP_TOKEN` / `BOWER_HTTP_CA_BUNDLE` / `BOWER_HTTP_HEC_*` / `BOWER_HTTP_MAX_BATCH_*` | (unset) / `splunk-hec` | `BOWER_OUTPUT=http`: HTTPS endpoint, `splunk-hec` or `ndjson`, token (file preferred, never logged or hashed), extra CA roots, HEC index/sourcetype/source/host/channel and batch caps. Delivery means accepted by the endpoint, not Sentinel or indexed. [HTTP output](docs/deployment/http-splunk-hec-output.md) |
+| `BOWER_RELAY_URL` / `BOWER_RELAY_CLIENT_CERTIFICATE_FILE` / `BOWER_RELAY_CLIENT_KEY_FILE` / `BOWER_RELAY_CA_BUNDLE` | (unset) | Downstream of a relay (`BOWER_OUTPUT=relay`): the relay's https URL and the mutual TLS client certificate. [Relay mode](docs/deployment/relay.md) |
 | `BOWER_MANAGEMENT_VIA_RELAY` | `false` | Send management traffic through the relay's tunnel; TLS to management stays end to end. Needs `BOWER_MANAGEMENT_AUTH=enrolment`. |
-| `BOWER_RELAY_LISTEN_URL` / `BOWER_RELAY_CERTIFICATE_FILE` / `BOWER_RELAY_KEY_FILE` / `BOWER_RELAY_DOWNSTREAMS_FILE` | — | Relay role: a mutual TLS listener for downstream collectors pinned in the downstreams file. [Relay mode](docs/deployment/relay.md) |
+| `BOWER_RELAY_LISTEN_URL` / `BOWER_RELAY_CERTIFICATE_FILE` / `BOWER_RELAY_KEY_FILE` / `BOWER_RELAY_DOWNSTREAMS_FILE` | (unset) | Relay role: a mutual TLS listener for downstream collectors pinned in the downstreams file. [Relay mode](docs/deployment/relay.md) |
 | `BOWER_RELAY_MANAGEMENT_TUNNEL` | `false` | Relay role: let pinned downstreams tunnel to this relay's `BOWER_MANAGEMENT_ENDPOINT` (and nowhere else). |
 | `BOWER_AZURE_CREDENTIAL` | `managed-identity` | `managed-identity`, `workload-identity`, `environment` or `azure-cli`. |
-| `BOWER_AZURE_CLIENT_ID` | — | User-assigned managed identity client id. |
-| `BOWER_MANAGEMENT_ENDPOINT` / `BOWER_MANAGEMENT_SCOPE` | — | Enables the heartbeat job. HTTPS required unless loopback. |
+| `BOWER_AZURE_CLIENT_ID` | (unset) | User-assigned managed identity client id. |
+| `BOWER_MANAGEMENT_ENDPOINT` / `BOWER_MANAGEMENT_SCOPE` | (unset) | Enables the heartbeat job. HTTPS required unless loopback. |
 | `BOWER_MANAGEMENT_AUTH` | `entra` | `entra` (machine token for `BOWER_MANAGEMENT_SCOPE`) or `enrolment` (one-time token exchanged for a key-bound credential, for hosts without an Azure identity). [Details](docs/security/management-identity-and-rbac.md#token-enrolment-for-collectors-without-an-azure-identity) |
-| `BOWER_MANAGEMENT_ENROLMENT_TOKEN_FILE` | — | File holding a one-time enrolment token (`enrolment` mode). Never stored or logged; a new token re-enrols, back to Pending. |
+| `BOWER_MANAGEMENT_ENROLMENT_TOKEN_FILE` | (unset) | File holding a one-time enrolment token (`enrolment` mode). Never stored or logged; a new token re-enrols, back to Pending. |
 | `BOWER_MANAGEMENT_ENROLMENT_TOKEN_REMOVE_AFTER_USE` | `false` | `true` deletes the token file once management consumed or refused the token (set by the native installers). |
-| `BOWER_SOURCE_EXPECTATIONS` | — | JSON file of applications that must keep sending events; quiet ones degrade `/health`. [Details](docs/operations/suppression-archive-and-source-silence.md#source-silence) |
-| `BOWER_ARCHIVE_PATH` | — | Directory for the ledger-verified long-term archive; retention then purges only events a verified archive of this queue covers. [Details](docs/operations/suppression-archive-and-source-silence.md#archive-and-replay) |
-| `BOWER_FILE_CONFIG` | — | JSON file of security-selected local files (no wildcards), their allowed roots and routes to signed pack parsers; lines no parser selects are counted and dropped. [Details](docs/deployment/file-tail-source.md) |
+| `BOWER_SOURCE_EXPECTATIONS` | (unset) | JSON file of applications that must keep sending events; quiet ones degrade `/health`. [Details](docs/operations/suppression-archive-and-source-silence.md#source-silence) |
+| `BOWER_ARCHIVE_PATH` | (unset) | Directory for the ledger-verified long-term archive; retention then purges only events a verified archive of this queue covers. [Details](docs/operations/suppression-archive-and-source-silence.md#archive-and-replay) |
+| `BOWER_FILE_CONFIG` | (unset) | JSON file of security-selected local files (no wildcards), their allowed roots and routes to signed pack parsers; lines no parser selects are counted and dropped. [Details](docs/deployment/file-tail-source.md) |
 | `BOWER_MICROSOFT_CONFIG` | (unset) | JSON file of Microsoft cloud API inputs (Intune audit and device compliance), each one tenant and one route to a signed pack parser; least-privilege read-only Graph permissions. [Details](docs/deployment/microsoft-cloud-sources.md) |
-| `BOWER_SYSLOG_CONFIG` | — | JSON file of syslog listeners (RFC 5424/3164 over TCP, TLS or UDP), sender allow-lists and routes to signed pack parsers. Loopback unless TLS. [Details](docs/deployment/syslog-source.md) |
-| `BOWER_ORIGIN_PRODUCERS` | — | Tokens-file producer IDs trusted to report where an event came from (the cloud forwarder's `X-Bower-Origin`: CloudWatch Logs group and stream). Others' headers are ignored; `anonymous` is refused. Fills the `Origin` column. [Details](docs/reference/sentinel-table.md#origin) |
-| `BOWER_TAP_ENABLED` / `BOWER_TAP_PRODUCERS` | `true` / — | Serve the post-redaction `bower tap` stream; tokens-file producers allowed to tap besides the shared token. [Details](docs/operations/tap-and-top.md) |
+| `BOWER_SYSLOG_CONFIG` | (unset) | JSON file of syslog listeners (RFC 5424/3164 over TCP, TLS or UDP), sender allow-lists and routes to signed pack parsers. Loopback unless TLS. [Details](docs/deployment/syslog-source.md) |
+| `BOWER_ORIGIN_PRODUCERS` | (unset) | Tokens-file producer IDs trusted to report where an event came from (the cloud forwarder's `X-Bower-Origin`: CloudWatch Logs group and stream). Others' headers are ignored; `anonymous` is refused. Fills the `Origin` column. [Details](docs/reference/sentinel-table.md#origin) |
+| `BOWER_TAP_ENABLED` / `BOWER_TAP_PRODUCERS` | `true` / (unset) | Serve the post-redaction `bower tap` stream; tokens-file producers allowed to tap besides the shared token. [Details](docs/operations/tap-and-top.md) |
 | `BOWER_TAP_MAX_SESSIONS` / `_EVENTS_PER_SECOND` / `_DURATION_SECONDS` / `_EVENTS` / `_EVENT_BYTES` | `2` / `20` / `300` / `1000` / `16384` | Tap caps: concurrent sessions, frames per second per session, longest session, frames per session, largest event shown. [Details](docs/operations/tap-and-top.md#limits) |
-| `BOWER_WINDOWS_EVENTLOG_CONFIG` | — | JSON file of Windows Event Log subscriptions: channel, event ID allow-list and signed pack parser each. Windows only; elsewhere, start-up fails. [Details](docs/deployment/windows-event-log-source.md) |
+| `BOWER_WINDOWS_EVENTLOG_CONFIG` | (unset) | JSON file of Windows Event Log subscriptions: channel, event ID allow-list and signed pack parser each. Windows only; elsewhere, start-up fails. [Details](docs/deployment/windows-event-log-source.md) |
 
 ## Background jobs
 
@@ -568,13 +568,13 @@ low-latency worker.
 
 | Host | Job | Schedule (UTC) |
 |---|---|---|
-| Collector | `queue-retention` — purge acknowledged events past retention | Hourly |
-| Collector | `queue-maintenance` — WAL checkpoint and `PRAGMA optimize` | Daily 03:00 |
-| Collector | `management-heartbeat` — register and report health | Every minute |
-| Collector | `managed-privacy-profile` — fetch, verify and stage the assigned privacy profile (management mode) | Every minute |
-| Collector | `source-activity` — save per-application last-seen times | Every minute |
-| Collector | `queue-archive` — copy new events into the archive (`BOWER_ARCHIVE_PATH`) | Every minute |
-| Management API | `collector-staleness` — flag and audit silent collectors | Every 5 minutes |
+| Collector | `queue-retention`: purge acknowledged events past retention | Hourly |
+| Collector | `queue-maintenance`: WAL checkpoint and `PRAGMA optimize` | Daily 03:00 |
+| Collector | `management-heartbeat`: register and report health | Every minute |
+| Collector | `managed-privacy-profile`: fetch, verify and stage the assigned privacy profile (management mode) | Every minute |
+| Collector | `source-activity`: save per-application last-seen times | Every minute |
+| Collector | `queue-archive`: copy new events into the archive (`BOWER_ARCHIVE_PATH`) | Every minute |
+| Management API | `collector-staleness`: flag and audit silent collectors | Every 5 minutes |
 
 Design, observability and how to add a job:
 [background jobs](docs/operations/background-jobs.md). Dependency rationale:
@@ -622,7 +622,7 @@ A node `kind` is a declared name (`Source`, `Filter`, `Redact`, `Normalise`, `De
 undefined kind fails validation with code `node-kind`. Exported documents always
 write names, so prefer names over ordinals.
 
-## AWS validation evidence — 30 October 2026
+## AWS validation evidence (30 October 2026)
 
 Tested in Sydney (`ap-southeast-2`) using **commit `473c6ec` as the base**, with
 the Windows Event Log/WEC and syslog adapters backported in C#. The initial run
@@ -634,7 +634,7 @@ including signed parser transforms and receiving-log bookmarks for WEC.
 | Unchanged `473c6ec` baseline | 618 .NET tests and 10 UI tests passed; 201 events delivered to a local AMA spool; crash recovery and SQS replay verified |
 | Backport checks | 758 local tests passed; the Windows-only test skipped on macOS and passed separately on AWS Windows Server 2022 |
 | Real WEC ingestion | 22 Security 4625 events forwarded from two Windows hosts into WEC `ForwardedEvents`; all identities matched the durable queue and local spool |
-| WEC recovery and privacy | 8 events arrived while Bower was stopped; restart recovered them, then re-read zero acknowledged events; usernames were HMAC-pseudonymized before persistence |
+| WEC recovery and privacy | 8 events arrived while Bower was stopped; restart recovered them, then re-read zero acknowledged events; usernames were HMAC-pseudonymised before persistence |
 | Real firewall syslog | nftables dropped 10 actual UDP packets; rsyslog forwarded all 10 deny events over mutual TLS; one separate synthetic replay event tested deduplication |
 | Syslog failure handling | SIGKILL recovery, required client certificates, malformed-input rejection, unknown-route rejection and 11-record local spool delivery passed |
 
@@ -656,7 +656,7 @@ tested. The extra replay event is explicitly synthetic.
 
 These screenshots show **recorded evidence reports rendered from AWS Systems
 Manager results**, rather than Windows desktop screenshots. The underlying
-command IDs, per-event identity matches, counters, artifact hashes and test output
+command IDs, per-event identity matches, counters, artefact hashes and test output
 are retained in the [validation write-up](docs/evidence/aws-native-20261030/README.md)
 and [machine-readable proof](docs/evidence/aws-native-20261030/capture-summary.json).
 Delivery was verified to the **local AMA spool**; Microsoft Sentinel delivery was
@@ -869,10 +869,10 @@ await bower.AuthenticationFailedAsync(
     cancellationToken);
 ```
 
-SDK enqueues into bounded memory and sends asynchronously. Default behavior is
+SDK enqueues into bounded memory and sends asynchronously. Default behaviour is
 fail-open for business work. Buffer overflow returns a structured failure.
 
-Initialize guidance in another .NET repository:
+Initialise guidance in another .NET repository:
 
 ```bash
 bower developer init --path ./CustomerPortal
@@ -1146,4 +1146,4 @@ results are not Sentinel delivery proof.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md), root `AGENTS.md`, nearest scoped
 instructions and [security policy](SECURITY.md). All first-party warnings are
-errors. New behavior needs tests and honest documentation.
+errors. New behaviour needs tests and honest documentation.

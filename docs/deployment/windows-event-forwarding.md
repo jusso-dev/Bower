@@ -139,10 +139,7 @@ threshold.
 
 ## Not done yet
 
-These parts of #91 need the Windows lab (#136) or more code, and aren't claimed here:
+These parts of #91 and #213 need the Windows lab (#136) or follow-on network work, and are not claimed here:
 
 - An end-to-end GPO plus Kerberos run, and a certificate-authenticated workgroup run.
-- Reporting `wecutil gr` runtime status in `/v1/status` and the heartbeat.
-- `bower doctor` checks on the WEC host (service, subscription, listener, `ForwardedEvents` fill).
-- A per-subscription silence alarm independent of event rate: today use `lastPollAt` and
-  `state`, and source expectations for steady application events.
+- A native Linux-host WEF HTTPS/Kerberos/mTLS listener (#213). The platform-neutral MS-WSMV / WS-Eventing SOAP 1.2 protocol parser, allow-list evaluator and response builders live in `src/Bower.Source.WindowsEventLog/WefSoapProtocol.cs`, while the network listener and authentication layer remain follow-on work.

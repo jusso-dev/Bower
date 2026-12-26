@@ -52,9 +52,9 @@ Choose the lowest-friction, lowest-secret authentication path supported by your 
 
 | Pattern | Setting | Best For | Secret Posture |
 | --- | --- | --- | --- |
-| **Azure Arc-Enabled Server (`local-msi`)** | `BOWER_AZURE_CREDENTIAL=local-msi` | On-premises RHEL/Linux/Windows VMs onboarded to Azure Arc | **Zero static secrets** — uses Arc Managed Identity scoped to `Monitoring Metrics Publisher` on the single DCR |
-| **Azure Arc-Enabled Kubernetes Workload Identity** | `BOWER_AZURE_CREDENTIAL=workload-identity` | VMware Tanzu (TKG) clusters federated with Entra OIDC issuer | **Zero static secrets** — short-lived projected ServiceAccount JWT exchanged for DCR token |
-| **Certificate-Backed Entra Service Principal** | `BOWER_AZURE_CREDENTIAL=default` (`AZURE_CLIENT_CERTIFICATE_PATH`) | Pure on-premises hosts without Azure Arc | Corporate PKI X.509 certificate mounted read-only (`0400`) via Podman secret or Vault CSI; **never use client passwords** |
+| **Azure Arc-Enabled Server (`managed-identity`)** | `BOWER_AZURE_CREDENTIAL=managed-identity` | On-premises RHEL/Linux/Windows VMs onboarded to Azure Arc | **Zero static secrets:** uses Arc Managed Identity scoped to `Monitoring Metrics Publisher` on the single DCR |
+| **Azure Arc-Enabled Kubernetes Workload Identity** | `BOWER_AZURE_CREDENTIAL=workload-identity` | VMware Tanzu (TKG) clusters federated with Entra OIDC issuer | **Zero static secrets:** short-lived projected ServiceAccount JWT exchanged for DCR token |
+| **Certificate-Backed Entra Service Principal** | `BOWER_AZURE_CREDENTIAL=environment` (`AZURE_CLIENT_CERTIFICATE_PATH`) | Pure on-premises hosts without Azure Arc | Corporate PKI X.509 certificate mounted read-only (`0400`) via Podman secret or Vault CSI; **never use client passwords** |
 | **Local AMA Syslog Handoff (Linux Arc)** | `BOWER_OUTPUT=ama-syslog` | Azure Arc Linux hosts already running Azure Monitor Agent | Hands off to local `/dev/log` (review [AMA syslog trade-offs](../deployment/ama-syslog-output.md)) |
 
 ---

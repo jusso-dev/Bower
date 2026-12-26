@@ -25,7 +25,7 @@ data:
   BOWER_QUEUE_MAX_BYTES: "5368709120"
   BOWER_POLICY_DIRECTORY: "/app/policies/default"
   BOWER_OUTPUT: "azure-logs-ingestion"
-  BOWER_AZURE_CREDENTIAL: "default"
+  BOWER_AZURE_CREDENTIAL: "workload-identity"
   BOWER_DCE_ENDPOINT: "https://bower-dce-xxxx.australiaeast-1.ingest.monitor.azure.com"
   BOWER_DCR_ID: "dcr-00000000000000000000000000000000"
   BOWER_STREAM_NAME: "Custom-BowerSecurity"

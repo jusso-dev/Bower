@@ -34,7 +34,7 @@ export function PipelinesPage() {
                 {templates.map((template) => (
                   <section className="sheet" key={template.id}>
                     <div className="section-heading">
-                      <h2>{template.name}</h2>
+                      <h3>{template.name}</h3>
                       <span className="mono">{template.version}</span>
                     </div>
                     <div className="sheet-body">

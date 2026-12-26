@@ -95,7 +95,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                     >
                       {items.map((item) => (
                         <option key={item.collectorId} value={item.collectorId}>
-                          {item.machineName} ({item.site}) — {item.connectivity}
+                          {item.machineName} ({item.site}): {item.connectivity}
                         </option>
                       ))}
                     </select>
@@ -188,7 +188,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                           <ul className="compact-list">
                             {active.sources.map((source) => (
                               <li key={source.id}>
-                                <span className="mono">{source.id}</span> ({source.type}) —{" "}
+                                <span className="mono">{source.id}</span> ({source.type}):{" "}
                                 <strong>{source.status}</strong>
                               </li>
                             ))}
@@ -300,7 +300,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                         <ul className="compact-list">
                           {active.outputs.map((output) => (
                             <li key={output.id}>
-                              <span className="mono">{output.id}</span> ({output.type}) —{" "}
+                              <span className="mono">{output.id}</span> ({output.type}):{" "}
                               <strong>{output.status}</strong>
                               {output.lastErrorCode ? ` (${output.lastErrorCode})` : ""}
                             </li>

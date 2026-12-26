@@ -282,7 +282,7 @@ export function PacksPage() {
                       <article className="approval-item" key={pack.fileName}>
                         <div>
                           <span className="status-badge status-badge--revoked">
-                            <ShieldAlert aria-hidden="true" /> Refused — untrusted
+                            <ShieldAlert aria-hidden="true" /> Refused (untrusted)
                           </span>
                           <h3>{pack.fileName}</h3>
                           <p role="alert">{pack.refusalReason ?? "Pack failed signature verification."}</p>

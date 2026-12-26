@@ -59,11 +59,11 @@ interface PolicyFormResult {
 }
 
 const decisionOptions = [
-  { value: "accept", label: "Accept — keep and deliver matching events" },
-  { value: "redact-and-accept", label: "Redact and accept — require redaction before delivery" },
-  { value: "aggregate", label: "Aggregate — summarise floods into window counts" },
-  { value: "quarantine", label: "Quarantine — set aside for review instead of delivering" },
-  { value: "reject", label: "Reject — drop matching events" }
+  { value: "accept", label: "Accept: keep and deliver matching events" },
+  { value: "redact-and-accept", label: "Redact and accept: require redaction before delivery" },
+  { value: "aggregate", label: "Aggregate: summarise floods into window counts" },
+  { value: "quarantine", label: "Quarantine: set aside for review instead of delivering" },
+  { value: "reject", label: "Reject: drop matching events" }
 ];
 
 function formatJsonSafely(raw: string): string {

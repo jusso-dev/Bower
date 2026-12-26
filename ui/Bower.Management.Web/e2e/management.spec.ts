@@ -82,7 +82,7 @@ test("approval view requires a reason and identifies the pending machine", async
   await page.goto("/approvals");
 
   await expect(
-    page.getByRole("heading", { name: "Enrollment approvals" })
+    page.getByRole("heading", { name: "Enrolment approvals" })
   ).toBeVisible();
   await expect(page.getByRole("heading", { name: "hr-app-02" })).toBeVisible();
   await expect(page.getByLabel("Decision reason")).toBeVisible();

@@ -41,7 +41,7 @@ describe("Console view preference", () => {
     expect(nav.getAllByRole("link").map(link => link.textContent)).toEqual(["Home", "Alerts", "Reports", "Help"]);
     expect(fetch.mock.calls.some(call => String(call[0]).includes("/api/approvals"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Show this technical page" }));
-    expect(await screen.findByRole("heading", { name: "Enrollment approvals" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Enrolment approvals" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
@@ -84,5 +84,25 @@ describe("Console view preference", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(await screen.findByText(/Viewing only. An operator/)).toBeTruthy();
     expect(screen.queryByLabelText("Sample records")).toBeNull();
+  });
+
+  it("exposes skip link, aria-controls mobile drawer with Escape close, and dark-mode aria-pressed", async () => {
+    stub();
+    show("/");
+    const skip = await screen.findByRole("link", { name: "Skip to main content" });
+    expect(skip.getAttribute("href")).toBe("#main-content");
+
+    const menuButton = screen.getByRole("button", { name: "Open navigation" });
+    expect(menuButton.getAttribute("aria-controls")).toBe("side-navigation");
+    expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(menuButton);
+    expect(screen.getByRole("button", { name: "Close navigation" }).getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Open navigation" }).getAttribute("aria-expanded")).toBe("false");
+
+    const themeButton = screen.getByRole("button", { name: "Dark mode" });
+    expect(themeButton.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(themeButton);
+    expect(screen.getByRole("button", { name: "Light mode" }).getAttribute("aria-pressed")).toBe("true");
   });
 });

@@ -19,7 +19,7 @@ All endpoints return metadata or post-redaction views only; management storage n
 
 ## Management API endpoints
 
-Authenticated via Microsoft Entra ID (`Bower.Viewer`, `Bower.Operator`, `Bower.Approver`, `Bower.Collector`) or enrolled collector key assertions.
+Authenticated via Microsoft Entra ID (`Bower.Viewer`, `Bower.Operator`, `Bower.Approver`, `Bower.Administrator`, `Bower.Collector`) or enrolled collector key assertions.
 
 | Method | Path | Access |
 |---|---|---|

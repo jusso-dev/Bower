@@ -53,10 +53,10 @@ export function ApprovalsPage() {
 
   return (
     <Page
-      title="Enrollment approvals"
-      description="A collector cannot heartbeat as active, and a new source cannot be installed, until an authorized approver records a decision."
+      title="Enrolment approvals"
+      description="A collector cannot heartbeat as active, and a new source cannot be installed, until an authorised approver records a decision."
     >
-      {actionError && <div className="alert alert--danger">{actionError}</div>}
+      {actionError && <div className="alert alert--danger" role="alert">{actionError}</div>}
       <ResourceState loading={pending.loading} error={pending.error} data={pending.data}>
         {(collectors) =>
           collectors.length ? (

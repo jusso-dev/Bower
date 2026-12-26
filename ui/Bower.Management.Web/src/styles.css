@@ -45,6 +45,31 @@ textarea:focus-visible,
   min-height: 100dvh;
 }
 
+.skip-link {
+  position: fixed;
+  inset-block-start: var(--space-3);
+  inset-inline-start: var(--space-3);
+  z-index: calc(var(--z-nav) + 10);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--color-rail);
+  color: var(--color-rail-active-ink);
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+.side-rail-backdrop {
+  position: fixed;
+  inset: 4rem 0 0 0;
+  z-index: calc(var(--z-nav) - 1);
+  background: rgba(0, 0, 0, 0.35);
+}
+
 .sign-in-shell {
   display: grid;
   min-height: 100dvh;
@@ -1211,7 +1236,8 @@ tbody tr:last-child td {
     grid-template-columns: 15.5rem minmax(0, 1fr);
   }
 
-  .mobile-header {
+  .mobile-header,
+  .side-rail-backdrop {
     display: none;
   }
 

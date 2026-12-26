@@ -64,7 +64,7 @@ export function DurableIngestDlqPanel() {
       if (result.outcomeAuditRecorded === false) {
         setFeedback({
           heading: "Replay attempt audited (outcome audit pending).",
-          detail: `Replayed ${result.replayed} dead-letter message(s) (${result.skipped} skipped). The pre-dispatch attempt was logged, but writing the outcome audit row failed — check audit storage health.`
+          detail: `Replayed ${result.replayed} dead-letter message(s) (${result.skipped} skipped). The pre-dispatch attempt was logged, but writing the outcome audit row failed; check audit storage health.`
         });
       } else {
         setFeedback({
