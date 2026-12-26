@@ -69,12 +69,18 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
                 deadline.Token);
             HttpStatusCode status = response.StatusCode;
             SendOutcome outcome = Classify(status);
-            if (outcome != SendOutcome.InvalidReceipt) return outcome;
+            if (outcome != SendOutcome.InvalidReceipt)
+            {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
+                return outcome;
+            }
+
             bool refusal = status is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity or HttpStatusCode.RequestEntityTooLarge;
             if (refusal &&
                 (response.Headers.TryGetValues(IngestReceipt.Header, out var echoed) && echoed.SequenceEqual([correlation])
                 || status == HttpStatusCode.RequestEntityTooLarge && request.Content.Headers.ContentLength > RedactedEventIdentity.MaximumDocumentBytes))
             {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
                 return SendOutcome.Rejected;
             }
 
@@ -115,7 +121,11 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(client.Timeout);
             using HttpResponseMessage response = await client.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-            if (response.StatusCode != HttpStatusCode.OK) return false;
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
+                return false;
+            }
             using JsonDocument? body = await ReadJsonAsync(response.Content, deadline.Token);
             return body is not null && Text(body.RootElement, "status") == "ready";
         }

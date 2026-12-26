@@ -364,6 +364,40 @@ public sealed class S3OutputTests
     }
 
     [Fact]
+    public void LayoutAndClassify_RejectUnpairedSurrogatesAndMapStsCredentialErrors()
+    {
+        QueuedEvent[] events = [new("sur", "sha256:s", "{\"eventId\":\"\ud800\"}", TestEvents.Now)];
+        (IReadOnlyList<S3PlannedObject> objects, IReadOnlyList<DeliveryFailure> rejected) = S3ObjectLayout.Plan(
+            events, "bower", "collector-01", 1024, 10, gzip: false);
+
+        Assert.Empty(objects);
+        DeliveryFailure failure = Assert.Single(rejected);
+        Assert.Equal(("sur", S3ObjectLayout.InvalidJsonCode, false), (failure.EventId, failure.Code, failure.IsRetryable));
+
+        Assert.Equal(S3Output.CredentialFailedCode, S3Output.Classify(403, "ExpiredTokenException", false));
+        Assert.Equal(S3Output.CredentialFailedCode, S3Output.Classify(403, "InvalidIdentityToken", false));
+        Assert.Equal(S3Output.CredentialFailedCode, S3Output.Classify(403, "InvalidClientTokenId", false));
+        Assert.Equal(S3Output.CredentialFailedCode, S3Output.Classify(403, "UnrecognizedClientException", false));
+    }
+
+    [Fact]
+    public async Task Deliver_AggregateNetworkFailureInCredentialChainClassifiesAsUnavailable()
+    {
+        FakeS3 s3 = new()
+        {
+            Throw = () => new AggregateException(
+                new AmazonClientException("Failed to resolve AWS credentials.", new HttpRequestException("metadata timeout")))
+        };
+        using S3Output output = Create(s3, Options());
+
+        DeliveryResult result = await output.DeliverAsync(Events(1), TestContext.Current.CancellationToken);
+
+        DeliveryFailure failure = Assert.Single(result.Failures);
+        Assert.Equal(S3Output.UnavailableCode, failure.Code);
+        Assert.True(failure.IsRetryable);
+    }
+
+    [Fact]
     public async Task Queue_DestinationFailureKeepsEventsQueued_ThenDeliversOnce()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

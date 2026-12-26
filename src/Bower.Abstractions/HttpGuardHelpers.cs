@@ -30,6 +30,46 @@ public static class HttpGuardHelpers
         return await ReadBoundedAsync(stream, maximumBytes, cancellationToken);
     }
 
+    /// <summary>
+    /// Drains and discards up to <paramref name="maximumBytes"/> of an unused HTTP response body
+    /// so <see cref="SocketsHttpHandler"/> can return the connection to its keep-alive pool.
+    /// Larger bodies are skipped so a hostile or verbose endpoint cannot stall delivery.
+    /// </summary>
+    public static async Task DrainBoundedAsync(
+        HttpContent content,
+        int maximumBytes,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (maximumBytes <= 0 || content.Headers.ContentLength > maximumBytes)
+        {
+            return;
+        }
+
+        await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Min(maximumBytes, 8 * 1024));
+        try
+        {
+            int remaining = maximumBytes;
+            while (remaining > 0)
+            {
+                int read = await stream.ReadAsync(
+                    buffer.AsMemory(0, Math.Min(buffer.Length, remaining)),
+                    cancellationToken);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                remaining -= read;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
     /// <summary>Reads at most <paramref name="maximumBytes"/> from <paramref name="stream"/>; returns null when exceeded.</summary>
     public static async Task<byte[]?> ReadBoundedAsync(
         Stream stream,

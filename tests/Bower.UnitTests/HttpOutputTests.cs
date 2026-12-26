@@ -935,6 +935,72 @@ public sealed class HttpOutputTests
         return plain.ToArray();
     }
 
+    [Fact]
+    public void Encode_RejectsRawNewlineInsideJsonStringAndUnpairedSurrogates()
+    {
+        using HttpOutput output = new(
+            new HttpOutputOptions
+            {
+                Endpoint = new Uri("https://hec.example.test/services/collector/event"),
+                Format = HttpOutputFormat.Ndjson,
+                HecHost = "edge-01"
+            },
+            VectorToken,
+            new StalledBodyHandler());
+
+        Assert.Null(output.Encode(new QueuedEvent("e1", "f", "{\"eventId\":\"e1\",\"msg\":\"line1\nline2\"}", Now), out string? poison1));
+        Assert.Equal("payload-invalid-json", poison1);
+
+        Assert.Null(output.Encode(new QueuedEvent("e2", "f", "{\"eventId\":\"e2\",\"msg\":\"\ud800\"}", Now), out string? poison2));
+        Assert.Equal("payload-invalid-json", poison2);
+
+        // Pretty-printed JSON whitespace newlines outside strings remain valid and are stripped.
+        byte[]? valid = output.Encode(new QueuedEvent("e3", "f", "{\r\n  \"eventId\":\"e3\"\n}", Now), out string? poison3);
+        Assert.NotNull(valid);
+        Assert.Null(poison3);
+        Assert.DoesNotContain((byte)'\n', valid);
+        Assert.DoesNotContain((byte)'\r', valid);
+    }
+
+    [Fact]
+    public async Task Deliver_RespectsRetryAfterWithoutBisecting()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        int requests = 0;
+        await using TestHttpEndpoint endpoint = await TestHttpEndpoint.StartAsync(null, cancellationToken);
+        endpoint.Reply = (_, _) =>
+        {
+            requests++;
+            return Task.FromResult(new EndpointReply(413, null, new Dictionary<string, string> { ["Retry-After"] = "30" }));
+        };
+        using HttpOutput output = new(
+            new HttpOutputOptions
+            {
+                Endpoint = endpoint.Url(),
+                AllowInsecureLoopback = true,
+                Format = HttpOutputFormat.Ndjson,
+                HecHost = "edge-01"
+            },
+            VectorToken,
+            clock: new FakeClock(Now));
+        QueuedEvent[] events =
+        [
+            new("e1", "f1", """{"eventId":"e1"}""", Now),
+            new("e2", "f2", """{"eventId":"e2"}""", Now)
+        ];
+
+        DeliveryResult result = await output.DeliverAsync(events, cancellationToken);
+
+        Assert.Equal(1, requests);
+        Assert.Empty(result.AcknowledgedEventIds);
+        Assert.Equal(2, result.Failures.Count);
+        Assert.All(result.Failures, failure =>
+        {
+            Assert.Equal("destination-http-413", failure.Code);
+            Assert.Equal(Now.AddSeconds(30), failure.RetryAfter);
+        });
+    }
+
     private sealed class StalledBodyHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

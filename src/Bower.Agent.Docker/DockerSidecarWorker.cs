@@ -63,7 +63,14 @@ public sealed partial class DockerSidecarWorker(
                 backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaximumBackoff.Ticks));
             }
 
-            await Task.Delay(backoff, clock, stoppingToken);
+            try
+            {
+                await Task.Delay(backoff, clock, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
         }
     }
 
@@ -158,7 +165,24 @@ public sealed partial class DockerSidecarWorker(
             Directory.CreateDirectory(directory);
         }
 
-        File.WriteAllText(settings.HeartbeatPath, clock.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        string temporary = $"{settings.HeartbeatPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporary, clock.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            File.Move(temporary, settings.HeartbeatPath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (IOException)
+            {
+            }
+
+            throw;
+        }
     }
 
     [LoggerMessage(EventId = 3001, Level = LogLevel.Information,

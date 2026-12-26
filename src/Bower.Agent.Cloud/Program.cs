@@ -64,20 +64,21 @@ try
             services.GetRequiredService<ILogger<CloudForwarderWorker>>()));
     }
 
-    GoogleAccessTokenSource? googleTokens = null;
+    using GoogleAccessTokenSource? googleTokens = settings.Gcp is { } gcpForTokens
+        ? new GoogleAccessTokenSource(gcpForTokens.AllowServiceAccountKey)
+        : null;
     if (settings.Gcp is { } gcp)
     {
-        googleTokens = new GoogleAccessTokenSource(gcp.AllowServiceAccountKey);
         builder.Services.AddHttpClient("pubsub", client =>
         {
             client.BaseAddress = gcp.Endpoint;
             // Pull holds the request open while it waits for messages.
             client.Timeout = TimeSpan.FromSeconds(90);
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         builder.Services.AddSingleton<IHostedService>(services => new CloudForwarderWorker(
             new PubSubMessageSource(
                 services.GetRequiredService<IHttpClientFactory>().CreateClient("pubsub"),
-                googleTokens,
+                googleTokens!,
                 gcp.Subscription),
             new PubSubMessageTranslator(
                 new GcpSecurityEventMapper(new GcpSourceOptions

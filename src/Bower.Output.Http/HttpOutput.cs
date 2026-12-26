@@ -38,6 +38,7 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
     public const string NdjsonContentType = "application/x-ndjson; charset=utf-8";
     public const string ChannelHeader = "X-Splunk-Request-Channel";
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly TimeSpan MaximumRetryAfter = TimeSpan.FromHours(1);
     private static readonly DateTimeOffset MinimumEventTime = DateTimeOffset.UnixEpoch;
 
@@ -185,11 +186,11 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
                 continue;
             }
 
-            if (!outcome.Isolate)
+            if (!outcome.Isolate || failure.RetryAfter is not null)
             {
-                // The endpoint is unavailable, refuses this collector or is misconfigured:
-                // hold this batch and the rest behind the destination circuit instead of
-                // sending them into the same failure.
+                // The endpoint is unavailable, rate-limited with Retry-After, refuses this
+                // collector, or is misconfigured: hold this batch and the rest behind the
+                // destination circuit instead of sending them into the same failure.
                 foreach (Record record in pending.Skip(index).SelectMany(item => item.Batch))
                 {
                     sent[record.Index] = failure with { EventId = record.EventId };
@@ -258,11 +259,20 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
     public byte[]? Encode(QueuedEvent item, out string? poison)
     {
         ArgumentNullException.ThrowIfNull(item);
-        byte[] payload = Encoding.UTF8.GetBytes(item.Payload.Contains('\r', StringComparison.Ordinal)
-            || item.Payload.Contains('\n', StringComparison.Ordinal)
-                ? item.Payload.Replace("\r", string.Empty, StringComparison.Ordinal).Replace("\n", string.Empty, StringComparison.Ordinal)
-                : item.Payload);
-        if (!TryInspect(payload, out string? eventId, out string? timeGenerated))
+        byte[] originalUtf8;
+        try
+        {
+            originalUtf8 = StrictUtf8.GetBytes(item.Payload);
+        }
+        catch (EncoderFallbackException)
+        {
+            poison = "payload-invalid-json";
+            return null;
+        }
+
+        // Validate the original JSON before stripping raw CR/LF so unescaped line breaks inside
+        // JSON string literals are rejected rather than silently mutated into valid JSON.
+        if (!TryInspect(originalUtf8, out string? eventId, out string? timeGenerated))
         {
             poison = "payload-invalid-json";
             return null;
@@ -273,6 +283,13 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             poison = "payload-event-id-mismatch";
             return null;
         }
+
+        byte[] payload = item.Payload.Contains('\r', StringComparison.Ordinal)
+            || item.Payload.Contains('\n', StringComparison.Ordinal)
+                ? StrictUtf8.GetBytes(item.Payload
+                    .Replace("\r", string.Empty, StringComparison.Ordinal)
+                    .Replace("\n", string.Empty, StringComparison.Ordinal))
+                : originalUtf8;
 
         poison = null;
         if (options.Format == HttpOutputFormat.Ndjson)
@@ -432,6 +449,10 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             if (options.Format == HttpOutputFormat.SplunkHec)
             {
                 response = await ReadBoundedAsync(message.Content, deadline.Token);
+            }
+            else
+            {
+                await HttpGuardHelpers.DrainBoundedAsync(message.Content, MaximumResponseBytes, deadline.Token);
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

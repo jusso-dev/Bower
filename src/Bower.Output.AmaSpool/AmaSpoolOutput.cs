@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Bower.Abstractions;
 
 namespace Bower.Output.AmaSpool;
@@ -7,6 +8,7 @@ namespace Bower.Output.AmaSpool;
 public sealed class AmaSpoolOutput : IOutputAdapter
 {
     private const int SequenceDigits = 20;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly AmaSpoolOptions options;
     private readonly string filePrefix;
@@ -51,7 +53,18 @@ public sealed class AmaSpoolOutput : IOutputAdapter
         {
             foreach (QueuedEvent item in events)
             {
-                int recordBytes = Encoding.UTF8.GetByteCount(item.Payload) + 1;
+                int? payloadBytes = TryValidateSingleLineJson(item.Payload);
+                if (payloadBytes is not { } validBytes)
+                {
+                    failures.Add(new DeliveryFailure(
+                        item.EventId,
+                        "payload-invalid-json",
+                        false,
+                        null));
+                    continue;
+                }
+
+                int recordBytes = validBytes + 1;
                 if (recordBytes > options.MaximumFileBytes)
                 {
                     failures.Add(new DeliveryFailure(
@@ -88,6 +101,14 @@ public sealed class AmaSpoolOutput : IOutputAdapter
             HashSet<string> settled = new(acknowledged.Concat(failures.Select(item => item.EventId)), StringComparer.Ordinal);
             failures.AddRange(events.Where(item => !settled.Contains(item.EventId)).Select(item =>
                 new DeliveryFailure(item.EventId, "destination-ama-cancelled", true, null)));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException && acknowledged.Count > 0)
+        {
+            // Earlier files are already in ReadyDirectory for AMA to collect. Preserve their
+            // acknowledgements and retry only the events whose file did not publish.
+            HashSet<string> settled = new(acknowledged.Concat(failures.Select(item => item.EventId)), StringComparer.Ordinal);
+            failures.AddRange(events.Where(item => !settled.Contains(item.EventId)).Select(item =>
+                new DeliveryFailure(item.EventId, "destination-ama-io-error", true, null)));
         }
 
         string? acknowledgement = acknowledged.Count == 0
@@ -258,6 +279,40 @@ public sealed class AmaSpoolOutput : IOutputAdapter
         return new string(safe);
     }
 
+    private static int? TryValidateSingleLineJson(string payload)
+    {
+        if (string.IsNullOrEmpty(payload) || payload.AsSpan().IndexOfAny('\n', '\r') >= 0)
+        {
+            return null;
+        }
+
+        byte[] utf8;
+        try
+        {
+            utf8 = StrictUtf8.GetBytes(payload);
+        }
+        catch (EncoderFallbackException)
+        {
+            return null;
+        }
+
+        try
+        {
+            Utf8JsonReader reader = new(utf8, new JsonReaderOptions { MaxDepth = 64 });
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return null;
+            }
+
+            reader.Skip();
+            return reader.Read() ? null : utf8.Length;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private static void SetDirectoryPermissions(string path)
     {
         if (!OperatingSystem.IsWindows())
@@ -290,11 +345,14 @@ public sealed record AmaSpoolOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(StreamName);
         ArgumentException.ThrowIfNullOrWhiteSpace(ActiveDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(ReadyDirectory);
-        // "/a/b" and "/a/b/" are the same directory.
+        // "/a/b" and "/a/b/" are the same directory; Windows and default macOS filesystems are case-insensitive.
+        StringComparison pathComparison = OperatingSystem.IsLinux()
+            ? StringComparison.Ordinal
+            : StringComparison.OrdinalIgnoreCase;
         if (string.Equals(
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(ActiveDirectory)),
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(ReadyDirectory)),
-                StringComparison.Ordinal))
+                pathComparison))
         {
             throw new ArgumentException("Active and ready directories must differ.");
         }

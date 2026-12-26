@@ -39,6 +39,44 @@ public sealed class ForwardingReceiptTests
         Assert.Equal(expected, await new CollectorClient(http, null).SendAsync("""{"eventId":"x"}""", TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task CollectorClient_DrainsBoundedErrorBodyForConnectionReuse()
+    {
+        TrackingStream stream = new(Encoding.UTF8.GetBytes("""{"error":"busy"}"""));
+        using HttpClient http = new(new StreamHandler(HttpStatusCode.ServiceUnavailable, stream))
+        {
+            BaseAddress = new Uri("https://collector.invalid/")
+        };
+
+        SendOutcome outcome = await new CollectorClient(http, null).SendAsync(
+            """{"eventId":"x"}""", TestContext.Current.CancellationToken);
+
+        Assert.Equal(SendOutcome.RetryLater, outcome);
+        Assert.True(stream.DrainedToEnd);
+    }
+
+    private sealed class StreamHandler(HttpStatusCode status, Stream body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(status) { Content = new StreamContent(body) });
+    }
+
+    private sealed class TrackingStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public bool DrainedToEnd { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int read = await base.ReadAsync(buffer, cancellationToken);
+            if (read == 0)
+            {
+                DrainedToEnd = true;
+            }
+
+            return read;
+        }
+    }
+
     private sealed class Handler(string type, string body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>

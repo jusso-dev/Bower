@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Bower.Abstractions;
 
 namespace Bower.Agent.Cloud.Gcp;
 
@@ -21,6 +22,7 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
     : ICloudMessageSource
 {
     private const int MaximumAckDeadlineSeconds = 600;
+    private const int MaximumResponseBytes = 16 * 1024 * 1024;
 
     public string Name => "gcp-pubsub";
 
@@ -80,14 +82,18 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
         request.Headers.Authorization = new AuthenticationHeaderValue(
             "Bearer",
             await tokens.GetAccessTokenAsync(cancellationToken));
-        using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
+        using HttpResponseMessage response = await http.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
+            await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
             // Status only: error bodies can echo resource names but never need logging.
             throw new HttpRequestException($"Pub/Sub {verb} returned {(int)response.StatusCode}.", null, response.StatusCode);
         }
 
-        return await response.Content.ReadFromJsonAsync(responseType, cancellationToken);
+        byte[]? payload = await HttpGuardHelpers.ReadBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken)
+            ?? throw new InvalidDataException($"Pub/Sub {verb} response exceeded the {MaximumResponseBytes} byte limit.");
+        return JsonSerializer.Deserialize(payload, responseType);
     }
 
     private static byte[] Decode(string? data)

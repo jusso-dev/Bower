@@ -137,6 +137,11 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
         }
         finally
         {
+            if (Volatile.Read(ref disposed))
+            {
+                Reset();
+            }
+
             gate.Release();
         }
 
@@ -299,8 +304,8 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
             {
                 // Linux reports a full receiver queue or send buffer as EAGAIN. Wait for room
                 // without holding a thread, up to the busy wait or until delivery is cancelled.
-                using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                wait.CancelAfter(Remaining(started));
+                using CancellationTokenSource timer = new(Remaining(started), clock);
+                using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
                 try
                 {
                     await connected.SendAsync(message, SocketFlags.None, wait.Token).ConfigureAwait(false);
@@ -419,19 +424,20 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
         }
 
         disposing.Cancel();
-        bool entered = gate.Wait(options.BusyWait);
-        try
+        if (gate.Wait(options.BusyWait))
         {
-            Reset();
-        }
-        finally
-        {
-            if (entered)
+            try
+            {
+                Reset();
+            }
+            finally
             {
                 gate.Release();
             }
         }
 
+        // If an in-flight delivery still holds the gate, its finally block resets the socket
+        // before releasing the gate so Dispose never races a concurrent SendAsync.
         // The token source stays undisposed: a delivery racing this call may still link to it.
     }
 

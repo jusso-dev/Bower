@@ -52,6 +52,102 @@ public sealed class RelayResponseTimeoutTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => delivery);
     }
 
+    [Fact]
+    public void Constructor_ValidatesClientBaseAddressAndCollectorId()
+    {
+        Assert.Throws<ArgumentNullException>(() => new RelayOutput(null!, "edge-01"));
+        using HttpClient noBase = new();
+        Assert.Throws<ArgumentException>(() => new RelayOutput(noBase, "edge-01"));
+        using HttpClient withBase = new() { BaseAddress = new Uri("https://relay.example.test") };
+        Assert.ThrowsAny<ArgumentException>(() => new RelayOutput(withBase, "   "));
+    }
+
+    [Fact]
+    public async Task CallerCancellationAfterFirstBatchPreservesAcknowledgements()
+    {
+        using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        int call = 0;
+        using HttpClient client = new(new LambdaHandler((request, ct) =>
+        {
+            call++;
+            if (call == 1)
+            {
+                string results = string.Join(',', Enumerable.Range(0, RelayProtocol.MaximumBatchEvents)
+                    .Select(i => $$"""{"eventId":"e{{i}}","status":"accepted"}"""));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        $$"""{"schemaVersion":1,"relayId":"relay-01","ledger":{"sequence":1,"hash":"h"},"results":[{{results}}]}""")
+                });
+            }
+
+            cancellation.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }))
+        { BaseAddress = new Uri("https://relay.example.test") };
+        RelayOutput output = new(client, "edge-01");
+        QueuedEvent[] events = [.. Enumerable.Range(0, RelayProtocol.MaximumBatchEvents + 1)
+            .Select(index => new QueuedEvent($"e{index}", $"f{index}", "{}", DateTimeOffset.UtcNow))];
+
+        DeliveryResult result = await output.DeliverAsync(events, cancellation.Token);
+
+        Assert.Equal(RelayProtocol.MaximumBatchEvents, result.AcknowledgedEventIds.Count);
+        DeliveryFailure remaining = Assert.Single(result.Failures);
+        Assert.Equal($"e{RelayProtocol.MaximumBatchEvents}", remaining.EventId);
+        Assert.Equal("destination-relay-cancelled", remaining.Code);
+        Assert.True(remaining.IsRetryable);
+    }
+
+    [Fact]
+    public async Task Batch413_BisectsAndDeliversHealthyEvents()
+    {
+        int requests = 0;
+        using HttpClient client = new(new LambdaHandler(async (request, ct) =>
+        {
+            requests++;
+            string body = await request.Content!.ReadAsStringAsync(ct);
+            if (body.Contains("\"bad\"", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.RequestEntityTooLarge)
+                {
+                    Content = new StringContent("{\"error\":\"too large\"}")
+                };
+            }
+
+            using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(body);
+            string[] ids = [.. doc.RootElement.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("eventId").GetString()!)];
+            string results = string.Join(',', ids.Select(id => $$"""{"eventId":"{{id}}","status":"accepted"}"""));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    $$"""{"schemaVersion":1,"relayId":"relay-01","ledger":{"sequence":1,"hash":"h"},"results":[{{results}}]}""")
+            };
+        }))
+        { BaseAddress = new Uri("https://relay.example.test") };
+        RelayOutput output = new(client, "edge-01");
+        QueuedEvent[] events =
+        [
+            new("good-1", "f1", "{}", DateTimeOffset.UtcNow),
+            new("bad", "f2", "{}", DateTimeOffset.UtcNow),
+            new("good-2", "f3", "{}", DateTimeOffset.UtcNow)
+        ];
+
+        DeliveryResult result = await output.DeliverAsync(events, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["good-1", "good-2"], result.AcknowledgedEventIds);
+        DeliveryFailure failure = Assert.Single(result.Failures);
+        Assert.Equal("bad", failure.EventId);
+        Assert.Equal("relay-http-413", failure.Code);
+        Assert.True(requests >= 3);
+    }
+
+    private sealed class LambdaHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            send(request, cancellationToken);
+    }
+
     private sealed class StalledResponseHandler : HttpMessageHandler
     {
         public int Requests { get; private set; }

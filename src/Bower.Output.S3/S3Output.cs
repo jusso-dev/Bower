@@ -199,8 +199,10 @@ public sealed class S3Output : IOutputAdapter, IDisposable
             _ when status is 429 or 503 => ThrottledCode,
             not null when errorCode.StartsWith("KMS.", StringComparison.Ordinal) => KmsDeniedCode,
             "AccessDenied" when messageNamesKms => KmsDeniedCode,
-            "InvalidAccessKeyId" or "SignatureDoesNotMatch" or "ExpiredToken" or "InvalidToken"
-                or "TokenRefreshRequired" or "MissingSecurityHeader" => CredentialFailedCode,
+            "InvalidAccessKeyId" or "SignatureDoesNotMatch" or "ExpiredToken" or "ExpiredTokenException"
+                or "InvalidToken" or "InvalidIdentityToken" or "InvalidClientTokenId"
+                or "UnrecognizedClientException" or "TokenRefreshRequired"
+                or "MissingSecurityHeader" => CredentialFailedCode,
             "AccessDenied" or "AllAccessDisabled" or "AccountProblem" or "InvalidPayer" => AccessDeniedCode,
             _ when status == 403 => AccessDeniedCode,
             "NoSuchBucket" => NoSuchBucketCode,
@@ -220,17 +222,38 @@ public sealed class S3Output : IOutputAdapter, IDisposable
     /// </summary>
     private static bool IsCredentialFailure(Exception exception)
     {
-        for (Exception? item = exception; item is not null; item = item.InnerException)
+        Queue<Exception> queue = new();
+        queue.Enqueue(exception);
+        bool sawCredentialException = false;
+        while (queue.Count > 0)
         {
-            if (item is HttpRequestException or IOException or TimeoutException or WebException
+            Exception current = queue.Dequeue();
+            if (current is HttpRequestException or IOException or TimeoutException or WebException
                 or System.Net.Sockets.SocketException or OperationCanceledException)
             {
                 return false;
             }
+
+            if (current is AmazonClientException
+                && current.Message.Contains("credentials", StringComparison.OrdinalIgnoreCase))
+            {
+                sawCredentialException = true;
+            }
+
+            if (current is AggregateException aggregate)
+            {
+                foreach (Exception inner in aggregate.InnerExceptions)
+                {
+                    queue.Enqueue(inner);
+                }
+            }
+            else if (current.InnerException is not null)
+            {
+                queue.Enqueue(current.InnerException);
+            }
         }
 
-        return exception is AmazonClientException
-            && exception.Message.Contains("credentials", StringComparison.OrdinalIgnoreCase);
+        return sawCredentialException;
     }
 
     private static byte[] Compress(byte[] body)

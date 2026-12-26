@@ -26,6 +26,8 @@ public static class S3ObjectLayout
     public const string InvalidJsonCode = "payload-invalid-json";
     public const string TooLargeCode = "payload-too-large";
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     /// <summary>
     /// Splits events, in order, into objects under the byte and count caps. A payload that
     /// can never be written (invalid JSON, a line break, larger than one object) fails alone
@@ -133,7 +135,16 @@ public static class S3ObjectLayout
             return null;
         }
 
-        byte[] utf8 = Encoding.UTF8.GetBytes(payload);
+        byte[] utf8;
+        try
+        {
+            utf8 = StrictUtf8.GetBytes(payload);
+        }
+        catch (EncoderFallbackException)
+        {
+            return null;
+        }
+
         try
         {
             Utf8JsonReader reader = new(utf8, new JsonReaderOptions { MaxDepth = 64 });

@@ -16,13 +16,32 @@ namespace Bower.Forwarding;
 /// (duplicate). Everything else stays in this collector's queue. The HttpClient carries the
 /// mutual TLS client certificate and BOWER_RELAY_URL as its base address.
 /// </summary>
-public sealed class RelayOutput(HttpClient client, string collectorId, TimeProvider? clock = null) : IOutputAdapter, IDisposable
+public sealed class RelayOutput : IOutputAdapter, IDisposable
 {
     public const string OutputId = "relay";
 
+    /// <summary>Maximum non-destination 400/413 batch splits per delivery.</summary>
+    public const int SplitBudget = 16;
+
     private static readonly TimeSpan MaximumRequestDuration = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan MaximumRetryAfter = TimeSpan.FromHours(1);
-    private readonly TimeProvider time = clock ?? TimeProvider.System;
+    private readonly HttpClient client;
+    private readonly string collectorId;
+    private readonly TimeProvider time;
+
+    public RelayOutput(HttpClient client, string collectorId, TimeProvider? clock = null)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        if (client.BaseAddress is null)
+        {
+            throw new ArgumentException("Relay HttpClient must have a BaseAddress.", nameof(client));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(collectorId);
+        this.client = client;
+        this.collectorId = collectorId;
+        time = clock ?? TimeProvider.System;
+    }
 
     public string Id => OutputId;
 
@@ -73,9 +92,42 @@ public sealed class RelayOutput(HttpClient client, string collectorId, TimeProvi
 
         List<string> acknowledged = [];
         string? acknowledgement = null;
+        int splitsRemaining = SplitBudget;
         for (int index = 0; index < batches.Count; index++)
         {
-            BatchOutcome outcome = await SendAsync(batches[index], cancellationToken);
+            List<(QueuedEvent Event, byte[] Payload)> batch = batches[index];
+            BatchOutcome outcome;
+            try
+            {
+                outcome = await SendAsync(batch, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && acknowledged.Count > 0)
+            {
+                // Preserve earlier committed batches; never replay known relay acceptances.
+                foreach ((QueuedEvent item, _) in batches.Skip(index).SelectMany(item => item))
+                {
+                    failures.Add(new DeliveryFailure(item.EventId, "destination-relay-cancelled", true, null));
+                }
+
+                break;
+            }
+
+            // A batch-level 400 or 413 can be triggered by one bad/oversized entry; bisect
+            // with a bounded split budget so valid siblings in the same batch still make progress.
+            if (batch.Count > 1
+                && splitsRemaining > 0
+                && outcome.Acknowledged.Count == 0
+                && outcome.DestinationFailure is null
+                && outcome.Failures.Count == batch.Count
+                && outcome.Failures[0].Code is "relay-http-400" or "relay-http-413")
+            {
+                splitsRemaining--;
+                int middle = batch.Count / 2;
+                batches.Insert(index + 1, batch.GetRange(0, middle));
+                batches.Insert(index + 2, batch.GetRange(middle, batch.Count - middle));
+                continue;
+            }
+
             acknowledged.AddRange(outcome.Acknowledged);
             failures.AddRange(outcome.Failures);
             acknowledgement = outcome.Acknowledgement ?? acknowledgement;
@@ -83,7 +135,7 @@ public sealed class RelayOutput(HttpClient client, string collectorId, TimeProvi
             {
                 // The relay is unavailable: keep the rest queued behind the destination
                 // circuit instead of sending them into the same failure.
-                foreach ((QueuedEvent item, _) in batches.Skip(index + 1).SelectMany(batch => batch))
+                foreach ((QueuedEvent item, _) in batches.Skip(index + 1).SelectMany(item => item))
                 {
                     failures.Add(stop with { EventId = item.EventId });
                 }
@@ -122,6 +174,10 @@ public sealed class RelayOutput(HttpClient client, string collectorId, TimeProvi
             if (status == HttpStatusCode.OK)
             {
                 body = await ReadBoundedAsync(response.Content, deadline.Token);
+            }
+            else
+            {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
             }
         }
         catch (Exception exception) when (

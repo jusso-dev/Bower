@@ -73,7 +73,15 @@ public sealed partial class CloudForwarderWorker(
 
             if (wait)
             {
-                await Task.Delay(backoff, clock, stoppingToken);
+                try
+                {
+                    await Task.Delay(backoff, clock, stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaximumBackoff.Ticks));
             }
             else
@@ -365,7 +373,24 @@ public sealed partial class CloudForwarderWorker(
     {
         string path = settings.HeartbeatPath(source.Name);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+        string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporary, clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (IOException)
+            {
+            }
+
+            throw;
+        }
     }
 
     [LoggerMessage(EventId = 4010, Level = LogLevel.Warning, Message = "Invalid collector receipt; retaining upstream messages.")]

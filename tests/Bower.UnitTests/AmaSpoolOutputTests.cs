@@ -171,6 +171,56 @@ public sealed class AmaSpoolOutputTests
         Assert.True((await reopened.VerifyLedgerAsync(token)).Intact);
     }
 
+    [Fact]
+    public async Task Deliver_RejectsMultilineAndInvalidJsonPayloadsWithoutCorruptingSpoolFile()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        AmaSpoolOptions options = Options(directory);
+        AmaSpoolOutput output = new(options);
+        QueuedEvent[] events =
+        [
+            new("multiline", "sha256:m", "{\"eventId\":\"multiline\"}\n{\"injected\":true}", DateTimeOffset.UtcNow),
+            new("broken", "sha256:b", "{not json", DateTimeOffset.UtcNow),
+            new("surrogate", "sha256:s", "{\"eventId\":\"\ud800\"}", DateTimeOffset.UtcNow),
+            Event("valid")
+        ];
+
+        DeliveryResult result = await output.DeliverAsync(events, cancellationToken);
+
+        Assert.Equal(["valid"], result.AcknowledgedEventIds);
+        Assert.Equal(3, result.Failures.Count);
+        Assert.All(result.Failures, failure =>
+        {
+            Assert.Equal("payload-invalid-json", failure.Code);
+            Assert.False(failure.IsRetryable);
+        });
+        string readyFile = Assert.Single(Directory.EnumerateFiles(options.ReadyDirectory, "*.jsonl"));
+        Assert.Equal(["""{"eventId":"valid"}"""], await File.ReadAllLinesAsync(readyFile, cancellationToken));
+    }
+
+    [Fact]
+    public async Task Deliver_PreservesFirstFileAcknowledgementsWhenSecondFileFailsWithIoException()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        AmaSpoolOptions options = Options(directory) with { MaximumFileBytes = 1024 };
+        AmaSpoolOutput output = new(options);
+        // Pre-occupy file #2's ready path so file #1 succeeds and file #2 fails its atomic move.
+        await File.WriteAllTextAsync(Path.Combine(options.ReadyDirectory, ReadyName(2)), "{}\n", cancellationToken);
+        string padding = new('x', 700);
+        QueuedEvent first = new("e1", "sha256:1", $$"""{"eventId":"e1","p":"{{padding}}"}""", DateTimeOffset.UtcNow);
+        QueuedEvent second = new("e2", "sha256:2", $$"""{"eventId":"e2","p":"{{padding}}"}""", DateTimeOffset.UtcNow);
+
+        DeliveryResult result = await output.DeliverAsync([first, second], cancellationToken);
+
+        Assert.Equal(["e1"], result.AcknowledgedEventIds);
+        DeliveryFailure failure = Assert.Single(result.Failures);
+        Assert.Equal(("e2", "destination-ama-io-error", true), (failure.EventId, failure.Code, failure.IsRetryable));
+        Assert.True(File.Exists(Path.Combine(options.ReadyDirectory, ReadyName(1))));
+        Assert.Empty(Directory.EnumerateFiles(options.ActiveDirectory));
+    }
+
     private sealed class DeadlineBetweenFiles(AmaSpoolOutput inner, Action cancel) : IOutputAdapter
     {
         public string Id => inner.Id;
