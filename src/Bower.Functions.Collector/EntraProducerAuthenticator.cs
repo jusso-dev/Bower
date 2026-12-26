@@ -58,6 +58,7 @@ public interface IOperatorAuthenticator
 /// </summary>
 internal sealed class EntraJwtValidator
 {
+    private static readonly HttpClient MetadataHttpClient = CreateMetadataHttpClient();
     private readonly IConfigurationManager<OpenIdConnectConfiguration> metadata;
     private readonly JsonWebTokenHandler handler = new() { MapInboundClaims = false };
     private readonly string tenantId;
@@ -84,11 +85,22 @@ internal sealed class EntraJwtValidator
 
     public IConfigurationManager<OpenIdConnectConfiguration> Metadata => metadata;
 
+    internal static HttpClient CreateMetadataHttpClient() =>
+        new(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+            MaxResponseContentBufferSize = 1_048_576
+        };
+
     public static ConfigurationManager<OpenIdConnectConfiguration> CreateMetadataManager(string normalizedTenantId) =>
         new(
             $"https://login.microsoftonline.com/{normalizedTenantId}/v2.0/.well-known/openid-configuration",
             new OpenIdConnectConfigurationRetriever(),
-            new HttpDocumentRetriever { RequireHttps = true });
+            new HttpDocumentRetriever(MetadataHttpClient) { RequireHttps = true });
 
     public async Task<(ClaimsIdentity? Identity, AuthenticationFailure Failure)> ValidateAsync(
         string? authorizationHeader,

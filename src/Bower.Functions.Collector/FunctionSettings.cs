@@ -262,6 +262,12 @@ public sealed record FunctionSettings
             throw new InvalidOperationException("BOWER_STREAM_NAME must name a Custom- stream.");
         }
 
+        if (!Enum.IsDefined(AzureCredential))
+        {
+            throw new InvalidOperationException(
+                "BOWER_AZURE_CREDENTIAL must be managed-identity (azure-cli only in Development).");
+        }
+
         if (AzureCredential == FunctionCredentialMode.AzureCli && !IsDevelopment)
         {
             throw new InvalidOperationException(
@@ -273,7 +279,15 @@ public sealed record FunctionSettings
             throw new InvalidOperationException("BOWER_AZURE_CLIENT_ID must be a user-assigned identity client ID.");
         }
 
-        ArgumentException.ThrowIfNullOrWhiteSpace(CollectorId);
+        if (!Enum.IsDefined(ServiceBusTier))
+        {
+            throw new InvalidOperationException("BOWER_SERVICEBUS_TIER must be standard or premium.");
+        }
+
+        if (string.IsNullOrWhiteSpace(CollectorId) || CollectorId.Length > 128 || CollectorId.Any(char.IsControl))
+        {
+            throw new InvalidOperationException("BOWER_COLLECTOR_ID must be 1-128 non-control characters.");
+        }
         if (DeliveryTimeout < TimeSpan.FromSeconds(MinimumDeliveryTimeoutSeconds)
             || DeliveryTimeout > TimeSpan.FromSeconds(MaximumDeliveryTimeoutSeconds))
         {

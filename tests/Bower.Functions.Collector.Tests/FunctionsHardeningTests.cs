@@ -1,0 +1,180 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Azure.Core;
+
+namespace Bower.Functions.Collector.Tests;
+
+public sealed class FunctionsHardeningTests
+{
+    [Fact]
+    public async Task Entra_metadata_http_client_disables_redirects_and_bounds_buffer()
+    {
+        using HttpClient client = EntraJwtValidator.CreateMetadataHttpClient();
+        Assert.Equal(TimeSpan.FromSeconds(15), client.Timeout);
+        Assert.Equal(1_048_576, client.MaxResponseContentBufferSize);
+
+        using TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        Task serverTask = Task.Run(async () =>
+        {
+            using TcpClient accepted = await listener.AcceptTcpClientAsync(cancellation);
+            using NetworkStream stream = accepted.GetStream();
+            byte[] buffer = new byte[1024];
+            _ = await stream.ReadAsync(buffer, cancellation);
+            byte[] response = Encoding.ASCII.GetBytes(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/never\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            await stream.WriteAsync(response, cancellation);
+        }, cancellation);
+
+        using HttpResponseMessage reply = await client.GetAsync($"http://127.0.0.1:{port}/openid", cancellation);
+        await serverTask;
+        Assert.Equal(HttpStatusCode.Found, reply.StatusCode);
+    }
+
+    [Fact]
+    public void LoadIdentityHashKey_handles_utf8_bom_and_rejects_oversized_or_short_keys()
+    {
+        using TemporaryDirectory directory = new();
+        byte[] keyBytes = Enumerable.Range(0, 32).Select(index => (byte)index).ToArray();
+        string bomKeyPath = Path.Combine(directory.Path, "bom.key");
+        byte[] bomPayload = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("  " + Convert.ToBase64String(keyBytes) + "\r\n")];
+        File.WriteAllBytes(bomKeyPath, bomPayload);
+
+        byte[]? loaded = FunctionCollectorServices.LoadIdentityHashKey(bomKeyPath);
+        Assert.NotNull(loaded);
+        Assert.Equal(keyBytes, loaded);
+
+        string oversizedPath = Path.Combine(directory.Path, "oversized.key");
+        File.WriteAllText(oversizedPath, new string('A', 4097));
+        Assert.Throws<InvalidOperationException>(() => FunctionCollectorServices.LoadIdentityHashKey(oversizedPath));
+
+        string shortPath = Path.Combine(directory.Path, "short.key");
+        string shortSecret = Convert.ToBase64String(new byte[16]);
+        File.WriteAllText(shortPath, shortSecret);
+        InvalidOperationException shortError = Assert.Throws<InvalidOperationException>(
+            () => FunctionCollectorServices.LoadIdentityHashKey(shortPath));
+        Assert.DoesNotContain(shortSecret, shortError.Message, StringComparison.Ordinal);
+
+        Assert.Throws<InvalidOperationException>(
+            () => FunctionCollectorServices.LoadIdentityHashKey(Path.Combine(directory.Path, "missing.key")));
+    }
+
+    [Fact]
+    public void TableEventIdentityStore_rejects_url_fragment()
+    {
+        Assert.Throws<ArgumentException>(() => new TableEventIdentityStore(
+            new Uri("https://example.table.core.windows.net/#frag"),
+            "BowerEventIdentities",
+            new StaticCredential()));
+    }
+
+    [Fact]
+    public async Task TableEventIdentityStore_drains_non_body_responses_for_connection_reuse()
+    {
+        List<TrackingContent> contents = [];
+        using HttpClient client = new(new StubTableHandler(contents));
+        using TableEventIdentityStore store = new(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            client);
+
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        EventIdentityCheckOutcome outcome = await store.CheckAndRecordAsync(
+            "evt-1", "fp-1", "sha256:abc", DateTimeOffset.UtcNow, cancellation);
+        Assert.Equal(EventIdentityCheckOutcome.New, outcome);
+
+        await store.MarkEnqueuedAsync("evt-1", DateTimeOffset.UtcNow, cancellation, "fp-1");
+
+        Assert.Equal(4, contents.Count);
+        Assert.All(contents, item => Assert.True(item.Drained));
+    }
+
+    [Fact]
+    public void FunctionSettings_rejects_undefined_enums_and_invalid_collector_id()
+    {
+        FunctionSettings valid = Harness.Settings();
+        valid.Validate();
+
+        Assert.Throws<InvalidOperationException>(() => (valid with { AzureCredential = (FunctionCredentialMode)99 }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { ServiceBusTier = (ServiceBusTier)99 }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { CollectorId = new string('a', 129) }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { CollectorId = "bad\nid" }).Validate());
+    }
+
+    [Fact]
+    public async Task Duplicate_authorization_headers_fail_closed()
+    {
+        Assert.Null(CollectorFunctions.ReadSingleAuthorizationHeader(null));
+        Assert.Null(CollectorFunctions.ReadSingleAuthorizationHeader([]));
+        Assert.Equal("Bearer single", CollectorFunctions.ReadSingleAuthorizationHeader(["Bearer single"]));
+
+        string? duplicate = CollectorFunctions.ReadSingleAuthorizationHeader(["Bearer first", "Bearer second"]);
+        Assert.Equal("Invalid", duplicate);
+
+        using TestEntra entra = new();
+        AuthenticationOutcome outcome = await entra.Authenticator()
+            .AuthenticateAsync(duplicate, TestContext.Current.CancellationToken);
+        Assert.Equal(AuthenticationFailure.Invalid, outcome.Failure);
+        Assert.Null(outcome.Caller);
+    }
+
+    private sealed class StaticCredential : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new("synthetic-storage-token", DateTimeOffset.UtcNow.AddMinutes(5));
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
+    private sealed class StubTableHandler(List<TrackingContent> contents) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpStatusCode status = request.Method == HttpMethod.Post
+                ? HttpStatusCode.Created
+                : HttpStatusCode.NoContent;
+            TrackingContent content = new("""{"odata.metadata":"ok"}""");
+            contents.Add(content);
+            return Task.FromResult(new HttpResponseMessage(status) { Content = content });
+        }
+    }
+
+    private sealed class TrackingContent(string body) : HttpContent
+    {
+        private readonly byte[] bytes = Encoding.UTF8.GetBytes(body);
+
+        public bool Drained { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(bytes, 0, bytes.Length);
+
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new TrackingStream(bytes, () => Drained = true));
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = bytes.Length;
+            return true;
+        }
+    }
+
+    private sealed class TrackingStream(byte[] bytes, Action onDrained) : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int read = await base.ReadAsync(buffer, cancellationToken);
+            if (read == 0 || Position >= Length)
+            {
+                onDrained();
+            }
+
+            return read;
+        }
+    }
+}

@@ -26,7 +26,7 @@ public sealed class CollectorFunctions(
             ? value
             : null;
         CollectorResponse response = await collector.IngestAsync(
-            new IngestRequest(Header(request, "Authorization"), Header(request, "Content-Type"), length, request.Body),
+            new IngestRequest(AuthorizationHeader(request), Header(request, "Content-Type"), length, request.Body),
             cancellationToken);
         HttpResponseData result = await WriteAsync(request, response, cancellationToken);
         string? correlation = Header(request, IngestReceipt.Header);
@@ -107,7 +107,7 @@ public sealed class CollectorFunctions(
     public async Task<HttpResponseData> IntakeReadinessAsync(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "health/intake")] HttpRequestData request,
         CancellationToken cancellationToken) =>
-        await WriteAsync(request, await collector.IntakeReadinessAsync(Header(request, "Authorization"), cancellationToken), cancellationToken);
+        await WriteAsync(request, await collector.IntakeReadinessAsync(AuthorizationHeader(request), cancellationToken), cancellationToken);
 
     /// <summary>Metadata-only status for authenticated producers (policy hash, mode, queue depth, limits).</summary>
     [Function("status")]
@@ -116,7 +116,7 @@ public sealed class CollectorFunctions(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        CollectorResponse response = await collector.StatusAsync(Header(request, "Authorization"), cancellationToken);
+        CollectorResponse response = await collector.StatusAsync(AuthorizationHeader(request), cancellationToken);
         return await WriteAsync(request, response, cancellationToken);
     }
 
@@ -131,7 +131,7 @@ public sealed class CollectorFunctions(
             ? parsed
             : null;
         CollectorResponse response = await collector.ListDeadLettersAsync(
-            Header(request, "Authorization"), maxCount, cancellationToken);
+            AuthorizationHeader(request), maxCount, cancellationToken);
         return await WriteAsync(request, response, cancellationToken);
     }
 
@@ -146,13 +146,36 @@ public sealed class CollectorFunctions(
             ? value
             : null;
         CollectorResponse response = await collector.ReplayDeadLettersAsync(
-            new IngestRequest(Header(request, "Authorization"), Header(request, "Content-Type"), length, request.Body),
+            new IngestRequest(AuthorizationHeader(request), Header(request, "Content-Type"), length, request.Body),
             cancellationToken);
         return await WriteAsync(request, response, cancellationToken);
     }
 
     private static string? Header(HttpRequestData request, string name) =>
         request.Headers.TryGetValues(name, out IEnumerable<string>? values) ? values.FirstOrDefault() : null;
+
+    private static string? AuthorizationHeader(HttpRequestData request) =>
+        request.Headers.TryGetValues("Authorization", out IEnumerable<string>? values)
+            ? ReadSingleAuthorizationHeader(values)
+            : null;
+
+    internal static string? ReadSingleAuthorizationHeader(IEnumerable<string>? values)
+    {
+        if (values is null)
+        {
+            return null;
+        }
+
+        using IEnumerator<string> enumerator = values.GetEnumerator();
+        if (!enumerator.MoveNext())
+        {
+            return null;
+        }
+
+        string first = enumerator.Current;
+        // Reject duplicate Authorization headers so proxy/worker disagreement cannot bypass auth.
+        return enumerator.MoveNext() ? "Invalid" : first;
+    }
 
     private static string? Query(HttpRequestData request, string name) =>
         QueryValue(request.Url.Query, name);

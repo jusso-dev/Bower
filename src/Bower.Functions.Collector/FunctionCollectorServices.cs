@@ -108,13 +108,22 @@ public static class FunctionCollectorServices
             return null;
         }
 
-        FileInfo info = new(keyFilePath);
-        if (!info.Exists)
+        byte[]? bytes;
+        try
         {
-            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE does not exist.");
+            using FileStream stream = new(keyFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            bytes = HttpGuardHelpers.ReadBoundedAsync(stream, MaximumKeyFileBytes, CancellationToken.None).GetAwaiter().GetResult();
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE does not exist.", exception);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE could not be read.", exception);
         }
 
-        if (info.Length > MaximumKeyFileBytes)
+        if (bytes is null)
         {
             throw new InvalidOperationException(
                 $"BOWER_IDENTITY_HASH_KEY_FILE exceeds the {MaximumKeyFileBytes}-byte limit.");
@@ -123,11 +132,17 @@ public static class FunctionCollectorServices
         string raw;
         try
         {
-            raw = File.ReadAllText(keyFilePath).Trim();
+            ReadOnlySpan<byte> span = bytes;
+            if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+            {
+                span = span[3..];
+            }
+
+            raw = System.Text.Encoding.UTF8.GetString(span).Trim();
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        finally
         {
-            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE could not be read.", exception);
+            Array.Clear(bytes);
         }
 
         byte[] decoded;

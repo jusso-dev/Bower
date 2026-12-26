@@ -227,9 +227,10 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
         ArgumentNullException.ThrowIfNull(credential);
         if (tableEndpoint.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(tableEndpoint.UserInfo)
-            || !string.IsNullOrEmpty(tableEndpoint.Query))
+            || !string.IsNullOrEmpty(tableEndpoint.Query)
+            || !string.IsNullOrEmpty(tableEndpoint.Fragment))
         {
-            throw new ArgumentException("Table endpoint must be an HTTPS URL without credentials or query parameters.", nameof(tableEndpoint));
+            throw new ArgumentException("Table endpoint must be an HTTPS URL without credentials, query parameters or a fragment.", nameof(tableEndpoint));
         }
 
         baseUri = new Uri(tableEndpoint.GetLeftPart(UriPartial.Authority).TrimEnd('/') + "/");
@@ -481,6 +482,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         try
         {
             using HttpResponseMessage response = await httpClient.SendAsync(insert, HttpCompletionOption.ResponseHeadersRead, opToken);
+            await TryDrainAsync(response.Content, opToken, callerToken);
             return response.StatusCode;
         }
         catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
@@ -520,11 +522,13 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         {
             if (lookupResponse.StatusCode == HttpStatusCode.NotFound)
             {
+                await TryDrainAsync(lookupResponse.Content, opToken, callerToken);
                 return null;
             }
 
             if (lookupResponse.StatusCode != HttpStatusCode.OK)
             {
+                await TryDrainAsync(lookupResponse.Content, opToken, callerToken);
                 throw new EventIdentityStoreUnavailableException("Identity table lookup returned an unexpected status.");
             }
 
@@ -586,6 +590,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         try
         {
             using HttpResponseMessage response = await httpClient.SendAsync(merge, HttpCompletionOption.ResponseHeadersRead, opToken);
+            await TryDrainAsync(response.Content, opToken, callerToken);
             return response.StatusCode;
         }
         catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
@@ -610,7 +615,8 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         delete.Headers.Add("If-Match", "*");
         try
         {
-            using HttpResponseMessage _ = await httpClient.SendAsync(delete, HttpCompletionOption.ResponseHeadersRead, opToken);
+            using HttpResponseMessage response = await httpClient.SendAsync(delete, HttpCompletionOption.ResponseHeadersRead, opToken);
+            await TryDrainAsync(response.Content, opToken, callerToken);
         }
         catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
         {
@@ -645,6 +651,22 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         catch (Exception)
         {
             throw new EventIdentityStoreUnavailableException("Identity table token acquisition failed.");
+        }
+    }
+
+    private static async Task TryDrainAsync(HttpContent content, CancellationToken opToken, CancellationToken callerToken)
+    {
+        try
+        {
+            await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(content, 4096, opToken);
+        }
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Best-effort drain for keep-alive reuse; never mask the status code.
         }
     }
 
