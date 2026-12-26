@@ -219,17 +219,17 @@ export function EndpointControlsPage() {
                   <tbody>
                     {items.map((item) => (
                       <tr key={item.id}>
-                        <td>
+                        <td data-label="Scope">
                           <strong>{item.applicationName}</strong> ({item.applicationEnvironment})
                           <br />
                           <small>producer: {item.producer}</small>
                         </td>
-                        <td>{item.collectorId ?? `All in ${item.environment}`}</td>
-                        <td>{item.status}</td>
-                        <td>
+                        <td data-label="Target">{item.collectorId ?? `All in ${item.environment}`}</td>
+                        <td data-label="Status">{item.status}</td>
+                        <td data-label="Requested">
                           {item.authorName} · {formatDate(item.createdAt)}
                         </td>
-                        <td className="button-row">
+                        <td data-label="Actions" className="button-row">
                           {item.status === "Pending" && canApprove && (
                             <>
                               <button
@@ -485,14 +485,14 @@ export function EndpointControlsPage() {
                   <tbody>
                     {items.map((item) => (
                       <tr key={item.id}>
-                        <td>{item.collectorId ?? `All in ${item.environment}`}</td>
-                        <td>
+                        <td data-label="Target">{item.collectorId ?? `All in ${item.environment}`}</td>
+                        <td data-label="Output & limits">
                           <code>{item.outputMode}</code>
                           {item.amaSyslogFacility && ` · ${item.amaSyslogFacility}`}
                           {item.intakePaused && " · INTAKE PAUSED"}
                         </td>
-                        <td>{item.status}</td>
-                        <td className="button-row">
+                        <td data-label="Status">{item.status}</td>
+                        <td data-label="Actions" className="button-row">
                           {item.status === "Pending" && canApprove && (
                             <>
                               <button

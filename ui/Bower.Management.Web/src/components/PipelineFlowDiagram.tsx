@@ -169,10 +169,10 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                               <tbody>
                                 {active.topSources.map((source) => (
                                   <tr key={`${source.application}/${source.environment}`}>
-                                    <td>{source.application}</td>
-                                    <td>{source.environment}</td>
-                                    <td>{source.eventCount.toLocaleString()}</td>
-                                    <td>{formatDate(source.lastSeenAt)}</td>
+                                    <td data-label="Application">{source.application}</td>
+                                    <td data-label="Environment">{source.environment}</td>
+                                    <td data-label="Events">{source.eventCount.toLocaleString()}</td>
+                                    <td data-label="Last seen">{formatDate(source.lastSeenAt)}</td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -244,12 +244,12 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                             <tbody>
                               {active.policyBreakdown.map((row, idx) => (
                                 <tr key={`${row.stage}-${row.policyId}-${row.action}-${idx}`}>
-                                  <td>{row.stage}</td>
-                                  <td className="mono">{row.policyId}</td>
-                                  <td>{row.action}</td>
-                                  <td>{row.events.toLocaleString()}</td>
-                                  <td>{row.queued.toLocaleString()}</td>
-                                  <td>{row.suppressed.toLocaleString()}</td>
+                                  <td data-label="Stage">{row.stage}</td>
+                                  <td data-label="Policy" className="mono">{row.policyId}</td>
+                                  <td data-label="Action">{row.action}</td>
+                                  <td data-label="Events">{row.events.toLocaleString()}</td>
+                                  <td data-label="Queued">{row.queued.toLocaleString()}</td>
+                                  <td data-label="Suppressed">{row.suppressed.toLocaleString()}</td>
                                 </tr>
                               ))}
                             </tbody>

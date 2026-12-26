@@ -136,6 +136,12 @@ export function DurableIngestDlqPanel() {
         </div>
       )}
 
+      {dlq.refreshError && (
+        <div className="alert alert--danger" role="alert">
+          <ShieldAlert aria-hidden="true" size={16} />{" "}
+          <span>Could not refresh dead-letter queue: {dlq.refreshError}</span>
+        </div>
+      )}
       {feedback && (
         <div className="alert" role="status">
           <strong>{feedback.heading}</strong> <span>{feedback.detail}</span>
@@ -165,7 +171,7 @@ export function DurableIngestDlqPanel() {
                 {visibleItems.map((item) => (
                   <tr key={item.sequenceNumber}>
                     {canReplay && (
-                      <td>
+                      <td data-label="Select">
                         <input
                           type="checkbox"
                           aria-label={`Select dead letter #${item.sequenceNumber}`}
@@ -174,11 +180,11 @@ export function DurableIngestDlqPanel() {
                         />
                       </td>
                     )}
-                    <td><code>{item.reason}</code></td>
-                    <td>{item.eventType ?? "unknown"}</td>
-                    <td>{formatDate(item.enqueuedAtUtc)}</td>
-                    <td>{item.deliveryCount}</td>
-                    <td>{item.sizeBytes.toLocaleString()}</td>
+                    <td data-label="Reason"><code>{item.reason}</code></td>
+                    <td data-label="Event type">{item.eventType ?? "unknown"}</td>
+                    <td data-label="Enqueued">{formatDate(item.enqueuedAtUtc)}</td>
+                    <td data-label="Attempts">{item.deliveryCount}</td>
+                    <td data-label="Size (bytes)">{item.sizeBytes.toLocaleString()}</td>
                   </tr>
                 ))}
               </tbody>

@@ -325,11 +325,11 @@ export function PacksPage() {
                   <tbody>
                     {items.map((item) => (
                       <tr key={item.id}>
-                        <td>
+                        <td data-label="Pack">
                           {item.packName} v{item.packVersion}
                         </td>
-                        <td>{item.targetEnvironment ?? item.targetCollectorId}</td>
-                        <td>
+                        <td data-label="Target">{item.targetEnvironment ?? item.targetCollectorId}</td>
+                        <td data-label="Status">
                           <span
                             className={`status-badge ${
                               item.status === "approved"
@@ -342,10 +342,10 @@ export function PacksPage() {
                             {item.status}
                           </span>
                         </td>
-                        <td>
+                        <td data-label="Requested by">
                           {item.requestedByName} ({formatDate(item.requestedAt)})
                         </td>
-                        <td>{item.reviewerName ?? "Awaiting approver"}</td>
+                        <td data-label="Reviewed by">{item.reviewerName ?? "Awaiting approver"}</td>
                       </tr>
                     ))}
                   </tbody>

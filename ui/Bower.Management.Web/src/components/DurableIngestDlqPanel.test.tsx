@@ -186,4 +186,48 @@ describe("DurableIngestDlqPanel", () => {
       expect(screen.getByText(/outcome audit pending/i)).toBeTruthy();
     });
   });
+
+  it("shows a non-blocking alert when manual refresh fails and labels table cells for mobile", async () => {
+    let dlqCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({
+            objectId: "viewer-1",
+            displayName: "Viewer",
+            roles: ["Bower.Viewer"],
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          dlqCalls += 1;
+          if (dlqCalls === 1) {
+            return respond(sampleDlq);
+          }
+          return respond({ error: "Service Bus temporarily unreachable" }, 503);
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    const { container } = render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText("Azure durable ingest queue")).toBeTruthy();
+    const cells = Array.from(container.querySelectorAll("tbody td"));
+    expect(cells.length).toBeGreaterThan(0);
+    expect(cells.every((cell) => Boolean(cell.getAttribute("data-label")))).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh queue/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toMatch(/Could not refresh dead-letter queue/i);
+    });
+    expect(screen.getByText("azure-http-400-isolated")).toBeTruthy();
+  });
 });

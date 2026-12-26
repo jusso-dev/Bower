@@ -1,8 +1,15 @@
 export function formatDate(value: string): string {
+  if (!value) {
+    return "not reported";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short"
-  }).format(new Date(value));
+  }).format(date);
 }
 
 /** First eight hex characters of a sha256 hash; "default" and missing values stay readable. */
@@ -16,9 +23,12 @@ export function shortHash(value: string | null | undefined): string {
 /** Triggers a browser download for a Blob and releases the temporary object URL. */
 export function downloadBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  URL.revokeObjectURL(url);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

@@ -66,7 +66,7 @@ function componentName(component: string) {
 /** The synthetic sample after redaction. Raw sample values never reach the browser. */
 export function SourcePreviewView({ preview }: { preview: SourceSetupPreview }) {
   if (!preview.valid || !preview.redacted) {
-    return <p className="alert">Bower could not build a preview for these settings.</p>;
+    return <p className="alert" role="status">Bower could not build a preview for these settings.</p>;
   }
   return (
     <div className="source-plan__item">

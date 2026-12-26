@@ -6,15 +6,12 @@ import { BrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import { AuthenticationProvider, initializeAuthentication } from "./auth";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { resolveInitialDarkTheme } from "./lib/theme";
 import "./styles.css";
 
 // Apply the saved or system theme before the first render, so a dark-mode user never
 // sees a light frame first (App keeps it in sync afterwards).
-document.documentElement.dataset.theme =
-  localStorage.getItem("bower-theme") === "dark" ||
-  (!localStorage.getItem("bower-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches)
-    ? "dark"
-    : "light";
+document.documentElement.dataset.theme = resolveInitialDarkTheme() ? "dark" : "light";
 
 await initializeAuthentication();
 

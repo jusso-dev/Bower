@@ -180,6 +180,55 @@ describe("Bower management shell", () => {
     expect(await screen.findByText("Live transformation preview")).toBeTruthy();
     expect(screen.getByText("warning")).toBeTruthy();
   });
+
+  it("stays usable when browser storage throws and restores mobile menu focus on Escape", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("Storage disabled", "SecurityError");
+      },
+      setItem: () => {
+        throw new DOMException("Storage disabled", "SecurityError");
+      },
+      removeItem: () => {
+        throw new DOMException("Storage disabled", "SecurityError");
+      },
+      clear: () => {
+        throw new DOMException("Storage disabled", "SecurityError");
+      }
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes("/api/access/me")
+          ? json({ objectId: "operator", roles: ["Bower.Operator"] })
+          : json({
+              totalCollectors: 0,
+              pendingApproval: 0,
+              unhealthyCollectors: 0,
+              staleCollectors: 0,
+              totalQueueDepth: 0,
+              sourcesReporting: 0,
+              sourcesDegraded: 0,
+              exceptions: []
+            })
+      )
+    );
+
+    renderApp("/overview");
+
+    expect(await screen.findByText("Fleet posture")).toBeTruthy();
+    const main = document.getElementById("main-content");
+    expect(main?.getAttribute("tabindex")).toBe("-1");
+
+    const openButton = screen.getByRole("button", { name: "Open navigation" });
+    fireEvent.click(openButton);
+    expect(screen.getByRole("button", { name: "Close navigation" }).getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    const restoredButton = screen.getByRole("button", { name: "Open navigation" });
+    expect(restoredButton.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(restoredButton);
+  });
 });
 
 function renderApp(path: string) {

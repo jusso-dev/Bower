@@ -22,13 +22,14 @@ import {
   SlidersHorizontal,
   X
 } from "lucide-react";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "./auth";
 import { Brand } from "./components/ui";
 import { HomePage } from "./pages/HomePage";
 import { AccessProvider } from "./hooks/useAccess";
 import { useConsoleView } from "./hooks/useConsoleView";
+import { resolveInitialDarkTheme, saveThemePreference } from "./lib/theme";
 
 const HelpPage = lazy(() => import("./pages/HelpPage").then((m) => ({ default: m.HelpPage })));
 const OverviewPage = lazy(() => import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
@@ -76,12 +77,8 @@ const navItems = [
 
 export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [dark, setDark] = useState(
-    () =>
-      localStorage.getItem("bower-theme") === "dark" ||
-      (!localStorage.getItem("bower-theme") &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches)
-  );
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const [dark, setDark] = useState(resolveInitialDarkTheme);
   const { accountName, authenticated, development, signIn, signOut } = useAuth();
   const view = useConsoleView(authenticated);
   const location = useLocation();
@@ -90,7 +87,7 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
-    localStorage.setItem("bower-theme", dark ? "dark" : "light");
+    saveThemePreference(dark);
   }, [dark]);
 
   useEffect(() => {
@@ -100,6 +97,7 @@ export function App() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMenuOpen(false);
+        menuButtonRef.current?.focus();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -136,6 +134,7 @@ export function App() {
       <header className="mobile-header">
         <Brand />
         <button
+          ref={menuButtonRef}
           className="icon-button"
           type="button"
           aria-label={menuOpen ? "Close navigation" : "Open navigation"}
@@ -198,7 +197,7 @@ export function App() {
         </div>
       </aside>
 
-      <main id="main-content">
+      <main id="main-content" tabIndex={-1}>
         {development && (
           <div className="development-banner" role="status">
             Development authentication active. Never enable this mode in production.
