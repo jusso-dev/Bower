@@ -117,6 +117,17 @@ public static class FileTailSourceConfigurationLoader
 
     public static FileTailSourceConfiguration Parse(string json)
     {
+        ArgumentNullException.ThrowIfNull(json);
+        if (json.Length > 0 && json[0] == '\uFEFF')
+        {
+            json = json[1..];
+        }
+
+        if (System.Text.Encoding.UTF8.GetByteCount(json) > MaximumBytes)
+        {
+            throw new InvalidDataException("File tail source configuration exceeds 256 KiB.");
+        }
+
         FileTailSourceConfiguration? configuration;
         try
         {

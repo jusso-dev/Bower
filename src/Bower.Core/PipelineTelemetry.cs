@@ -307,7 +307,11 @@ public sealed class PipelineTelemetry(TimeProvider clock)
         {
             foreach (SourceActivity item in activity)
             {
-                dirty.Add((item.Application, item.Environment));
+                (string, string) key = (item.Application, item.Environment);
+                if (sources.ContainsKey(key))
+                {
+                    dirty.Add(key);
+                }
             }
         }
     }
@@ -329,6 +333,7 @@ public sealed class PipelineTelemetry(TimeProvider clock)
     /// </summary>
     public IReadOnlyList<SourceActivity> BusiestSources(int maximum = MaximumStatusSources)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(maximum);
         lock (gate)
         {
             return sources.Values

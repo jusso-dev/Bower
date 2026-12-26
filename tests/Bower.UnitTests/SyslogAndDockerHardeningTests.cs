@@ -1,5 +1,6 @@
 using System.Text;
 using Bower.Source.Docker;
+using Bower.Source.File;
 using Bower.Source.Syslog;
 using Bower.Source.WindowsEventLog;
 
@@ -81,6 +82,21 @@ public sealed class SyslogAndDockerHardeningTests
     {
         Assert.Null(DockerLogCursor.Deserialize(new string('x', 20_000)));
         Assert.Null(DockerLogCursor.Deserialize("   "));
+        Assert.Null(DockerLogCursor.Deserialize("""{"schemaVersion":1,"fingerprint":null,"offset":0}"""));
+
+        DockerContainer shortIdContainer = new(
+            "abc123",
+            "web",
+            "app:1.0",
+            "/nonexistent",
+            new Dictionary<string, string>(StringComparer.Ordinal));
+        Assert.Equal("abc123", shortIdContainer.ShortId);
+
+        Assert.Throws<ArgumentNullException>(() => new DockerLogEventMapper(null!));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            DockerContainerCatalog.Discover(new DockerCatalogOptions { Root = "/nonexistent", MaximumContainers = 0 }));
+        Assert.Throws<ArgumentException>(() =>
+            DockerContainerCatalog.Discover(new DockerCatalogOptions { Root = "/nonexistent", OptInLabel = "   " }));
 
         DockerContainer container = new(
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -95,5 +111,45 @@ public sealed class SyslogAndDockerHardeningTests
             DockerJsonLogReader.Read(container, null, new DockerLogReaderOptions { MaximumRecordsPerBatch = 0 }));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             DockerJsonLogReader.Read(container, null, new DockerLogReaderOptions { MaximumBytesPerBatch = -1 }));
+    }
+
+    [Fact]
+    public void FileTailReaderAndConfig_RejectOversizedCursorsInvalidOptionsAndOversizedParse()
+    {
+        Assert.Null(FileTailCursor.Deserialize(new string('x', 20_000)));
+        Assert.False(FileTailCursor.IsOtherSchema(new string('x', 20_000)));
+
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { MaxLineBytes = 0 }, cancellation));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { MaxLinesPerBatch = 0 }, cancellation));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { MaxBytesPerBatch = 0 }, cancellation));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { RotationGracePolls = -1 }, cancellation));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { RotationDrainMaxPolls = -1 }, cancellation));
+
+        Assert.Throws<InvalidDataException>(() => FileTailSourceConfigurationLoader.Parse(new string(' ', 300_000)));
+
+        string root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "bower-filetail-bom-root"));
+        string file = Path.Combine(root, "auth.log");
+        string bomJson = "\uFEFF" + $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "FileTailSource",
+              "allowedRoots": [{{System.Text.Json.JsonSerializer.Serialize(root)}}],
+              "inputs": [
+                {
+                  "id": "auth",
+                  "path": {{System.Text.Json.JsonSerializer.Serialize(file)}},
+                  "route": { "pack": "linux-authlog-ssh", "parser": 0 }
+                }
+              ]
+            }
+            """;
+        FileTailSourceConfiguration parsed = FileTailSourceConfigurationLoader.Parse(bomJson);
+        Assert.Single(parsed.Inputs);
     }
 }

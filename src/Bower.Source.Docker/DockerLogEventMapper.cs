@@ -36,12 +36,20 @@ public sealed record DockerMapperOptions
 /// Bower JSON events and recognised authentication signals leave the sidecar. Every
 /// event is then redacted and policy-checked by the collector.
 /// </summary>
-public sealed partial class DockerLogEventMapper(DockerMapperOptions options)
+public sealed partial class DockerLogEventMapper
 {
     public const string SourceAdapter = "docker.json-file";
 
-    private readonly string configurationHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(
-        Encoding.UTF8.GetBytes($"{options.SidecarId}\u001f{options.Version}\u001f{options.DefaultEnvironment}")));
+    private readonly DockerMapperOptions options;
+    private readonly string configurationHash;
+
+    public DockerLogEventMapper(DockerMapperOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        this.options = options;
+        configurationHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{options.SidecarId}\u001f{options.Version}\u001f{options.DefaultEnvironment}")));
+    }
 
     public DockerMappedEvent Map(DockerContainer container, DockerLogRecord record, DateTimeOffset observedAt)
     {

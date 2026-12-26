@@ -39,7 +39,7 @@ public sealed record DockerLogCursor(
         try
         {
             DockerLogCursor? cursor = JsonSerializer.Deserialize(value, DockerCursorJsonContext.Default.DockerLogCursor);
-            return cursor is { SchemaVersion: CurrentSchemaVersion, Offset: >= 0 } ? cursor : null;
+            return cursor is { SchemaVersion: CurrentSchemaVersion, Offset: >= 0, Fingerprint: not null } ? cursor : null;
         }
         catch (JsonException)
         {
@@ -230,14 +230,17 @@ public static class DockerJsonLogReader
         string pendingStream = "stdout";
         DateTimeOffset? pendingTime = null;
 
+        long maximumEntryBytes = ((long)options.MaximumLineBytes * 2L) + 4_096L;
+        long entryScanBudget = Math.Max(1_048_576L, Math.Max(options.MaximumBytesPerBatch, maximumEntryBytes));
+
         long position = cursor.Offset;
         while (records.Count < options.MaximumRecordsPerBatch && position < budgetEnd)
         {
             long entryStart = position;
             byte[]? entry = ReadEntry(
                 stream,
-                options.MaximumLineBytes * 2 + 4_096,
-                Math.Max(1_048_576, Math.Max(options.MaximumBytesPerBatch, (options.MaximumLineBytes * 2) + 4_096)),
+                maximumEntryBytes,
+                entryScanBudget,
                 out bool complete,
                 out bool tooLong);
             if (!complete)
@@ -340,7 +343,7 @@ public static class DockerJsonLogReader
     }
 
     /// <summary>Reads bytes up to and including '\n', bounded by <paramref name="scanBudget"/>.</summary>
-    private static byte[]? ReadEntry(FileStream stream, int maximumBytes, int scanBudget, out bool complete, out bool tooLong)
+    private static byte[]? ReadEntry(FileStream stream, long maximumBytes, long scanBudget, out bool complete, out bool tooLong)
     {
         using MemoryStream buffer = new();
         tooLong = false;

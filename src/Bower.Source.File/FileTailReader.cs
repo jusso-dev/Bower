@@ -48,13 +48,14 @@ public sealed record FileTailCursor(
     public const int CurrentSchemaVersion = 2;
     public const string RenameDrain = "rename";
     public const string CopyDrain = "copytruncate";
+    private const int MaximumCursorChars = 16 * 1024;
 
     public string Serialize() => JsonSerializer.Serialize(this, FileTailCursorJsonContext.Default.FileTailCursor);
 
     /// <summary>The cursor, or null when the stored value is not a cursor this version wrote.</summary>
     public static FileTailCursor? Deserialize(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value) || value.Length > MaximumCursorChars)
         {
             return null;
         }
@@ -78,14 +79,14 @@ public sealed record FileTailCursor(
     /// </summary>
     public static bool IsOtherSchema(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value) || value.Length > MaximumCursorChars)
         {
             return false;
         }
 
         try
         {
-            using JsonDocument document = JsonDocument.Parse(value);
+            using JsonDocument document = JsonDocument.Parse(value, new JsonDocumentOptions { MaxDepth = 8 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("schemaVersion", out JsonElement version)
                 && version.ValueKind == JsonValueKind.Number
@@ -247,6 +248,11 @@ public static class FileTailReader
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaxLineBytes, 0);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaxLinesPerBatch, 0);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaxBytesPerBatch, 0);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.RotationGracePolls);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.RotationDrainMaxPolls);
         using FileTailHandle? current = FileTailHandle.Open(path);
         FileTailHandle? rotated = null;
         bool rotatedOpened = false;

@@ -10,7 +10,7 @@ public sealed record DockerContainer(
     string Directory,
     IReadOnlyDictionary<string, string> Labels)
 {
-    public string ShortId => Id[..12];
+    public string ShortId => Id.Length <= 12 ? Id : Id[..12];
 
     public string LogPath => Path.Combine(Directory, $"{Id}-json.log");
 }
@@ -38,6 +38,8 @@ public static class DockerContainerCatalog
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.Root);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.OptInLabel);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumContainers, 0);
         if (!System.IO.Directory.Exists(options.Root))
         {
             throw new DirectoryNotFoundException(

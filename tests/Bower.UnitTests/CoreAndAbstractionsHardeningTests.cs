@@ -102,5 +102,53 @@ public sealed class CoreAndAbstractionsHardeningTests
         File.WriteAllBytes(bigExpectations, new byte[300 * 1024]);
 
         Assert.Throws<InvalidDataException>(() => SourceExpectationsLoader.LoadFile(bigExpectations));
+        Assert.Throws<InvalidDataException>(() => SourceExpectationsLoader.Parse(new string(' ', 300 * 1024)));
+
+        string bomExpectations = "\uFEFF" + """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SourceExpectations",
+              "sources": [
+                { "application": "payroll", "environment": "production", "maximumSilenceMinutes": 30 }
+              ]
+            }
+            """;
+        Assert.Single(SourceExpectationsLoader.Parse(bomExpectations).Sources);
+
+        string controlExpectations = """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SourceExpectations",
+              "sources": [
+                { "application": "pay\u0000roll", "environment": "production", "maximumSilenceMinutes": 30 }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => SourceExpectationsLoader.Parse(controlExpectations));
+    }
+
+    [Fact]
+    public void ProducerAuthorization_RejectsControlCharactersInProducerId()
+    {
+        string controlProducer = """
+            [
+              {
+                "producer": "svc\u00001",
+                "application": { "name": "portal", "environment": "prod" }
+              }
+            ]
+            """;
+        Assert.Throws<FormatException>(() => ProducerAuthorization.FromJson(controlProducer));
+    }
+
+    [Fact]
+    public void PipelineTelemetry_IgnoresUnknownSourcesInMarkChangedAndValidatesBusiestMaximum()
+    {
+        FakeClock clock = new(TestEvents.Now);
+        PipelineTelemetry telemetry = new(clock);
+        telemetry.MarkChanged([new SourceActivity("unknown-app", "prod", TestEvents.Now, 1)]);
+
+        Assert.Empty(telemetry.TakeChangedSources());
+        Assert.Throws<ArgumentOutOfRangeException>(() => telemetry.BusiestSources(-1));
     }
 }

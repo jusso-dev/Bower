@@ -91,7 +91,7 @@ public sealed class ProducerAuthorization
         {
             CheckObject(item, ["producer", "application", "source"]);
             string producer = RequiredString(item, "producer");
-            if (producer.Length > 64 || producer.Any(char.IsWhiteSpace))
+            if (producer.Length > 64 || producer.Any(character => char.IsWhiteSpace(character) || char.IsControl(character)))
             {
                 throw new FormatException();
             }
