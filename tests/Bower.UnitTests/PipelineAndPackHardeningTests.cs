@@ -1,4 +1,11 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Bower.Dcr;
+using Bower.Integrity;
+using Bower.Output.Http;
 using Bower.Packs;
 using Bower.Pipeline;
 using Bower.Redaction.Privacy;
@@ -146,5 +153,229 @@ public sealed class PipelineAndPackHardeningTests
         string deep = new string('[', 80) + new string(']', 80);
         LoadedPack deepPack = new(manifest, "test-key", [], null, [], [], [$$"""{"name":"deep","expect":"accept","event":{{deep}}}"""], null);
         Assert.ThrowsAny<JsonException>(() => PackTester.Run(deepPack, PrivacyPolicy.CreateDefault()));
+    }
+
+    [Fact]
+    public void PipelineDocument_AcceptsUtf8BomAndRejectsBlankTags()
+    {
+        TelemetryPipeline original = PipelineValidator.CreateTemplate("sentinel-app");
+        string bomYaml = "\uFEFF" + PipelineDocument.ToYaml(original);
+        TelemetryPipeline parsed = PipelineDocument.ParseYaml(bomYaml);
+        Assert.Equal(original.Id, parsed.Id);
+
+        string blankTagYaml = """
+            id: p1
+            name: P1
+            version: 1.0.0
+            tags:
+              - valid
+              - "   "
+            nodes:
+              - id: s
+                kind: Source
+                type: http-collector
+              - id: o
+                kind: Output
+                type: http
+            edges:
+              - from: s
+                to: o
+            """;
+        Assert.Throws<InvalidDataException>(() => PipelineDocument.ParseYaml(blankTagYaml));
+    }
+
+    [Fact]
+    public void PipelineValidator_RejectsEmptyConfigKeys()
+    {
+        TelemetryPipeline pipeline = new(
+            "empty-key",
+            "Empty Key",
+            "1.0.0",
+            "desc",
+            [
+                new PipelineNode(
+                    "s",
+                    PipelineNodeKind.Source,
+                    "http-collector",
+                    new Dictionary<string, string> { ["   "] = "value" }),
+                new PipelineNode("o", PipelineNodeKind.Output, "http")
+            ],
+            [new PipelineEdge("s", "o")]);
+
+        PipelineValidationResult result = PipelineValidator.Validate(pipeline);
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Issues, issue => issue.Code == "config-key-empty" && issue.NodeId == "s");
+    }
+
+    [Fact]
+    public void PackArchive_RejectsMissingMetadataNullListsAndMissingArchiveCleanly()
+    {
+        using TemporaryDirectory directory = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+
+        string[] invalidPackYamls =
+        [
+            """
+            apiVersion: bower.security/v1
+            kind: Pack
+            policies:
+              - policies/test.yaml
+            """,
+            """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: bad-pack
+              version: 1.0.0
+              name: ""
+              owner: Security
+            policies:
+              - policies/test.yaml
+            """,
+            """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: bad-pack
+              version: 1.0.0
+              name: Bad Pack
+              owner: Security
+            policies: null
+            """,
+            """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: bad-pack
+              version: 1.0.0
+              name: Bad Pack
+              owner: Security
+            policies:
+              - "   "
+            """
+        ];
+
+        for (int index = 0; index < invalidPackYamls.Length; index++)
+        {
+            string sourceDir = Path.Combine(directory.Path, $"bad-{index}");
+            Directory.CreateDirectory(sourceDir);
+            File.WriteAllText(Path.Combine(sourceDir, "pack.yaml"), invalidPackYamls[index]);
+            Assert.Throws<InvalidDataException>(() => PackArchive.Build(sourceDir, privatePem, directory.Path));
+        }
+
+        string missingArchive = Path.Combine(directory.Path, "does-not-exist.bowerpack");
+        Assert.Throws<PackVerificationException>(() => PackArchive.Load(missingArchive, [publicPem]));
+    }
+
+    [Fact]
+    public void PackArchive_BuildsAndLoadsUtf8BomPrefixedPackAndContentFiles()
+    {
+        using TemporaryDirectory directory = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string sourceDir = Path.Combine(directory.Path, "bom-pack");
+        Directory.CreateDirectory(Path.Combine(sourceDir, "policies"));
+
+        UTF8Encoding utf8WithBom = new(encoderShouldEmitUTF8Identifier: true);
+        File.WriteAllText(
+            Path.Combine(sourceDir, "pack.yaml"),
+            """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: bom-pack
+              version: 1.0.0
+              name: BOM Pack
+              owner: Security
+            policies:
+              - policies/login.yaml
+            dcr: true
+            """,
+            utf8WithBom);
+        File.WriteAllText(
+            Path.Combine(sourceDir, "policies", "login.yaml"),
+            """
+            apiVersion: bower.security/v1
+            kind: TelemetryPolicy
+            metadata:
+              id: BWR-POL-BOM-1
+              name: Login failures
+              version: 1.0.0
+              owner: Security
+            match:
+              eventTypes:
+                - authentication_failure
+            requirements:
+              requiredFields:
+                - eventType
+            decision:
+              action: accept
+              minimumValueScore: 1
+              neverSample: true
+            """,
+            utf8WithBom);
+
+        string archive = PackArchive.Build(sourceDir, privatePem, directory.Path);
+        LoadedPack loaded = PackArchive.Load(archive, [publicPem]);
+        Assert.Equal("bom-pack", loaded.Manifest.Id);
+        Assert.Single(loaded.Policies);
+        Assert.NotNull(loaded.DcrTemplateJson);
+    }
+
+    [Fact]
+    public void DcrDrift_AcceptsUtf8BomAndRejectsOversizedResourceJson()
+    {
+        JsonObject template = DcrTemplateGenerator.Generate(new DcrTemplateOptions());
+        JsonArray resources = template["resources"]!.AsArray();
+        JsonObject rule = resources.OfType<JsonObject>()
+            .Single(item => item["type"]!.GetValue<string>() == "Microsoft.Insights/dataCollectionRules");
+        JsonObject table = resources.OfType<JsonObject>()
+            .Single(item => item["type"]!.GetValue<string>() == "Microsoft.OperationalInsights/workspaces/tables");
+
+        Assert.Empty(DcrDrift.CompareRule("\uFEFF" + rule.ToJsonString(), SentinelSchema.Default));
+        Assert.Empty(DcrDrift.CompareTable("\uFEFF" + table.ToJsonString(), SentinelSchema.Default));
+
+        string oversized = "{\"kind\":\"Direct\",\"pad\":\"" + new string('a', DcrDrift.MaximumResourceJsonBytes) + "\"}";
+        Assert.Throws<InvalidDataException>(() => DcrDrift.CompareRule(oversized, SentinelSchema.Default));
+        Assert.Throws<InvalidDataException>(() => DcrDrift.CompareTable(oversized, SentinelSchema.Default));
+    }
+
+    [Fact]
+    public void SentinelSchema_AndDcrTemplateGenerator_RejectUnsafeKqlAndArmInputs()
+    {
+        Assert.Throws<ArgumentException>(() => SentinelSchema.Default.SyslogTransformKql("BOWER\"", "bower"));
+        Assert.Throws<ArgumentException>(() => SentinelSchema.Default.SyslogTransformKql("BOWER:", "bower\" | project-keep *"));
+        Assert.Throws<ArgumentException>(() => SentinelSchema.Default.SyslogUndecodedTransformKql("BOWER:\n", "bower"));
+        Assert.Throws<ArgumentException>(() => SentinelSchema.Default.SyslogUndecodedTransformKql("BOWER:", "bower\\x"));
+
+        Assert.Throws<ArgumentException>(() => DcrTemplateGenerator.Generate(new DcrTemplateOptions { RuleName = "bad'rule" }));
+        Assert.Throws<ArgumentException>(() => DcrTemplateGenerator.Generate(new DcrTemplateOptions { RuleName = "   " }));
+        Assert.Throws<ArgumentException>(() => DcrTemplateGenerator.Generate(new DcrTemplateOptions { RetentionInDays = 0, TotalRetentionInDays = 365 }));
+    }
+
+    [Fact]
+    public void HttpOutput_DisposesCustomCaBundleRootsSafelyOnRepeatDispose()
+    {
+        using TemporaryDirectory directory = new();
+        using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        CertificateRequest request = new("CN=Test Root CA", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using X509Certificate2 root = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddDays(30));
+
+        string caPath = Path.Combine(directory.Path, "ca.pem");
+        File.WriteAllText(caPath, root.ExportCertificatePem());
+
+        HttpOutputOptions options = new()
+        {
+            Endpoint = new Uri("https://hec.example.test/services/collector/event"),
+            Format = HttpOutputFormat.Ndjson,
+            HecHost = "edge-01",
+            CaBundlePath = caPath
+        };
+
+        HttpOutput output = new(options, "synthetic-test-token");
+        output.Dispose();
+        output.Dispose();
     }
 }

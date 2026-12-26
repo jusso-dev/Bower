@@ -120,34 +120,46 @@ public sealed record PolicyBundle(
 
         profileYaml ??= packProfiles.FirstOrDefault();
         byte[]? key = settings.PrivacyHmacKeyFile is null ? null : PrivacyProfileLoader.ReadKeyFile(settings.PrivacyHmacKeyFile);
-        // Management mode: the verified cached assignment, or the built-in default when none.
-        LoadedPrivacyProfile? profile = settings.ManagedPrivacyProfile is not null
-            ? settings.ManagedPrivacyProfile(key)
-            : profileYaml is null
-                ? null
-                : PrivacyProfileLoader.Load(profileYaml, key, settings.PrivacyHmacKeyId);
-        PrivacyPolicy privacy = profile?.Policy ?? PrivacyPolicy.CreateDefault();
-
-        string? keyFingerprint = key is null
-            ? null
-            : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(key));
-        string material = string.Join(
-            '\n',
-            policies.OrderBy(policy => policy.Policy.Metadata.Id, StringComparer.Ordinal)
-                .Select(policy => $"{policy.Policy.Metadata.Id}@{policy.Policy.Metadata.Version}:{policy.Hash}")
-                .Concat(packs
-                    .OrderBy(pack => pack.Manifest.Id, StringComparer.Ordinal)
-                    .ThenBy(pack => pack.Manifest.Version, StringComparer.Ordinal)
-                    .Select(pack => $"pack:{pack.Manifest.Id}@{pack.Manifest.Version}:{pack.Manifest.PackHash}"))
-                .Append($"privacy:{profile?.Hash ?? "default"}"));
-        string hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
-        return new PolicyBundle(policies, packs.Select(pack => pack.Manifest).ToArray(), privacy, profile?.Id, hash)
+        bool keyRetained = false;
+        try
         {
-            LoadedPacks = packs,
-            PrivacyProfileVersion = profile?.Version,
-            PrivacyProfileHash = profile?.Hash,
-            PrivacyProfileSource = settings.PrivacyProfileSource,
-            PrivacyHmacKeyFingerprint = keyFingerprint
-        };
+            // Management mode: the verified cached assignment, or the built-in default when none.
+            LoadedPrivacyProfile? profile = settings.ManagedPrivacyProfile is not null
+                ? settings.ManagedPrivacyProfile(key)
+                : profileYaml is null
+                    ? null
+                    : PrivacyProfileLoader.Load(profileYaml, key, settings.PrivacyHmacKeyId);
+            PrivacyPolicy privacy = profile?.Policy ?? PrivacyPolicy.CreateDefault();
+
+            string? keyFingerprint = key is null
+                ? null
+                : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(key));
+            string material = string.Join(
+                '\n',
+                policies.OrderBy(policy => policy.Policy.Metadata.Id, StringComparer.Ordinal)
+                    .Select(policy => $"{policy.Policy.Metadata.Id}@{policy.Policy.Metadata.Version}:{policy.Hash}")
+                    .Concat(packs
+                        .OrderBy(pack => pack.Manifest.Id, StringComparer.Ordinal)
+                        .ThenBy(pack => pack.Manifest.Version, StringComparer.Ordinal)
+                        .Select(pack => $"pack:{pack.Manifest.Id}@{pack.Manifest.Version}:{pack.Manifest.PackHash}"))
+                    .Append($"privacy:{profile?.Hash ?? "default"}"));
+            string hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
+            keyRetained = ReferenceEquals(privacy.HmacKey, key);
+            return new PolicyBundle(policies, packs.Select(pack => pack.Manifest).ToArray(), privacy, profile?.Id, hash)
+            {
+                LoadedPacks = packs,
+                PrivacyProfileVersion = profile?.Version,
+                PrivacyProfileHash = profile?.Hash,
+                PrivacyProfileSource = settings.PrivacyProfileSource,
+                PrivacyHmacKeyFingerprint = keyFingerprint
+            };
+        }
+        finally
+        {
+            if (key is not null && !keyRetained)
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
+        }
     }
 }

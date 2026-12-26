@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -21,6 +22,9 @@ public static partial class DcrDrift
 {
     /// <summary>Azure rejects transformations longer than this.</summary>
     public const int MaximumTransformLength = 15_360;
+
+    /// <summary>Maximum ARM DCR or table JSON size accepted by drift comparison (4 MiB).</summary>
+    public const int MaximumResourceJsonBytes = 4 * 1024 * 1024;
 
     private static readonly HashSet<string> ReservedColumns = new(
         ["TenantId", "Type", "SourceSystem", "MG", "ManagementGroupName", "Computer", "RawData",
@@ -235,6 +239,16 @@ public static partial class DcrDrift
 
     private static JsonObject ParseObject(string json, string what)
     {
+        if (json.StartsWith('\uFEFF'))
+        {
+            json = json[1..];
+        }
+
+        if (Encoding.UTF8.GetByteCount(json) > MaximumResourceJsonBytes)
+        {
+            throw new InvalidDataException($"Deployed {what} JSON exceeds {MaximumResourceJsonBytes} bytes.");
+        }
+
         try
         {
             return JsonNode.Parse(json, documentOptions: StrictJson) as JsonObject

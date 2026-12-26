@@ -44,10 +44,12 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
 
     private readonly HttpOutputOptions options;
     private readonly HttpClient client;
+    private readonly X509Certificate2Collection? customRoots;
     private readonly TimeProvider time;
     private readonly string authorizationName;
     private readonly string authorizationValue;
     private readonly byte[] hecMetadata;
+    private int disposed;
 
     /// <param name="token">The endpoint token (BOWER_HTTP_TOKEN_FILE or BOWER_HTTP_TOKEN). Kept in memory only.</param>
     /// <param name="handler">Test seam; production builds a handler with the TLS policy of <paramref name="options"/>.</param>
@@ -82,7 +84,17 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             }
         }
 
-        client = new HttpClient(handler ?? CreateHandler(options), disposeHandler: handler is null)
+        HttpMessageHandler effectiveHandler;
+        if (handler is null)
+        {
+            effectiveHandler = CreateHandler(options, out customRoots);
+        }
+        else
+        {
+            effectiveHandler = handler;
+        }
+
+        client = new HttpClient(effectiveHandler, disposeHandler: handler is null)
         {
             Timeout = System.Threading.Timeout.InfiniteTimeSpan
         };
@@ -105,7 +117,22 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         Acknowledgement + string.Concat(nearCapacityCodes.Distinct().Order().Select((code, index) =>
             string.Create(CultureInfo.InvariantCulture, $"{(index == 0 ? ":near-capacity" : string.Empty)}:hec-{code}")));
 
-    public void Dispose() => client.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
+        client.Dispose();
+        if (customRoots is not null)
+        {
+            foreach (X509Certificate2 root in customRoots)
+            {
+                root.Dispose();
+            }
+        }
+    }
 
     public async Task<DeliveryResult> DeliverAsync(
         IReadOnlyList<QueuedEvent> events,
@@ -575,8 +602,14 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         return buffer.WrittenSpan.ToArray();
     }
 
-    internal static SocketsHttpHandler CreateHandler(HttpOutputOptions options)
+    internal static SocketsHttpHandler CreateHandler(HttpOutputOptions options) =>
+        CreateHandler(options, out _);
+
+    private static SocketsHttpHandler CreateHandler(
+        HttpOutputOptions options,
+        out X509Certificate2Collection? roots)
     {
+        roots = null;
         SocketsHttpHandler handler = new()
         {
             // Plain http is allowed only to a loopback address; a proxy would carry it (and
@@ -592,9 +625,10 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         };
         if (options.CaBundlePath is not null)
         {
-            X509Certificate2Collection roots = ReadCaBundle(options.CaBundlePath);
+            X509Certificate2Collection loaded = ReadCaBundle(options.CaBundlePath);
+            roots = loaded;
             handler.SslOptions.RemoteCertificateValidationCallback =
-                (_, certificate, chain, errors) => Validate(certificate, chain, errors, roots);
+                (_, certificate, chain, errors) => Validate(certificate, chain, errors, loaded);
         }
 
         return handler;

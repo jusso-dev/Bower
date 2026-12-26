@@ -22,6 +22,12 @@ public static class PipelineDocument
     public static TelemetryPipeline ParseYaml(string yaml)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(yaml);
+        if (yaml.StartsWith('\uFEFF'))
+        {
+            yaml = yaml[1..];
+            ArgumentException.ThrowIfNullOrWhiteSpace(yaml);
+        }
+
         if (Encoding.UTF8.GetByteCount(yaml) > 512 * 1024)
         {
             throw new InvalidDataException("Pipeline document exceeds 512 KiB.");
@@ -57,6 +63,11 @@ public static class PipelineDocument
             if (nodes.Any(node => node is null) || edges.Any(edge => edge is null))
             {
                 throw new InvalidDataException("Pipeline nodes and edges cannot contain null entries.");
+            }
+
+            if (Tags is not null && Tags.Any(tag => string.IsNullOrWhiteSpace(tag)))
+            {
+                throw new InvalidDataException("Pipeline tags cannot contain null or blank entries.");
             }
 
             return new TelemetryPipeline(

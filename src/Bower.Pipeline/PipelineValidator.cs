@@ -362,6 +362,15 @@ public static class PipelineValidator
 
         foreach ((string key, string value) in node.Config)
         {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                issues.Add(new PipelineValidationIssue(
+                    "config-key-empty",
+                    $"Node '{node.Id}' config cannot contain empty keys.",
+                    node.Id));
+                continue;
+            }
+
             if (key.Length > MaximumConfigKeyLength)
             {
                 issues.Add(new PipelineValidationIssue(

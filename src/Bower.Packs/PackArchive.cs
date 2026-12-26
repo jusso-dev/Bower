@@ -163,13 +163,30 @@ public static partial class PackArchive
             throw new PackVerificationException("No trusted public keys configured; refusing to load an unverified pack.");
         }
 
-        FileInfo info = new(archivePath);
-        if (!info.Exists || info.Length > MaximumArchiveBytes)
+        FileStream archiveStream;
+        try
+        {
+            archiveStream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             throw new PackVerificationException("Pack archive is missing or exceeds 50 MiB.");
         }
 
-        using ZipArchive zip = ZipFile.OpenRead(archivePath);
+        using (archiveStream)
+        {
+            if (archiveStream.Length > MaximumArchiveBytes)
+            {
+                throw new PackVerificationException("Pack archive is missing or exceeds 50 MiB.");
+            }
+
+            using ZipArchive zip = new(archiveStream, ZipArchiveMode.Read);
+            return LoadVerifiedArchive(zip, trustedPublicKeyPems);
+        }
+    }
+
+    private static LoadedPack LoadVerifiedArchive(ZipArchive zip, IReadOnlyCollection<string> trustedPublicKeyPems)
+    {
         if (zip.Entries.Count > MaximumEntries)
         {
             throw new PackVerificationException("Pack archive has too many entries.");
@@ -324,6 +341,11 @@ public static partial class PackArchive
         foreach ((string path, string role, byte[] content) in files)
         {
             string text = Encoding.UTF8.GetString(content);
+            if (text.StartsWith('\uFEFF'))
+            {
+                text = text[1..];
+            }
+
             switch (role)
             {
                 case PackRoles.Policy:
@@ -397,33 +419,19 @@ public static partial class PackArchive
 
     private static PackSource ReadSource(string path)
     {
-        if (!File.Exists(path))
+        string? yaml;
+        try
         {
-            throw new FileNotFoundException("pack.yaml not found.", path);
+            yaml = HttpGuardHelpers.ReadBoundedFileUtf8(path, (int)MaximumFileBytes);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new FileNotFoundException("pack.yaml not found.", path, exception);
         }
 
-        string yaml;
-        using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        if (yaml is null)
         {
-            byte[] buffer = new byte[MaximumFileBytes + 1];
-            int total = 0;
-            while (total < buffer.Length)
-            {
-                int read = stream.Read(buffer, total, buffer.Length - total);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                total += read;
-            }
-
-            if (total > MaximumFileBytes)
-            {
-                throw new InvalidDataException("pack.yaml exceeds 1 MiB.");
-            }
-
-            yaml = Encoding.UTF8.GetString(buffer, 0, total);
+            throw new InvalidDataException("pack.yaml exceeds 1 MiB.");
         }
 
         try
@@ -444,19 +452,61 @@ public static partial class PackArchive
             throw new InvalidDataException("pack.yaml must be apiVersion bower.security/v1, kind Pack.");
         }
 
-        if (!PackId().IsMatch(source.Metadata.Id))
+        if (source.Metadata is null)
+        {
+            throw new InvalidDataException("pack.yaml metadata is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(source.Metadata.Id) || !PackId().IsMatch(source.Metadata.Id))
         {
             throw new InvalidDataException("Pack id must be lowercase letters, digits and hyphens (3-64).");
         }
 
-        if (!SemVer().IsMatch(source.Metadata.Version))
+        if (string.IsNullOrWhiteSpace(source.Metadata.Version) || !SemVer().IsMatch(source.Metadata.Version))
         {
             throw new InvalidDataException("Pack version must be semantic (for example 1.2.0).");
+        }
+
+        if (string.IsNullOrWhiteSpace(source.Metadata.Name))
+        {
+            throw new InvalidDataException("Pack metadata.name is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(source.Metadata.Owner))
+        {
+            throw new InvalidDataException("Pack metadata.owner is required.");
+        }
+
+        ValidateFilePathList(source.Policies, "policies");
+        ValidateFilePathList(source.Parsers, "parsers");
+        ValidateFilePathList(source.Detections, "detections");
+        ValidateFilePathList(source.Samples, "samples");
+        if (source.PrivacyProfile is not null && string.IsNullOrWhiteSpace(source.PrivacyProfile))
+        {
+            throw new InvalidDataException("Pack privacyProfile path must not be blank.");
+        }
+    }
+
+    private static void ValidateFilePathList(List<string>? paths, string fieldName)
+    {
+        if (paths is null)
+        {
+            throw new InvalidDataException($"Pack '{fieldName}' must not be null.");
+        }
+
+        if (paths.Any(path => string.IsNullOrWhiteSpace(path)))
+        {
+            throw new InvalidDataException($"Pack '{fieldName}' must not contain empty paths.");
         }
     }
 
     private static string SafeJoin(string root, string relative)
     {
+        if (string.IsNullOrWhiteSpace(relative) || relative.Contains('\0'))
+        {
+            throw new InvalidDataException($"Pack path is invalid: {relative}");
+        }
+
         string prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         string full = Path.GetFullPath(Path.Combine(root, relative));
         if (!full.StartsWith(prefix, StringComparison.Ordinal))

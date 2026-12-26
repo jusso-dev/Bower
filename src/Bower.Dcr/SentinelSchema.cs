@@ -99,8 +99,8 @@ public sealed record SentinelSchema(
     /// </summary>
     public string SyslogTransformKql(string marker, string processName)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(marker);
-        ArgumentException.ThrowIfNullOrWhiteSpace(processName);
+        ValidateSyslogKqlLiteral(marker, nameof(marker), forbidBackslash: false);
+        ValidateSyslogKqlLiteral(processName, nameof(processName), forbidBackslash: true);
         HashSet<string> stream = [.. StreamColumns.Select(column => column.Name)];
         HashSet<string> datetimes = [.. StreamColumns.Where(column => column.Type == "datetime").Select(column => column.Name)];
         IEnumerable<string> projections = TableColumns.Select(column =>
@@ -146,8 +146,8 @@ public sealed record SentinelSchema(
     /// </summary>
     public string SyslogUndecodedTransformKql(string marker, string processName)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(marker);
-        ArgumentException.ThrowIfNullOrWhiteSpace(processName);
+        ValidateSyslogKqlLiteral(marker, nameof(marker), forbidBackslash: false);
+        ValidateSyslogKqlLiteral(processName, nameof(processName), forbidBackslash: true);
         string quotedMarker = System.Text.RegularExpressions.Regex.Escape(marker);
         return string.Join('\n',
             "source",
@@ -156,6 +156,15 @@ public sealed record SentinelSchema(
             "| extend v = tostring(parse_json(base64_decodestring(b64)).schemaVersion)",
             $"| where isempty(b64) or v != \"{SchemaVersionFilter}\"",
             "| project-away b64, v");
+    }
+
+    private static void ValidateSyslogKqlLiteral(string value, string paramName, bool forbidBackslash)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value, paramName);
+        if (value.Any(ch => ch == '"' || char.IsControl(ch) || (forbidBackslash && ch == '\\')))
+        {
+            throw new ArgumentException($"{paramName} must not contain quotes, control characters{(forbidBackslash ? ", or backslashes" : string.Empty)}.", paramName);
+        }
     }
 
     /// <summary>Log Analytics table schema type names (dateTime) differ from DCR stream types (datetime).</summary>
@@ -182,6 +191,17 @@ public static class DcrTemplateGenerator
     public static JsonObject Generate(DcrTemplateOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (string.IsNullOrWhiteSpace(options.RuleName)
+            || options.RuleName.Any(ch => ch == '\'' || char.IsControl(ch)))
+        {
+            throw new ArgumentException("RuleName must be non-empty and must not contain single quotes or control characters.");
+        }
+
+        if (options.RetentionInDays <= 0)
+        {
+            throw new ArgumentException("RetentionInDays must be greater than zero.");
+        }
+
         if (options.TotalRetentionInDays < options.RetentionInDays)
         {
             throw new ArgumentException("Total retention cannot be shorter than interactive retention.");
