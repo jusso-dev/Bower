@@ -345,35 +345,34 @@ public sealed record CollectorSettings
     public static CollectorSettings FromEnvironment(Func<string, string?>? read = null)
     {
         read ??= System.Environment.GetEnvironmentVariable;
-        string collectorId = read("BOWER_COLLECTOR_ID") ?? System.Environment.MachineName;
-        string? tokenFile = read("BOWER_INGEST_TOKEN_FILE");
-        string? token = read("BOWER_INGEST_TOKEN");
-        if (!string.IsNullOrWhiteSpace(tokenFile))
+        string collectorId = Blank(read("BOWER_COLLECTOR_ID")) ?? System.Environment.MachineName;
+        string? tokenFile = Blank(read("BOWER_INGEST_TOKEN_FILE"));
+        string? token = Blank(read("BOWER_INGEST_TOKEN"));
+        if (tokenFile is not null)
         {
-            token = File.ReadAllText(tokenFile).Trim();
+            token = ReadBoundedSecretFile(tokenFile, "BOWER_INGEST_TOKEN_FILE");
         }
 
-        string? managementEndpoint = read("BOWER_MANAGEMENT_ENDPOINT");
-        string? dceEndpoint = read("BOWER_DCE_ENDPOINT");
+        string? managementEndpoint = Blank(read("BOWER_MANAGEMENT_ENDPOINT"));
+        string? dceEndpoint = Blank(read("BOWER_DCE_ENDPOINT"));
         CollectorSettings settings = new()
         {
-            ListenUrl = read("BOWER_LISTEN_URL") ?? "http://127.0.0.1:4319",
-            QueuePath = read("BOWER_QUEUE_PATH")
+            ListenUrl = Blank(read("BOWER_LISTEN_URL")) ?? "http://127.0.0.1:4319",
+            QueuePath = Blank(read("BOWER_QUEUE_PATH"))
                 ?? Path.Combine(AppContext.BaseDirectory, "data", "bower.db"),
-            PolicyDirectory = read("BOWER_POLICY_DIRECTORY")
+            PolicyDirectory = Blank(read("BOWER_POLICY_DIRECTORY"))
                 ?? Path.Combine(Directory.GetCurrentDirectory(), "policies", "default"),
             CollectorId = collectorId,
-            Environment = read("BOWER_ENVIRONMENT") ?? "unknown",
+            Environment = Blank(read("BOWER_ENVIRONMENT")) ?? "unknown",
             MaximumQueueBytes = ReadInt64(read, "BOWER_QUEUE_MAX_BYTES", 10L * 1024 * 1024 * 1024),
-            PressureRetentionFloor = TimeSpan.FromMinutes(ReadInt64(read, "BOWER_QUEUE_PRESSURE_RETENTION_MINUTES", 60)),
-            DeliveredRetention = TimeSpan.FromHours(
-                ReadInt64(read, "BOWER_QUEUE_RETENTION_HOURS", 7 * 24)),
+            PressureRetentionFloor = ReadTimeSpanMinutes(read, "BOWER_QUEUE_PRESSURE_RETENTION_MINUTES", 60),
+            DeliveredRetention = ReadTimeSpanHours(read, "BOWER_QUEUE_RETENTION_HOURS", 7 * 24),
             DeadLetterRetention = ReadOptionalDays(read, "BOWER_DEAD_LETTER_RETENTION_DAYS"),
             IngestToken = string.IsNullOrWhiteSpace(token) ? null : token,
             IngestTokensFile = Blank(read("BOWER_INGEST_TOKENS_FILE")),
             ProducerScopesFile = Blank(read("BOWER_PRODUCER_SCOPES_FILE")),
             ProducerScopesJson = Blank(read("BOWER_PRODUCER_SCOPES_JSON")),
-            SingleTrustDomain = string.Equals(read("BOWER_SINGLE_TRUST_DOMAIN"), "true", StringComparison.OrdinalIgnoreCase),
+            SingleTrustDomain = ReadBoolean(read, "BOWER_SINGLE_TRUST_DOMAIN"),
             Packs = SplitList(read("BOWER_PACKS")),
             PackTrustedKeyFiles = SplitList(read("BOWER_PACK_TRUSTED_KEYS")),
             PrivacyProfilePath = Blank(read("BOWER_PRIVACY_PROFILE")),
@@ -381,20 +380,14 @@ public sealed record CollectorSettings
                 ?? PrivacyProfileSources.Local,
             ManagedPrivacyTrustedKeyFiles = SplitList(read("BOWER_MANAGED_PRIVACY_TRUSTED_KEYS")),
             ManagedPrivacyDirectory = Blank(read("BOWER_MANAGED_PRIVACY_DIRECTORY")),
-            ManagedPrivacyAllowDefault = string.Equals(
-                read("BOWER_MANAGED_PRIVACY_ALLOW_DEFAULT"),
-                "true",
-                StringComparison.OrdinalIgnoreCase),
+            ManagedPrivacyAllowDefault = ReadBoolean(read, "BOWER_MANAGED_PRIVACY_ALLOW_DEFAULT"),
             PrivacyHmacKeyFile = Blank(read("BOWER_PRIVACY_HMAC_KEY_FILE")),
             PrivacyHmacKeyId = Blank(read("BOWER_PRIVACY_HMAC_KEY_ID")) ?? "k1",
-            AllowUnauthenticatedIngest = string.Equals(
-                read("BOWER_ALLOW_UNAUTHENTICATED_INGEST"),
-                "true",
-                StringComparison.OrdinalIgnoreCase),
+            AllowUnauthenticatedIngest = ReadBoolean(read, "BOWER_ALLOW_UNAUTHENTICATED_INGEST"),
             IngestRequestsPerSecond = ReadInt32(read, "BOWER_INGEST_RATE_PER_SECOND", 500),
             MaximumDeliveryAttempts = ReadInt32(read, "BOWER_MAX_DELIVERY_ATTEMPTS", 20),
-            DeliveryLeaseDuration = TimeSpan.FromSeconds(ReadInt64(read, "BOWER_DELIVERY_LEASE_SECONDS", 300)),
-            DeliveryTimeout = TimeSpan.FromSeconds(ReadInt64(read, "BOWER_DELIVERY_TIMEOUT_SECONDS", 240)),
+            DeliveryLeaseDuration = ReadTimeSpanSeconds(read, "BOWER_DELIVERY_LEASE_SECONDS", 300),
+            DeliveryTimeout = ReadTimeSpanSeconds(read, "BOWER_DELIVERY_TIMEOUT_SECONDS", 240),
             StorageWatermarks = new Bower.Persistence.StorageWatermarkOptions
             {
                 WarningFreeBytes = ReadInt64(read, "BOWER_STORAGE_WARNING_FREE_BYTES", 1024L * 1024 * 1024),
@@ -402,9 +395,9 @@ public sealed record CollectorSettings
                 CriticalFreeBytes = ReadInt64(read, "BOWER_STORAGE_CRITICAL_FREE_BYTES", 256L * 1024 * 1024),
                 CriticalFreePercent = ReadInt32(read, "BOWER_STORAGE_CRITICAL_FREE_PERCENT", 5)
             },
-            OutputType = (read("BOWER_OUTPUT") ?? "none").ToLowerInvariant(),
+            OutputType = (Blank(read("BOWER_OUTPUT")) ?? "none").Trim().ToLowerInvariant(),
             HttpOutput = HttpOutputSettings.FromEnvironment(read),
-            AmaSpoolPath = read("BOWER_AMA_SPOOL_PATH")
+            AmaSpoolPath = Blank(read("BOWER_AMA_SPOOL_PATH"))
                 ?? Path.Combine(AppContext.BaseDirectory, "spool"),
             AmaSyslogSocket = Blank(read("BOWER_AMA_SYSLOG_SOCKET")) ?? "/dev/log",
             AmaSyslogFacility = Blank(read("BOWER_AMA_SYSLOG_FACILITY")) is { } facility
@@ -412,18 +405,14 @@ public sealed record CollectorSettings
                 : 20,
             AmaSyslogMaximumBytes = ReadInt32(read, "BOWER_AMA_SYSLOG_MAX_BYTES", AmaSyslogOutputOptions.DefaultMaximumMessageBytes),
             AmaSyslogBusyWait = TimeSpan.FromSeconds(ReadInt32(read, "BOWER_AMA_SYSLOG_BUSY_WAIT_SECONDS", 2)),
-            StreamName = read("BOWER_STREAM_NAME") ?? "Custom-BowerSecurity",
-            DceEndpoint = string.IsNullOrWhiteSpace(dceEndpoint)
-                ? null
-                : new Uri(dceEndpoint, UriKind.Absolute),
-            DcrImmutableId = read("BOWER_DCR_ID"),
+            StreamName = Blank(read("BOWER_STREAM_NAME")) ?? "Custom-BowerSecurity",
+            DceEndpoint = ReadUrl(dceEndpoint, "BOWER_DCE_ENDPOINT"),
+            DcrImmutableId = Blank(read("BOWER_DCR_ID")),
             AzureCredential = ParseCredentialMode(read("BOWER_AZURE_CREDENTIAL")),
-            AzureClientId = read("BOWER_AZURE_CLIENT_ID"),
+            AzureClientId = Blank(read("BOWER_AZURE_CLIENT_ID")),
             S3Output = Bower.Output.S3.S3OutputOptions.FromEnvironment(read, collectorId),
-            ManagementEndpoint = string.IsNullOrWhiteSpace(managementEndpoint)
-                ? null
-                : new Uri(managementEndpoint, UriKind.Absolute),
-            ManagementScope = read("BOWER_MANAGEMENT_SCOPE"),
+            ManagementEndpoint = ReadHttpOrHttpsUrl(managementEndpoint, "BOWER_MANAGEMENT_ENDPOINT"),
+            ManagementScope = Blank(read("BOWER_MANAGEMENT_SCOPE")),
             ManagementProxy = ReadProxy(Blank(read("BOWER_MANAGEMENT_PROXY"))),
             ManagementProxyUsername = Blank(read("BOWER_MANAGEMENT_PROXY_USERNAME")),
             ManagementProxyPasswordFile = Blank(read("BOWER_MANAGEMENT_PROXY_PASSWORD_FILE")),
@@ -442,15 +431,10 @@ public sealed record CollectorSettings
             RelayKeyFile = Blank(read("BOWER_RELAY_KEY_FILE")),
             RelayDownstreamsFile = Blank(read("BOWER_RELAY_DOWNSTREAMS_FILE")),
             RelayManagementTunnel = ReadBoolean(read, "BOWER_RELAY_MANAGEMENT_TUNNEL"),
-            ManagementEnrolmentTokenRemoveAfterUse = string.Equals(
-                read("BOWER_MANAGEMENT_ENROLMENT_TOKEN_REMOVE_AFTER_USE"),
-                "true",
-                StringComparison.OrdinalIgnoreCase),
+            ManagementEnrolmentTokenRemoveAfterUse = ReadBoolean(read, "BOWER_MANAGEMENT_ENROLMENT_TOKEN_REMOVE_AFTER_USE"),
             SourceExpectationsPath = Blank(read("BOWER_SOURCE_EXPECTATIONS")),
             ArchivePath = Blank(read("BOWER_ARCHIVE_PATH")),
-            HealthRecordInterval = ReadInt64(read, "BOWER_HEALTH_RECORD_INTERVAL_SECONDS", 0) is var healthSeconds and not 0
-                ? TimeSpan.FromSeconds(healthSeconds)
-                : null,
+            HealthRecordInterval = ReadOptionalTimeSpanSeconds(read, "BOWER_HEALTH_RECORD_INTERVAL_SECONDS"),
             SyslogConfigPath = Blank(read("BOWER_SYSLOG_CONFIG")),
             TapEnabled = ReadBoolean(read, "BOWER_TAP_ENABLED", true),
             TapMaximumSessions = ReadInt32(read, "BOWER_TAP_MAX_SESSIONS", 2),
@@ -617,6 +601,18 @@ public sealed record CollectorSettings
                 "BOWER_DCE_ENDPOINT and BOWER_DCR_ID are required for azure-logs-ingestion.");
         }
 
+        if (DceEndpoint is not null
+            && (!DceEndpoint.IsAbsoluteUri
+                || DceEndpoint.Scheme != Uri.UriSchemeHttps
+                || string.IsNullOrEmpty(DceEndpoint.Host)
+                || !string.IsNullOrEmpty(DceEndpoint.UserInfo)
+                || !string.IsNullOrEmpty(DceEndpoint.Query)
+                || !string.IsNullOrEmpty(DceEndpoint.Fragment)))
+        {
+            throw new InvalidOperationException(
+                "BOWER_DCE_ENDPOINT must be an absolute https:// URL without credentials, query strings or fragments.");
+        }
+
         if (OutputType == "s3" ? S3Output is null : S3Output is not null)
         {
             throw new InvalidOperationException(
@@ -650,6 +646,17 @@ public sealed record CollectorSettings
 
         if (ManagementEndpoint is not null)
         {
+            if (!ManagementEndpoint.IsAbsoluteUri
+                || ManagementEndpoint.Scheme is not ("http" or "https")
+                || string.IsNullOrEmpty(ManagementEndpoint.Host)
+                || !string.IsNullOrEmpty(ManagementEndpoint.UserInfo)
+                || !string.IsNullOrEmpty(ManagementEndpoint.Query)
+                || !string.IsNullOrEmpty(ManagementEndpoint.Fragment))
+            {
+                throw new InvalidOperationException(
+                    "BOWER_MANAGEMENT_ENDPOINT must be an absolute http:// or https:// URL without credentials, query strings or fragments.");
+            }
+
             if (!UsesEnrolment && string.IsNullOrWhiteSpace(ManagementScope))
             {
                 throw new InvalidOperationException(
@@ -1092,6 +1099,90 @@ public sealed record CollectorSettings
             : throw new InvalidOperationException($"{name} must be an absolute https:// URL.");
     }
 
+    private static Uri? ReadHttpOrHttpsUrl(string? value, string name)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? url)
+            ? url
+            : throw new InvalidOperationException($"{name} must be an absolute http:// or https:// URL.");
+    }
+
+    private static string ReadBoundedSecretFile(string path, string settingName)
+    {
+        try
+        {
+            FileInfo info = new(path);
+            if (!info.Exists)
+            {
+                throw new InvalidOperationException($"{settingName} must name an existing readable file.");
+            }
+
+            if (info.Length > 4096)
+            {
+                throw new InvalidOperationException($"{settingName} must be at most 4096 bytes.");
+            }
+
+            return File.ReadAllText(path).Trim();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"{settingName} must name a readable file.");
+        }
+    }
+
+    private static TimeSpan ReadTimeSpanSeconds(Func<string, string?> read, string name, long fallback)
+    {
+        long seconds = ReadInt64(read, name, fallback);
+        if (seconds < -365_000_000 || seconds > 365_000_000)
+        {
+            throw new InvalidOperationException($"{name} is out of range.");
+        }
+
+        return TimeSpan.FromSeconds(seconds);
+    }
+
+    private static TimeSpan? ReadOptionalTimeSpanSeconds(Func<string, string?> read, string name)
+    {
+        long seconds = ReadInt64(read, name, 0);
+        if (seconds == 0)
+        {
+            return null;
+        }
+
+        if (seconds < -365_000_000 || seconds > 365_000_000)
+        {
+            throw new InvalidOperationException($"{name} is out of range.");
+        }
+
+        return TimeSpan.FromSeconds(seconds);
+    }
+
+    private static TimeSpan ReadTimeSpanMinutes(Func<string, string?> read, string name, long fallback)
+    {
+        long minutes = ReadInt64(read, name, fallback);
+        if (minutes < -10_000_000 || minutes > 10_000_000)
+        {
+            throw new InvalidOperationException($"{name} is out of range.");
+        }
+
+        return TimeSpan.FromMinutes(minutes);
+    }
+
+    private static TimeSpan ReadTimeSpanHours(Func<string, string?> read, string name, long fallback)
+    {
+        long hours = ReadInt64(read, name, fallback);
+        if (hours < -100_000 || hours > 100_000)
+        {
+            throw new InvalidOperationException($"{name} is out of range.");
+        }
+
+        return TimeSpan.FromHours(hours);
+    }
+
     private static bool ReadBoolean(Func<string, string?> read, string name, bool fallback = false) =>
         Blank(read(name))?.Trim().ToLowerInvariant() switch
         {
@@ -1107,7 +1198,7 @@ public sealed record CollectorSettings
     /// True when an App Service reference marker appears anywhere in the value. ASCII
     /// case folding only, so no culture or Unicode mapping can change the result.
     /// </summary>
-    private static bool ContainsSettingReference(string value)
+    internal static bool ContainsSettingReference(string value)
     {
         foreach (string marker in (ReadOnlySpan<string>)["@Microsoft.KeyVault(", "@Microsoft.AppConfiguration("])
         {
@@ -1167,6 +1258,11 @@ public sealed record CollectorSettings
         if (!long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out long days))
         {
             throw new InvalidOperationException($"{name} must be an integer number of days.");
+        }
+
+        if (days is < -365_000 or > 365_000)
+        {
+            throw new InvalidOperationException($"{name} must be between 1 and 3650.");
         }
 
         return days == 0 ? null : TimeSpan.FromDays(days);

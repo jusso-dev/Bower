@@ -78,9 +78,22 @@ public sealed partial class FunctionCollector(
             return AuthenticationFailed(authentication.Failure);
         }
 
-        DurableQueueMetrics? metrics = durableQueue is null
-            ? null
-            : await durableQueue.GetMetricsAsync(cancellationToken);
+        DurableQueueMetrics? metrics = null;
+        if (durableQueue is not null)
+        {
+            try
+            {
+                metrics = await durableQueue.GetMetricsAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                LogQueueOperationFailed(logger, "queue-metrics-unavailable");
+            }
+        }
 
         StatusDeliveryResponse delivery = new(
             output.Id,
@@ -96,8 +109,12 @@ public sealed partial class FunctionCollector(
             ScheduledCount = metrics?.ScheduledMessages
         };
 
+        string healthState = durableQueue is not null && (metrics is null || metrics.DeadLetterMessages > 0)
+            ? "degraded"
+            : "healthy";
+
         StatusResponse status = new(
-            "healthy",
+            healthState,
             "azure-function",
             new StatusPolicyResponse(
                 bundle.Hash,
@@ -505,11 +522,11 @@ public sealed partial class FunctionCollector(
         if (toEnqueue.Count > 0)
         {
             DurableEnqueueResult enqueue;
-            using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(settings.EnqueueTimeout);
+            using CancellationTokenSource timeout = new(settings.EnqueueTimeout, clock);
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
             try
             {
-                enqueue = await durableQueue.EnqueueAsync(toEnqueue, timeout.Token);
+                enqueue = await durableQueue.EnqueueAsync(toEnqueue, linked.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -666,11 +683,11 @@ public sealed partial class FunctionCollector(
     private async Task<CollectorResponse?> DeliverAsync(IReadOnlyList<QueuedEvent> events, CancellationToken cancellationToken)
     {
         DeliveryResult delivery;
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(settings.DeliveryTimeout);
+        using CancellationTokenSource timeout = new(settings.DeliveryTimeout, clock);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
-            delivery = await output.DeliverAsync(events, timeout.Token);
+            delivery = await output.DeliverAsync(events, linked.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

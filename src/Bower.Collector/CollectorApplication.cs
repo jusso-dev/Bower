@@ -737,8 +737,19 @@ public static partial class CollectorApplication
             IDurableEventStore queue, HttpContext context, CancellationToken token) =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            bool ready = !gate.IsPaused && privacy.AcceptsEvents && queue is SqliteEventStore sqlite
-                && await sqlite.HasIntakeCapacityAsync(token);
+            bool ready = false;
+            if (!gate.IsPaused && privacy.AcceptsEvents && queue is SqliteEventStore sqlite)
+            {
+                try
+                {
+                    ready = await sqlite.HasIntakeCapacityAsync(token);
+                }
+                catch (Exception exception) when (exception is Microsoft.Data.Sqlite.SqliteException or IOException)
+                {
+                    ready = false;
+                }
+            }
+
             return Results.Json(new HealthResponse(ready ? "ready" : "unavailable"), CollectorJsonContext.Default.HealthResponse,
                 statusCode: ready ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
         }).AddEndpointFilter<IngestAuthenticationFilter>();
@@ -748,7 +759,20 @@ public static partial class CollectorApplication
             "/health",
             async (IDurableEventStore eventQueue, SourceHealth sources, StorageGuard storage, MonitoredVolumes volumes, HttpContext context, CancellationToken cancellationToken) =>
             {
-                QueueSnapshot snapshot = await eventQueue.GetSnapshotAsync(cancellationToken);
+                context.Response.Headers.CacheControl = "no-store";
+                QueueSnapshot snapshot;
+                try
+                {
+                    snapshot = await eventQueue.GetSnapshotAsync(cancellationToken);
+                }
+                catch (Exception exception) when (exception is Microsoft.Data.Sqlite.SqliteException or IOException)
+                {
+                    return Results.Json(
+                        new HealthResponse("degraded"),
+                        CollectorJsonContext.Default.HealthResponse,
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+
                 bool wecSilent = context.RequestServices.GetService<WindowsEventLogSource>()?.HasSilentSubscriptions() == true;
                 return Results.Json(
                     new HealthResponse(Status(snapshot, sources.Evaluate(), storage.Evaluate().State, wecSilent, volumes.AnyCritical())),

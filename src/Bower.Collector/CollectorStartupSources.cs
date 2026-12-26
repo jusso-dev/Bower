@@ -1,5 +1,6 @@
 using Bower.Collector.Relay;
 using Bower.Core;
+using Bower.Integrity;
 using Bower.Packs;
 using Bower.Source.File;
 using Bower.Source.MicrosoftCloud;
@@ -87,6 +88,17 @@ public sealed record CollectorStartupSources(
             // The client certificate, key and CA bundle the relay output reads at start.
             using (new RelayHttp(settings))
             {
+            }
+        }
+
+        if (settings.UsesManagedPrivacyProfile)
+        {
+            List<string> trustedKeys = DetachedSigner.LoadTrustedPublicKeys(
+                settings.ManagedPrivacyTrustedKeyFiles, out string? failureType);
+            if (failureType is not null || trustedKeys.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    "BOWER_MANAGED_PRIVACY_TRUSTED_KEYS must name readable ECDSA P-256 public key PEM file(s).");
             }
         }
 

@@ -64,19 +64,21 @@ public sealed partial record CloudAgentSettings
 
     public string HeartbeatPath(string sourceName) => Path.Combine(HeartbeatDirectory, sourceName);
 
+    private const int MaximumSecretFileBytes = 4096;
+
     public static CloudAgentSettings FromEnvironment(Func<string, string?>? read = null)
     {
         read ??= System.Environment.GetEnvironmentVariable;
-        string? tokenFile = read("BOWER_INGEST_TOKEN_FILE");
-        string? token = string.IsNullOrWhiteSpace(tokenFile)
-            ? read("BOWER_INGEST_TOKEN")
-            : File.ReadAllText(tokenFile).Trim();
-        string collector = read("BOWER_COLLECTOR_URL") ?? "http://bower-collector:4319";
+        string? tokenFile = Blank(read("BOWER_INGEST_TOKEN_FILE"));
+        string? token = tokenFile is null
+            ? Blank(read("BOWER_INGEST_TOKEN"))
+            : ReadBoundedSecretFile(tokenFile, "BOWER_INGEST_TOKEN_FILE");
+        string collector = Blank(read("BOWER_COLLECTOR_URL")) ?? "http://bower-collector:4319";
 
         AwsQueueSettings? aws = null;
-        if (read("BOWER_AWS_SQS_QUEUE_URL") is { Length: > 0 } queue)
+        if (Blank(read("BOWER_AWS_SQS_QUEUE_URL")) is { } queue)
         {
-            aws = ParseQueue(queue, read("BOWER_AWS_REGION"), read("BOWER_AWS_ACCOUNT_ID")) with
+            aws = ParseQueue(queue, Blank(read("BOWER_AWS_REGION")), Blank(read("BOWER_AWS_ACCOUNT_ID"))) with
             {
                 AllowedBuckets = new HashSet<string>(
                     (read("BOWER_AWS_S3_BUCKETS") ?? string.Empty)
@@ -84,7 +86,7 @@ public sealed partial record CloudAgentSettings
                     StringComparer.Ordinal),
                 MaximumObjectBytes = ReadInt(read, "BOWER_AWS_S3_MAX_OBJECT_MB", 32) * 1024L * 1024
             };
-            if (!IsTrue(read("BOWER_AWS_ALLOW_STATIC_KEYS"))
+            if (!ReadBoolean(read, "BOWER_AWS_ALLOW_STATIC_KEYS")
                 && !string.IsNullOrEmpty(read("AWS_ACCESS_KEY_ID"))
                 && string.IsNullOrEmpty(read("AWS_SESSION_TOKEN")))
             {
@@ -95,30 +97,30 @@ public sealed partial record CloudAgentSettings
         }
 
         GcpSubscriptionSettings? gcp = null;
-        if (read("BOWER_GCP_SUBSCRIPTION") is { Length: > 0 } subscription)
+        if (Blank(read("BOWER_GCP_SUBSCRIPTION")) is { } subscription)
         {
-            string endpoint = read("BOWER_GCP_PUBSUB_ENDPOINT") ?? "https://pubsub.googleapis.com/";
+            string endpoint = Blank(read("BOWER_GCP_PUBSUB_ENDPOINT")) ?? "https://pubsub.googleapis.com/";
             gcp = new GcpSubscriptionSettings
             {
                 Subscription = subscription,
-                Endpoint = new Uri(endpoint.EndsWith('/') ? endpoint : endpoint + "/", UriKind.Absolute),
-                AllowServiceAccountKey = IsTrue(read("BOWER_GCP_ALLOW_KEY_FILE"))
+                Endpoint = ParseAbsoluteUrl(endpoint.EndsWith('/') ? endpoint : endpoint + "/", "BOWER_GCP_PUBSUB_ENDPOINT"),
+                AllowServiceAccountKey = ReadBoolean(read, "BOWER_GCP_ALLOW_KEY_FILE")
             };
         }
 
         CloudAgentSettings settings = new()
         {
-            AgentId = read("BOWER_AGENT_ID") ?? System.Environment.MachineName,
-            CollectorUrl = new Uri(collector.EndsWith('/') ? collector : collector + "/", UriKind.Absolute),
+            AgentId = Blank(read("BOWER_AGENT_ID")) ?? System.Environment.MachineName,
+            CollectorUrl = ParseAbsoluteUrl(collector.EndsWith('/') ? collector : collector + "/", "BOWER_COLLECTOR_URL"),
             IngestToken = string.IsNullOrWhiteSpace(token) ? null : token,
-            Environment = read("BOWER_ENVIRONMENT") ?? "production",
+            Environment = Blank(read("BOWER_ENVIRONMENT")) ?? "production",
             Aws = aws,
             Gcp = gcp,
             BatchSize = ReadInt(read, "BOWER_BATCH_SIZE", 10),
             RetryDelay = TimeSpan.FromSeconds(ReadInt(read, "BOWER_RETRY_SECONDS", 60)),
-            IncludeRawRecords = IsTrue(read("BOWER_INCLUDE_RAW_RECORDS")),
-            RequireAustralianRegion = IsTrue(read("BOWER_REQUIRE_AU_REGION")),
-            HeartbeatDirectory = read("BOWER_CLOUD_HEARTBEAT_DIR") ?? "/tmp/bower-cloud"
+            IncludeRawRecords = ReadBoolean(read, "BOWER_INCLUDE_RAW_RECORDS"),
+            RequireAustralianRegion = ReadBoolean(read, "BOWER_REQUIRE_AU_REGION"),
+            HeartbeatDirectory = Blank(read("BOWER_CLOUD_HEARTBEAT_DIR")) ?? "/tmp/bower-cloud"
         };
         settings.Validate();
         return settings;
@@ -132,9 +134,22 @@ public sealed partial record CloudAgentSettings
             throw new InvalidOperationException("BOWER_AGENT_ID cannot exceed 128 characters.");
         }
 
-        if (CollectorUrl.Scheme is not ("http" or "https"))
+        if (string.IsNullOrWhiteSpace(Environment))
         {
-            throw new InvalidOperationException("BOWER_COLLECTOR_URL must be an HTTP(S) URL.");
+            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(HeartbeatDirectory))
+        {
+            throw new InvalidOperationException("BOWER_CLOUD_HEARTBEAT_DIR cannot be empty.");
+        }
+
+        if (CollectorUrl.Scheme is not ("http" or "https")
+            || !string.IsNullOrEmpty(CollectorUrl.UserInfo)
+            || !string.IsNullOrEmpty(CollectorUrl.Query)
+            || !string.IsNullOrEmpty(CollectorUrl.Fragment))
+        {
+            throw new InvalidOperationException("BOWER_COLLECTOR_URL must be an HTTP(S) URL without credentials, query or fragment.");
         }
 
         // The ingest token is a bearer secret. Cleartext HTTP is allowed only for loopback
@@ -191,18 +206,25 @@ public sealed partial record CloudAgentSettings
                     "BOWER_GCP_SUBSCRIPTION must be projects/{project}/subscriptions/{subscription}.");
             }
 
-            if (Gcp.Endpoint.Scheme != Uri.UriSchemeHttps)
+            if (Gcp.Endpoint.Scheme != Uri.UriSchemeHttps
+                || !string.IsNullOrEmpty(Gcp.Endpoint.UserInfo)
+                || !string.IsNullOrEmpty(Gcp.Endpoint.Query)
+                || !string.IsNullOrEmpty(Gcp.Endpoint.Fragment))
             {
-                throw new InvalidOperationException("BOWER_GCP_PUBSUB_ENDPOINT must use HTTPS.");
+                throw new InvalidOperationException("BOWER_GCP_PUBSUB_ENDPOINT must be an HTTPS URL without credentials, query or fragment.");
             }
         }
     }
 
     internal static AwsQueueSettings ParseQueue(string queueUrl, string? region, string? accountId)
     {
-        if (!Uri.TryCreate(queueUrl, UriKind.Absolute, out Uri? url) || url.Scheme != Uri.UriSchemeHttps)
+        if (!Uri.TryCreate(queueUrl, UriKind.Absolute, out Uri? url)
+            || url.Scheme != Uri.UriSchemeHttps
+            || !string.IsNullOrEmpty(url.UserInfo)
+            || !string.IsNullOrEmpty(url.Query)
+            || !string.IsNullOrEmpty(url.Fragment))
         {
-            throw new InvalidOperationException("BOWER_AWS_SQS_QUEUE_URL must be an HTTPS SQS queue URL.");
+            throw new InvalidOperationException("BOWER_AWS_SQS_QUEUE_URL must be an HTTPS SQS queue URL without credentials, query or fragment.");
         }
 
         // https://sqs.{region}.amazonaws.com/{account}/{queue}
@@ -230,7 +252,43 @@ public sealed partial record CloudAgentSettings
         return new AwsQueueSettings { QueueUrl = url, Region = resolvedRegion, AccountId = resolvedAccount };
     }
 
-    private static bool IsTrue(string? value) => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static bool ReadBoolean(Func<string, string?> read, string name) =>
+        read(name)?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "false" => false,
+            "true" => true,
+            _ => throw new InvalidOperationException($"{name} must be true or false.")
+        };
+
+    private static Uri ParseAbsoluteUrl(string value, string name) =>
+        Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+            ? uri
+            : throw new InvalidOperationException($"{name} must be a valid absolute URL.");
+
+    private static string ReadBoundedSecretFile(string path, string name)
+    {
+        FileInfo info = new(path);
+        if (!info.Exists)
+        {
+            throw new InvalidOperationException($"{name} does not exist.");
+        }
+
+        if (info.Length > MaximumSecretFileBytes)
+        {
+            throw new InvalidOperationException($"{name} exceeds the {MaximumSecretFileBytes}-byte limit.");
+        }
+
+        try
+        {
+            return File.ReadAllText(path).Trim();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"{name} could not be read.", exception);
+        }
+    }
 
     private static int ReadInt(Func<string, string?> read, string name, int fallback)
     {

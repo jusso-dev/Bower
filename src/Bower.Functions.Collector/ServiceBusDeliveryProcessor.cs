@@ -145,11 +145,11 @@ public sealed partial class ServiceBusDeliveryProcessor(
             }
 
             DeliveryResult delivery;
-            using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(settings.DeliveryTimeout);
+            using CancellationTokenSource timeout = new(settings.DeliveryTimeout, clock);
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
             try
             {
-                delivery = await output.DeliverAsync([.. valid.Select(item => item.Event)], timeout.Token);
+                delivery = await output.DeliverAsync([.. valid.Select(item => item.Event)], linked.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -335,7 +335,7 @@ public sealed partial class ServiceBusDeliveryProcessor(
         ConcurrentDictionary<long, DeliveryQueueMessage> activeLocks,
         CancellationToken cancellationToken)
     {
-        using PeriodicTimer timer = new(renewalInterval);
+        using PeriodicTimer timer = new(renewalInterval, clock);
         while (await timer.WaitForNextTickAsync(cancellationToken))
         {
             KeyValuePair<long, DeliveryQueueMessage>[] snapshot = [.. activeLocks];
@@ -392,12 +392,12 @@ public sealed partial class ServiceBusDeliveryProcessor(
             return;
         }
 
-        using CancellationTokenSource callTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        callTimeout.CancelAfter(renewalCallTimeout);
+        using CancellationTokenSource callTimeout = new(renewalCallTimeout, clock);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, callTimeout.Token);
         Task renewal;
         try
         {
-            renewal = renew(callTimeout.Token);
+            renewal = renew(linked.Token);
         }
         catch (Exception)
         {
@@ -408,7 +408,7 @@ public sealed partial class ServiceBusDeliveryProcessor(
         {
             // Enforce the upper bound even if the broker call ignores cancellationToken so a
             // stalled renewal cannot block batch shutdown or delay later renewal ticks.
-            await renewal.WaitAsync(renewalCallTimeout, cancellationToken);
+            await renewal.WaitAsync(renewalCallTimeout, clock, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

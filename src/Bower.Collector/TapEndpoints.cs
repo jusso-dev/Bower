@@ -265,18 +265,18 @@ public static partial class CollectorApplication
     private static IResult TapError(int status, string error) =>
         Results.Json(new ErrorResponse(error), CollectorJsonContext.Default.ErrorResponse, statusCode: status);
 
-    [LoggerMessage(EventId = 1200, Level = LogLevel.Information,
+    [LoggerMessage(EventId = 1250, Level = LogLevel.Information,
         Message = "Tap session {SessionId} opened by producer {Producer}: tap point {TapPoint}, source {Source}, " +
             "event type {EventType}, limit {Limit}, duration {DurationSeconds} s, sample 1 in {Sample}.")]
     private static partial void LogTapOpened(ILogger logger, string sessionId, string producer, string tapPoint,
         string source, string eventType, int limit, int durationSeconds, int sample);
 
-    [LoggerMessage(EventId = 1201, Level = LogLevel.Information,
+    [LoggerMessage(EventId = 1251, Level = LogLevel.Information,
         Message = "Tap session {SessionId} closed ({Reason}) after {ElapsedMilliseconds} ms: {Sent} frames sent, " +
             "{Dropped} dropped, {RateLimited} rate limited.")]
     private static partial void LogTapClosed(ILogger logger, string sessionId, string reason, long elapsedMilliseconds,
         long sent, long dropped, long rateLimited);
 
-    [LoggerMessage(EventId = 1202, Level = LogLevel.Warning, Message = "Tap session refused for producer {Producer}: {Reason}.")]
+    [LoggerMessage(EventId = 1252, Level = LogLevel.Warning, Message = "Tap session refused for producer {Producer}: {Reason}.")]
     private static partial void LogTapRefused(ILogger logger, string producer, string reason);
 }

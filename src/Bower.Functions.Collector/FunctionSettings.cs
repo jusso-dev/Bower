@@ -152,7 +152,7 @@ public sealed record FunctionSettings
             EntraAudience = Blank(read("BOWER_ENTRA_AUDIENCE")),
             OperatorAudience = Blank(read("BOWER_OPERATOR_AUDIENCE")),
             ProducerClaim = (Blank(read("BOWER_PRODUCER_CLAIM")) ?? "oid").ToLowerInvariant(),
-            DevelopmentAuthentication = IsTrue(read("BOWER_DEVELOPMENT_AUTH")),
+            DevelopmentAuthentication = ReadBoolean(read, "BOWER_DEVELOPMENT_AUTH"),
             Environment = Blank(read("AZURE_FUNCTIONS_ENVIRONMENT")) ?? "Production",
             PolicySources = new PolicyBundleSources
             {
@@ -240,18 +240,24 @@ public sealed record FunctionSettings
         }
 
         if (LogsIngestionEndpoint is null || LogsIngestionEndpoint.Scheme != Uri.UriSchemeHttps
-            || !string.IsNullOrEmpty(LogsIngestionEndpoint.UserInfo))
+            || !string.IsNullOrEmpty(LogsIngestionEndpoint.UserInfo)
+            || !string.IsNullOrEmpty(LogsIngestionEndpoint.Query)
+            || !string.IsNullOrEmpty(LogsIngestionEndpoint.Fragment)
+            || LogsIngestionEndpoint.AbsolutePath != "/")
         {
             throw new InvalidOperationException("BOWER_DCE_ENDPOINT must be the HTTPS Logs Ingestion endpoint.");
         }
 
         if (string.IsNullOrWhiteSpace(DcrImmutableId) || !DcrImmutableId.StartsWith("dcr-", StringComparison.Ordinal)
-            || DcrImmutableId.Length > 128)
+            || DcrImmutableId.Length is <= 4 or > 128
+            || !DcrImmutableId.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-'))
         {
             throw new InvalidOperationException("BOWER_DCR_ID must be the DCR immutable ID (dcr-...).");
         }
 
-        if (!StreamName.StartsWith("Custom-", StringComparison.Ordinal) || StreamName.Length > 128)
+        if (!StreamName.StartsWith("Custom-", StringComparison.Ordinal)
+            || StreamName.Length is <= 7 or > 128
+            || StreamName.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
         {
             throw new InvalidOperationException("BOWER_STREAM_NAME must name a Custom- stream.");
         }
@@ -280,6 +286,12 @@ public sealed record FunctionSettings
         {
             throw new InvalidOperationException(
                 "BOWER_OPERATOR_AUDIENCE must be an exact application (client) ID or URI without wildcards.");
+        }
+
+        if (ServiceBusConnectionStringConfigured && !IsDevelopment)
+        {
+            throw new InvalidOperationException(
+                "BOWER_SERVICEBUS_CONNECTION must not be set outside Development; use BOWER_SERVICEBUS_CONNECTION__fullyQualifiedNamespace for managed-identity trigger binding.");
         }
 
         if (ServiceBusNamespace is not null)
@@ -358,7 +370,8 @@ public sealed record FunctionSettings
         {
             if (IdentityTableEndpoint.Scheme != Uri.UriSchemeHttps
                 || !string.IsNullOrEmpty(IdentityTableEndpoint.UserInfo)
-                || !string.IsNullOrEmpty(IdentityTableEndpoint.Query))
+                || !string.IsNullOrEmpty(IdentityTableEndpoint.Query)
+                || !string.IsNullOrEmpty(IdentityTableEndpoint.Fragment))
             {
                 throw new InvalidOperationException(
                     "BOWER_IDENTITY_TABLE_ENDPOINT must be an HTTPS Table Storage URL without credentials or SAS query parameters.");
@@ -408,7 +421,13 @@ public sealed record FunctionSettings
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static bool IsTrue(string? value) => string.Equals(value?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+    private static bool ReadBoolean(Func<string, string?> read, string name) =>
+        read(name)?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "false" => false,
+            "true" => true,
+            _ => throw new InvalidOperationException($"{name} must be true or false.")
+        };
 
     // Packaged files (policies, privacy profile, scopes) live next to the worker; relative
     // paths resolve there rather than against the host's working directory.

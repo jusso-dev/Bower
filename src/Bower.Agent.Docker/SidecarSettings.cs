@@ -25,26 +25,28 @@ public sealed record SidecarSettings
 
     public string Environment { get; init; } = "production";
 
+    private const int MaximumSecretFileBytes = 4096;
+
     public static SidecarSettings FromEnvironment(Func<string, string?>? read = null)
     {
         read ??= System.Environment.GetEnvironmentVariable;
-        string? tokenFile = read("BOWER_INGEST_TOKEN_FILE");
-        string? token = string.IsNullOrWhiteSpace(tokenFile)
-            ? read("BOWER_INGEST_TOKEN")
-            : File.ReadAllText(tokenFile).Trim();
-        string collector = read("BOWER_COLLECTOR_URL") ?? "http://bower-collector:4319";
+        string? tokenFile = Blank(read("BOWER_INGEST_TOKEN_FILE"));
+        string? token = tokenFile is null
+            ? Blank(read("BOWER_INGEST_TOKEN"))
+            : ReadBoundedSecretFile(tokenFile, "BOWER_INGEST_TOKEN_FILE");
+        string collector = Blank(read("BOWER_COLLECTOR_URL")) ?? "http://bower-collector:4319";
         SidecarSettings settings = new()
         {
-            SidecarId = read("BOWER_SIDECAR_ID") ?? System.Environment.MachineName,
-            CollectorUrl = new Uri(collector.EndsWith('/') ? collector : collector + "/", UriKind.Absolute),
+            SidecarId = Blank(read("BOWER_SIDECAR_ID")) ?? System.Environment.MachineName,
+            CollectorUrl = ParseAbsoluteUrl(collector.EndsWith('/') ? collector : collector + "/", "BOWER_COLLECTOR_URL"),
             IngestToken = string.IsNullOrWhiteSpace(token) ? null : token,
-            DockerRoot = read("BOWER_DOCKER_ROOT") ?? "/var/lib/docker/containers",
-            OptInLabel = read("BOWER_DOCKER_LABEL") ?? "bower.collect",
-            StatePath = read("BOWER_SIDECAR_STATE") ?? "/var/lib/bower-sidecar/cursors.db",
-            HeartbeatPath = read("BOWER_SIDECAR_HEARTBEAT") ?? "/tmp/bower-sidecar/heartbeat",
+            DockerRoot = Blank(read("BOWER_DOCKER_ROOT")) ?? "/var/lib/docker/containers",
+            OptInLabel = Blank(read("BOWER_DOCKER_LABEL")) ?? "bower.collect",
+            StatePath = Blank(read("BOWER_SIDECAR_STATE")) ?? "/var/lib/bower-sidecar/cursors.db",
+            HeartbeatPath = Blank(read("BOWER_SIDECAR_HEARTBEAT")) ?? "/tmp/bower-sidecar/heartbeat",
             PollInterval = TimeSpan.FromSeconds(ReadInt(read, "BOWER_POLL_SECONDS", 5)),
-            ReadExistingLogs = string.Equals(read("BOWER_DOCKER_READ_EXISTING"), "true", StringComparison.OrdinalIgnoreCase),
-            Environment = read("BOWER_ENVIRONMENT") ?? "production"
+            ReadExistingLogs = ReadBoolean(read, "BOWER_DOCKER_READ_EXISTING"),
+            Environment = Blank(read("BOWER_ENVIRONMENT")) ?? "production"
         };
         settings.Validate();
         return settings;
@@ -58,9 +60,12 @@ public sealed record SidecarSettings
             throw new InvalidOperationException("BOWER_SIDECAR_ID cannot exceed 128 characters.");
         }
 
-        if (CollectorUrl.Scheme is not ("http" or "https"))
+        if (CollectorUrl.Scheme is not ("http" or "https")
+            || !string.IsNullOrEmpty(CollectorUrl.UserInfo)
+            || !string.IsNullOrEmpty(CollectorUrl.Query)
+            || !string.IsNullOrEmpty(CollectorUrl.Fragment))
         {
-            throw new InvalidOperationException("BOWER_COLLECTOR_URL must be an HTTP(S) URL.");
+            throw new InvalidOperationException("BOWER_COLLECTOR_URL must be an HTTP(S) URL without credentials, query or fragment.");
         }
 
         // The ingest token is a bearer secret. Cleartext HTTP is allowed only for loopback
@@ -82,6 +87,64 @@ public sealed record SidecarSettings
         if (string.IsNullOrWhiteSpace(OptInLabel))
         {
             throw new InvalidOperationException("BOWER_DOCKER_LABEL cannot be empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(DockerRoot))
+        {
+            throw new InvalidOperationException("BOWER_DOCKER_ROOT cannot be empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(StatePath))
+        {
+            throw new InvalidOperationException("BOWER_SIDECAR_STATE cannot be empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(HeartbeatPath))
+        {
+            throw new InvalidOperationException("BOWER_SIDECAR_HEARTBEAT cannot be empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Environment))
+        {
+            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty.");
+        }
+    }
+
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static bool ReadBoolean(Func<string, string?> read, string name) =>
+        read(name)?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "false" => false,
+            "true" => true,
+            _ => throw new InvalidOperationException($"{name} must be true or false.")
+        };
+
+    private static Uri ParseAbsoluteUrl(string value, string name) =>
+        Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+            ? uri
+            : throw new InvalidOperationException($"{name} must be a valid absolute URL.");
+
+    private static string ReadBoundedSecretFile(string path, string name)
+    {
+        FileInfo info = new(path);
+        if (!info.Exists)
+        {
+            throw new InvalidOperationException($"{name} does not exist.");
+        }
+
+        if (info.Length > MaximumSecretFileBytes)
+        {
+            throw new InvalidOperationException($"{name} exceeds the {MaximumSecretFileBytes}-byte limit.");
+        }
+
+        try
+        {
+            return File.ReadAllText(path).Trim();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"{name} could not be read.", exception);
         }
     }
 

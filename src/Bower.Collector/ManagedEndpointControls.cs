@@ -53,13 +53,13 @@ public static class ManagedEndpointControlVerifier
         }
 
         if (root is null
-            || root["kind"]?.GetValue<string>() != ProducerScopesKind
-            || root["collectorId"]?.GetValue<string>() is not { } docCollector
+            || TryGetString(root, "kind") != ProducerScopesKind
+            || TryGetString(root, "collectorId") is not { } docCollector
             || !string.Equals(docCollector, collectorId, StringComparison.Ordinal)
-            || root["environment"]?.GetValue<string>() is not { Length: > 0 } environment
-            || root["issuedAt"]?.GetValue<string>() is not { } issuedText
-            || root["expiresAt"]?.GetValue<string>() is not { } expiresText
-            || root["scopesHash"]?.GetValue<string>() is not { Length: > 0 } scopesHash
+            || TryGetString(root, "environment") is not { Length: > 0 } environment
+            || TryGetString(root, "issuedAt") is not { } issuedText
+            || TryGetString(root, "expiresAt") is not { } expiresText
+            || TryGetString(root, "scopesHash") is not { Length: > 0 } scopesHash
             || root["scopes"] is not JsonArray scopesNode
             || root["signature"] is not JsonObject sigNode)
         {
@@ -129,15 +129,15 @@ public static class ManagedEndpointControlVerifier
         }
 
         if (root is null
-            || root["kind"]?.GetValue<string>() != EndpointConfigKind
-            || root["collectorId"]?.GetValue<string>() is not { } docCollector
+            || TryGetString(root, "kind") != EndpointConfigKind
+            || TryGetString(root, "collectorId") is not { } docCollector
             || !string.Equals(docCollector, collectorId, StringComparison.Ordinal)
-            || root["environment"]?.GetValue<string>() is not { Length: > 0 } environment
-            || root["configId"]?.GetValue<string>() is not { Length: > 0 } configId
-            || root["configHash"]?.GetValue<string>() is not { Length: > 0 } configHash
-            || root["outputMode"]?.GetValue<string>() is not { Length: > 0 } outputMode
-            || root["issuedAt"]?.GetValue<string>() is not { } issuedText
-            || root["expiresAt"]?.GetValue<string>() is not { } expiresText
+            || TryGetString(root, "environment") is not { Length: > 0 } environment
+            || TryGetString(root, "configId") is not { Length: > 0 } configId
+            || TryGetString(root, "configHash") is not { Length: > 0 } configHash
+            || TryGetString(root, "outputMode") is not { Length: > 0 } outputMode
+            || TryGetString(root, "issuedAt") is not { } issuedText
+            || TryGetString(root, "expiresAt") is not { } expiresText
             || root["signature"] is not JsonObject sigNode)
         {
             return null;
@@ -152,7 +152,10 @@ public static class ManagedEndpointControlVerifier
             return null;
         }
 
-        bool intakePaused = root["intakePaused"]?.GetValue<bool>() ?? false;
+        if (!TryGetOptionalBool(root, "intakePaused", out bool intakePaused))
+        {
+            return null;
+        }
         JsonObject signedPayload = new()
         {
             ["kind"] = EndpointConfigKind,
@@ -181,15 +184,30 @@ public static class ManagedEndpointControlVerifier
     private static bool TryExtractSignature(JsonObject node, out DetachedSignature? signature)
     {
         signature = null;
-        if (node["algorithm"]?.GetValue<string>() is not { Length: > 0 } algorithm
-            || node["keyId"]?.GetValue<string>() is not { Length: > 0 } keyId
-            || node["value"]?.GetValue<string>() is not { Length: > 0 } value)
+        if (TryGetString(node, "algorithm") is not { Length: > 0 } algorithm
+            || TryGetString(node, "keyId") is not { Length: > 0 } keyId
+            || TryGetString(node, "value") is not { Length: > 0 } value)
         {
             return false;
         }
 
         signature = new DetachedSignature(algorithm, keyId, value);
         return true;
+    }
+
+    private static string? TryGetString(JsonObject obj, string property) =>
+        obj[property] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+
+    private static bool TryGetOptionalBool(JsonObject obj, string property, out bool value)
+    {
+        value = false;
+        JsonNode? node = obj[property];
+        if (node is null)
+        {
+            return true;
+        }
+
+        return node is JsonValue jsonValue && jsonValue.TryGetValue(out value);
     }
 }
 

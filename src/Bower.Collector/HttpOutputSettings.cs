@@ -128,6 +128,12 @@ public sealed class HttpOutputSettings
                 "BOWER_OUTPUT=http requires exactly one of BOWER_HTTP_TOKEN_FILE (preferred) or BOWER_HTTP_TOKEN.");
         }
 
+        if (settings.environmentToken is not null && CollectorSettings.ContainsSettingReference(settings.environmentToken))
+        {
+            throw new InvalidOperationException(
+                "BOWER_HTTP_TOKEN contains an unresolved Key Vault or App Configuration reference.");
+        }
+
         if (settings.Format is not ("splunk-hec" or "ndjson"))
         {
             throw new InvalidOperationException("BOWER_HTTP_FORMAT must be splunk-hec or ndjson.");
@@ -167,20 +173,37 @@ public sealed class HttpOutputSettings
     /// </summary>
     public string ReadToken()
     {
+        string token;
         if (TokenFile is null)
         {
-            return environmentToken ?? throw new InvalidOperationException(
+            token = environmentToken ?? throw new InvalidOperationException(
                 "BOWER_OUTPUT=http requires exactly one of BOWER_HTTP_TOKEN_FILE (preferred) or BOWER_HTTP_TOKEN.");
         }
+        else
+        {
+            try
+            {
+                FileInfo info = new(TokenFile);
+                if (!info.Exists || info.Length > 4096)
+                {
+                    throw new InvalidOperationException("BOWER_HTTP_TOKEN_FILE must name a readable file of at most 4096 bytes.");
+                }
 
-        try
-        {
-            return File.ReadAllText(TokenFile).Trim();
+                token = File.ReadAllText(TokenFile).Trim();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException("BOWER_HTTP_TOKEN_FILE must name a readable file.");
+            }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+
+        if (CollectorSettings.ContainsSettingReference(token))
         {
-            throw new InvalidOperationException("BOWER_HTTP_TOKEN_FILE must name a readable file.");
+            throw new InvalidOperationException(
+                "BOWER_HTTP_TOKEN contains an unresolved Key Vault or App Configuration reference.");
         }
+
+        return token;
     }
 
     /// <summary>

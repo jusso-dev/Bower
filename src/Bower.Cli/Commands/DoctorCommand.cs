@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bower.Abstractions;
@@ -11,6 +12,7 @@ using Bower.Persistence;
 using Bower.PolicyEngine;
 using Bower.Redaction.Privacy;
 using Bower.Source.WindowsEventLog;
+using Microsoft.Data.Sqlite;
 
 namespace Bower.Cli.Commands;
 
@@ -23,6 +25,9 @@ internal static class DoctorCommand
 {
     internal sealed record Check(string Status, string Area, string Detail);
 
+    private const int MaximumTokenFileBytes = 4096;
+    private const int MaximumHealthResponseBytes = 64 * 1024;
+    private const int MaximumStatusResponseBytes = 1024 * 1024;
     private static readonly TimeSpan CollectorTimeout = TimeSpan.FromSeconds(10);
 
     private static readonly string[] AustralianRegions = ["australiaeast", "australiasoutheast", "australiacentral", "australiacentral2"];
@@ -55,7 +60,20 @@ internal static class DoctorCommand
         }
 
         // Packs.
-        string[] trusted = CliOptions.All(args, "--trusted-key").Select(File.ReadAllText).ToArray();
+        List<string> trustedKeys = [];
+        foreach (string keyPath in CliOptions.All(args, "--trusted-key"))
+        {
+            try
+            {
+                trustedKeys.Add(File.ReadAllText(keyPath));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Fail("pack", $"Trusted key {Path.GetFileName(keyPath)} could not be read: {exception.Message}");
+            }
+        }
+
+        string[] trusted = [.. trustedKeys];
         string? packProfile = null;
         foreach (string pack in CliOptions.All(args, "--pack"))
         {
@@ -66,7 +84,7 @@ internal static class DoctorCommand
                 packProfile ??= loaded.PrivacyProfileYaml;
                 Pass("pack", $"{loaded.Manifest.Id}@{loaded.Manifest.Version} signature and hashes verified (key {loaded.SignedByKeyId}).");
             }
-            catch (Exception exception) when (exception is PackVerificationException or InvalidDataException or IOException)
+            catch (Exception exception) when (exception is PackVerificationException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 Fail("pack", $"{Path.GetFileName(pack)}: {exception.Message}");
             }
@@ -80,16 +98,17 @@ internal static class DoctorCommand
 
         // Privacy profile.
         PrivacyPolicy privacy = PrivacyPolicy.CreateDefault();
-        string? profileYaml = CliOptions.Get(args, "--privacy-profile") is { } profilePath ? File.ReadAllText(profilePath) : packProfile;
-        if (profileYaml is not null)
+        string? profilePath = CliOptions.Get(args, "--privacy-profile");
+        if (profilePath is not null || packProfile is not null)
         {
             try
             {
+                string profileYaml = profilePath is not null ? File.ReadAllText(profilePath) : packProfile!;
                 byte[]? key = CliOptions.Get(args, "--hmac-key-file") is { } keyFile ? PrivacyProfileLoader.ReadKeyFile(keyFile) : null;
                 privacy = PrivacyProfileLoader.Load(profileYaml, key).Policy;
                 Pass("privacy", $"Privacy profile loads; {privacy.FieldRules.Count} field rule(s), max field length {privacy.MaximumFieldLength}.");
             }
-            catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or IOException)
+            catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException)
             {
                 Fail("privacy", exception.Message);
             }
@@ -128,7 +147,13 @@ internal static class DoctorCommand
         // Region placement (sovereignty).
         foreach (string endpoint in CliOptions.All(args, "--ingestion-endpoint"))
         {
-            string host = new Uri(endpoint).Host.ToLowerInvariant();
+            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
+            {
+                Fail("region", $"Ingestion endpoint '{endpoint}' is not a valid HTTPS URL.");
+                continue;
+            }
+
+            string host = uri.Host.ToLowerInvariant();
             string? region = AustralianRegions.FirstOrDefault(name => host.Contains(name, StringComparison.Ordinal));
             if (region is not null)
             {
@@ -176,21 +201,28 @@ internal static class DoctorCommand
             }
             else
             {
-                SqliteEventStore store = await QueueCommands.OpenStoreAsync(args);
-                LedgerVerification ledger = await store.VerifyLedgerAsync();
-                if (ledger.Intact)
+                try
                 {
-                    Pass("ledger", $"Queue ledger intact ({ledger.Entries} entries, head {ledger.HeadSequence}).");
-                }
-                else
-                {
-                    Fail("ledger", $"Queue ledger has {ledger.Issues.Count} issue(s); run 'bower queue verify'.");
-                }
+                    SqliteEventStore store = await QueueCommands.OpenStoreAsync(args);
+                    LedgerVerification ledger = await store.VerifyLedgerAsync();
+                    if (ledger.Intact)
+                    {
+                        Pass("ledger", $"Queue ledger intact ({ledger.Entries} entries, head {ledger.HeadSequence}).");
+                    }
+                    else
+                    {
+                        Fail("ledger", $"Queue ledger has {ledger.Issues.Count} issue(s); run 'bower queue verify'.");
+                    }
 
-                QueueSnapshot snapshot = await store.GetSnapshotAsync();
-                if (snapshot.DeadLettered > 0)
+                    QueueSnapshot snapshot = await store.GetSnapshotAsync();
+                    if (snapshot.DeadLettered > 0)
+                    {
+                        Warn("queue", $"{snapshot.DeadLettered} dead-lettered event(s); inspect with 'bower queue dead-letters'.");
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or InvalidDataException)
                 {
-                    Warn("queue", $"{snapshot.DeadLettered} dead-lettered event(s); inspect with 'bower queue dead-letters'.");
+                    Fail("ledger", $"Queue database could not be verified: {exception.Message}");
                 }
             }
         }
@@ -254,45 +286,143 @@ internal static class DoctorCommand
     /// Checks a live collector's /health and /v1/status. Unreachable collectors and HTTP
     /// timeouts are FAIL checks, never a crash.
     /// </summary>
+    internal static Task CheckCollectorAsync(
+        string collectorUrl,
+        TimeSpan timeout,
+        Action<string, string> pass,
+        Action<string, string> warn,
+        Action<string, string> fail) =>
+        CheckCollectorAsync(collectorUrl, timeout, pass, warn, fail, handler: null, readEnv: null);
+
     internal static async Task CheckCollectorAsync(
         string collectorUrl,
         TimeSpan timeout,
         Action<string, string> pass,
         Action<string, string> warn,
-        Action<string, string> fail)
+        Action<string, string> fail,
+        HttpMessageHandler? handler,
+        Func<string, string?>? readEnv)
     {
-        using HttpClient http = new() { BaseAddress = new Uri(collectorUrl.EndsWith('/') ? collectorUrl : collectorUrl + "/"), Timeout = timeout };
+        readEnv ??= Environment.GetEnvironmentVariable;
+        string normalised = collectorUrl.Trim();
+        if (!Uri.TryCreate(normalised.EndsWith('/') ? normalised : normalised + "/", UriKind.Absolute, out Uri? baseAddress)
+            || baseAddress.Scheme is not ("http" or "https"))
+        {
+            fail("collector", $"Collector URL '{collectorUrl}' is not a valid HTTP(S) URL.");
+            return;
+        }
+
+        using HttpClient http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: handler is null)
+        {
+            BaseAddress = baseAddress,
+            Timeout = timeout
+        };
         try
         {
             using HttpResponseMessage health = await http.GetAsync("health");
+            string? healthBody = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes);
             if (!health.IsSuccessStatusCode)
             {
                 fail("collector", $"/health returned HTTP {(int)health.StatusCode}.");
                 return;
             }
 
-            pass("collector", $"{http.BaseAddress!.Host} is reachable.");
+            string? healthStatus = TryParseHealthStatus(healthBody);
+            if (healthStatus is not null && !string.Equals(healthStatus, "healthy", StringComparison.OrdinalIgnoreCase))
+            {
+                warn("collector", $"{baseAddress.Host} reported /health status '{healthStatus}'.");
+            }
+            else
+            {
+                pass("collector", $"{baseAddress.Host} is reachable.");
+            }
+
             using HttpRequestMessage request = new(HttpMethod.Get, "v1/status");
-            if (Environment.GetEnvironmentVariable("BOWER_INGEST_TOKEN") is { Length: > 0 } token)
+            if (ReadToken(readEnv, "BOWER_INGEST_TOKEN", "BOWER_INGEST_TOKEN_FILE", warn) is { Length: > 0 } token)
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             }
 
             using HttpResponseMessage response = await http.SendAsync(request);
+            string? statusBody = await ReadBoundedTextAsync(response, MaximumStatusResponseBytes);
             if (!response.IsSuccessStatusCode)
             {
-                warn("collector", $"/v1/status returned HTTP {(int)response.StatusCode} (set BOWER_INGEST_TOKEN for details).");
+                warn("collector", $"/v1/status returned HTTP {(int)response.StatusCode} (set BOWER_INGEST_TOKEN or BOWER_INGEST_TOKEN_FILE for details).");
                 return;
             }
 
-            JsonObject? status = JsonNode.Parse(await response.Content.ReadAsStringAsync()) as JsonObject;
-            long dead = status?["queue"]?["deadLettered"]?.GetValue<long>() ?? 0;
+            if (statusBody is null)
+            {
+                warn("collector", "/v1/status response exceeded the 1 MiB limit.");
+                return;
+            }
+
+            JsonObject? status;
+            try
+            {
+                status = JsonNode.Parse(statusBody) as JsonObject;
+            }
+            catch (JsonException)
+            {
+                warn("collector", "/v1/status returned unreadable JSON.");
+                return;
+            }
+
+            if (status is null)
+            {
+                warn("collector", "/v1/status returned a non-object JSON payload.");
+                return;
+            }
+
+            if (TryGetBool(status["intakePaused"]) == true)
+            {
+                warn("collector", "Collector intake is paused.");
+            }
+
+            if (status["storage"] is JsonObject storage && TryGetString(storage["state"]) is { } storageState
+                && !string.Equals(storageState, "ok", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.Equals(storageState, "full", StringComparison.OrdinalIgnoreCase))
+                {
+                    fail("collector", $"Collector storage state is '{storageState}'.");
+                }
+                else
+                {
+                    warn("collector", $"Collector storage state is '{storageState}'.");
+                }
+            }
+
+            if (status["recovery"] is JsonObject recovery && TryGetBool(recovery["ledgerIntact"]) == false)
+            {
+                fail("collector", "Collector reported a queue ledger integrity failure.");
+            }
+
+            long dead = status["queue"] is JsonObject queue ? TryGetLong(queue["deadLettered"]) ?? 0 : 0;
             if (dead > 0)
             {
                 warn("collector", $"{dead} dead-lettered event(s) on the collector.");
             }
 
-            string? policyHash = status?["policy"]?["hash"]?.GetValue<string>();
+            if (status["sources"] is JsonArray sources)
+            {
+                int overdue = 0;
+                foreach (JsonNode? entry in sources)
+                {
+                    string? state = entry is JsonObject sourceObj ? TryGetString(sourceObj["state"]) : null;
+                    if (string.Equals(state, "silent", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(state, "never-seen", StringComparison.OrdinalIgnoreCase))
+                    {
+                        overdue++;
+                    }
+                }
+
+                if (overdue > 0)
+                {
+                    warn("collector", $"{overdue} expected source(s) are silent or never seen.");
+                }
+            }
+
+            string? policyHash = status["policy"] is JsonObject policy ? TryGetString(policy["hash"]) : null;
             pass("collector", $"Running policy bundle {policyHash ?? "unknown"}.");
         }
         catch (HttpRequestException exception)
@@ -304,6 +434,76 @@ internal static class DoctorCommand
             fail("collector", $"Unreachable: {exception.Message}");
         }
     }
+
+    private static async Task<string?> ReadBoundedTextAsync(HttpResponseMessage response, int maximumBytes)
+    {
+        await using Stream stream = await response.Content.ReadAsStreamAsync();
+        byte[]? bytes = await HttpGuardHelpers.ReadBoundedAsync(stream, maximumBytes, CancellationToken.None);
+        return bytes is null ? null : Encoding.UTF8.GetString(bytes);
+    }
+
+    private static string? TryParseHealthStatus(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(body) is JsonObject obj ? TryGetString(obj["status"]) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? ReadToken(
+        Func<string, string?> readEnv,
+        string envName,
+        string fileEnvName,
+        Action<string, string> warn)
+    {
+        string? file = readEnv(fileEnvName);
+        if (!string.IsNullOrWhiteSpace(file))
+        {
+            try
+            {
+                FileInfo info = new(file.Trim());
+                if (!info.Exists)
+                {
+                    warn("collector", $"{fileEnvName} does not exist.");
+                    return null;
+                }
+
+                if (info.Length > MaximumTokenFileBytes)
+                {
+                    warn("collector", $"{fileEnvName} exceeds the {MaximumTokenFileBytes}-byte limit.");
+                    return null;
+                }
+
+                return File.ReadAllText(info.FullName).Trim();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                warn("collector", $"{fileEnvName} could not be read: {exception.Message}");
+                return null;
+            }
+        }
+
+        string? direct = readEnv(envName);
+        return string.IsNullOrWhiteSpace(direct) ? null : direct.Trim();
+    }
+
+    private static string? TryGetString(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+
+    private static bool? TryGetBool(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue(out bool flag) ? flag : null;
+
+    private static long? TryGetLong(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue(out long number) ? number : null;
 
     /// <summary>
     /// The syslog output's socket: path exists, is a socket and accepts a connection (no

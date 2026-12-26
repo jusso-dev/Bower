@@ -118,6 +118,27 @@ internal static partial class CliOptions
         return null;
     }
 
-    public static int Int(string[] args, string name, int fallback) =>
-        Get(args, name) is { } value ? int.Parse(value, System.Globalization.CultureInfo.InvariantCulture) : fallback;
+    public static int Int(string[] args, string name, int fallback)
+    {
+        if (Get(args, name) is not { } value)
+        {
+            return fallback;
+        }
+
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
+            ? parsed
+            : throw new ArgumentException($"{name} must be an integer.");
+    }
+
+    public static long Long(string[] args, string name, long fallback)
+    {
+        if (Get(args, name) is not { } value)
+        {
+            return fallback;
+        }
+
+        return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed)
+            ? parsed
+            : throw new ArgumentException($"{name} must be an integer.");
+    }
 }

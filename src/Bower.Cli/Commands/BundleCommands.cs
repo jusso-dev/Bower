@@ -109,7 +109,7 @@ internal static class BundleCommands
 
         string[] keys = trustedKeyPaths.Select(File.ReadAllText).ToArray();
         long? expectedSeq = CliOptions.Has(args, "--expect-sequence")
-            ? CliOptions.Int(args, "--expect-sequence", 0)
+            ? CliOptions.Long(args, "--expect-sequence", 0)
             : null;
         string? expectedPrev = CliOptions.Get(args, "--expect-previous-hash");
         byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
@@ -175,15 +175,17 @@ internal static class BundleCommands
         IReadOnlyList<string> events = verifiedEvents;
         SortedDictionary<string, long> collectorResponses = new(StringComparer.Ordinal);
         string? managementStatus = null;
+        bool anyHttpFailure = false;
 
         if (!dryRun && !string.IsNullOrWhiteSpace(collectorUrl))
         {
-            using HttpClient client = new(handler ?? new HttpClientHandler(), disposeHandler: handler is null)
+            Uri collectorBase = ParseHttpBaseUrl(collectorUrl, "--collector-url");
+            using HttpClient client = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: handler is null)
             {
-                BaseAddress = new Uri(collectorUrl.EndsWith('/') ? collectorUrl : collectorUrl + "/"),
+                BaseAddress = collectorBase,
                 Timeout = TimeSpan.FromSeconds(30)
             };
-            if (Environment.GetEnvironmentVariable("BOWER_INGEST_TOKEN") is { Length: > 0 } token)
+            if (ReadToken("BOWER_INGEST_TOKEN", "BOWER_INGEST_TOKEN_FILE") is { Length: > 0 } token)
             {
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
             }
@@ -194,17 +196,22 @@ internal static class BundleCommands
                 using HttpResponseMessage response = await client.PostAsync("v1/events", content);
                 string code = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 collectorResponses[code] = collectorResponses.GetValueOrDefault(code) + 1;
+                if (!response.IsSuccessStatusCode)
+                {
+                    anyHttpFailure = true;
+                }
             }
         }
 
         if (!dryRun && !string.IsNullOrWhiteSpace(managementUrl))
         {
-            using HttpClient mgmt = new(handler ?? new HttpClientHandler(), disposeHandler: handler is null)
+            Uri managementBase = ParseHttpBaseUrl(managementUrl, "--management-url");
+            using HttpClient mgmt = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: handler is null)
             {
-                BaseAddress = new Uri(managementUrl.EndsWith('/') ? managementUrl : managementUrl + "/"),
+                BaseAddress = managementBase,
                 Timeout = TimeSpan.FromSeconds(30)
             };
-            if (Environment.GetEnvironmentVariable("BOWER_MANAGEMENT_TOKEN") is { Length: > 0 } mgmtToken)
+            if (ReadToken("BOWER_MANAGEMENT_TOKEN", "BOWER_MANAGEMENT_TOKEN_FILE") is { Length: > 0 } mgmtToken)
             {
                 mgmt.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", mgmtToken);
             }
@@ -214,6 +221,10 @@ internal static class BundleCommands
             using StringContent content = new(reportJson, Encoding.UTF8, "application/json");
             using HttpResponseMessage response = await mgmt.PostAsync("api/fleet/offline-import", content);
             managementStatus = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
+            if (!response.IsSuccessStatusCode)
+            {
+                anyHttpFailure = true;
+            }
         }
 
         output.WriteLine(JsonSerializer.Serialize(
@@ -225,6 +236,43 @@ internal static class BundleCommands
                 collectorResponses,
                 managementStatus),
             CliJsonContext.Default.BundleImportOutput));
-        return 0;
+        return anyHttpFailure ? 1 : 0;
+    }
+
+    private const int MaximumTokenFileBytes = 4096;
+
+    private static Uri ParseHttpBaseUrl(string url, string optionName)
+    {
+        string trimmed = url.Trim();
+        if (!Uri.TryCreate(trimmed.EndsWith('/') ? trimmed : trimmed + "/", UriKind.Absolute, out Uri? uri)
+            || uri.Scheme is not ("http" or "https"))
+        {
+            throw new ArgumentException($"{optionName} must be a valid HTTP(S) URL.");
+        }
+
+        return uri;
+    }
+
+    private static string? ReadToken(string envName, string fileEnvName)
+    {
+        string? file = Environment.GetEnvironmentVariable(fileEnvName);
+        if (!string.IsNullOrWhiteSpace(file))
+        {
+            FileInfo info = new(file.Trim());
+            if (!info.Exists)
+            {
+                throw new ArgumentException($"{fileEnvName} does not exist.");
+            }
+
+            if (info.Length > MaximumTokenFileBytes)
+            {
+                throw new ArgumentException($"{fileEnvName} exceeds the {MaximumTokenFileBytes}-byte limit.");
+            }
+
+            return File.ReadAllText(info.FullName).Trim();
+        }
+
+        string? direct = Environment.GetEnvironmentVariable(envName);
+        return string.IsNullOrWhiteSpace(direct) ? null : direct.Trim();
     }
 }

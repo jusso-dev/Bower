@@ -50,13 +50,13 @@ public sealed partial class SuppressionWindowWorker(
     }
 
     [LoggerMessage(
-        EventId = 1301,
+        EventId = 1340,
         Level = LogLevel.Information,
         Message = "Queued {Count} suppression summary event(s).")]
     private static partial void LogSummariesQueued(ILogger logger, int count);
 
     [LoggerMessage(
-        EventId = 1302,
+        EventId = 1341,
         Level = LogLevel.Warning,
         Message = "Closing suppression windows failed with {ExceptionType}; windows remain and will be retried.")]
     private static partial void LogCloseFailure(ILogger logger, string exceptionType);

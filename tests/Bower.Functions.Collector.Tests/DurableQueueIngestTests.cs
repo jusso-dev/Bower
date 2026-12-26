@@ -518,6 +518,7 @@ public sealed class DurableQueueIngestTests
 
         Assert.Equal(200, status.StatusCode);
         using JsonDocument doc = JsonDocument.Parse(status.Body);
+        Assert.Equal("degraded", doc.RootElement.GetProperty("status").GetString());
         JsonElement delivery = doc.RootElement.GetProperty("delivery");
         Assert.True(delivery.GetProperty("durableQueue").GetBoolean());
         Assert.Equal("bower-events", delivery.GetProperty("queueName").GetString());
@@ -525,6 +526,47 @@ public sealed class DurableQueueIngestTests
         Assert.Equal(42, delivery.GetProperty("queueDepth").GetInt64());
         Assert.Equal(3, delivery.GetProperty("deadLetterCount").GetInt64());
         Assert.Equal(1, delivery.GetProperty("scheduledCount").GetInt64());
+    }
+
+    [Fact]
+    public async Task Status_reports_degraded_when_durable_queue_metrics_throw_and_healthy_when_dlq_empty()
+    {
+        FakeDurableBroker healthyBroker = new(metrics: new DurableQueueMetrics(ActiveMessages: 2, DeadLetterMessages: 0, ScheduledMessages: 0));
+        using Harness healthyHarness = new(DurableSettings(), durableQueue: healthyBroker, identityStore: new InMemoryEventIdentityStore());
+        CollectorResponse healthyStatus = await healthyHarness.Collector.StatusAsync(
+            "Bearer " + healthyHarness.Entra.Token(), TestContext.Current.CancellationToken);
+        using JsonDocument healthyDoc = JsonDocument.Parse(healthyStatus.Body);
+        Assert.Equal("healthy", healthyDoc.RootElement.GetProperty("status").GetString());
+
+        FailingMetricsBroker failingBroker = new();
+        using Harness degradedHarness = new(DurableSettings(), durableQueue: failingBroker, identityStore: new InMemoryEventIdentityStore());
+        CollectorResponse degradedStatus = await degradedHarness.Collector.StatusAsync(
+            "Bearer " + degradedHarness.Entra.Token(), TestContext.Current.CancellationToken);
+        Assert.Equal(200, degradedStatus.StatusCode);
+        using JsonDocument degradedDoc = JsonDocument.Parse(degradedStatus.Body);
+        Assert.Equal("degraded", degradedDoc.RootElement.GetProperty("status").GetString());
+        Assert.Contains("queue-metrics-unavailable", degradedHarness.AllLogs, StringComparison.Ordinal);
+    }
+
+    private sealed class FailingMetricsBroker : IDurableIngestBroker
+    {
+        public string QueueName => "bower-events";
+        public int MaximumMessageBytes => ServiceBusEnvelopeCodec.MaximumBodyBytes(ServiceBusTier.Standard);
+
+        public Task<DurableEnqueueResult> EnqueueAsync(IReadOnlyList<QueuedEvent> events, CancellationToken cancellationToken) =>
+            Task.FromResult(DurableEnqueueResult.Success);
+
+        public Task<DurableQueueMetrics?> GetMetricsAsync(CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("synthetic-servicebus-metrics-fault");
+
+        public Task ScheduleRetryAsync(QueuedEvent item, string sourceMessageId, DateTimeOffset scheduledEnqueueTimeUtc, int nextDeferredAttempt, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task<DurableDeadLetterSnapshot> PeekDeadLettersAsync(int maxCount, CancellationToken cancellationToken) =>
+            Task.FromResult(new DurableDeadLetterSnapshot(QueueName, 0, 0, 0, [], []));
+
+        public Task<DurableDeadLetterReplayResult> ReplayDeadLettersAsync(DurableDeadLetterReplayRequest request, string operatorId, CancellationToken cancellationToken) =>
+            Task.FromResult(new DurableDeadLetterReplayResult(0, 0, []));
     }
 
     [Fact]

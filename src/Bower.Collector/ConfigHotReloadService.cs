@@ -20,17 +20,21 @@ public sealed partial class ConfigHotReloadService(
         SingleReader = true,
         FullMode = BoundedChannelFullMode.DropOldest
     });
+    private readonly Lock resourceLock = new();
     private readonly List<FileSystemWatcher> watchers = [];
     private PosixSignalRegistration? sighup;
     private string? lastWatchedFingerprint;
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
-        sighup = RegisterSighup();
-        if (settings.PolicyWatchEnabled)
+        lock (resourceLock)
         {
-            lastWatchedFingerprint = CaptureWatchedFingerprint();
-            StartWatchers(watchers);
+            sighup = RegisterSighup();
+            if (settings.PolicyWatchEnabled)
+            {
+                Volatile.Write(ref lastWatchedFingerprint, CaptureWatchedFingerprint());
+                StartWatchers(watchers);
+            }
         }
 
         return base.StartAsync(cancellationToken);
@@ -52,7 +56,7 @@ public sealed partial class ConfigHotReloadService(
                     {
                     }
 
-                    lastWatchedFingerprint = CaptureWatchedFingerprint();
+                    Volatile.Write(ref lastWatchedFingerprint, CaptureWatchedFingerprint());
                 }
 
                 try
@@ -99,15 +103,18 @@ public sealed partial class ConfigHotReloadService(
 
     private void DisposeResources()
     {
-        sighup?.Dispose();
-        sighup = null;
-        foreach (FileSystemWatcher watcher in watchers)
+        lock (resourceLock)
         {
-            watcher.EnableRaisingEvents = false;
-            watcher.Dispose();
-        }
+            sighup?.Dispose();
+            sighup = null;
+            foreach (FileSystemWatcher watcher in watchers)
+            {
+                watcher.EnableRaisingEvents = false;
+                watcher.Dispose();
+            }
 
-        watchers.Clear();
+            watchers.Clear();
+        }
     }
 
     private async Task PollWatchedMetadataAsync(CancellationToken stoppingToken)
@@ -119,9 +126,9 @@ public sealed partial class ConfigHotReloadService(
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             string current = CaptureWatchedFingerprint();
-            if (!string.Equals(current, lastWatchedFingerprint, StringComparison.Ordinal))
+            if (!string.Equals(current, Volatile.Read(ref lastWatchedFingerprint), StringComparison.Ordinal))
             {
-                lastWatchedFingerprint = current;
+                Volatile.Write(ref lastWatchedFingerprint, current);
                 triggers.Writer.TryWrite("watch");
             }
         }
@@ -139,7 +146,7 @@ public sealed partial class ConfigHotReloadService(
                     AppendFileStat(sb, file);
                 }
             }
-            catch (IOException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
             }
         }
@@ -149,9 +156,19 @@ public sealed partial class ConfigHotReloadService(
             AppendFileStat(sb, Path.GetFullPath(settings.PrivacyProfilePath));
         }
 
+        if (!string.IsNullOrWhiteSpace(settings.PrivacyHmacKeyFile))
+        {
+            AppendFileStat(sb, Path.GetFullPath(settings.PrivacyHmacKeyFile));
+        }
+
         foreach (string packPath in settings.Packs.Order(StringComparer.Ordinal))
         {
             AppendFileStat(sb, Path.GetFullPath(packPath));
+        }
+
+        foreach (string keyPath in settings.PackTrustedKeyFiles.Order(StringComparer.Ordinal))
+        {
+            AppendFileStat(sb, Path.GetFullPath(keyPath));
         }
 
         return sb.ToString();
@@ -170,7 +187,7 @@ public sealed partial class ConfigHotReloadService(
 
             sb.Append(path).Append('|').Append(info.Length).Append('|').Append(info.LastWriteTimeUtc.Ticks).Append('\n');
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             sb.Append(path).Append("|io-error\n");
         }
@@ -207,23 +224,34 @@ public sealed partial class ConfigHotReloadService(
 
         if (!string.IsNullOrWhiteSpace(settings.PrivacyProfilePath))
         {
-            string full = Path.GetFullPath(settings.PrivacyProfilePath);
-            if (Path.GetDirectoryName(full) is { } dir && Directory.Exists(dir))
-            {
-                AddWatcher(targetWatchers, watchedKeys, dir, Path.GetFileName(full));
-            }
+            WatchFile(targetWatchers, watchedKeys, settings.PrivacyProfilePath);
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.PrivacyHmacKeyFile))
+        {
+            WatchFile(targetWatchers, watchedKeys, settings.PrivacyHmacKeyFile);
         }
 
         foreach (string packPath in settings.Packs)
         {
-            string full = Path.GetFullPath(packPath);
-            if (Path.GetDirectoryName(full) is { } dir && Directory.Exists(dir))
-            {
-                AddWatcher(targetWatchers, watchedKeys, dir, Path.GetFileName(full));
-            }
+            WatchFile(targetWatchers, watchedKeys, packPath);
+        }
+
+        foreach (string keyPath in settings.PackTrustedKeyFiles)
+        {
+            WatchFile(targetWatchers, watchedKeys, keyPath);
         }
 
         LogWatchStarted(logger, targetWatchers.Count, (int)settings.PolicyWatchDebounce.TotalMilliseconds);
+    }
+
+    private void WatchFile(List<FileSystemWatcher> targetWatchers, HashSet<string> watchedKeys, string path)
+    {
+        string full = Path.GetFullPath(path);
+        if (Path.GetDirectoryName(full) is { } dir && Directory.Exists(dir))
+        {
+            AddWatcher(targetWatchers, watchedKeys, dir, Path.GetFileName(full));
+        }
     }
 
     private void AddWatcher(

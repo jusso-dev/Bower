@@ -42,11 +42,19 @@ public sealed class SettingsAndDeploymentTests
     [InlineData("BOWER_ENTRA_AUDIENCE", "*")]
     [InlineData("BOWER_DCE_ENDPOINT", null)]
     [InlineData("BOWER_DCE_ENDPOINT", "http://example.ingest.monitor.azure.com")]
+    [InlineData("BOWER_DCE_ENDPOINT", "https://example.ingest.monitor.azure.com/extra")]
+    [InlineData("BOWER_DCE_ENDPOINT", "https://example.ingest.monitor.azure.com?sig=abc")]
+    [InlineData("BOWER_DCE_ENDPOINT", "https://example.ingest.monitor.azure.com#frag")]
     [InlineData("BOWER_DCR_ID", null)]
     [InlineData("BOWER_DCR_ID", "not-a-dcr")]
+    [InlineData("BOWER_DCR_ID", "dcr-")]
+    [InlineData("BOWER_DCR_ID", "dcr-bad!id")]
     [InlineData("BOWER_STREAM_NAME", "Microsoft-Syslog")]
+    [InlineData("BOWER_STREAM_NAME", "Custom-Bad Stream")]
     [InlineData("BOWER_PRODUCER_CLAIM", "sub")]
     [InlineData("BOWER_DEVELOPMENT_AUTH", "true")]
+    [InlineData("BOWER_DEVELOPMENT_AUTH", "yes")]
+    [InlineData("BOWER_SERVICEBUS_CONNECTION", "Endpoint=sb://x.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=secret")]
     [InlineData("BOWER_AZURE_CREDENTIAL", "azure-cli")]
     [InlineData("BOWER_AZURE_CREDENTIAL", "environment")]
     [InlineData("BOWER_AZURE_CREDENTIAL", "client-secret")]
@@ -406,6 +414,26 @@ public sealed class SettingsAndDeploymentTests
             item => item.GetProperty("value").GetString() == EntraProducerAuthenticator.ProducerRole
                 || item.GetProperty("id").GetString() == role.GetProperty("id").GetString());
         Assert.DoesNotContain("secret", ingest.RootElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Query_value_handles_malformed_percent_encoding_without_throwing()
+    {
+        Assert.Equal("%ZZ", CollectorFunctions.QueryValue("?maxCount=%ZZ", "maxCount"));
+        Assert.Equal("25", CollectorFunctions.QueryValue("?bad=%ZZ&maxCount=25", "maxCount"));
+        Assert.Equal("10", CollectorFunctions.QueryValue("?maxCount=10", "MAXCOUNT"));
+    }
+
+    [Fact]
+    public void Identity_hash_key_loader_rejects_oversized_files()
+    {
+        using TemporaryDirectory dir = new();
+        string bigKey = Path.Combine(dir.Path, "oversized.key");
+        File.WriteAllText(bigKey, new string('A', 5000));
+
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            () => FunctionCollectorServices.LoadIdentityHashKey(bigKey));
+        Assert.Contains("4096-byte limit", error.Message, StringComparison.Ordinal);
     }
 
     private static int CountOf(string text, string value)

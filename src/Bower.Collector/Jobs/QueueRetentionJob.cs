@@ -321,7 +321,7 @@ public sealed partial class QueueRetentionJob(
     }
 
     [LoggerMessage(
-        EventId = 1201,
+        EventId = 1508,
         Level = LogLevel.Information,
         Message = "Queue retention removed {Count} acknowledged event(s).")]
     private static partial void LogPurged(ILogger logger, int count);
@@ -340,7 +340,7 @@ public sealed partial class QueueRetentionJob(
         ILogger logger, int count, string trigger, double beforePercent, double afterPercent, long floorSeconds);
 
     [LoggerMessage(
-        EventId = 1202,
+        EventId = 1509,
         Level = LogLevel.Warning,
         Message = "Queue retention stopped before purging: archive coverage is not verified ({Reason}; first {FirstSequence}, through {ThroughSequence}).")]
     private static partial void LogCoverageRefused(ILogger logger, string? reason, long firstSequence, long throughSequence);

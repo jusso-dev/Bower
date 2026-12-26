@@ -154,9 +154,11 @@ public sealed class CollectorFunctions(
     private static string? Header(HttpRequestData request, string name) =>
         request.Headers.TryGetValues(name, out IEnumerable<string>? values) ? values.FirstOrDefault() : null;
 
-    private static string? Query(HttpRequestData request, string name)
+    private static string? Query(HttpRequestData request, string name) =>
+        QueryValue(request.Url.Query, name);
+
+    internal static string? QueryValue(string? query, string name)
     {
-        string query = request.Url.Query;
         if (string.IsNullOrEmpty(query))
         {
             return null;
@@ -170,9 +172,16 @@ public sealed class CollectorFunctions(
                 continue;
             }
 
-            if (string.Equals(Uri.UnescapeDataString(part[..separator]), name, StringComparison.OrdinalIgnoreCase))
+            try
             {
-                return Uri.UnescapeDataString(part[(separator + 1)..]);
+                if (string.Equals(Uri.UnescapeDataString(part[..separator]), name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Uri.UnescapeDataString(part[(separator + 1)..]);
+                }
+            }
+            catch (UriFormatException)
+            {
+                // Ignore malformed percent-encoding instead of failing the request with HTTP 500.
             }
         }
 

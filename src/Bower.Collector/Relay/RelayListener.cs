@@ -423,15 +423,15 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         public void Touch() => Volatile.Write(ref last, Environment.TickCount64);
     }
 
-    [LoggerMessage(EventId = 1400, Level = LogLevel.Information,
+    [LoggerMessage(EventId = 1450, Level = LogLevel.Information,
         Message = "Relay listener started for {Downstreams} downstream collector(s); management tunnel enabled: {Tunnel}.")]
     private static partial void LogStarted(ILogger logger, int downstreams, bool tunnel);
 
-    [LoggerMessage(EventId = 1401, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = 1451, Level = LogLevel.Warning,
         Message = "Relay batch failed with {FailureType}; the downstream will retry.")]
     private static partial void LogBatchFailure(ILogger logger, string failureType);
 
-    [LoggerMessage(EventId = 1402, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = 1452, Level = LogLevel.Warning,
         Message = "Relay management tunnel could not connect ({FailureType}).")]
     private static partial void LogTunnelConnectFailure(ILogger logger, string failureType);
 }

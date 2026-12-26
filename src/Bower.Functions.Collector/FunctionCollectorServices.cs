@@ -99,19 +99,37 @@ public static class FunctionCollectorServices
         return services;
     }
 
-    private static byte[]? LoadIdentityHashKey(string? keyFilePath)
+    private const int MaximumKeyFileBytes = 4096;
+
+    internal static byte[]? LoadIdentityHashKey(string? keyFilePath)
     {
         if (string.IsNullOrWhiteSpace(keyFilePath))
         {
             return null;
         }
 
-        if (!File.Exists(keyFilePath))
+        FileInfo info = new(keyFilePath);
+        if (!info.Exists)
         {
             throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE does not exist.");
         }
 
-        string raw = File.ReadAllText(keyFilePath).Trim();
+        if (info.Length > MaximumKeyFileBytes)
+        {
+            throw new InvalidOperationException(
+                $"BOWER_IDENTITY_HASH_KEY_FILE exceeds the {MaximumKeyFileBytes}-byte limit.");
+        }
+
+        string raw;
+        try
+        {
+            raw = File.ReadAllText(keyFilePath).Trim();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE could not be read.", exception);
+        }
+
         byte[] decoded;
         try
         {

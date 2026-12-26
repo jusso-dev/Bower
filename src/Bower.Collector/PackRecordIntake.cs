@@ -105,7 +105,11 @@ internal sealed class PackRecordIntake(
             return PackRecordOutcome.Unavailable;
         }
 
-        CustomLogParserConfiguration parser = Parser(bundleProvider(), pack, parserIndex)!;
+        CustomLogParserConfiguration? parser = Parser(bundleProvider(), pack, parserIndex);
+        if (parser is null)
+        {
+            return PackRecordOutcome.Unavailable;
+        }
         SecurityEventEnvelope? envelope;
         try
         {

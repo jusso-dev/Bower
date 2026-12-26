@@ -110,7 +110,17 @@ public sealed class RelayHttp : IDisposable
         }
     }
 
-    public void Dispose() => clientCertificate.Dispose();
+    public void Dispose()
+    {
+        clientCertificate.Dispose();
+        if (roots is not null)
+        {
+            foreach (X509Certificate2 root in roots)
+            {
+                root.Dispose();
+            }
+        }
+    }
 
     private SslClientAuthenticationOptions ClientOptions() => new()
     {
