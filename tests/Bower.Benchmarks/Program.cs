@@ -222,12 +222,18 @@ try
         return await store.LeaseAsync(count, TimeSpan.FromMinutes(5));
     }
 
+    double perEventEnqueueMs = 0;
+    double groupCommitEnqueueMs = 0;
     double perEventMs = 0;
     double batchMs = 0;
     const int rounds = 3;
     for (int round = 0; round < rounds; round++)
     {
+        Stopwatch enqueueSingle = Stopwatch.StartNew();
         IReadOnlyList<QueuedEvent> ids = await EnqueueAndLeaseAsync(settleBatch);
+        enqueueSingle.Stop();
+        perEventEnqueueMs += enqueueSingle.Elapsed.TotalMilliseconds;
+
         Stopwatch perEvent = Stopwatch.StartNew();
         foreach (QueuedEvent item in ids)
         {
@@ -236,7 +242,26 @@ try
 
         perEventMs += perEvent.Elapsed.TotalMilliseconds;
 
-        ids = await EnqueueAndLeaseAsync(settleBatch);
+        Stopwatch enqueueBatchWatch = Stopwatch.StartNew();
+        await using (QueueEnqueueBatch group = await store.BeginEnqueueBatchAsync())
+        {
+            group.Join();
+            for (int i = 0; i < settleBatch; i++)
+            {
+                string id = $"evt-{nextId++}";
+                await store.EnqueueAsync(new QueuedEvent(id, $"sha256:{id}", payload, DateTimeOffset.UtcNow));
+            }
+
+            if (!await group.CommitAsync())
+            {
+                throw new InvalidOperationException("benchmark group-commit enqueue failed");
+            }
+        }
+
+        ids = await store.LeaseAsync(settleBatch, TimeSpan.FromMinutes(5));
+        enqueueBatchWatch.Stop();
+        groupCommitEnqueueMs += enqueueBatchWatch.Elapsed.TotalMilliseconds;
+
         Stopwatch batch = Stopwatch.StartNew();
         await store.MarkDeliveredBatchAsync(ids.Select(item => item.EventId).ToArray(), "bench", ids.ToDictionary(item => item.EventId, item => item.LeaseToken!));
         batchMs += batch.Elapsed.TotalMilliseconds;
@@ -275,6 +300,8 @@ try
     SqliteConnection.ClearAllPools();
 
     Console.WriteLine("Bower queue micro-benchmark");
+    Console.WriteLine($"  enqueue+lease {settleBatch} events, per-event:    {perEventEnqueueMs / rounds:F1} ms");
+    Console.WriteLine($"  enqueue+lease {settleBatch} events, group-commit: {groupCommitEnqueueMs / rounds:F1} ms");
     Console.WriteLine($"  settle {settleBatch} acknowledged events, per-event: {perEventMs / rounds:F1} ms");
     Console.WriteLine($"  settle {settleBatch} acknowledged events, batched:   {batchMs / rounds:F1} ms");
     Console.WriteLine($"  enqueue with {backlog} backlog, capacity index:    {indexedMs * 1000:F0} µs/op");
