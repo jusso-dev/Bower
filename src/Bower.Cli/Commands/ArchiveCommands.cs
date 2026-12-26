@@ -83,7 +83,7 @@ internal static class ArchiveCommands
         long selected = 0;
         await foreach (ArchivedEvent item in archive.ReadAllAsync())
         {
-            JsonObject envelope = JsonNode.Parse(item.Payload)?.AsObject()
+            JsonObject envelope = JsonNode.Parse(item.Payload, documentOptions: new JsonDocumentOptions { MaxDepth = 64 })?.AsObject()
                 ?? throw new InvalidDataException($"Archived event {item.Sequence} is not a JSON object.");
             DateTimeOffset generated = DateTimeOffset.Parse(
                 envelope["timeGenerated"]?.GetValue<string>() ?? string.Empty,
@@ -127,16 +127,23 @@ internal static class ArchiveCommands
                 outcome = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 if (outcome == "400")
                 {
-                    byte[]? errorBytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 64 * 1024, requestTimeout);
-                    if (errorBytes is not null
-                        && Encoding.UTF8.GetString(errorBytes).Contains("archive-replay-collector-mismatch", StringComparison.Ordinal))
+                    try
                     {
-                        outcome = CollectorMismatch;
+                        byte[]? errorBytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 64 * 1024, requestTimeout);
+                        if (errorBytes is not null
+                            && CliOptions.DecodeUtf8WithoutBom(errorBytes).Contains("archive-replay-collector-mismatch", StringComparison.Ordinal))
+                        {
+                            outcome = CollectorMismatch;
+                        }
+                    }
+                    catch (Exception exception) when (exception is IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception))
+                    {
+                        // Keep outcome "400" when the error body stalls or resets.
                     }
                 }
                 else
                 {
-                    await CliOptions.DrainBoundedWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
+                    await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
                 }
             }
             catch (HttpRequestException)

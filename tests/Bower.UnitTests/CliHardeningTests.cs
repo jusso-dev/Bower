@@ -371,6 +371,203 @@ public sealed class CliHardeningTests
         Assert.DoesNotContain(checks, item => item.Detail.Contains("secret", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Doctor_CheckCollectorAsync_PreservesNon2xxStatusOnStalledErrorBodiesAndStripsUtf8Bom()
+    {
+        List<(string Status, string Area, string Detail)> checks = [];
+        using StalledStatusHandler stalledHealth = new(HttpStatusCode.ServiceUnavailable, HttpStatusCode.OK);
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromMilliseconds(150),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            stalledHealth,
+            _ => null);
+        Assert.Contains(checks, item => item.Status == "FAIL" && item.Detail.Contains("HTTP 503", StringComparison.Ordinal));
+        Assert.DoesNotContain(checks, item => item.Detail.Contains("Unreachable:", StringComparison.Ordinal));
+
+        checks.Clear();
+        using StalledStatusHandler stalledStatus = new(HttpStatusCode.OK, HttpStatusCode.Unauthorized);
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromMilliseconds(150),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            stalledStatus,
+            _ => null);
+        Assert.Contains(checks, item => item.Status == "PASS" && item.Detail.Contains("reachable", StringComparison.Ordinal));
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Detail.Contains("HTTP 401", StringComparison.Ordinal));
+        Assert.DoesNotContain(checks, item => item.Detail.Contains("Unreachable:", StringComparison.Ordinal));
+
+        checks.Clear();
+        using BomStatusHandler bomHandler = new();
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            bomHandler,
+            _ => null);
+        Assert.Contains(checks, item => item.Status == "PASS" && item.Detail.Contains("sha256:bom-ok", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Doctor_CheckWefCaBundle_WarnsOnNonCaCertificate()
+    {
+        using TemporaryDirectory temp = new();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        CertificateRequest request = new("CN=leaf-not-ca", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        using X509Certificate2 leaf = request.CreateSelfSigned(now.AddDays(-1), now.AddDays(90));
+        string path = Path.Combine(temp.Path, "leaf.pem");
+        File.WriteAllText(path, leaf.ExportCertificatePem());
+
+        List<(string Status, string Area, string Detail)> checks = [];
+        DoctorCommand.CheckWefCaBundle(
+            path, now,
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)));
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Area == "wef" && item.Detail.Contains("non-CA", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TapAndTop_ErrorCodeAsync_StripsBomRejectsControlCharsAndHandlesBrokenStream()
+    {
+        byte[] bomJson = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"error":"tap-disabled"}""")];
+        using HttpResponseMessage bomResponse = new(HttpStatusCode.NotFound) { Content = new ByteArrayContent(bomJson) };
+        Assert.Equal("tap-disabled", await TapAndTopCommands.ErrorCodeAsync(bomResponse));
+
+        using HttpResponseMessage ctrlResponse = new(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("""{"error":"bad\r\ncode"}""", Encoding.UTF8, "application/json")
+        };
+        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(ctrlResponse));
+
+        using HttpResponseMessage brokenResponse = new(HttpStatusCode.BadGateway)
+        {
+            Content = new StreamContent(new ThrowingStream())
+        };
+        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(brokenResponse));
+    }
+
+    [Fact]
+    public async Task ArchiveReplay_PreservesHttpStatusWhenErrorDrainThrowsIOException()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(TestEvents.Now);
+        Bower.Persistence.SqliteEventStore store = await QueueArchiveTests.CreateStoreAsync(directory, clock, cancellation);
+        await store.EnqueueAsync(
+            new Bower.Abstractions.QueuedEvent(
+                "evt-1",
+                "fp-1",
+                """{"schemaVersion":"1.0.0","eventId":"evt-1","timeGenerated":"2026-05-01T10:00:00+00:00","eventType":"authentication_failure"}""",
+                clock.GetUtcNow()),
+            cancellation);
+        string archiveDir = Path.Combine(directory.Path, "archive");
+        await new Bower.Persistence.QueueArchive(archiveDir, "edge-a", clock).ArchiveAsync(store, cancellation);
+
+        using BrokenBodyStatusHandler brokenUnauthorized = new(HttpStatusCode.Unauthorized);
+        using StringWriter output = new();
+        using StringWriter error = new();
+        int exit = await ArchiveCommands.ReplayAsync(
+            ["--archive", archiveDir, "--collector-url", "http://127.0.0.1:4329"],
+            brokenUnauthorized,
+            output,
+            error);
+
+        Assert.Equal(2, exit);
+        Assert.Contains("\"401\": 1", output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("\"unreachable\"", output.ToString(), StringComparison.Ordinal);
+    }
+
+    private sealed class StalledStatusHandler(HttpStatusCode healthStatus, HttpStatusCode statusCode) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/health", StringComparison.Ordinal))
+            {
+                return Task.FromResult(healthStatus == HttpStatusCode.OK
+                    ? new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"status":"healthy"}""")])
+                    }
+                    : new HttpResponseMessage(healthStatus)
+                    {
+                        Content = new StreamContent(new HangingReadStream())
+                    });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(statusCode)
+            {
+                Content = new StreamContent(new HangingReadStream())
+            });
+        }
+    }
+
+    private sealed class BomStatusHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string json = request.RequestUri!.AbsolutePath.EndsWith("/health", StringComparison.Ordinal)
+                ? """{"status":"healthy"}"""
+                : """{"policy":{"hash":"sha256:bom-ok"},"queue":{"deadLettered":0}}""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(json)])
+            });
+        }
+    }
+
+    private sealed class BrokenBodyStatusHandler(HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StreamContent(new ThrowingStream())
+            });
+    }
+
+    private sealed class HangingReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class ThrowingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("connection reset");
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new IOException("connection reset"));
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class StalledBodyHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

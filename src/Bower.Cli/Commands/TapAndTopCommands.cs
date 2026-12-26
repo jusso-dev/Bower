@@ -158,7 +158,7 @@ internal static class TapAndTopCommands
         using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
         if (!response.IsSuccessStatusCode)
         {
-            await CliOptions.DrainBoundedWithTimeoutAsync(response.Content, 16 * 1024, timeout);
+            await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, timeout);
             throw new InvalidOperationException(response.StatusCode == HttpStatusCode.Unauthorized
                 ? "/v1/status returned HTTP 401: set BOWER_INGEST_TOKEN."
                 : $"/v1/status returned HTTP {(int)response.StatusCode}.");
@@ -166,7 +166,7 @@ internal static class TapAndTopCommands
 
         byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 2 * 1024 * 1024, timeout)
             ?? throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
-        return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 64 });
+        return JsonDocument.Parse(CliOptions.StripUtf8Bom(bytes), new JsonDocumentOptions { MaxDepth = 64 });
     }
 
     internal static string TapRefusal(HttpStatusCode status, string? error) => status switch
@@ -188,14 +188,21 @@ internal static class TapAndTopCommands
                 return null;
             }
 
-            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
-            return document.RootElement.ValueKind == JsonValueKind.Object
+            using JsonDocument document = JsonDocument.Parse(CliOptions.StripUtf8Bom(bytes), new JsonDocumentOptions { MaxDepth = 32 });
+            if (document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("error", out JsonElement error)
-                && error.ValueKind == JsonValueKind.String
-                ? error.GetString()
-                : null;
+                && error.ValueKind == JsonValueKind.String)
+            {
+                string? value = error.GetString();
+                if (!string.IsNullOrWhiteSpace(value) && value.Length <= 128 && !CliOptions.ContainsControlCharacter(value))
+                {
+                    return value;
+                }
+            }
+
+            return null;
         }
-        catch (Exception exception) when (exception is JsonException || CliFailures.IsHttpTimeout(exception))
+        catch (Exception exception) when (exception is JsonException or IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception))
         {
             return null;
         }

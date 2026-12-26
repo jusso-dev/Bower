@@ -351,12 +351,14 @@ internal static class DoctorCommand
         try
         {
             using HttpResponseMessage health = await http.GetAsync("health", HttpCompletionOption.ResponseHeadersRead);
-            string? healthBody = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes, timeout);
             if (!health.IsSuccessStatusCode)
             {
+                await CliOptions.DrainBestEffortWithTimeoutAsync(health.Content, MaximumHealthResponseBytes, timeout);
                 fail("collector", $"/health returned HTTP {(int)health.StatusCode}.");
                 return;
             }
+
+            string? healthBody = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes, timeout);
 
             string? healthStatus = TryParseHealthStatus(healthBody);
             if (healthStatus is not null && !string.Equals(healthStatus, "healthy", StringComparison.OrdinalIgnoreCase))
@@ -375,12 +377,14 @@ internal static class DoctorCommand
             }
 
             using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-            string? statusBody = await ReadBoundedTextAsync(response, MaximumStatusResponseBytes, timeout);
             if (!response.IsSuccessStatusCode)
             {
+                await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, MaximumHealthResponseBytes, timeout);
                 warn("collector", $"/v1/status returned HTTP {(int)response.StatusCode} (set BOWER_INGEST_TOKEN or BOWER_INGEST_TOKEN_FILE for details).");
                 return;
             }
+
+            string? statusBody = await ReadBoundedTextAsync(response, MaximumStatusResponseBytes, timeout);
 
             if (statusBody is null)
             {
@@ -498,7 +502,7 @@ internal static class DoctorCommand
     private static async Task<string?> ReadBoundedTextAsync(HttpResponseMessage response, int maximumBytes, TimeSpan timeout)
     {
         byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, maximumBytes, timeout);
-        return bytes is null ? null : Encoding.UTF8.GetString(bytes);
+        return bytes is null ? null : CliOptions.DecodeUtf8WithoutBom(bytes);
     }
 
     private static string? TryParseHealthStatus(string? body)
@@ -693,6 +697,7 @@ internal static class DoctorCommand
         {
             int expired = 0;
             int expiringSoon = 0;
+            int nonCa = 0;
             DateTimeOffset soonThreshold = now.AddDays(30);
             foreach (X509Certificate2 cert in roots)
             {
@@ -706,12 +711,23 @@ internal static class DoctorCommand
                 {
                     expiringSoon++;
                 }
+
+                X509BasicConstraintsExtension? constraints = cert.Extensions.OfType<X509BasicConstraintsExtension>().FirstOrDefault();
+                if (constraints is not null && !constraints.CertificateAuthority)
+                {
+                    nonCa++;
+                }
             }
 
             if (expired > 0)
             {
                 fail("wef", $"WEF client CA bundle contains {expired} expired or not-yet-valid certificate(s) out of {roots.Count}.");
                 return;
+            }
+
+            if (nonCa > 0)
+            {
+                warn("wef", $"WEF client CA bundle contains {nonCa} non-CA (end-entity) certificate(s) out of {roots.Count}.");
             }
 
             if (expiringSoon > 0)

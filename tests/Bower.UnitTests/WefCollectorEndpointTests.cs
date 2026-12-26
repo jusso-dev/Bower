@@ -107,47 +107,51 @@ public sealed class WefCollectorEndpointTests
         using WefClientCertificateAuthenticator auth = WefClientCertificateAuthenticator.Load(pki.CaBundlePath);
         DateTimeOffset now = DateTimeOffset.UtcNow;
 
-        using X509Certificate2 dnsSanClient = pki.CreateClientCertificate("win-app01.corp.test", addDnsSan: true);
+        using X509Certificate2 dnsSanClient = pki.CreateClientCertificate("win-app01.corp.test", addDnsSan: true, includePrivateKey: false);
         Assert.Equal("win-app01.corp.test", auth.ValidateAndIdentify(dnsSanClient, now));
 
-        using X509Certificate2 cnOnlyClient = pki.CreateClientCertificate("WIN-LEGACY02", addDnsSan: false);
+        using X509Certificate2 cnOnlyClient = pki.CreateClientCertificate("WIN-LEGACY02", addDnsSan: false, includePrivateKey: false);
         Assert.Equal("WIN-LEGACY02", auth.ValidateAndIdentify(cnOnlyClient, now));
 
-        using X509Certificate2 untrustedClient = roguePki.CreateClientCertificate("win-app01.corp.test", addDnsSan: true);
+        using X509Certificate2 untrustedClient = roguePki.CreateClientCertificate("win-app01.corp.test", addDnsSan: true, includePrivateKey: false);
         Assert.Null(auth.ValidateAndIdentify(untrustedClient, now));
 
         using X509Certificate2 expiredClient = pki.CreateClientCertificate(
             "win-expired.corp.test",
             addDnsSan: true,
-            notAfter: now.AddMinutes(-5));
+            notAfter: now.AddMinutes(-5),
+            includePrivateKey: false);
         Assert.Null(auth.ValidateAndIdentify(expiredClient, now));
 
         using X509Certificate2 wrongEkuClient = pki.CreateClientCertificate(
             "win-server-only.corp.test",
             addDnsSan: true,
-            ekuOid: "1.3.6.1.5.5.7.3.1");
+            ekuOid: "1.3.6.1.5.5.7.3.1",
+            includePrivateKey: false);
         Assert.Null(auth.ValidateAndIdentify(wrongEkuClient, now));
 
         // Wildcard DNS SAN must fail closed and never fall back to a benign Subject CN or sibling DNS SAN.
         using X509Certificate2 wildcardSanClient = pki.CreateClientCertificate(
             "win-benign.corp.test",
             addDnsSan: true,
-            dnsSanOverride: "*.corp.test");
+            dnsSanOverride: "*.corp.test",
+            includePrivateKey: false);
         Assert.Null(auth.ValidateAndIdentify(wildcardSanClient, now));
 
         using X509Certificate2 dualWildcardSanClient = pki.CreateClientCertificate(
             "win-benign.corp.test",
             addDnsSan: true,
             dnsSanOverride: "*.corp.test",
-            extraDnsSan: "win-benign.corp.test");
+            extraDnsSan: "win-benign.corp.test",
+            includePrivateKey: false);
         Assert.Null(auth.ValidateAndIdentify(dualWildcardSanClient, now));
 
         // Consecutive dots in hostname fail closed.
-        using X509Certificate2 doubleDotClient = pki.CreateClientCertificate("win..corp.test", addDnsSan: false);
+        using X509Certificate2 doubleDotClient = pki.CreateClientCertificate("win..corp.test", addDnsSan: false, includePrivateKey: false);
         Assert.Null(auth.ValidateAndIdentify(doubleDotClient, now));
 
         // Delimiter or whitespace in CN is rejected so cursor keys cannot collide.
-        using X509Certificate2 colonCnClient = pki.CreateClientCertificate("win:bad", addDnsSan: false);
+        using X509Certificate2 colonCnClient = pki.CreateClientCertificate("win:bad", addDnsSan: false, includePrivateKey: false);
         Assert.Null(auth.ValidateAndIdentify(colonCnClient, now));
 
         // CA certificate itself cannot impersonate a forwarder host.
@@ -638,7 +642,8 @@ public sealed class WefCollectorEndpointTests
             string? dnsSanOverride = null,
             DateTimeOffset? notAfter = null,
             string ekuOid = "1.3.6.1.5.5.7.3.2",
-            string? extraDnsSan = null)
+            string? extraDnsSan = null,
+            bool includePrivateKey = true)
         {
             using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             CertificateRequest req = new($"CN={commonName}", key, HashAlgorithmName.SHA256);
@@ -659,6 +664,11 @@ public sealed class WefCollectorEndpointTests
             DateTimeOffset end = notAfter ?? DateTimeOffset.UtcNow.AddDays(7);
             DateTimeOffset start = end > DateTimeOffset.UtcNow ? DateTimeOffset.UtcNow.AddHours(-1) : end.AddDays(-2);
             using X509Certificate2 issued = req.Create(CaCertificate, start, end, RandomNumberGenerator.GetBytes(8));
+            if (!includePrivateKey)
+            {
+                return X509CertificateLoader.LoadCertificate(issued.RawData);
+            }
+
             using X509Certificate2 withKey = issued.CopyWithPrivateKey(key);
             return X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pkcs12), null);
         }

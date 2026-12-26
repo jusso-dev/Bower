@@ -254,6 +254,45 @@ internal static partial class CliOptions
         }
     }
 
+    /// <summary>
+    /// Best-effort bounded drain for keep-alive reuse after a status code has already been
+    /// received; stalled or reset response bodies never mask the HTTP status code.
+    /// </summary>
+    public static async Task DrainBestEffortWithTimeoutAsync(
+        HttpContent content,
+        int maximumBytes,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await DrainBoundedWithTimeoutAsync(content, maximumBytes, timeout, cancellationToken);
+        }
+        catch (Exception exception) when ((exception is IOException or HttpRequestException && !cancellationToken.IsCancellationRequested)
+            || CliFailures.IsHttpTimeout(exception))
+        {
+            // Keep-alive draining is best effort and must not hide the HTTP status code.
+        }
+    }
+
+    /// <summary>Decodes UTF-8 bytes, stripping a leading UTF-8 BOM if present.</summary>
+    public static string DecodeUtf8WithoutBom(byte[] bytes)
+    {
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        return System.Text.Encoding.UTF8.GetString(span);
+    }
+
+    /// <summary>Returns <paramref name="bytes"/> without a leading UTF-8 BOM if present.</summary>
+    public static ReadOnlyMemory<byte> StripUtf8Bom(byte[] bytes) =>
+        bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsMemory(3)
+            : bytes;
+
     private static TaskCanceledException CreateBodyTimeoutException(TimeSpan timeout, Exception inner) =>
         new(
             $"The response body was canceled due to the configured timeout of {timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds elapsing.",

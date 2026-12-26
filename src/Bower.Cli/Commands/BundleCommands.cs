@@ -233,7 +233,7 @@ internal static class BundleCommands
                 using StringContent content = new(payload, Encoding.UTF8, "application/json");
                 using HttpRequestMessage post = new(HttpMethod.Post, "v1/events") { Content = content };
                 using HttpResponseMessage response = await client.SendAsync(post, HttpCompletionOption.ResponseHeadersRead);
-                await CliOptions.DrainBoundedWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
+                await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
                 string code = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 collectorResponses[code] = collectorResponses.GetValueOrDefault(code) + 1;
                 if (!response.IsSuccessStatusCode)
@@ -261,7 +261,7 @@ internal static class BundleCommands
             using StringContent content = new(reportJson, Encoding.UTF8, "application/json");
             using HttpRequestMessage post = new(HttpMethod.Post, "api/fleet/offline-import") { Content = content };
             using HttpResponseMessage response = await mgmt.SendAsync(post, HttpCompletionOption.ResponseHeadersRead);
-            await CliOptions.DrainBoundedWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
+            await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
             managementStatus = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
             if (!response.IsSuccessStatusCode)
             {
