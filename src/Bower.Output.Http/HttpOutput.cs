@@ -82,7 +82,10 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             }
         }
 
-        client = new HttpClient(handler ?? CreateHandler(options)) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+        client = new HttpClient(handler ?? CreateHandler(options), disposeHandler: handler is null)
+        {
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan
+        };
     }
 
     public string Id => options.Id;
@@ -582,6 +585,7 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             UseProxy = options.Endpoint.Scheme == Uri.UriSchemeHttps,
             // A redirect is a misconfigured URL; it would also resend the token elsewhere.
             AllowAutoRedirect = false,
+            UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             ConnectTimeout = options.Timeout < TimeSpan.FromSeconds(10) ? options.Timeout : TimeSpan.FromSeconds(10)

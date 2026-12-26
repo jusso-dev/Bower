@@ -239,7 +239,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         this.operationTimeout = operationTimeout ?? TimeSpan.FromSeconds(15);
         if (httpClient is null)
         {
-            this.httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+            this.httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
             {
                 Timeout = Timeout.InfiniteTimeSpan
             };

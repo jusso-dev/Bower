@@ -723,7 +723,8 @@ public sealed class StoragePressureTests
         // No MaintainAsync: once the rate limit allows, the write path truncates the WAL itself.
         clock.Advance(TimeSpan.FromSeconds(10));
         Assert.True((await store.EnqueueAsync(Event("after-reader"), Cancellation)).Enqueued);
-        Assert.True(new FileInfo(path + "-wal").Length < store.StorageReserveBytes);
+        FileInfo wal = new(path + "-wal");
+        Assert.True(!wal.Exists || wal.Length < store.StorageReserveBytes);
         Assert.True((await store.VerifyLedgerAsync(Cancellation)).Intact);
     }
 

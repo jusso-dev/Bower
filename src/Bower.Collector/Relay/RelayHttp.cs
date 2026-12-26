@@ -41,6 +41,8 @@ public sealed class RelayHttp : IDisposable
     {
         SocketsHttpHandler handler = new()
         {
+            AllowAutoRedirect = false,
+            UseCookies = false,
             UseProxy = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             ConnectTimeout = TimeSpan.FromSeconds(10)

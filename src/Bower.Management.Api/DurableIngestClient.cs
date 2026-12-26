@@ -95,7 +95,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             scope = new TokenRequestContext([scopeValue]);
         }
 
-        HttpClient client = httpClient ?? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+        HttpClient client = httpClient ?? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             Timeout = TimeSpan.FromSeconds(20)
         };

@@ -328,7 +328,7 @@ internal static class DoctorCommand
             return;
         }
 
-        using HttpClient http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: handler is null)
+        using HttpClient http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: handler is null)
         {
             BaseAddress = baseAddress,
             Timeout = timeout

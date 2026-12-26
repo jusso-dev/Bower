@@ -67,7 +67,7 @@ internal static class ArchiveCommands
         string collector = CliOptions.Required(args, "--collector-url");
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector-url");
         using HttpClient client = new(
-            handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+            handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false },
             disposeHandler: handler is null)
         {
             BaseAddress = collectorUri,

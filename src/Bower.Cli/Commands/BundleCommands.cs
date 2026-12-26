@@ -184,7 +184,7 @@ internal static class BundleCommands
         if (!dryRun && !string.IsNullOrWhiteSpace(collectorUrl))
         {
             Uri collectorBase = ParseHttpBaseUrl(collectorUrl, "--collector-url");
-            using HttpClient client = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: handler is null)
+            using HttpClient client = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: handler is null)
             {
                 BaseAddress = collectorBase,
                 Timeout = TimeSpan.FromSeconds(30)
@@ -210,7 +210,7 @@ internal static class BundleCommands
         if (!dryRun && !string.IsNullOrWhiteSpace(managementUrl))
         {
             Uri managementBase = ParseHttpBaseUrl(managementUrl, "--management-url");
-            using HttpClient mgmt = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: handler is null)
+            using HttpClient mgmt = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: handler is null)
             {
                 BaseAddress = managementBase,
                 Timeout = TimeSpan.FromSeconds(30)

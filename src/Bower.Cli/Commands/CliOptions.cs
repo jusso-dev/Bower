@@ -203,7 +203,7 @@ internal static partial class CliOptions
 
     /// <summary>Creates a CLI <see cref="HttpClient"/> that never follows HTTP redirects with bearer tokens.</summary>
     public static HttpClient CreateHttpClient(Uri? baseAddress, TimeSpan timeout) =>
-        new(new SocketsHttpHandler { AllowAutoRedirect = false }, disposeHandler: true)
+        new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: true)
         {
             BaseAddress = baseAddress,
             Timeout = timeout

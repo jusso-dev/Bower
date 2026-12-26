@@ -29,7 +29,7 @@ try
     {
         client.BaseAddress = settings.CollectorUrl;
         client.Timeout = TimeSpan.FromSeconds(10);
-    }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+    }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
     builder.Services.AddSingleton(services => new CollectorClient(
         services.GetRequiredService<IHttpClientFactory>().CreateClient("bower-collector"),
         settings.IngestToken));

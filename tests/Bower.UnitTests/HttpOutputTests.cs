@@ -1001,6 +1001,44 @@ public sealed class HttpOutputTests
         });
     }
 
+    [Fact]
+    public void CreateHandler_DisablesRedirectsAndCookies_AndDisposePreservesInjectedHandler()
+    {
+        HttpOutputOptions options = new()
+        {
+            Endpoint = new Uri("https://hec.example.test/services/collector/event"),
+            Format = HttpOutputFormat.Ndjson,
+            HecHost = "edge-01"
+        };
+        using SocketsHttpHandler created = HttpOutput.CreateHandler(options);
+        Assert.False(created.AllowAutoRedirect);
+        Assert.False(created.UseCookies);
+
+        TrackingHandler injected = new();
+        using (HttpOutput output = new(options, VectorToken, injected))
+        {
+            Assert.Equal("http", output.Id);
+        }
+
+        Assert.False(injected.Disposed);
+        injected.Dispose();
+        Assert.True(injected.Disposed);
+    }
+
+    private sealed class TrackingHandler : HttpMessageHandler
+    {
+        public bool Disposed { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
     private sealed class StalledBodyHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

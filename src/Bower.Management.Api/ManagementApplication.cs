@@ -280,6 +280,7 @@ public static class ManagementApplication
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
+                UseCookies = false,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(10)
             });
         builder.Services.AddSingleton<IAlertNotificationChannel, TeamsWebhookAlertChannel>();

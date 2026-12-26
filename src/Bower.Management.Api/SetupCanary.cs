@@ -120,6 +120,7 @@ internal sealed class SetupEvidenceClientFactory : ISetupEvidenceClientFactory, 
     private readonly HttpClient http = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
+        UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(10)
     })
     {

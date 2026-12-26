@@ -39,11 +39,9 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         if (clientOptions is null)
         {
             // Bound HTTP connection pool lifetime so long-running collectors recycle sockets cleanly
-            // and follow DNS/VIP changes without accumulating stale handles.
-            ownedHttpClient = new HttpClient(new SocketsHttpHandler
-            {
-                PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-            });
+            // and follow DNS/VIP changes without accumulating stale handles. Disable redirects and
+            // cookies so bearer tokens and telemetry batches can never follow a redirect or store cookies.
+            ownedHttpClient = new HttpClient(CreateHttpHandler(), disposeHandler: true);
             clientOptions = new LogsIngestionClientOptions
             {
                 Transport = new HttpClientTransport(ownedHttpClient)
@@ -56,6 +54,13 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
     }
 
     public void Dispose() => ownedHttpClient?.Dispose();
+
+    internal static SocketsHttpHandler CreateHttpHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+    };
 
     public string Id => options.Id;
 

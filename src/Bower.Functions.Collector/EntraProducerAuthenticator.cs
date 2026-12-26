@@ -89,6 +89,7 @@ internal sealed class EntraJwtValidator
         new(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
+            UseCookies = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(10)
         })
         {

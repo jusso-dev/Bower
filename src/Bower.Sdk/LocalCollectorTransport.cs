@@ -23,6 +23,7 @@ internal sealed class LocalCollectorTransport : IDisposable
             // Never route cleartext loopback traffic (and IngestToken) through HTTP_PROXY.
             UseProxy = string.Equals(baseAddress.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase),
             AllowAutoRedirect = false,
+            UseCookies = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5)
         };
         client = new HttpClient(handler, disposeHandler: true)

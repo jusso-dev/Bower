@@ -650,6 +650,15 @@ public sealed class AzureLogsIngestionOutputTests
             ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }
 
+    [Fact]
+    public void CreateHttpHandler_DisablesRedirectsAndCookiesAndBoundsPoolLifetime()
+    {
+        using SocketsHttpHandler handler = AzureLogsIngestionOutput.CreateHttpHandler();
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+        Assert.Equal(TimeSpan.FromMinutes(10), handler.PooledConnectionLifetime);
+    }
+
     private sealed class ThrowingHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

@@ -23,6 +23,7 @@ public static class ManagementHttp
         SocketsHttpHandler handler = new()
         {
             AllowAutoRedirect = false,
+            UseCookies = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5)
         };
         if (settings.ManagementProxy is not null)

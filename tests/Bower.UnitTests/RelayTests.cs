@@ -564,6 +564,21 @@ public sealed class RelayUnitTests
         return Encoding.UTF8.GetBytes(json.Append("]}").ToString());
     }
 
+    [Fact]
+    public void RelayHttp_CreateBatchHandler_DisablesRedirectsCookiesAndProxy()
+    {
+        using TemporaryDirectory directory = new();
+        RelayPki pki = new(directory.Path);
+        var client = pki.CreateClient("edge-01");
+        CollectorSettings settings = RelayHosts.Downstream(directory.Path, pki, client, 4443);
+        using RelayHttp relayHttp = new(settings);
+        using SocketsHttpHandler handler = relayHttp.CreateBatchHandler();
+
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+        Assert.False(handler.UseProxy);
+    }
+
     private sealed class FakeRelay(Func<string, (HttpStatusCode Status, string Body, TimeSpan? RetryAfter)> respond, string? rawRetryAfter = null)
         : HttpMessageHandler
     {

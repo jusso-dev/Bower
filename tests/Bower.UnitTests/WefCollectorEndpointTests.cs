@@ -295,13 +295,21 @@ public sealed class WefCollectorEndpointTests
         }
 
         // 8. Oversized request body (> 2 MiB) is rejected with 413.
+        // Use Expect: 100-continue (as WinHTTP does for large bodies) so Kestrel replies with
+        // the 413 SOAP fault before the client writes >2 MiB into a closing TLS socket.
         byte[] oversized = new byte[WefSoapLimits.MaximumEnvelopeBytes + 1024];
         Array.Fill(oversized, (byte)'A');
-        using ByteArrayContent oversizedContent = new(oversized);
-        oversizedContent.Headers.ContentType = MediaTypeHeaderValue.Parse(WefSubscriptionEndpointHandler.SoapMediaType);
-        using (HttpResponseMessage tooLarge = await client.PostAsync(WefListener.WsmanPath, oversizedContent, cancellation))
+        using HttpRequestMessage oversizedRequest = new(HttpMethod.Post, WefListener.WsmanPath)
+        {
+            Content = new ByteArrayContent(oversized)
+        };
+        oversizedRequest.Headers.ExpectContinue = true;
+        oversizedRequest.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(WefSubscriptionEndpointHandler.SoapMediaType);
+        using (HttpResponseMessage tooLarge = await client.SendAsync(oversizedRequest, cancellation))
         {
             Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+            string faultXml = await tooLarge.Content.ReadAsStringAsync(cancellation);
+            Assert.Contains(WefSoapFailures.EnvelopeTooLarge, faultXml, StringComparison.Ordinal);
         }
     }
 
