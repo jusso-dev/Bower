@@ -539,19 +539,19 @@ internal static partial class SetupEndpoints
 
     // Resource group names cannot start with '.', so no path segment can be '.' or '..'.
     [GeneratedRegex(
-        @"^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9_()-][A-Za-z0-9._()-]{0,89}/providers/Microsoft\.OperationalInsights/workspaces/[A-Za-z0-9][A-Za-z0-9-]{2,62}$",
+        @"^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9_()-][A-Za-z0-9._()-]{0,89}/providers/Microsoft\.OperationalInsights/workspaces/[A-Za-z0-9][A-Za-z0-9-]{2,62}\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex WorkspaceResourceIdPattern();
 
     [GeneratedRegex(
-        @"^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9_()-][A-Za-z0-9._()-]{0,89}/providers/Microsoft\.Insights/dataCollectionRules/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+        @"^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9_()-][A-Za-z0-9._()-]{0,89}/providers/Microsoft\.Insights/dataCollectionRules/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex DcrResourceIdPattern();
 
     // The same rule EvidenceRunner applies to --table.
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,62}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,62}\z", RegexOptions.CultureInvariant)]
     private static partial Regex TablePattern();
 
-    [GeneratedRegex("^[0-9a-f]{32}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9a-f]{32}\z", RegexOptions.CultureInvariant)]
     private static partial Regex RunIdPattern();
 }

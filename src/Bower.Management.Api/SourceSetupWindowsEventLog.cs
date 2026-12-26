@@ -87,6 +87,6 @@ internal sealed partial class WindowsEventLogSourceSetup : SourceSetupType
         ["eventOutcomeReason"] = "InvalidCredentials"
     };
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,62}$")]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,62}\z")]
     private static partial Regex SubscriptionPattern();
 }

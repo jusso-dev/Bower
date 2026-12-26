@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Authentication;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
@@ -60,6 +61,8 @@ public static class ManagementApplication
         {
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = 1_048_576;
+            options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
+            options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(60);
         });
         // Prevent HttpClient Information logs from printing secret webhook URLs or query strings.
         builder.Logging.AddFilter("System.Net.Http", LogLevel.Warning);
@@ -277,13 +280,18 @@ public static class ManagementApplication
         builder.Services.AddSingleton(AlertNotificationOptions.FromConfiguration(builder.Configuration));
         builder.Services.AddHttpClient(TeamsWebhookAlertChannel.HttpClientName, client =>
             client.Timeout = TimeSpan.FromSeconds(15))
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            .ConfigurePrimaryHttpMessageHandler(() =>
             {
-                AllowAutoRedirect = false,
-                AutomaticDecompression = System.Net.DecompressionMethods.None,
-                ConnectTimeout = TimeSpan.FromSeconds(10),
-                UseCookies = false,
-                PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+                SocketsHttpHandler handler = new()
+                {
+                    AllowAutoRedirect = false,
+                    AutomaticDecompression = System.Net.DecompressionMethods.None,
+                    ConnectTimeout = TimeSpan.FromSeconds(10),
+                    UseCookies = false,
+                    PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+                };
+                handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+                return handler;
             });
         builder.Services.AddSingleton<IAlertNotificationChannel, TeamsWebhookAlertChannel>();
         builder.Services.AddSingleton<IAlertNotificationChannel, SmtpEmailAlertChannel>();

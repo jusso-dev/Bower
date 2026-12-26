@@ -26,17 +26,20 @@ internal static class PrivacyProfileForm
             {
                 // Strict collector validation comes before reading the representation tree.
                 _ = PrivacyProfileInspector.Load(request.Content);
+                string normalizedContent = request.Content.StartsWith('\uFEFF') ? request.Content[1..] : request.Content;
                 YamlStream stream = new();
-                stream.Load(new StringReader(request.Content));
+                stream.Load(new StringReader(normalizedContent));
                 YamlMappingNode root = (YamlMappingNode)stream.Documents[0].RootNode;
                 YamlMappingNode metadata = (YamlMappingNode)root.Children[new YamlScalarNode("metadata")];
                 if (request.Form is { } form)
                 {
-                    if (form.Id is not { Length: > 0 and <= 128 }
-                        || form.Version is not { Length: > 0 and <= 64 }
-                        || form.Description is not { Length: <= 2000 }
+                    if (form.Id is not { Length: > 0 and <= 128 } || form.Id.Any(char.IsControl)
+                        || form.Version is not { Length: > 0 and <= 64 } || form.Version.Any(char.IsControl)
+                        || form.Description is not { Length: <= 2000 } || form.Description.Contains('\0', StringComparison.Ordinal)
                         || form.Fields is null || form.Fields.Count > 128
-                        || form.Fields.Any(field => field is null || field.Path is not { Length: > 0 and <= 256 }
+                        || form.Fields.Any(field => field is null
+                            || field.Path is not { Length: > 0 and <= 256 }
+                            || field.Path.Any(char.IsControl)
                             || field.Action is not ("replace" or "mask" or "hmac" or "truncate" or "remove" or "allow" or "alertonly" or "sha256" or "encrypt")))
                     {
                         return Results.BadRequest(new ErrorResponse("Use a profile name, a version and at most 128 supported field rules."));

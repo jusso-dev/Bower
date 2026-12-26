@@ -409,6 +409,6 @@ internal sealed partial class FileTailSourceSetup : SourceSetupType
     private static bool IsVarRun(string path) =>
         path == "/var/run" || path.StartsWith("/var/run/", StringComparison.Ordinal);
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,62}$")]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,62}\z")]
     private static partial Regex InputPattern();
 }

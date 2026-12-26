@@ -35,7 +35,7 @@ public static class CustomLogSampleReader
                 "Server path input is disabled. Configure BOWER_CUSTOM_LOG_ROOTS.");
         }
 
-        if (input.Path!.Contains('\0', StringComparison.Ordinal))
+        if (input.Path!.Any(char.IsControl))
         {
             throw new CustomLogInputException("Server path is invalid.");
         }

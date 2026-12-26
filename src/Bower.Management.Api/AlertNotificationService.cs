@@ -153,9 +153,9 @@ public sealed class AlertNotificationOptions
 
             int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
             string value = Encoding.UTF8.GetString(buffer, offset, total - offset).Trim();
-            if (string.IsNullOrEmpty(value))
+            if (string.IsNullOrEmpty(value) || value.Any(char.IsControl))
             {
-                throw new InvalidOperationException($"{settingName} file must not be empty.");
+                throw new InvalidOperationException($"{settingName} file must contain a non-empty value without control characters.");
             }
 
             return value;
