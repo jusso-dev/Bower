@@ -121,7 +121,9 @@ internal sealed class EntraJwtValidator
         }
 
         string token = authorizationHeader[prefix.Length..].Trim();
-        if (token.Length == 0 || token.Length > EntraProducerAuthenticator.MaximumTokenLength)
+        if (token.Length == 0
+            || token.Length > EntraProducerAuthenticator.MaximumTokenLength
+            || token.Any(char.IsControl))
         {
             return (null, AuthenticationFailure.Invalid);
         }

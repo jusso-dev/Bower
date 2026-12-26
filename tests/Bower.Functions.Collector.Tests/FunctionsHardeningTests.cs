@@ -163,6 +163,42 @@ public sealed class FunctionsHardeningTests
         Assert.Equal(200, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Control_chars_non_object_ingest_and_metadata_sanitization_are_hardened()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FunctionSettings valid = Harness.Settings();
+        Assert.Throws<InvalidOperationException>(() => (valid with { EntraAudience = "aud\0bad" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { OperatorAudience = "op\0bad" }).Validate());
+        Assert.Throws<InvalidOperationException>(() =>
+            (valid with { PolicySources = valid.PolicySources with { PrivacyHmacKeyId = "k1\nbad" } }).Validate());
+
+        using Harness harness = new(
+            durableQueue: new NoOpDurableBroker(),
+            operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+
+        // Non-object JSON body is denied at authorization before revealing schema details.
+        CollectorResponse arrayResp = await harness.PostAsync("[]", harness.Entra.Token());
+        Assert.Equal(403, arrayResp.StatusCode);
+
+        // Control characters in replay reason filter return 400.
+        using MemoryStream badReplayBody = new(Encoding.UTF8.GetBytes("""{"reason":"bad\nreason","maxCount":5}"""));
+        CollectorResponse badReplay = await harness.Collector.ReplayDeadLettersAsync(
+            new IngestRequest(null, "application/json", badReplayBody.Length, badReplayBody), ct);
+        Assert.Equal(400, badReplay.StatusCode);
+
+        // Control characters in bearer token fail closed immediately as Invalid.
+        using TestEntra entra = new();
+        AuthenticationOutcome badToken = await entra.Authenticator().AuthenticateAsync("Bearer tok\0en", ct);
+        Assert.Equal(AuthenticationFailure.Invalid, badToken.Failure);
+
+        // ServiceBus metadata sanitization strips control chars and bounds length.
+        Assert.False(ServiceBusEnvelopeCodec.TryDecode(null, 1024, out _));
+        Assert.Equal("line1 line2", AzureServiceBusIngestBroker.SanitizeMetadataText("line1\r\nline2", 64, "unknown"));
+        Assert.Equal("unknown", AzureServiceBusIngestBroker.SanitizeMetadataText("\r\n\t", 64, "unknown"));
+        Assert.Equal(10, AzureServiceBusIngestBroker.SanitizeMetadataText(new string('x', 50), 10, "unknown").Length);
+    }
+
     private sealed class NoOpDurableBroker : IDurableIngestBroker
     {
         public string QueueName => "bower-events";

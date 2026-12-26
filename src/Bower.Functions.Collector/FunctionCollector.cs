@@ -253,6 +253,11 @@ public sealed partial class FunctionCollector(
             return Error(400, "Reason filter exceeds the 128 character limit.");
         }
 
+        if (replayRequest.Reason is not null && replayRequest.Reason.Any(char.IsControl))
+        {
+            return Error(400, "Reason filter must not contain control characters.");
+        }
+
         try
         {
             DurableDeadLetterReplayResult result = await durableQueue.ReplayDeadLettersAsync(
@@ -302,7 +307,10 @@ public sealed partial class FunctionCollector(
         string candidateJson;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(StrictUtf8.GetString(body));
+            using JsonDocument document = JsonDocument.Parse(
+                StrictUtf8.GetString(body),
+                new JsonDocumentOptions { MaxDepth = 64 });
+
             // Same exact producer identity tuples as the HTTP collector; missing scope denies,
             // before redaction, policy, privacy alerts or delivery.
             if (!authorization.IsAuthorized(producer, document.RootElement))

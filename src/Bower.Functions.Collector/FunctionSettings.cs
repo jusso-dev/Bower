@@ -215,7 +215,8 @@ public sealed record FunctionSettings
             }
 
             if (string.IsNullOrWhiteSpace(EntraAudience) || EntraAudience.Length > 256
-                || EntraAudience.Any(char.IsWhiteSpace) || EntraAudience.Contains('*', StringComparison.Ordinal))
+                || EntraAudience.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+                || EntraAudience.Contains('*', StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
                     "BOWER_ENTRA_AUDIENCE must be the exact ingest application (client) ID.");
@@ -295,8 +296,16 @@ public sealed record FunctionSettings
                 $"BOWER_DELIVERY_TIMEOUT_SECONDS must be between {MinimumDeliveryTimeoutSeconds} and {MaximumDeliveryTimeoutSeconds}."));
         }
 
+        if (string.IsNullOrWhiteSpace(PolicySources.PrivacyHmacKeyId)
+            || PolicySources.PrivacyHmacKeyId.Length > 128
+            || PolicySources.PrivacyHmacKeyId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+        {
+            throw new InvalidOperationException("BOWER_PRIVACY_HMAC_KEY_ID must be 1-128 non-whitespace, non-control characters.");
+        }
+
         if (OperatorAudience is not null && (string.IsNullOrWhiteSpace(OperatorAudience) || OperatorAudience.Length > 256
-            || OperatorAudience.Any(char.IsWhiteSpace) || OperatorAudience.Contains('*', StringComparison.Ordinal)))
+            || OperatorAudience.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+            || OperatorAudience.Contains('*', StringComparison.Ordinal)))
         {
             throw new InvalidOperationException(
                 "BOWER_OPERATOR_AUDIENCE must be an exact application (client) ID or URI without wildcards.");
@@ -311,7 +320,7 @@ public sealed record FunctionSettings
         if (ServiceBusNamespace is not null)
         {
             if (ServiceBusNamespace.Length is < 4 or > 256
-                || ServiceBusNamespace.Any(char.IsWhiteSpace)
+                || ServiceBusNamespace.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
                 || ServiceBusNamespace.Contains("Endpoint=", StringComparison.OrdinalIgnoreCase)
                 || ServiceBusNamespace.Contains("SharedAccessKey", StringComparison.OrdinalIgnoreCase)
                 || ServiceBusNamespace.Contains(';', StringComparison.Ordinal)
