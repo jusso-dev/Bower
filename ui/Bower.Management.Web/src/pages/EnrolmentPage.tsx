@@ -1,5 +1,5 @@
 import { KeyRound, Ticket } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { useApi } from "../api";
 import { CopyButton, EmptyState, Page, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
@@ -26,22 +26,26 @@ export function EnrolmentPage() {
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
+  const refreshInFlight = useRef(false);
+  const busyInFlight = useRef(false);
 
   async function refreshAll() {
-    if (refreshing) {
+    if (refreshInFlight.current) {
       return;
     }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await Promise.all([tokens.revalidate(), credentials.revalidate()]);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) {
+    if (busyInFlight.current) {
       return;
     }
     const formElement = event.currentTarget;
@@ -58,6 +62,7 @@ export function EnrolmentPage() {
       setMessage({ tone: "danger", text: "Enter a whole number of hours between 1 and 168." });
       return;
     }
+    busyInFlight.current = true;
     setBusy(true);
     setMessage(null);
     try {
@@ -79,13 +84,14 @@ export function EnrolmentPage() {
         text: error instanceof Error ? error.message : "Could not create the token."
       });
     } finally {
+      busyInFlight.current = false;
       setBusy(false);
     }
   }
 
   async function revoke(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!revoking || busy) {
+    if (!revoking || busyInFlight.current) {
       return;
     }
     const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
@@ -97,6 +103,7 @@ export function EnrolmentPage() {
       revoking.kind === "token"
         ? `/api/enrolment-tokens/${encodeURIComponent(revoking.id)}/revoke`
         : `/api/collectors/${encodeURIComponent(revoking.collectorId)}/credentials/${encodeURIComponent(revoking.id)}/revoke`;
+    busyInFlight.current = true;
     setBusy(true);
     setMessage(null);
     try {
@@ -116,6 +123,7 @@ export function EnrolmentPage() {
         text: error instanceof Error ? error.message : "Could not revoke."
       });
     } finally {
+      busyInFlight.current = false;
       setBusy(false);
     }
   }

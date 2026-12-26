@@ -1,5 +1,5 @@
 import { CheckCircle2, Eye, Send } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { useApi } from "../api";
 import type {
   PrivacyProfilePreview,
@@ -51,6 +51,7 @@ export function PrivacyProfileEditor({
   const [preview, setPreview] = useState<PrivacyProfilePreview | null>(null);
   const [busy, setBusy] = useState<"validate" | "preview" | "submit" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const busyInFlight = useRef(false);
 
   function updateContent(value: string) {
     setContent(value);
@@ -60,6 +61,10 @@ export function PrivacyProfileEditor({
   }
 
   async function validate() {
+    if (busyInFlight.current) {
+      return;
+    }
+    busyInFlight.current = true;
     setBusy("validate");
     setError(null);
     try {
@@ -72,11 +77,15 @@ export function PrivacyProfileEditor({
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Validation failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(null);
     }
   }
 
   async function runPreview() {
+    if (busyInFlight.current) {
+      return;
+    }
     if (!sample.trim()) {
       setError("Enter a sample JSON event before previewing.");
       return;
@@ -85,6 +94,7 @@ export function PrivacyProfileEditor({
       setError("Preview sample cannot exceed 64 KiB.");
       return;
     }
+    busyInFlight.current = true;
     setBusy("preview");
     setError(null);
     try {
@@ -97,12 +107,16 @@ export function PrivacyProfileEditor({
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Preview failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(null);
     }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busyInFlight.current) {
+      return;
+    }
     const summary = changeSummary.trim();
     if (!content.trim()) {
       setError("Enter privacy profile YAML before submitting.");
@@ -112,6 +126,7 @@ export function PrivacyProfileEditor({
       setError("Enter a change summary before submitting for review.");
       return;
     }
+    busyInFlight.current = true;
     setBusy("submit");
     setError(null);
     try {
@@ -123,6 +138,7 @@ export function PrivacyProfileEditor({
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Submission failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(null);
     }
   }

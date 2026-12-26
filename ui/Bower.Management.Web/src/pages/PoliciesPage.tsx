@@ -1,5 +1,5 @@
 import { ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import { CopyButton } from "../components/SourcePlanView";
 import { Page, ResourceState } from "../components/ui";
@@ -90,15 +90,19 @@ export function PoliciesPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const refreshInFlight = useRef(false);
+  const previewInFlight = useRef(false);
 
   async function refreshTemplates() {
-    if (refreshing) {
+    if (refreshInFlight.current) {
       return;
     }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await templates.revalidate();
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }
@@ -139,7 +143,7 @@ export function PoliciesPage() {
   }, [api, baselineContent]);
 
   async function previewChanges() {
-    if (!form || !baselineContent || busy) return;
+    if (!form || !baselineContent || busy || previewInFlight.current) return;
     if (!form.id.trim() || !form.version.trim() || form.eventTypes.length === 0) {
       setError("Enter a policy ID, version, and at least one event type before checking.");
       setStatusMessage(null);
@@ -179,6 +183,7 @@ export function PoliciesPage() {
         return;
       }
     }
+    previewInFlight.current = true;
     setBusy(true);
     setError(null);
     setStatusMessage(null);
@@ -200,6 +205,7 @@ export function PoliciesPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Policy check failed.");
     } finally {
+      previewInFlight.current = false;
       setBusy(false);
     }
   }

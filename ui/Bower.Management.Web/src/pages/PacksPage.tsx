@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound, Package, ShieldAlert, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { EmptyState, Page, ResourceState } from "../components/ui";
@@ -25,17 +25,27 @@ export function PacksPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<PackInstallRequestRecord | null>(null);
+  const refreshInFlight = useRef(false);
+  const submitInFlight = useRef(false);
 
   async function refreshAll() {
+    if (refreshInFlight.current) {
+      return;
+    }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await Promise.all([gallery.revalidate(), requests.revalidate()]);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }
 
   function startInstall(pack: PackGalleryItem, defaultGroup: string) {
+    if (submitInFlight.current) {
+      return;
+    }
     setInstallingKey(`${pack.id}@${pack.version}`);
     setTargetEnvironment(defaultGroup);
     setReason("");
@@ -44,7 +54,7 @@ export function PacksPage() {
   }
 
   async function submitInstall(pack: PackGalleryItem) {
-    if (!pack.id || !pack.version) {
+    if (submitInFlight.current || !pack.id || !pack.version) {
       return;
     }
     if (!targetEnvironment.trim()) {
@@ -55,6 +65,7 @@ export function PacksPage() {
       setError("Enter a short reason before submitting for approval.");
       return;
     }
+    submitInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -73,6 +84,7 @@ export function PacksPage() {
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Could not submit pack install request.");
     } finally {
+      submitInFlight.current = false;
       setBusy(false);
     }
   }

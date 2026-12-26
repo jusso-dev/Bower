@@ -1,5 +1,5 @@
 import { Download, KeyRound, ShieldCheck } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { useApi } from "../api";
 import { ResourceState, VersionStatusBadge } from "../components/ui";
 import { useResource } from "../hooks/useResource";
@@ -54,6 +54,12 @@ export function PrivacyProfileVersionPanel({
         )}
       </div>
       <div className="sheet-body">
+        {detail.refreshError && detail.data && (
+          <div className="alert" role="status">
+            <strong>Version details may be out of date.</strong>{" "}
+            <span>Could not refresh ({detail.refreshError}). Showing the last loaded snapshot.</span>
+          </div>
+        )}
         <ResourceState loading={detail.loading} error={detail.error} data={detail.data} onRetry={() => void detail.reload()}>
           {(version) => (
             <div className="version-detail">
@@ -144,6 +150,7 @@ function ReviewSection({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyInFlight = useRef(false);
 
   if (version.status !== "PendingReview" || !access) {
     return null;
@@ -172,11 +179,15 @@ function ReviewSection({
   }
 
   async function decide(action: "approve" | "reject") {
+    if (busyInFlight.current) {
+      return;
+    }
     const trimmed = reason.trim();
     if (!trimmed) {
       setError("Enter a reason before recording the decision.");
       return;
     }
+    busyInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -191,6 +202,7 @@ function ReviewSection({
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Decision failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(false);
     }
   }
@@ -264,6 +276,7 @@ function AssignSection({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const assignInFlight = useRef(false);
 
   if (version.status !== "Approved" || !access) {
     return null;
@@ -284,6 +297,9 @@ function AssignSection({
 
   async function assign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (assignInFlight.current) {
+      return;
+    }
     const trimmed = reason.trim();
     if (!selected.length) {
       setError("Select at least one collector.");
@@ -293,37 +309,42 @@ function AssignSection({
       setError("Enter a reason before assigning.");
       return;
     }
+    assignInFlight.current = true;
     setBusy(true);
     setError(null);
     onResults([]);
     const outcome: AssignResult[] = [];
-    for (const collectorId of selected) {
-      try {
-        await api<Collector>(
-          `/api/collectors/${encodeURIComponent(collectorId)}/privacy-profile`,
-          {
-            method: "POST",
-            body: JSON.stringify({ versionId: version.id, reason: trimmed })
-          }
-        );
-        outcome.push({ collectorId, ok: true, message: "Assigned" });
-      } catch (requestError) {
-        outcome.push({
-          collectorId,
-          ok: false,
-          message: requestError instanceof Error ? requestError.message : "Assignment failed."
-        });
+    try {
+      for (const collectorId of selected) {
+        try {
+          await api<Collector>(
+            `/api/collectors/${encodeURIComponent(collectorId)}/privacy-profile`,
+            {
+              method: "POST",
+              body: JSON.stringify({ versionId: version.id, reason: trimmed })
+            }
+          );
+          outcome.push({ collectorId, ok: true, message: "Assigned" });
+        } catch (requestError) {
+          outcome.push({
+            collectorId,
+            ok: false,
+            message: requestError instanceof Error ? requestError.message : "Assignment failed."
+          });
+        }
       }
-    }
-    onResults(outcome);
-    setSelected(outcome.filter((item) => !item.ok).map((item) => item.collectorId));
-    setBusy(false);
-    const assigned = outcome.filter((item) => item.ok).length;
-    if (assigned > 0) {
-      setReason("");
-      onChanged(
-        `Assigned ${version.profileId}@${version.version} to ${assigned} of ${outcome.length} collector${outcome.length === 1 ? "" : "s"}.`
-      );
+      onResults(outcome);
+      setSelected(outcome.filter((item) => !item.ok).map((item) => item.collectorId));
+      const assigned = outcome.filter((item) => item.ok).length;
+      if (assigned > 0) {
+        setReason("");
+        onChanged(
+          `Assigned ${version.profileId}@${version.version} to ${assigned} of ${outcome.length} collector${outcome.length === 1 ? "" : "s"}.`
+        );
+      }
+    } finally {
+      assignInFlight.current = false;
+      setBusy(false);
     }
   }
 

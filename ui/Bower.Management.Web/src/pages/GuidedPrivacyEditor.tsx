@@ -8,6 +8,14 @@ type Field = { path: string; action: string; maxLength: number | null };
 type Form = { id: string; version: string; description: string; fields: Field[] };
 type Result = { form: Form; content: string; validation: PrivacyProfileValidation; preview: PrivacyProfilePreview };
 
+function formatJsonSafely(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
 const actions = [
   ["replace", "Redact the value"], ["mask", "Hide part of the value"],
   ["hmac", "Replace with a keyed identifier (HMAC)"], ["truncate", "Shorten the value"],
@@ -30,6 +38,7 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
   const [retry, setRetry] = useState(0);
   const [summary, setSummary] = useState("");
   const revision = useRef(0);
+  const busyInFlight = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -53,7 +62,9 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
   }
 
   async function check() {
+    if (busyInFlight.current) return;
     const checked = revision.current;
+    busyInFlight.current = true;
     setBusy("check");
     setError(null);
     try {
@@ -63,11 +74,15 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
       if (checked === revision.current) setResult(next);
     } catch (failure) {
       if (checked === revision.current) setError(failure instanceof Error ? failure.message : "The settings could not be checked.");
-    } finally { setBusy(null); }
+    } finally {
+      busyInFlight.current = false;
+      setBusy(null);
+    }
   }
 
   async function submit() {
-    if (!result?.validation.valid || !result.preview.valid || !summary.trim()) return;
+    if (busyInFlight.current || !result?.validation.valid || !result.preview.valid || !summary.trim()) return;
+    busyInFlight.current = true;
     setBusy("submit");
     setError(null);
     try {
@@ -77,7 +92,10 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
       onSubmitted(detail);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The version could not be submitted.");
-    } finally { setBusy(null); }
+    } finally {
+      busyInFlight.current = false;
+      setBusy(null);
+    }
   }
 
   return <section className="sheet section-gap guided-privacy-editor" aria-labelledby="guided-privacy-title">
@@ -122,7 +140,7 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
         <h3>Review before submitting</h3>
         {!result.validation.valid && <div className="alert alert--danger" role="alert">{result.validation.errors.join(" ")}</div>}
         <p>The example is made up on the server. Only its protected result is shown. It does not measure live traffic or prove delivery. The preview always applies Bower's built-in protection, even if a profile permits values.</p>
-        {result.preview.valid && result.preview.redacted ? <pre className="code-block" tabIndex={0} aria-label="Protected privacy example">{JSON.stringify(JSON.parse(result.preview.redacted), null, 2)}</pre> : <p role="alert">The example could not be protected. Submission is disabled.</p>}
+        {result.preview.valid && result.preview.redacted ? <pre className="code-block" tabIndex={0} aria-label="Protected privacy example">{formatJsonSafely(result.preview.redacted)}</pre> : <p role="alert">The example could not be protected. Submission is disabled.</p>}
         <h3>Configuration changes</h3>
         <DiffView previous={initialContent} next={result.content} />
         <details><summary>Generated YAML</summary><pre className="code-block" tabIndex={0}>{result.content}</pre><CopyButton label="Copy generated YAML" text={result.content} /></details>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "../api";
 import { Page, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
@@ -67,15 +67,19 @@ export function EndpointControlsPage() {
   const [bulkMaxCollectors, setBulkMaxCollectors] = useState("100");
   const [bulkReason, setBulkReason] = useState("");
   const [bulkResult, setBulkResult] = useState<FleetBulkActionResult | null>(null);
+  const refreshInFlight = useRef(false);
+  const actionInFlight = useRef(false);
 
   async function refreshAll() {
-    if (refreshing) {
+    if (refreshInFlight.current) {
       return;
     }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await Promise.all([scopes.revalidate(), configs.revalidate()]);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }
@@ -93,9 +97,10 @@ export function EndpointControlsPage() {
   }
 
   async function runAction(action: () => Promise<void>, successText: string) {
-    if (busy) {
+    if (actionInFlight.current) {
       return;
     }
+    actionInFlight.current = true;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -105,6 +110,7 @@ export function EndpointControlsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed.");
     } finally {
+      actionInFlight.current = false;
       setBusy(false);
     }
   }
