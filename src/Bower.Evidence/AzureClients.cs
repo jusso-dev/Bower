@@ -40,6 +40,7 @@ public static class VerifierCredential
 /// <summary>Log Analytics query REST API (read-only).</summary>
 public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential credential) : ILogAnalyticsQuery
 {
+    private const int MaximumResponseBytes = 4 * 1024 * 1024;
     private static readonly string[] Scopes = ["https://api.loganalytics.io/.default"];
 
     // Duplicate keys fail the parse; MaxDepth is the reader default.
@@ -47,6 +48,8 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
 
     public async Task<QueryRows> QueryAsync(string workspaceId, string kql, TimeSpan timespan, CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(kql);
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
         using HttpRequestMessage request = new(
             HttpMethod.Post,
@@ -63,25 +66,28 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
         // Log Analytics caches query responses by default. Polling must see fresh
         // destination state rather than repeatedly receiving a cached empty result.
         request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
-        using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
-        string body = await response.Content.ReadAsStringAsync(cancellationToken);
+        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        string? body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             // Only the error code is kept; bodies can echo query text. Gateways can answer
-            // with an empty or HTML body: fall back to the status code.
-            return new QueryRows([], ErrorCode(body) ?? $"http-{(int)response.StatusCode}");
+            // with an empty, oversized or HTML body: fall back to the status code.
+            return new QueryRows([], (body is null ? null : ErrorCode(body)) ?? $"http-{(int)response.StatusCode}");
         }
 
-        return Parse(body);
+        return body is null ? Invalid : Parse(body);
     }
 
     private static string? ErrorCode(string body)
     {
         try
         {
-            return JsonNode.Parse(body)?["error"]?["code"] is JsonValue code && code.TryGetValue(out string? text) ? text : null;
+            return JsonNode.Parse(body, documentOptions: QueryDocumentOptions)?["error"]?["code"] is JsonValue code
+                && code.TryGetValue(out string? text)
+                    ? text
+                    : null;
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
         {
             return null;
         }
@@ -177,13 +183,17 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
 /// <summary>Azure Resource Manager GET (read-only).</summary>
 public sealed class ArmReader(HttpClient http, TokenCredential credential) : IArmReader
 {
+    private const int MaximumResponseBytes = 4 * 1024 * 1024;
     private static readonly string[] Scopes = ["https://management.azure.com/.default"];
+    private static readonly JsonDocumentOptions ArmDocumentOptions = new() { AllowDuplicateProperties = false, MaxDepth = 64 };
 
     public async Task<JsonObject?> GetAsync(string resourceId, string apiVersion, CancellationToken cancellationToken)
     {
-        if (!resourceId.StartsWith("/subscriptions/", StringComparison.OrdinalIgnoreCase))
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(apiVersion);
+        if (!IsSafeResourceId(resourceId))
         {
-            throw new ArgumentException("Resource id must start with /subscriptions/.", nameof(resourceId));
+            throw new ArgumentException("Resource id must start with /subscriptions/ and contain only path segments.", nameof(resourceId));
         }
 
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
@@ -191,9 +201,79 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
             HttpMethod.Get,
             new Uri($"https://management.azure.com{resourceId}?api-version={Uri.EscapeDataString(apiVersion)}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
-        using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
-        return response.IsSuccessStatusCode
-            ? JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) as JsonObject
-            : null;
+        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        string? body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, cancellationToken);
+        if (body is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(body, documentOptions: ArmDocumentOptions) as JsonObject;
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsSafeResourceId(string resourceId)
+    {
+        if (!resourceId.StartsWith("/subscriptions/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (resourceId.IndexOfAny(['?', '#', '\\', '@']) >= 0
+            || resourceId.Any(char.IsControl)
+            || resourceId.Contains("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (string segment in resourceId.Split('/'))
+        {
+            if (segment is "." or "..")
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
+internal static class BoundedResponseReader
+{
+    public static async Task<string?> ReadStringAsync(HttpContent content, int maxBytes, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is { } length && length > maxBytes)
+        {
+            return null;
+        }
+
+        await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
+        using MemoryStream buffer = new();
+        byte[] chunk = new byte[16 * 1024];
+        long total = 0;
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 }

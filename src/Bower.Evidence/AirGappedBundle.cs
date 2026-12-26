@@ -229,6 +229,7 @@ public static class AirGappedBundle
     private const long MaximumBundleFileBytes = 100L * 1_048_576;
     private const int MaximumMetadataEntryBytes = 1_048_576;
     private const int MaximumPayloadEntryBytes = 100 * 1_048_576;
+    private const int MaximumKeyFileBytes = 4_096;
 
     public static AirGappedBundleVerification Verify(
         string bundlePath,
@@ -274,6 +275,15 @@ public static class AirGappedBundle
                 return Invalid("Bundle contains too many archive entries.");
             }
 
+            HashSet<string> entryNames = new(StringComparer.OrdinalIgnoreCase);
+            foreach (ZipArchiveEntry entry in zip.Entries)
+            {
+                if (!entryNames.Add(entry.FullName))
+                {
+                    return Invalid("Bundle contains duplicate archive entries.");
+                }
+            }
+
             byte[]? manifestBytes = ReadEntry(zip, ManifestEntry, MaximumMetadataEntryBytes);
             byte[]? sigBytes = ReadEntry(zip, ManifestSigEntry, MaximumMetadataEntryBytes);
             byte[]? reportBytes = ReadEntry(zip, StatusReportEntry, MaximumMetadataEntryBytes);
@@ -308,6 +318,7 @@ public static class AirGappedBundle
             string bundleHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(manifestCanonical));
             if (!VerifyOfflineSiteReport(signedReport, keys)
                 || !string.Equals(signedReport.Report.BundleHash, bundleHash, StringComparison.Ordinal)
+                || !string.Equals(signedReport.Report.BundleId, manifest.BundleId, StringComparison.Ordinal)
                 || !string.Equals(signedReport.Report.CollectorId, manifest.CollectorId, StringComparison.Ordinal)
                 || signedReport.Report.BundleSequence != manifest.BundleSequence)
             {
@@ -364,7 +375,7 @@ public static class AirGappedBundle
             verifiedPlainBytes = plainBytes;
             return new AirGappedBundleVerification(true, null, manifest, bundleHash, signedReport);
         }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or CryptographicException or IOException)
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or CryptographicException or IOException or UnauthorizedAccessException)
         {
             return Invalid($"Bundle verification failed ({exception.GetType().Name}).");
         }
@@ -437,7 +448,31 @@ public static class AirGappedBundle
 
     public static byte[] ReadEncryptionKeyFile(string path)
     {
-        byte[] bytes = File.ReadAllBytes(path);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        byte[] bytes;
+        using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            byte[] buffer = new byte[MaximumKeyFileBytes + 1];
+            int total = 0;
+            while (total < buffer.Length)
+            {
+                int read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            if (total > MaximumKeyFileBytes)
+            {
+                throw new ArgumentException($"Encryption key file exceeds {MaximumKeyFileBytes} bytes.", nameof(path));
+            }
+
+            bytes = buffer.AsSpan(0, total).ToArray();
+        }
+
         if (bytes.Length == AesKeyBytes)
         {
             return bytes;

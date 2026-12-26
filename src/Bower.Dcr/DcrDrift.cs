@@ -27,14 +27,21 @@ public static partial class DcrDrift
          "_ResourceId", "_SubscriptionId", "_ItemId", "_IsBillable", "_BilledSize", "_TimeReceived"],
         StringComparer.OrdinalIgnoreCase);
 
+    private static readonly JsonDocumentOptions StrictJson = new()
+    {
+        AllowDuplicateProperties = false,
+        MaxDepth = 64
+    };
+
     public static IReadOnlyList<DcrFinding> CompareRule(string deployedRuleJson, SentinelSchema expected)
     {
+        ArgumentNullException.ThrowIfNull(deployedRuleJson);
         ArgumentNullException.ThrowIfNull(expected);
         List<DcrFinding> findings = [];
         JsonObject root = ParseObject(deployedRuleJson, "DCR");
         JsonObject properties = root["properties"] as JsonObject ?? root;
 
-        string? kind = root["kind"]?.GetValue<string>();
+        string? kind = ReadString(root["kind"]);
         if (!string.Equals(kind, "Direct", StringComparison.OrdinalIgnoreCase))
         {
             findings.Add(new(FindingLevel.Info, "rule-not-direct",
@@ -75,7 +82,7 @@ public static partial class DcrDrift
         JsonObject? flow = (properties["dataFlows"] as JsonArray)?
             .OfType<JsonObject>()
             .FirstOrDefault(item => (item["streams"] as JsonArray)?
-                .Any(name => string.Equals(name?.GetValue<string>(), expected.StreamName, StringComparison.Ordinal)) == true);
+                .Any(name => string.Equals(ReadString(name), expected.StreamName, StringComparison.Ordinal)) == true);
         if (flow is null)
         {
             findings.Add(new(FindingLevel.Error, "dataflow-missing",
@@ -83,14 +90,14 @@ public static partial class DcrDrift
             return findings;
         }
 
-        string? output = flow["outputStream"]?.GetValue<string>();
+        string? output = ReadString(flow["outputStream"]);
         if (!string.Equals(output, expected.OutputStream, StringComparison.Ordinal))
         {
             findings.Add(new(FindingLevel.Error, "output-stream",
                 $"Data flow writes to '{output ?? "(none)"}', expected '{expected.OutputStream}'."));
         }
 
-        string transform = flow["transformKql"]?.GetValue<string>() ?? "source";
+        string transform = ReadString(flow["transformKql"]) ?? "source";
         if (!string.Equals(Normalise(transform), Normalise(expected.TransformKql()), StringComparison.Ordinal))
         {
             findings.Add(new(FindingLevel.Warning, "transform-drift",
@@ -103,6 +110,9 @@ public static partial class DcrDrift
 
     public static IReadOnlyList<DcrFinding> CompareTable(string deployedTableJson, SentinelSchema expected, int minimumTotalRetentionDays = 365)
     {
+        ArgumentNullException.ThrowIfNull(deployedTableJson);
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentOutOfRangeException.ThrowIfNegative(minimumTotalRetentionDays);
         List<DcrFinding> findings = [];
         JsonObject root = ParseObject(deployedTableJson, "table");
         JsonObject properties = root["properties"] as JsonObject ?? root;
@@ -135,6 +145,7 @@ public static partial class DcrDrift
     /// <summary>Validates table column names against Log Analytics naming rules.</summary>
     public static IReadOnlyList<DcrFinding> LintSchema(SentinelSchema schema)
     {
+        ArgumentNullException.ThrowIfNull(schema);
         List<DcrFinding> findings = [];
         if (!schema.TableName.EndsWith("_CL", StringComparison.Ordinal))
         {
@@ -161,6 +172,7 @@ public static partial class DcrDrift
     /// <summary>Flags transformation patterns that silently lose data.</summary>
     public static IReadOnlyList<DcrFinding> LintTransform(string transformKql)
     {
+        ArgumentNullException.ThrowIfNull(transformKql);
         List<DcrFinding> findings = [];
         if (transformKql.Length > MaximumTransformLength)
         {
@@ -199,8 +211,8 @@ public static partial class DcrDrift
         Dictionary<string, string> result = new(StringComparer.Ordinal);
         foreach (JsonObject column in columns?.OfType<JsonObject>() ?? [])
         {
-            string? name = column["name"]?.GetValue<string>();
-            string? type = column["type"]?.GetValue<string>();
+            string? name = ReadString(column["name"]);
+            string? type = ReadString(column["type"]);
             if (name is not null && type is not null)
             {
                 result[name] = type;
@@ -209,6 +221,9 @@ public static partial class DcrDrift
 
         return result;
     }
+
+    private static string? ReadString(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
     private static bool TypesMatch(string deployed, string expected) =>
         string.Equals(deployed, expected, StringComparison.OrdinalIgnoreCase);
@@ -222,10 +237,10 @@ public static partial class DcrDrift
     {
         try
         {
-            return JsonNode.Parse(json) as JsonObject
+            return JsonNode.Parse(json, documentOptions: StrictJson) as JsonObject
                 ?? throw new InvalidDataException($"Deployed {what} JSON must be an object.");
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidDataException($"Deployed {what} JSON is invalid.", exception);
         }

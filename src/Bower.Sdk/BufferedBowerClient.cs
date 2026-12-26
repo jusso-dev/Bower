@@ -41,7 +41,7 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
                 SingleWriter = false,
                 AllowSynchronousContinuations = false
             });
-        transport = new LocalCollectorTransport(options.LocalCollector);
+        transport = new LocalCollectorTransport(options.LocalCollector, this.clock);
         sender = Task.Run(() => SendLoopAsync(shutdown.Token));
     }
 
@@ -164,7 +164,7 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
         }
         try
         {
-            await sender.WaitAsync(options.ShutdownFlushTimeout);
+            await sender.WaitAsync(options.ShutdownFlushTimeout, clock);
         }
         catch (TimeoutException)
         {
@@ -222,7 +222,10 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
                         lock (stateLock) lastFailureCode = status == 0 ? "collector-unavailable" : $"collector-http-{status}";
                         if (attempt == options.MaximumSendAttempts || status is > 0 and not (408 or 429 or >= 500)) break;
                         lock (stateLock) retries++;
-                        await Task.Delay(options.RetryDelay, cancellationToken);
+                        TimeSpan delay = exception is CollectorHttpException { RetryAfter: { } retryAfter } && retryAfter > options.RetryDelay
+                            ? retryAfter
+                            : options.RetryDelay;
+                        await Task.Delay(delay, clock, cancellationToken);
                     }
                 }
                 lock (stateLock)

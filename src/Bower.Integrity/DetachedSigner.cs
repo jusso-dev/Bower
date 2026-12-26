@@ -15,6 +15,9 @@ public sealed record DetachedSignature(string Algorithm, string KeyId, string Va
 /// </summary>
 public static class DetachedSigner
 {
+    private const int MaximumPemFileBytes = 64 * 1024;
+    private const int P256SignatureBytes = 64;
+    private const int MaximumSignatureBase64Length = 128;
     public static DetachedSignature Sign(ReadOnlySpan<byte> content, string privateKeyPem)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(privateKeyPem);
@@ -38,7 +41,7 @@ public static class DetachedSigner
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(signature.Value))
+        if (string.IsNullOrWhiteSpace(signature.Value) || signature.Value.Length > MaximumSignatureBase64Length)
         {
             return false;
         }
@@ -49,6 +52,11 @@ public static class DetachedSigner
             value = Convert.FromBase64String(signature.Value);
         }
         catch (FormatException)
+        {
+            return false;
+        }
+
+        if (value.Length != P256SignatureBytes)
         {
             return false;
         }
@@ -112,11 +120,12 @@ public static class DetachedSigner
 
         try
         {
-            string pem = File.ReadAllText(path);
+            string pem = ReadBoundedPemText(path);
             _ = Sign([], pem);
             return pem;
         }
         catch (Exception exception) when (exception is IOException
+            or InvalidDataException
             or UnauthorizedAccessException
             or ArgumentException
             or CryptographicException)
@@ -140,13 +149,14 @@ public static class DetachedSigner
         {
             try
             {
-                string pem = File.ReadAllText(path);
+                string pem = ReadBoundedPemText(path);
                 using ECDsa key = ECDsa.Create();
                 key.ImportFromPem(pem);
                 RequireP256(key);
                 keys.Add(pem);
             }
             catch (Exception exception) when (exception is IOException
+                or InvalidDataException
                 or UnauthorizedAccessException
                 or ArgumentException
                 or CryptographicException)
@@ -157,6 +167,30 @@ public static class DetachedSigner
         }
 
         return keys;
+    }
+
+    private static string ReadBoundedPemText(string path)
+    {
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] buffer = new byte[MaximumPemFileBytes + 1];
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int read = stream.Read(buffer, total, buffer.Length - total);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        if (total > MaximumPemFileBytes)
+        {
+            throw new InvalidDataException($"PEM key file exceeds {MaximumPemFileBytes} bytes.");
+        }
+
+        return Encoding.UTF8.GetString(buffer, 0, total);
     }
 
     private static void RequireP256(ECDsa key)

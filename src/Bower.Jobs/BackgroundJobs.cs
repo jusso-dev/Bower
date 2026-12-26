@@ -82,17 +82,23 @@ public sealed class RecurringJobRegistry(TimeProvider? clock = null)
 
         lock (gate)
         {
-            jobs.TryGetValue(id, out RecurringJob? existing);
-            jobs[id] = new RecurringJob(
-                id,
-                schedule,
-                (services, cancellationToken) => run(services.GetRequiredService<TJob>(), cancellationToken),
-                retryAttempts)
+            DateTimeOffset nextRun = schedule.GetNextOccurrence(clock.GetUtcNow());
+            Func<IServiceProvider, CancellationToken, Task> invoke =
+                (services, cancellationToken) => run(services.GetRequiredService<TJob>(), cancellationToken);
+            if (jobs.TryGetValue(id, out RecurringJob? existing))
             {
-                NextRunAt = schedule.GetNextOccurrence(clock.GetUtcNow()),
-                LastRunAt = existing?.LastRunAt,
-                LastState = existing?.LastState
-            };
+                existing.Schedule = schedule;
+                existing.Run = invoke;
+                existing.RetryAttempts = retryAttempts;
+                existing.NextRunAt = nextRun;
+            }
+            else
+            {
+                jobs[id] = new RecurringJob(id, schedule, invoke, retryAttempts)
+                {
+                    NextRunAt = nextRun
+                };
+            }
         }
     }
 
@@ -177,11 +183,11 @@ public sealed class RecurringJobRegistry(TimeProvider? clock = null)
     {
         public string Id { get; } = id;
 
-        public CronSchedule Schedule { get; } = schedule;
+        public CronSchedule Schedule { get; set; } = schedule;
 
-        public Func<IServiceProvider, CancellationToken, Task> Run { get; } = run;
+        public Func<IServiceProvider, CancellationToken, Task> Run { get; set; } = run;
 
-        public int RetryAttempts { get; } = retryAttempts;
+        public int RetryAttempts { get; set; } = retryAttempts;
 
         public DateTimeOffset NextRunAt { get; set; }
 
@@ -209,19 +215,43 @@ public sealed class BackgroundJobCatalog(RecurringJobRegistry registry)
 /// <see cref="BackgroundJobOptions.WorkerCount"/> at a time, each in its own DI scope.
 /// Event delivery, acknowledgement and queue state never run here.
 /// </summary>
-internal sealed partial class RecurringJobScheduler(
-    RecurringJobRegistry registry,
-    BackgroundJobOptions options,
-    IServiceScopeFactory scopes,
-    ILogger<RecurringJobScheduler> logger,
-    TimeProvider? clock = null) : BackgroundService
+internal sealed partial class RecurringJobScheduler : BackgroundService
 {
-    private readonly TimeProvider clock = clock ?? TimeProvider.System;
+    private readonly RecurringJobRegistry registry;
+    private readonly BackgroundJobOptions options;
+    private readonly IServiceScopeFactory scopes;
+    private readonly ILogger<RecurringJobScheduler> logger;
+    private readonly TimeProvider clock;
     // Never disposed: a job still running after a timed-out host stop releases it from its
     // finally block after the scheduler is disposed. Without AvailableWaitHandle it holds no
     // unmanaged resource.
-    private readonly SemaphoreSlim workers = new(options.WorkerCount, options.WorkerCount);
+    private readonly SemaphoreSlim workers;
     private readonly List<Task> running = [];
+
+    public RecurringJobScheduler(
+        RecurringJobRegistry registry,
+        BackgroundJobOptions options,
+        IServiceScopeFactory scopes,
+        ILogger<RecurringJobScheduler> logger,
+        TimeProvider? clock = null)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(scopes);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.WorkerCount, 1, nameof(options));
+        if (options.PollingInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Polling interval must be greater than zero.");
+        }
+
+        this.registry = registry;
+        this.options = options;
+        this.scopes = scopes;
+        this.logger = logger;
+        this.clock = clock ?? TimeProvider.System;
+        workers = new SemaphoreSlim(options.WorkerCount, options.WorkerCount);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -297,7 +327,7 @@ internal sealed partial class RecurringJobScheduler(
 
     /// <summary>15 s, 30 s, 60 s ... capped at 10 minutes.</summary>
     internal static TimeSpan RetryDelay(int retry) =>
-        TimeSpan.FromSeconds(Math.Min(600, 15 * Math.Pow(2, retry - 1)));
+        TimeSpan.FromSeconds(Math.Min(600, 15 * Math.Pow(2, Math.Max(1, retry) - 1)));
 
     [LoggerMessage(
         EventId = 3001,

@@ -44,6 +44,20 @@ public sealed class BowerOptions
             throw new ArgumentException("Local collector endpoint must be an absolute HTTP URI.");
         }
 
+        if (!string.IsNullOrEmpty(endpoint.UserInfo)
+            || !string.IsNullOrEmpty(endpoint.Query)
+            || !string.IsNullOrEmpty(endpoint.Fragment))
+        {
+            throw new ArgumentException("Local collector endpoint must not include credentials, query strings, or fragments.");
+        }
+
+        if (!string.IsNullOrEmpty(LocalCollector.IngestToken)
+            && (string.IsNullOrWhiteSpace(LocalCollector.IngestToken)
+                || LocalCollector.IngestToken.Any(char.IsControl)))
+        {
+            throw new ArgumentException("Local collector ingest token must not be whitespace-only or contain control characters.");
+        }
+
         // The ingest token is a bearer secret: only send it over TLS or to this host.
         if (!string.IsNullOrEmpty(LocalCollector.IngestToken)
             && endpoint.Scheme != Uri.UriSchemeHttps

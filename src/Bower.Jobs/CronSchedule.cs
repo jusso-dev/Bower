@@ -82,8 +82,9 @@ public sealed class CronSchedule
         DateTime utc = after.UtcDateTime;
         DateTime candidate = new DateTime(utc.Year, utc.Month, utc.Day, utc.Hour, utc.Minute, 0, DateTimeKind.Utc)
             .AddMinutes(1);
-        // Every valid expression matches within a leap-year cycle (for example 29 February).
-        DateTime limit = candidate.AddYears(5);
+        // Every valid expression matches within a leap-year span, including 29 February across
+        // non-leap century years (for example 2096 to 2104, an eight-year gap).
+        DateTime limit = candidate.AddYears(9);
         while (candidate < limit)
         {
             if ((months & (1 << candidate.Month)) == 0)

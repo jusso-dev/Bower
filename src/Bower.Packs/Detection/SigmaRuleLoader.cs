@@ -9,10 +9,31 @@ namespace Bower.Detection;
 
 public static class SigmaRuleLoader
 {
+    private const int MaximumRuleBytes = 256 * 1024;
+
     public static DetectionRule LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        string yaml = File.ReadAllText(path);
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] buffer = new byte[MaximumRuleBytes + 1];
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int read = stream.Read(buffer, total, buffer.Length - total);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        if (total > MaximumRuleBytes)
+        {
+            throw new InvalidDataException("Sigma rule exceeds 256 KiB limit.");
+        }
+
+        string yaml = Encoding.UTF8.GetString(buffer, 0, total);
         return LoadYaml(yaml, path);
     }
 

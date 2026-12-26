@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -45,20 +44,29 @@ public interface ICanarySender
 
 public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserProbeSender
 {
+    private const int MaximumResponseBytes = 1024 * 1024;
+
     public Task<(int Status, JsonObject? Body)> SendAsync(Uri collector, string? token, string json, CancellationToken cancellationToken) =>
-        SendAsync(HttpMethod.Post, new Uri(collector, "v1/events"), token, json, cancellationToken);
+        SendAsync(HttpMethod.Post, ResolveRelative(collector, "v1/events"), token, json, cancellationToken);
 
     public Task<(int Status, JsonObject? Body)> GetStatusAsync(Uri collector, string? token, CancellationToken cancellationToken) =>
-        SendAsync(HttpMethod.Get, new Uri(collector, "v1/status"), token, null, cancellationToken);
+        SendAsync(HttpMethod.Get, ResolveRelative(collector, "v1/status"), token, null, cancellationToken);
 
     public Task<(int Status, JsonObject? Body)> SendRecordAsync(
         Uri collector, string? token, string packId, int parserIndex, string json, CancellationToken cancellationToken) =>
         SendAsync(
             HttpMethod.Post,
-            new Uri(collector, $"v1/packs/{Uri.EscapeDataString(packId)}/parsers/{parserIndex.ToString(CultureInfo.InvariantCulture)}/events"),
+            ResolveRelative(collector, $"v1/packs/{Uri.EscapeDataString(packId)}/parsers/{parserIndex.ToString(CultureInfo.InvariantCulture)}/events"),
             token,
             json,
             cancellationToken);
+
+    private static Uri ResolveRelative(Uri collector, string relativePath)
+    {
+        string text = collector.AbsoluteUri;
+        Uri baseUri = text.EndsWith('/') ? collector : new Uri(text + "/");
+        return new Uri(baseUri, relativePath);
+    }
 
     private async Task<(int Status, JsonObject? Body)> SendAsync(
         HttpMethod method, Uri uri, string? token, string? json, CancellationToken cancellationToken)
@@ -74,13 +82,17 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
 
-        using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
+        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         JsonObject? body = null;
         try
         {
-            body = await response.Content.ReadFromJsonAsync(EvidenceWebJsonContext.Default.JsonObject, cancellationToken);
+            string? raw = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                body = JsonSerializer.Deserialize(raw, EvidenceWebJsonContext.Default.JsonObject);
+            }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
         {
         }
 
@@ -107,6 +119,16 @@ public sealed partial class EvidenceRunner(
     public async Task<EvidenceBundle> RunAsync(EvidenceOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (options.Timeout < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Timeout cannot be negative.");
+        }
+
+        if (options.PollInterval < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "PollInterval cannot be negative.");
+        }
+
         if (!TableName().IsMatch(options.Table))
         {
             throw new ArgumentException("Table must be a Log Analytics table name such as BowerSecurity_CL.");
@@ -146,13 +168,14 @@ public sealed partial class EvidenceRunner(
             options.IngestToken,
             JsonSerializer.Serialize(canary, BowerJson.Envelope),
             cancellationToken);
+        JsonObject? canaryPolicy = body?["policy"] as JsonObject;
         CanaryRecord canaryRecord = new(
             eventId,
             sentAt,
             options.CollectorUrl.Host,
             status,
-            body?["decision"]?.GetValue<string>(),
-            body?["policy"]?["policyId"]?.GetValue<string>());
+            ProbeOutcomes.Text(body?["decision"]),
+            ProbeOutcomes.Text(canaryPolicy?["policyId"]));
         bool collectorAccepted = status is 200 or 202;
 
         List<string> limitations =
@@ -493,8 +516,26 @@ public sealed partial class EvidenceRunner(
         while (true)
         {
             attempts++;
-            QueryRows result = await query!.QueryAsync(options.WorkspaceId!, kql, TimeSpan.FromDays(1), cancellationToken);
+            QueryRows result;
+            try
+            {
+                result = await query!.QueryAsync(options.WorkspaceId!, kql, TimeSpan.FromDays(1), cancellationToken);
+            }
+            catch (Exception exception) when (exception is TaskCanceledException or TimeoutException && !cancellationToken.IsCancellationRequested)
+            {
+                result = new QueryRows([], ProbeOutcomes.QueryTimeoutCode);
+            }
+            catch (HttpRequestException)
+            {
+                result = new QueryRows([], ProbeOutcomes.QueryTransportCode);
+            }
+
             lastError = result.Error;
+            if (lastError is not null && ProbeOutcomes.IsPermissionError(lastError))
+            {
+                return new ArrivalRecord(false, options.WorkspaceId, options.Table, kql, attempts, null, null, null, null, lastError);
+            }
+
             if (result.Error is null && result.Rows.Count > 0 && result.Rows[0] is { } row)
             {
                 DateTimeOffset? generated = ReadTime(row, "TimeGenerated");
@@ -523,24 +564,50 @@ public sealed partial class EvidenceRunner(
             return null;
         }
 
-        JsonObject? workspace = await arm.GetAsync(options.WorkspaceResourceId, TableApiVersion, cancellationToken);
-        JsonObject? table = await arm.GetAsync($"{options.WorkspaceResourceId}/tables/{options.Table}", TableApiVersion, cancellationToken);
+        JsonObject? workspace;
+        JsonObject? table;
+        try
+        {
+            workspace = await arm.GetAsync(options.WorkspaceResourceId, TableApiVersion, cancellationToken);
+            table = await arm.GetAsync($"{options.WorkspaceResourceId}/tables/{options.Table}", TableApiVersion, cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
         JsonObject? properties = table?["properties"] as JsonObject;
         return new RetentionRecord(
-            properties?["plan"]?.GetValue<string>(),
+            ProbeOutcomes.Text(properties?["plan"]),
             ReadInt(properties, "retentionInDays"),
             ReadInt(properties, "totalRetentionInDays"),
-            workspace?["location"]?.GetValue<string>());
+            ProbeOutcomes.Text(workspace?["location"]));
     }
 
     private async Task<long?> ReadIngestionErrorsAsync(EvidenceOptions options, CancellationToken cancellationToken)
     {
         // DCRLogErrors only exists when DCR error logging is enabled; absence is not an error.
-        QueryRows result = await query!.QueryAsync(
-            options.WorkspaceId!,
-            "DCRLogErrors | where TimeGenerated > ago(1h) | summarize Errors = count()",
-            TimeSpan.FromHours(1),
-            cancellationToken);
+        QueryRows result;
+        try
+        {
+            result = await query!.QueryAsync(
+                options.WorkspaceId!,
+                "DCRLogErrors | where TimeGenerated > ago(1h) | summarize Errors = count()",
+                TimeSpan.FromHours(1),
+                cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
         return result.Error is null
             && result.Rows.Count > 0
             && result.Rows[0] is { } row

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Bower.Contracts;
@@ -7,11 +8,14 @@ namespace Bower.Sdk;
 internal sealed class LocalCollectorTransport : IDisposable
 {
     private const int MaximumDrainBytes = 64 * 1024;
+    private static readonly TimeSpan MaximumRetryAfter = TimeSpan.FromSeconds(30);
     private readonly HttpClient client;
     private readonly string? ingestToken;
+    private readonly TimeProvider clock;
 
-    public LocalCollectorTransport(LocalCollectorOptions options)
+    public LocalCollectorTransport(LocalCollectorOptions options, TimeProvider? clock = null)
     {
+        this.clock = clock ?? TimeProvider.System;
         ingestToken = options.IngestToken;
         Uri baseAddress = new(EnsureTrailingSlash(options.Endpoint));
         SocketsHttpHandler handler = new()
@@ -43,10 +47,45 @@ internal sealed class LocalCollectorTransport : IDisposable
 
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException("collector-http-failure", null, response.StatusCode);
+        {
+            TimeSpan? retryAfter = response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
+                ? ParseRetryAfter(response.Headers.RetryAfter, clock.GetUtcNow())
+                : null;
+            try
+            {
+                await DrainBoundedAsync(response.Content, cancellationToken);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Keep the original HTTP status code if draining the error body fails.
+            }
+
+            throw new CollectorHttpException(response.StatusCode, retryAfter);
+        }
 
         // Drain the small JSON response body so HTTP/1.1 returns the connection to the pool.
         await DrainBoundedAsync(response.Content, cancellationToken);
+    }
+
+    internal static TimeSpan? ParseRetryAfter(RetryConditionHeaderValue? header, DateTimeOffset now)
+    {
+        if (header is null)
+        {
+            return null;
+        }
+
+        TimeSpan? raw = header.Delta ?? (header.Date is { } date ? date - now : null);
+        if (raw is null)
+        {
+            return null;
+        }
+
+        if (raw.Value <= TimeSpan.Zero)
+        {
+            return TimeSpan.Zero;
+        }
+
+        return raw.Value > MaximumRetryAfter ? MaximumRetryAfter : raw.Value;
     }
 
     private static async Task DrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
@@ -75,4 +114,10 @@ internal sealed class LocalCollectorTransport : IDisposable
     {
         return value.EndsWith('/') ? value : $"{value}/";
     }
+}
+
+internal sealed class CollectorHttpException(HttpStatusCode statusCode, TimeSpan? retryAfter)
+    : HttpRequestException("collector-http-failure", null, statusCode)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }

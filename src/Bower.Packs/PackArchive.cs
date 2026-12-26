@@ -388,9 +388,33 @@ public static partial class PackArchive
             throw new FileNotFoundException("pack.yaml not found.", path);
         }
 
+        string yaml;
+        using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            byte[] buffer = new byte[MaximumFileBytes + 1];
+            int total = 0;
+            while (total < buffer.Length)
+            {
+                int read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            if (total > MaximumFileBytes)
+            {
+                throw new InvalidDataException("pack.yaml exceeds 1 MiB.");
+            }
+
+            yaml = Encoding.UTF8.GetString(buffer, 0, total);
+        }
+
         try
         {
-            return PackSourceYamlReader.Read(File.ReadAllText(path))
+            return PackSourceYamlReader.Read(yaml)
                 ?? throw new InvalidDataException("pack.yaml is empty.");
         }
         catch (YamlException exception)
