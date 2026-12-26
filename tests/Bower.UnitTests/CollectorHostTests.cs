@@ -1,13 +1,17 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Bower.Abstractions;
 using Bower.Collector;
 using Bower.Contracts;
+using Bower.Core;
 using Bower.Forwarding;
 using Bower.Packs;
+using Bower.Persistence;
 using Bower.PolicyEngine;
+using Bower.Redaction;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -161,6 +165,87 @@ public sealed class CollectorHostTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, missing.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+    }
+
+    [Fact]
+    public async Task Ingest_AuthenticatesBeforeParsingMalformedBodyOrWrongContentType()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        await using WebApplication app = await StartAsync(directory, Token, cancellationToken);
+        HttpClient client = app.GetTestClient();
+
+        using StringContent malformedJson = new("{not valid json", Encoding.UTF8, "application/json");
+        using HttpResponseMessage unauthMalformed = await client.PostAsync("/v1/events", malformedJson, cancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthMalformed.StatusCode);
+
+        using StringContent wrongType = new("plain text", Encoding.UTF8, "text/plain");
+        using HttpResponseMessage unauthWrongType = await client.PostAsync("/v1/events", wrongType, cancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthWrongType.StatusCode);
+
+        // Once authenticated, malformed JSON returns 400 and echoes a valid correlation header.
+        const string validCorrelation = "0123456789abcdef0123456789abcdef";
+        using HttpRequestMessage authMalformed = new(HttpMethod.Post, "/v1/events")
+        {
+            Content = new StringContent("{not valid json", Encoding.UTF8, "application/json")
+        };
+        authMalformed.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        authMalformed.Headers.Add(IngestReceipt.Header, validCorrelation);
+        using HttpResponseMessage badResponse = await client.SendAsync(authMalformed, cancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, badResponse.StatusCode);
+        Assert.Equal(validCorrelation, badResponse.Headers.GetValues(IngestReceipt.Header).Single());
+
+        // An invalid correlation header is never echoed.
+        using HttpRequestMessage badCorrelation = new(HttpMethod.Post, "/v1/events")
+        {
+            Content = new StringContent("{not valid json", Encoding.UTF8, "application/json")
+        };
+        badCorrelation.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        badCorrelation.Headers.Add(IngestReceipt.Header, "not-a-hex-guid");
+        using HttpResponseMessage badCorrelationResponse = await client.SendAsync(badCorrelation, cancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, badCorrelationResponse.StatusCode);
+        Assert.False(badCorrelationResponse.Headers.Contains(IngestReceipt.Header));
+    }
+
+    [Fact]
+    public void CollectorSettings_ToStringNeverExposesIngestToken()
+    {
+        const string secretToken = "super-secret-ingest-token-0123456789abcdef";
+        CollectorSettings settings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = "/tmp/queue.db",
+            PolicyDirectory = "/tmp/policies",
+            CollectorId = "collector-1",
+            IngestToken = secretToken
+        };
+
+        string rendered = settings.ToString();
+
+        Assert.DoesNotContain(secretToken, rendered, StringComparison.Ordinal);
+        Assert.Contains("<redacted>", rendered, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PackRecordIntake_ReturnsUnavailableWhenIntakeGateIsPaused()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        await using WebApplication app = await StartAsync(directory, Token, cancellationToken);
+        CollectorIntakeGate gate = app.Services.GetRequiredService<CollectorIntakeGate>();
+        gate.Pause();
+        PackRecordIntake intake = new(
+            app.Services.GetRequiredService<PolicyBundle>(),
+            app.Services.GetRequiredService<SecurityEventProcessor>(),
+            app.Services.GetRequiredService<CollectorIdentity>(),
+            app.Services.GetRequiredService<ManagedPrivacyProfileState>(),
+            app.Services.GetRequiredService<PipelineTelemetry>(),
+            app.Services.GetRequiredService<TimeProvider>(),
+            intakeGate: gate);
+
+        PackRecordOutcome outcome = await intake.SubmitAsync("pack", 0, "syslog:test", "{}", cancellationToken);
+
+        Assert.Equal(PackRecordOutcome.Unavailable, outcome);
     }
 
     [Fact]

@@ -59,7 +59,7 @@ variables use `__` for `:`); nothing secret is sent to or stored in the browser.
 
 | Setting | Required | Meaning |
 |---|---|---|
-| `Bower:Setup:Canary:CollectorUrl` | yes | Collector base URL, `http` or `https`. |
+| `Bower:Setup:Canary:CollectorUrl` | yes | Collector base URL: `https` for remote hosts; `http` is allowed only for loopback or single-label private service names. Must be set together with `IngestTokenFile`. |
 | `Bower:Setup:Canary:IngestTokenFile` | yes | File holding an ingest token for the canary producer (at most 4 KiB). Read for each run; never returned, logged or stored. |
 | `Bower:Setup:Canary:Credential` | for proof | Read-only verifier identity: `managed-identity`, `workload-identity`, `environment` or `azure-cli`. Without it every run is simulated and the DCR check is unavailable. |
 | `Bower:Setup:Canary:ClientId` | no | User-assigned managed identity client ID. |

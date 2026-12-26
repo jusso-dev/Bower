@@ -38,13 +38,37 @@ public sealed record SetupCanaryOptions
     {
         IConfigurationSection section = configuration.GetSection(Section);
         Uri? collector = null;
-        if (section["CollectorUrl"] is { Length: > 0 } url)
+        if (section["CollectorUrl"] is { Length: > 0 } url && !string.IsNullOrWhiteSpace(url))
         {
-            if (!Uri.TryCreate(url.EndsWith('/') ? url : url + "/", UriKind.Absolute, out collector)
+            string trimmed = url.Trim();
+            if (!Uri.TryCreate(trimmed.EndsWith('/') ? trimmed : trimmed + "/", UriKind.Absolute, out collector)
                 || collector.Scheme is not ("http" or "https"))
             {
                 throw new InvalidOperationException($"{Section}:CollectorUrl must be an absolute http or https URL.");
             }
+
+            if (!string.IsNullOrEmpty(collector.UserInfo)
+                || !string.IsNullOrEmpty(collector.Query)
+                || !string.IsNullOrEmpty(collector.Fragment))
+            {
+                throw new InvalidOperationException($"{Section}:CollectorUrl must not include credentials, query strings or fragments.");
+            }
+
+            bool singleLabelService = collector.HostNameType == UriHostNameType.Dns
+                && !collector.Host.Contains('.', StringComparison.Ordinal);
+            if (string.Equals(collector.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && !collector.IsLoopback
+                && !singleLabelService)
+            {
+                throw new InvalidOperationException(
+                    $"{Section}:CollectorUrl must use https:// when it is not loopback or a single-label service name.");
+            }
+        }
+
+        string? ingestTokenFile = Trimmed(section["IngestTokenFile"]);
+        if ((collector is null) != (ingestTokenFile is null))
+        {
+            throw new InvalidOperationException($"{Section}:CollectorUrl and {Section}:IngestTokenFile must be configured together.");
         }
 
         string? credential = Trimmed(section["Credential"]);
@@ -65,7 +89,7 @@ public sealed record SetupCanaryOptions
         return new SetupCanaryOptions
         {
             CollectorUrl = collector,
-            IngestTokenFile = Trimmed(section["IngestTokenFile"]),
+            IngestTokenFile = ingestTokenFile,
             Credential = credential,
             ClientId = Trimmed(section["ClientId"]),
             SigningKeyFile = Trimmed(section["SigningKeyFile"]),
@@ -92,7 +116,15 @@ public interface ISetupEvidenceClientFactory
 internal sealed class SetupEvidenceClientFactory : ISetupEvidenceClientFactory, IDisposable
 {
     // Each collector, query and ARM request times out after 30 seconds, as in the CLI.
-    private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    // Disable redirects so bearer tokens can never follow a redirect to another host.
+    private readonly HttpClient http = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(30)
+    };
 
     public SetupEvidenceClients Create(SetupCanaryOptions options)
     {

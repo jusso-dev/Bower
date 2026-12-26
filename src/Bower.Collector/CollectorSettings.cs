@@ -46,6 +46,10 @@ public sealed record CollectorSettings
 
     public string? IngestToken { get; init; }
 
+    /// <summary>Metadata-only string representation; never emits IngestToken or secret paths/values.</summary>
+    public override string ToString() =>
+        $"CollectorSettings {{ CollectorId = {CollectorId}, Environment = {Environment}, OutputType = {OutputType}, ListenUrl = {ListenUrl}, IngestToken = {(string.IsNullOrEmpty(IngestToken) ? "<unset>" : "<redacted>")} }}";
+
     /// <summary>One revocable credential per producer: lines of "&lt;producer&gt; sha256:&lt;hex&gt;".</summary>
     public string? IngestTokensFile { get; init; }
 

@@ -39,7 +39,8 @@ internal sealed class PackRecordIntake(
     ManagedPrivacyProfileState managedPrivacy,
     PipelineTelemetry telemetry,
     TimeProvider timeProvider,
-    EventTap? tap = null)
+    EventTap? tap = null,
+    CollectorIntakeGate? intakeGate = null)
 {
     public PackRecordIntake(
         PolicyBundle bundle,
@@ -48,8 +49,9 @@ internal sealed class PackRecordIntake(
         ManagedPrivacyProfileState managedPrivacy,
         PipelineTelemetry telemetry,
         TimeProvider timeProvider,
-        EventTap? tap = null)
-        : this(() => bundle, processor, identity, managedPrivacy, telemetry, timeProvider, tap)
+        EventTap? tap = null,
+        CollectorIntakeGate? intakeGate = null)
+        : this(() => bundle, processor, identity, managedPrivacy, telemetry, timeProvider, tap, intakeGate)
     {
     }
     /// <summary>The active parser of a loaded signed pack, or null.</summary>
@@ -98,7 +100,7 @@ internal sealed class PackRecordIntake(
         string record,
         CancellationToken cancellationToken)
     {
-        if (!managedPrivacy.AcceptsEvents)
+        if (intakeGate is { IsPaused: true } || !managedPrivacy.AcceptsEvents)
         {
             return PackRecordOutcome.Unavailable;
         }

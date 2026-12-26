@@ -608,7 +608,7 @@ public sealed partial class SetupApiTests
         await File.WriteAllTextAsync(tokenFile, "canary-token-value\n", cancellationToken);
         List<string> args =
         [
-            "--Bower:Setup:Canary:CollectorUrl=http://collector.test:4319",
+            "--Bower:Setup:Canary:CollectorUrl=https://collector.test:4319",
             $"--Bower:Setup:Canary:IngestTokenFile={tokenFile}"
         ];
         if (query is not null)

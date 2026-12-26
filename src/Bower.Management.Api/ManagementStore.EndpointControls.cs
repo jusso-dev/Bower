@@ -471,7 +471,8 @@ public sealed partial class ManagementStore
         }
 
         string? spoolPath = OptionalBoundedText(request.AmaSpoolPath, 256, nameof(request.AmaSpoolPath));
-        if (spoolPath is not null && (spoolPath.Contains("..", StringComparison.Ordinal) || spoolPath.Any(char.IsControl)))
+        if (spoolPath is not null
+            && (!Path.IsPathRooted(spoolPath) || spoolPath.Contains("..", StringComparison.Ordinal) || spoolPath.Any(char.IsControl)))
         {
             throw new ArgumentException("AmaSpoolPath must be a clean absolute path without '..'.", nameof(request));
         }
@@ -758,12 +759,14 @@ public sealed partial class ManagementStore
 
         if (config.IngestRatePerMinute is { } rate)
         {
-            sb.AppendLine(CultureInfo.InvariantCulture, $"BOWER_INGEST_RATE_PER_MINUTE={rate}");
+            int perSecond = Math.Max(1, (int)Math.Ceiling(rate / 60.0));
+            sb.AppendLine(CultureInfo.InvariantCulture, $"# Configured per-minute limit: {rate}/min");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"BOWER_INGEST_RATE_PER_SECOND={perSecond}");
         }
 
         if (config.HeartbeatIntervalSeconds is { } interval)
         {
-            sb.AppendLine(CultureInfo.InvariantCulture, $"BOWER_MANAGEMENT_HEARTBEAT_SECONDS={interval}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"# Desired management heartbeat interval: {interval}s (applied via signed endpoint config sync)");
         }
 
         return new CollectorEndpointConfigEnvPreview(config.Id, config.ConfigHash, sb.ToString());

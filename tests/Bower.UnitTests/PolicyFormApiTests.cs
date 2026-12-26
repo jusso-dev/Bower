@@ -116,7 +116,7 @@ public sealed class PolicyFormApiTests
     {
         WebApplication app = ManagementApplication.Build(
             [
-                "--Bower:Entra:TenantId=tenant-test",
+                "--Bower:Entra:TenantId=11111111-1111-1111-1111-111111111111",
                 "--Bower:Entra:Audience=api://bower-test",
                 $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(root, "management.db")}"
             ],

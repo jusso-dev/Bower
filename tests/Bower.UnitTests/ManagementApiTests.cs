@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -283,6 +284,69 @@ public sealed class ManagementApiTests
         Assert.Equal(0, second);
         Assert.Equal("stale", record!.DeliveryStatus);
         Assert.Single(audit, item => item.Action == "collector.stale");
+    }
+
+    [Theory]
+    [InlineData("--Bower:Entra:TenantId=", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--Bower:Entra:TenantId=common", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=")]
+    [InlineData("--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=*")]
+    [InlineData("--BOWER_AUTH_MODE=invalid-mode", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_MANAGEMENT_RATE_PER_MINUTE=0", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_MANAGEMENT_ENROLMENT_RATE_PER_MINUTE=not-a-number", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_COLLECTOR_INACTIVE_DAYS=0", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_MANAGEMENT_TRUSTED_PROXIES=not-an-ip", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_MANAGEMENT_LISTEN_URL=ftp://127.0.0.1:4320", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
+    public void Startup_RejectsInvalidEntraRateLimitProxyAndListenConfiguration(params string[] args)
+    {
+        using TemporaryDirectory directory = new();
+        string[] fullArgs = [$"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(directory.Path, "management.db")}", .. args];
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ManagementApplication.Build(fullArgs, environmentName: "Production"));
+    }
+
+    [Fact]
+    public void StartupOptions_RejectUnsafeCanaryAndIncompleteOrCleartextAlertEmailConfig()
+    {
+        using TemporaryDirectory directory = new();
+        string passwordFile = Path.Combine(directory.Path, "smtp.pass");
+        File.WriteAllText(passwordFile, "fake-test-password");
+
+        IConfiguration BuildConfig(Dictionary<string, string?> values) =>
+            new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        // Non-loopback http:// canary URL is refused; half-configured canary is refused.
+        Assert.Throws<InvalidOperationException>(() => SetupCanaryOptions.FromConfiguration(BuildConfig(new()
+        {
+            ["Bower:Setup:Canary:CollectorUrl"] = "http://collector.internal:4319",
+            ["Bower:Setup:Canary:IngestTokenFile"] = passwordFile
+        })));
+        Assert.Throws<InvalidOperationException>(() => SetupCanaryOptions.FromConfiguration(BuildConfig(new()
+        {
+            ["Bower:Setup:Canary:CollectorUrl"] = "https://collector.internal:4319"
+        })));
+
+        // Incomplete SMTP, invalid email address, and cleartext SMTP credentials are refused.
+        Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(BuildConfig(new()
+        {
+            ["BOWER_ALERT_EMAIL_HOST"] = "smtp.example.test"
+        })));
+        Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(BuildConfig(new()
+        {
+            ["BOWER_ALERT_EMAIL_HOST"] = "smtp.example.test",
+            ["BOWER_ALERT_EMAIL_FROM"] = "not-an-email",
+            ["BOWER_ALERT_EMAIL_TO"] = "ops@example.test"
+        })));
+        Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(BuildConfig(new()
+        {
+            ["BOWER_ALERT_EMAIL_HOST"] = "smtp.example.test",
+            ["BOWER_ALERT_EMAIL_FROM"] = "alerts@example.test",
+            ["BOWER_ALERT_EMAIL_TO"] = "ops@example.test",
+            ["BOWER_ALERT_EMAIL_USERNAME"] = "alerts",
+            ["BOWER_ALERT_EMAIL_PASSWORD_FILE"] = passwordFile,
+            ["BOWER_ALERT_EMAIL_USE_TLS"] = "false"
+        })));
     }
 
     internal static readonly System.Text.Json.JsonSerializerOptions ApiJson =

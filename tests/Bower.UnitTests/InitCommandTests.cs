@@ -64,6 +64,8 @@ public sealed class InitCommandTests
         Assert.Contains("BOWER_DCR_ID=dcr-0123456789abcdef0123456789abcdef", env, StringComparison.Ordinal);
         Assert.Contains("BOWER_STREAM_NAME=Custom-BowerSecurity", env, StringComparison.Ordinal);
         Assert.Contains("BOWER_PACKS=/etc/bower/packs/linux-syslog-security-1.0.0.bowerpack", env, StringComparison.Ordinal);
+        Assert.Contains("BOWER_SOURCE_EXPECTATIONS=/etc/bower/source-expectations.json", env, StringComparison.Ordinal);
+        Assert.DoesNotContain("BOWER_SOURCE_EXPECTATIONS_PATH=", env, StringComparison.Ordinal);
         Assert.DoesNotContain("CLIENT_SECRET", env, StringComparison.OrdinalIgnoreCase);
 
         // 5. rsyslog config targets loopback RELP with RFC 5424 timestamps and no TLS certs.

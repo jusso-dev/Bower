@@ -46,20 +46,37 @@ public static class ManagementApplication
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<CustomLogValueType>(null, false));
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<PrivacyProfileVersionStatus>(null, false));
         });
-        builder.WebHost.UseUrls(
-            Environment.GetEnvironmentVariable("BOWER_MANAGEMENT_LISTEN_URL")
-            ?? "http://127.0.0.1:4320");
+        string listenUrl = string.IsNullOrWhiteSpace(builder.Configuration["BOWER_MANAGEMENT_LISTEN_URL"])
+            ? "http://127.0.0.1:4320"
+            : builder.Configuration["BOWER_MANAGEMENT_LISTEN_URL"]!.Trim();
+        if (!Uri.TryCreate(listenUrl, UriKind.Absolute, out Uri? parsedListenUrl)
+            || parsedListenUrl.Scheme is not ("http" or "https"))
+        {
+            throw new InvalidOperationException("BOWER_MANAGEMENT_LISTEN_URL must be an absolute http or https URL.");
+        }
+
+        builder.WebHost.UseUrls(listenUrl);
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = 1_048_576;
         });
+        // Prevent HttpClient Information logs from printing secret webhook URLs or query strings.
+        builder.Logging.AddFilter("System.Net.Http", LogLevel.Warning);
         // OpenTelemetry export for the Aspire local harness; a no-op unless
         // OTEL_EXPORTER_OTLP_ENDPOINT is set (no shipped deployment sets it).
         builder.AddBowerServiceDefaults();
 
+        string? authMode = builder.Configuration["BOWER_AUTH_MODE"]?.Trim();
+        if (!string.IsNullOrEmpty(authMode)
+            && !string.Equals(authMode, "entra", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(authMode, "development", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("BOWER_AUTH_MODE must be 'entra' or 'development'.");
+        }
+
         bool developmentAuthentication = string.Equals(
-            builder.Configuration["BOWER_AUTH_MODE"],
+            authMode,
             "development",
             StringComparison.OrdinalIgnoreCase);
         if (developmentAuthentication && !builder.Environment.IsDevelopment())
@@ -91,7 +108,17 @@ public static class ManagementApplication
         else
         {
             string tenantId = RequiredConfiguration(builder.Configuration, "Bower:Entra:TenantId");
+            if (!Guid.TryParse(tenantId, out _))
+            {
+                throw new InvalidOperationException("Bower:Entra:TenantId must be a valid single-tenant Entra GUID.");
+            }
+
             string audience = RequiredConfiguration(builder.Configuration, "Bower:Entra:Audience");
+            if (string.Equals(audience, "*", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Bower:Entra:Audience must not be a wildcard.");
+            }
+
             authentication.AddJwtBearer(options =>
             {
                 options.Authority = $"https://login.microsoftonline.com/{tenantId}/v2.0";
@@ -159,25 +186,41 @@ public static class ManagementApplication
             .GetSection("Bower:AllowedOrigins")
             .Get<string[]>()
             ?? (builder.Environment.IsDevelopment() ? ["http://localhost:5173"] : []);
+        string? trustedProxies = builder.Configuration["BOWER_MANAGEMENT_TRUSTED_PROXIES"];
+        List<System.Net.IPNetwork> parsedProxyNetworks = [];
+        List<IPAddress> parsedProxyIps = [];
+        if (!string.IsNullOrWhiteSpace(trustedProxies))
+        {
+            foreach (string entry in trustedProxies.Split(
+                [',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (entry.Contains('/', StringComparison.Ordinal) && System.Net.IPNetwork.TryParse(entry, out System.Net.IPNetwork network))
+                {
+                    parsedProxyNetworks.Add(network);
+                }
+                else if (IPAddress.TryParse(entry, out IPAddress? proxyIp))
+                {
+                    parsedProxyIps.Add(proxyIp);
+                }
+                else
+                {
+                    throw new InvalidOperationException($"BOWER_MANAGEMENT_TRUSTED_PROXIES contains an invalid IP or CIDR entry: '{entry}'.");
+                }
+            }
+        }
+
         builder.Services.Configure<ForwardedHeadersOptions>(options =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
             options.ForwardLimit = 2;
-            string? trustedProxies = builder.Configuration["BOWER_MANAGEMENT_TRUSTED_PROXIES"];
-            if (!string.IsNullOrWhiteSpace(trustedProxies))
+            foreach (System.Net.IPNetwork network in parsedProxyNetworks)
             {
-                foreach (string entry in trustedProxies.Split(
-                    [',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                {
-                    if (entry.Contains('/', StringComparison.Ordinal) && System.Net.IPNetwork.TryParse(entry, out System.Net.IPNetwork network))
-                    {
-                        options.KnownIPNetworks.Add(network);
-                    }
-                    else if (IPAddress.TryParse(entry, out IPAddress? proxyIp))
-                    {
-                        options.KnownProxies.Add(proxyIp);
-                    }
-                }
+                options.KnownIPNetworks.Add(network);
+            }
+
+            foreach (IPAddress proxyIp in parsedProxyIps)
+            {
+                options.KnownProxies.Add(proxyIp);
             }
         });
         builder.Services.AddCors(options =>
@@ -186,7 +229,9 @@ public static class ManagementApplication
                     .WithHeaders("Authorization", "Content-Type")
                     .WithMethods("GET", "POST")));
 
-        int requestsPerMinute = builder.Configuration.GetValue("BOWER_MANAGEMENT_RATE_PER_MINUTE", 600);
+        int requestsPerMinute = ReadBoundedInt(builder.Configuration, "BOWER_MANAGEMENT_RATE_PER_MINUTE", 600, 1, 100_000);
+        int enrolmentRequestsPerMinute = ReadBoundedInt(builder.Configuration, "BOWER_MANAGEMENT_ENROLMENT_RATE_PER_MINUTE", 10, 1, 10_000);
+        _ = ReadBoundedInt(builder.Configuration, "BOWER_COLLECTOR_INACTIVE_DAYS", 30, 1, 365);
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -209,7 +254,7 @@ public static class ManagementApplication
                     context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
                     _ => new FixedWindowRateLimiterOptions
                     {
-                        PermitLimit = builder.Configuration.GetValue("BOWER_MANAGEMENT_ENROLMENT_RATE_PER_MINUTE", 10),
+                        PermitLimit = enrolmentRequestsPerMinute,
                         Window = TimeSpan.FromMinutes(1),
                         QueueLimit = 0
                     }));
@@ -231,7 +276,12 @@ public static class ManagementApplication
 
         builder.Services.AddSingleton(AlertNotificationOptions.FromConfiguration(builder.Configuration));
         builder.Services.AddHttpClient(TeamsWebhookAlertChannel.HttpClientName, client =>
-            client.Timeout = TimeSpan.FromSeconds(15));
+            client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+            });
         builder.Services.AddSingleton<IAlertNotificationChannel, TeamsWebhookAlertChannel>();
         builder.Services.AddSingleton<IAlertNotificationChannel, SmtpEmailAlertChannel>();
 
@@ -908,7 +958,28 @@ public static class ManagementApplication
     internal static string DisplayName(ClaimsPrincipal user) =>
         user.FindFirstValue("name") ?? "Unknown principal";
 
-    private static string RequiredConfiguration(ConfigurationManager configuration, string key) =>
-        configuration[key]
-        ?? throw new InvalidOperationException($"Required configuration is missing: {key}");
+    private static string RequiredConfiguration(ConfigurationManager configuration, string key)
+    {
+        string? value = configuration[key];
+        return string.IsNullOrWhiteSpace(value)
+            ? throw new InvalidOperationException($"Required configuration is missing: {key}")
+            : value.Trim();
+    }
+
+    private static int ReadBoundedInt(ConfigurationManager configuration, string key, int defaultValue, int min, int max)
+    {
+        string? raw = configuration[key];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return defaultValue;
+        }
+
+        if (!int.TryParse(raw.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsed)
+            || parsed < min || parsed > max)
+        {
+            throw new InvalidOperationException($"{key} must be an integer between {min} and {max}.");
+        }
+
+        return parsed;
+    }
 }

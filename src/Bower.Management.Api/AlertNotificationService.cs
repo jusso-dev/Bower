@@ -68,8 +68,41 @@ public sealed class AlertNotificationOptions
             .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         string? username = Blank(configuration[EmailUsernameSetting]);
         string? passwordFile = Blank(configuration[EmailPasswordFileSetting]);
-        string? password = passwordFile is null ? null : File.ReadAllText(passwordFile).Trim();
+        string? password = passwordFile is null ? null : ReadBoundedSecretFile(passwordFile, EmailPasswordFileSetting);
         bool useTls = configuration.GetValue(EmailUseTlsSetting, true);
+
+        bool anyEmailField = host is not null || from is not null || recipients.Length > 0 || username is not null || password is not null;
+        if (anyEmailField)
+        {
+            if (host is null || from is null || recipients.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    $"Incomplete SMTP alert configuration: {EmailHostSetting}, {EmailFromSetting} and {EmailToSetting} must all be set together.");
+            }
+
+            if (!MailAddress.TryCreate(from, out _))
+            {
+                throw new InvalidOperationException($"{EmailFromSetting} must be a valid email address.");
+            }
+
+            foreach (string recipient in recipients)
+            {
+                if (!MailAddress.TryCreate(recipient, out _))
+                {
+                    throw new InvalidOperationException($"{EmailToSetting} contains an invalid email address.");
+                }
+            }
+
+            if ((username is null) != (password is null))
+            {
+                throw new InvalidOperationException($"{EmailUsernameSetting} and {EmailPasswordFileSetting} must be configured together.");
+            }
+
+            if (password is not null && !useTls)
+            {
+                throw new InvalidOperationException($"{EmailUseTlsSetting} must be true when SMTP credentials are configured.");
+            }
+        }
 
         return new AlertNotificationOptions
         {
@@ -86,6 +119,45 @@ public sealed class AlertNotificationOptions
         };
     }
 
+    private const int MaximumSecretFileBytes = 4_096;
+
+    private static string ReadBoundedSecretFile(string path, string settingName)
+    {
+        try
+        {
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            byte[] buffer = new byte[MaximumSecretFileBytes + 1];
+            int total = 0;
+            while (total < buffer.Length)
+            {
+                int read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            if (total > MaximumSecretFileBytes)
+            {
+                throw new InvalidOperationException($"{settingName} exceeds {MaximumSecretFileBytes} bytes.");
+            }
+
+            string value = Encoding.UTF8.GetString(buffer, 0, total).Trim();
+            if (string.IsNullOrEmpty(value))
+            {
+                throw new InvalidOperationException($"{settingName} file must not be empty.");
+            }
+
+            return value;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"{settingName} file could not be read.", exception);
+        }
+    }
+
     private static Uri? ReadHttpsUriFile(string? path, string settingName)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -93,7 +165,7 @@ public sealed class AlertNotificationOptions
             return null;
         }
 
-        string raw = File.ReadAllText(path.Trim()).Trim();
+        string raw = ReadBoundedSecretFile(path.Trim(), settingName);
         if (!Uri.TryCreate(raw, UriKind.Absolute, out Uri? uri)
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {

@@ -43,6 +43,7 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
     private readonly TimeProvider clock;
     private readonly X509Certificate2 certificate;
     private readonly ILogger<RelayListener> logger;
+    private readonly CollectorIntakeGate? intakeGate;
     private readonly SemaphoreSlim batchSlots = new(MaximumConcurrentBatches, MaximumConcurrentBatches);
     private readonly ConcurrentDictionary<string, int> tunnelsByDownstream = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource stopping = new();
@@ -55,7 +56,8 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         RelayIntake intake,
         RelayTelemetry telemetry,
         TimeProvider clock,
-        ILogger<RelayListener> logger)
+        ILogger<RelayListener> logger,
+        CollectorIntakeGate? intakeGate = null)
     {
         this.settings = settings;
         this.downstreams = downstreams;
@@ -63,6 +65,7 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         this.telemetry = telemetry;
         this.clock = clock;
         this.logger = logger;
+        this.intakeGate = intakeGate;
         // Read at construction so a bad certificate or key stops start-up.
         certificate = RelayCertificates.Load(
             settings.RelayCertificateFile!,
@@ -166,6 +169,13 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         if (downstream is null)
         {
             await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "Client certificate is not a pinned downstream.");
+            return;
+        }
+
+        if (intakeGate is { IsPaused: true })
+        {
+            context.Response.Headers.RetryAfter = "60";
+            await WriteErrorAsync(context, StatusCodes.Status503ServiceUnavailable, "Relay intake is paused; retry later.");
             return;
         }
 

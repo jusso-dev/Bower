@@ -21,17 +21,32 @@ internal static class KeyCommands
             throw new InvalidOperationException($"{privatePath} already exists; refusing to overwrite a signing key.");
         }
 
-        File.WriteAllText(privatePath, privatePem);
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(privatePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-
+        WritePrivateFile(privatePath, privatePem);
         File.WriteAllText(publicPath, publicPem);
         Console.WriteLine($"Key id:      {keyId}");
         Console.WriteLine($"Private key: {privatePath} (keep secret; store in a vault or HSM)");
         Console.WriteLine($"Public key:  {publicPath} (distribute to collectors and verifiers)");
         return 0;
+    }
+
+    private static void WritePrivateFile(string path, string content)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.WriteAllText(path, content);
+            return;
+        }
+
+        // Create with 0600 atomically so private key bytes are never exposed under a wider umask.
+        FileStreamOptions options = new()
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        };
+        using StreamWriter writer = new(path, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), options);
+        writer.Write(content);
     }
 }
 

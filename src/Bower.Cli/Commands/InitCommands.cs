@@ -400,7 +400,7 @@ internal static partial class InitCommands
         sb.AppendLine("BOWER_PRIVACY_HMAC_KEY_FILE=/etc/bower/secrets/bower-hmac.key");
         sb.AppendLine("BOWER_PRIVACY_HMAC_KEY_ID=linux-syslog-k1");
         sb.AppendLine("BOWER_SYSLOG_CONFIG=/etc/bower/syslog.json");
-        sb.AppendLine("BOWER_SOURCE_EXPECTATIONS_PATH=/etc/bower/source-expectations.json");
+        sb.AppendLine("BOWER_SOURCE_EXPECTATIONS=/etc/bower/source-expectations.json");
         sb.AppendLine($"BOWER_OUTPUT={outputMode}");
         if (outputMode == "azure-logs-ingestion")
         {
@@ -611,11 +611,27 @@ internal static partial class InitCommands
 
     private static void WriteSecretFile(string path, string content)
     {
-        File.WriteAllText(path, content);
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.WriteAllText(path, content);
+            return;
         }
+
+        // Create with 0600 atomically so private key / HMAC bytes are never exposed under a wider umask.
+        if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+
+        FileStreamOptions options = new()
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        };
+        using StreamWriter writer = new(path, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), options);
+        writer.Write(content);
     }
 
     [GeneratedRegex("^dcr-[A-Za-z0-9-]+$")]

@@ -143,6 +143,17 @@ public sealed class EndpointControlsTests
         Assert.NotNull(env);
         Assert.Contains("BOWER_OUTPUT=ama-syslog", env.EnvContent, StringComparison.Ordinal);
         Assert.Contains("BOWER_AMA_SYSLOG_FACILITY=local4", env.EnvContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("BOWER_INGEST_RATE_PER_MINUTE=", env.EnvContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("BOWER_MANAGEMENT_HEARTBEAT_SECONDS=", env.EnvContent, StringComparison.Ordinal);
+        Assert.Contains("BOWER_INGEST_RATE_PER_SECOND=", env.EnvContent, StringComparison.Ordinal);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateEndpointConfigAsync(
+            new CollectorEndpointConfigRequest(
+                "production",
+                "ama-spool",
+                "Test relative path",
+                AmaSpoolPath: "relative/spool/path"),
+            "op-1", "Operator", Now, ct));
 
         SignedCollectorEndpointConfig? signed = await store.BuildSignedEndpointConfigDeploymentAsync(
             "edge-01", "collector-oid-1", signer, Now.AddMinutes(2), ct);

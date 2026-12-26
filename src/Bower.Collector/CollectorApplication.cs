@@ -59,8 +59,10 @@ public static partial class CollectorApplication
             options.TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ ";
             options.UseUtcTimestamp = true;
         });
-        // Per-request framework logs add volume without security value.
+        // Per-request framework logs add volume without security value, and HttpClient Info logs
+        // print full outbound URLs (including query strings).
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+        builder.Logging.AddFilter("System.Net.Http", LogLevel.Warning);
         // OpenTelemetry export for the Aspire local harness; a no-op unless
         // OTEL_EXPORTER_OTLP_ENDPOINT is set (no shipped deployment sets it).
         builder.AddBowerServiceDefaults();
@@ -187,7 +189,8 @@ public static partial class CollectorApplication
                     services.GetRequiredService<ManagedPrivacyProfileState>(),
                     services.GetRequiredService<PipelineTelemetry>(),
                     services.GetRequiredService<TimeProvider>(),
-                    services.GetRequiredService<EventTap>());
+                    services.GetRequiredService<EventTap>(),
+                    services.GetRequiredService<CollectorIntakeGate>());
             });
         }
         if (sources.Syslog is { } syslog)
@@ -566,7 +569,6 @@ public static partial class CollectorApplication
         app.MapPost(
                 "/v1/events",
                 async (
-                    JsonElement candidate,
                     HttpContext context,
                     SecurityEventProcessor processor,
                     ProducerAuthorizationHolder authorization,
@@ -575,84 +577,150 @@ public static partial class CollectorApplication
                     CollectorIdentity identity,
                     CancellationToken cancellationToken) =>
                 {
+                    static void EchoCorrelation(HttpContext ctx)
+                    {
+                        if (ctx.Request.Headers[IngestReceipt.Header].ToString() is { } correlation
+                            && IngestReceipt.IsValid(correlation))
+                        {
+                            ctx.Response.Headers[IngestReceipt.Header] = correlation;
+                        }
+                    }
+
+                    if (!context.Request.HasJsonContentType())
+                    {
+                        return Results.Json(
+                            new ErrorResponse("Content-Type must be application/json."),
+                            CollectorJsonContext.Default.ErrorResponse,
+                            statusCode: StatusCodes.Status415UnsupportedMediaType);
+                    }
+
+                    // Read and parse only after authentication, rate limiting, intake gate, and
+                    // privacy gate filters have run. Bound bytes before JSON parsing.
+                    if (context.Request.ContentLength > JsonEventRedactor.MaximumPayloadBytes)
+                    {
+                        EchoCorrelation(context);
+                        return Results.Json(
+                            new ErrorResponse("Request body exceeds the maximum payload size."),
+                            CollectorJsonContext.Default.ErrorResponse,
+                            statusCode: StatusCodes.Status413PayloadTooLarge);
+                    }
+
+                    byte[]? buffer = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                        context.Request.Body,
+                        JsonEventRedactor.MaximumPayloadBytes,
+                        cancellationToken);
+                    if (buffer is null)
+                    {
+                        EchoCorrelation(context);
+                        return Results.Json(
+                            new ErrorResponse("Request body exceeds the maximum payload size."),
+                            CollectorJsonContext.Default.ErrorResponse,
+                            statusCode: StatusCodes.Status413PayloadTooLarge);
+                    }
+
                     // The JSON reader accepts invalid UTF-8 inside a string and only fails when the
                     // value is transcoded, which surfaced as an unhandled 500. Reject it up front,
                     // before authorization or processing reads any string.
-                    if (!System.Text.Unicode.Utf8.IsValid(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(candidate)))
+                    ReadOnlyMemory<byte> utf8Body = buffer.Length >= 3
+                        && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF
+                        ? buffer.AsMemory(3)
+                        : buffer;
+                    if (!System.Text.Unicode.Utf8.IsValid(utf8Body.Span))
                     {
+                        EchoCorrelation(context);
                         return Results.Json(
                             new ErrorResponse("Request body must be valid UTF-8 JSON."),
                             CollectorJsonContext.Default.ErrorResponse,
                             statusCode: StatusCodes.Status400BadRequest);
                     }
 
-                    // Record which producer credential sent the event (never the token).
-                    string producer = context.Items[IngestAuthenticationFilter.ProducerItem] as string ?? "anonymous";
-                    if (!authorization.IsAuthorized(producer, candidate))
-                    {
-                        return Results.Json(
-                            new ErrorResponse("Producer is not authorized for this event identity."),
-                            CollectorJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status403Forbidden);
-                    }
-
-                    ProcessingResult result;
+                    JsonDocument document;
                     try
                     {
-                        // Origin only from a producer the operator trusts to report it (the cloud
-                        // forwarder); never from the event, so an application cannot choose it.
-                        EventOrigin? origin = OriginHeader.Read(
-                            context.Request.Headers[OriginHeader.Name].ToString(), producer,
-                            context.RequestServices.GetRequiredService<CollectorSettings>().OriginProducers);
-                        result = await processor.ProcessAsync(
-                            candidate.GetRawText(),
-                            identity with { SourceAdapter = $"local-http:{producer}", Origin = origin },
-                            cancellationToken);
+                        document = JsonDocument.Parse(utf8Body, new JsonDocumentOptions { MaxDepth = 64 });
                     }
-                    catch (QueueCapacityExceededException)
+                    catch (JsonException)
                     {
-                        // Backpressure: producers should buffer and retry.
+                        EchoCorrelation(context);
                         return Results.Json(
-                            new ErrorResponse("Collector queue is at capacity; retry later."),
+                            new ErrorResponse("Request body must be valid JSON."),
                             CollectorJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                            statusCode: StatusCodes.Status400BadRequest);
                     }
 
-                    IngestResponse response = new(
-                        result.EventId,
-                        result.Action.ToString().ToLowerInvariant(),
-                        result.Queued,
-                        result.Duplicate,
-                        result.Reasons,
-                        result.PolicyDecision is null
-                            ? null
-                            : new IngestPolicyResponse(
-                                result.PolicyDecision.PolicyId,
-                                result.PolicyDecision.PolicyVersion,
-                                result.PolicyDecision.PolicyHash,
-                                result.PolicyDecision.Score))
-                    { Suppressed = result.Suppressed };
+                    using (document)
+                    {
+                        JsonElement candidate = document.RootElement;
 
-                    int statusCode = result.RedactionRetryRequired ? StatusCodes.Status503ServiceUnavailable : result.Action switch
-                    {
-                        DecisionAction.Accept or DecisionAction.RedactAndAccept => result.Duplicate ? 200 : 202,
-                        DecisionAction.Reject => 422,
-                        _ => 400
-                    };
-                    if (result.Reasons.Contains(EventIdentityConflicts.Reason, StringComparer.Ordinal))
-                    {
-                        conflicts.Record(producer, authentication.Required);
-                        statusCode = StatusCodes.Status409Conflict;
-                        response = response with { Remediation = EventIdentityConflicts.Remediation };
+                        // Record which producer credential sent the event (never the token).
+                        string producer = context.Items[IngestAuthenticationFilter.ProducerItem] as string ?? "anonymous";
+                        if (!authorization.IsAuthorized(producer, candidate))
+                        {
+                            return Results.Json(
+                                new ErrorResponse("Producer is not authorized for this event identity."),
+                                CollectorJsonContext.Default.ErrorResponse,
+                                statusCode: StatusCodes.Status403Forbidden);
+                        }
+
+                        ProcessingResult result;
+                        try
+                        {
+                            // Origin only from a producer the operator trusts to report it (the cloud
+                            // forwarder); never from the event, so an application cannot choose it.
+                            EventOrigin? origin = OriginHeader.Read(
+                                context.Request.Headers[OriginHeader.Name].ToString(), producer,
+                                context.RequestServices.GetRequiredService<CollectorSettings>().OriginProducers);
+                            result = await processor.ProcessAsync(
+                                candidate.GetRawText(),
+                                identity with { SourceAdapter = $"local-http:{producer}", Origin = origin },
+                                cancellationToken);
+                        }
+                        catch (QueueCapacityExceededException)
+                        {
+                            // Backpressure: producers should buffer and retry.
+                            return Results.Json(
+                                new ErrorResponse("Collector queue is at capacity; retry later."),
+                                CollectorJsonContext.Default.ErrorResponse,
+                                statusCode: StatusCodes.Status503ServiceUnavailable);
+                        }
+
+                        IngestResponse response = new(
+                            result.EventId,
+                            result.Action.ToString().ToLowerInvariant(),
+                            result.Queued,
+                            result.Duplicate,
+                            result.Reasons,
+                            result.PolicyDecision is null
+                                ? null
+                                : new IngestPolicyResponse(
+                                    result.PolicyDecision.PolicyId,
+                                    result.PolicyDecision.PolicyVersion,
+                                    result.PolicyDecision.PolicyHash,
+                                    result.PolicyDecision.Score))
+                        { Suppressed = result.Suppressed };
+
+                        int statusCode = result.RedactionRetryRequired ? StatusCodes.Status503ServiceUnavailable : result.Action switch
+                        {
+                            DecisionAction.Accept or DecisionAction.RedactAndAccept => result.Duplicate ? 200 : 202,
+                            DecisionAction.Reject => 422,
+                            _ => 400
+                        };
+                        if (result.Reasons.Contains(EventIdentityConflicts.Reason, StringComparer.Ordinal))
+                        {
+                            conflicts.Record(producer, authentication.Required);
+                            statusCode = StatusCodes.Status409Conflict;
+                            response = response with { Remediation = EventIdentityConflicts.Remediation };
+                        }
+                        if (statusCode == StatusCodes.Status503ServiceUnavailable && result.RedactionRetryRequired)
+                        {
+                            context.Response.Headers.RetryAfter = RedactionRetryAfterSeconds;
+                        }
+                        if (statusCode is 400 or 409 or 422)
+                        {
+                            EchoCorrelation(context);
+                        }
+                        return Results.Json(response, CollectorJsonContext.Default.IngestResponse, statusCode: statusCode);
                     }
-                    if (statusCode == StatusCodes.Status503ServiceUnavailable && result.RedactionRetryRequired)
-                    {
-                        context.Response.Headers.RetryAfter = RedactionRetryAfterSeconds;
-                    }
-                    if (statusCode is 400 or 422 && context.Request.Headers[IngestReceipt.Header].ToString() is { } correlation
-                        && IngestReceipt.IsValid(correlation))
-                        context.Response.Headers[IngestReceipt.Header] = correlation;
-                    return Results.Json(response, CollectorJsonContext.Default.IngestResponse, statusCode: statusCode);
                 })
             .AddEndpointFilter<IngestAuthenticationFilter>()
             .AddEndpointFilter<IntakeGateFilter>()
