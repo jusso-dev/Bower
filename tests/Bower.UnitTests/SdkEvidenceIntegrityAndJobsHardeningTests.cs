@@ -432,6 +432,107 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
         Assert.Throws<InvalidDataException>(() => PackArchive.Build(packDir, privatePem, directory.Path));
     }
 
+    [Fact]
+    public void AirGappedBundle_RejectsUnlistedExtraZipEntriesAndMissingBundleCleanly()
+    {
+        using TemporaryDirectory directory = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string bundlePath = Path.Combine(directory.Path, "bundle.bowerbundle");
+        AirGappedBundleManifest manifest = new(
+            AirGappedBundleManifest.CurrentKind,
+            "b-extra",
+            "edge-01",
+            "host-01",
+            "production",
+            "1.0.0",
+            "sha256:pol",
+            "sha256:priv",
+            1,
+            AirGappedBundleManifest.GenesisBundleHash,
+            0,
+            1,
+            "sha256:head",
+            1,
+            0,
+            0,
+            string.Empty,
+            false,
+            "2026-10-01T00:00:00Z");
+
+        AirGappedBundle.Create(bundlePath, manifest, ["""{"eventId":"e1"}"""], privatePem);
+        Assert.True(AirGappedBundle.Verify(bundlePath, [publicPem]).Valid);
+
+        // Smuggling an unlisted extra entry into a signed bundle must fail verification.
+        using (ZipArchive zip = ZipFile.Open(bundlePath, ZipArchiveMode.Update))
+        {
+            ZipArchiveEntry extra = zip.CreateEntry("smuggled.txt");
+            using StreamWriter writer = new(extra.Open());
+            writer.Write("unlisted");
+        }
+
+        AirGappedBundleVerification smuggled = AirGappedBundle.Verify(bundlePath, [publicPem]);
+        Assert.False(smuggled.Valid);
+        Assert.Contains("unexpected", smuggled.Error ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        AirGappedBundleVerification missing = AirGappedBundle.Verify(
+            Path.Combine(directory.Path, "does-not-exist.bowerbundle"),
+            [publicPem]);
+        Assert.False(missing.Valid);
+        Assert.Contains("does not exist", missing.Error ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task BowerSdk_RejectsNonAsciiTokenAndUndefinedMembershipChange()
+    {
+        ServiceCollection badServices = new();
+        Assert.Throws<ArgumentException>(() => badServices.AddBower(options =>
+        {
+            options.Application.Name = "portal";
+            options.Application.Environment = "production";
+            options.LocalCollector.IngestToken = "tok\u00e9n";
+        }));
+
+        ServiceCollection services = new();
+        services.AddBower(options =>
+        {
+            options.Application.Name = "portal";
+            options.Application.Environment = "production";
+        });
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IBowerTelemetry client = provider.GetRequiredService<IBowerTelemetry>();
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
+            await client.RoleMembershipChangedAsync(
+                new RoleMembershipChangedEvent
+                {
+                    ActorUserId = "admin-1",
+                    TargetUserId = "user-2",
+                    Role = "Bower.Operator",
+                    Change = (MembershipChange)99,
+                    CorrelationId = "corr-1"
+                },
+                TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void CronSchedule_AndCanonicalJson_EnforceLengthControlMaxDateAndDepthBounds()
+    {
+        Assert.Throws<FormatException>(() => CronSchedule.Parse(new string('1', CronSchedule.MaximumExpressionLength + 1)));
+        Assert.Throws<FormatException>(() => CronSchedule.Parse("0 0 * * *\n"));
+        Assert.Throws<InvalidOperationException>(() =>
+            CronSchedule.Parse("0 0 29 2 *").GetNextOccurrence(new DateTimeOffset(DateTime.MaxValue, TimeSpan.Zero)));
+
+        JsonObject deep = new();
+        JsonObject cursor = deep;
+        for (int index = 0; index <= CanonicalJson.MaximumDepth; index++)
+        {
+            JsonObject next = new();
+            cursor["n"] = next;
+            cursor = next;
+        }
+
+        Assert.Throws<InvalidDataException>(() => CanonicalJson.Bytes(deep));
+    }
+
     private sealed class StaticTokenCredential : TokenCredential
     {
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>

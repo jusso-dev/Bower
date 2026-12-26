@@ -53,9 +53,10 @@ public sealed class BowerOptions
 
         if (!string.IsNullOrEmpty(LocalCollector.IngestToken)
             && (LocalCollector.IngestToken.Length > 4096
-                || LocalCollector.IngestToken.Any(character => char.IsControl(character) || char.IsWhiteSpace(character))))
+                || LocalCollector.IngestToken.Any(character =>
+                    !char.IsAscii(character) || char.IsControl(character) || char.IsWhiteSpace(character))))
         {
-            throw new ArgumentException("Local collector ingest token must be at most 4096 characters without whitespace or control characters.");
+            throw new ArgumentException("Local collector ingest token must be at most 4096 printable ASCII characters without whitespace.");
         }
 
         // The ingest token is a bearer secret: only send it over TLS or to this host.

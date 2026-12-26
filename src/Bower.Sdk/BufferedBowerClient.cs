@@ -84,6 +84,10 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.TargetUserId);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.Role);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.CorrelationId);
+        if (!Enum.IsDefined(securityEvent.Change))
+        {
+            throw new ArgumentOutOfRangeException(nameof(securityEvent));
+        }
 
         SecurityEventEnvelope envelope = CreateEnvelope(
             SecurityEventCategories.IdentityManagement,
