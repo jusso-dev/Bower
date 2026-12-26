@@ -1,4 +1,4 @@
-import { FilePlus2, KeyRound, ShieldCheck, ShieldOff } from "lucide-react";
+import { FilePlus2, KeyRound, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api";
@@ -57,12 +57,25 @@ export function PrivacyProfilesPage() {
     null
   );
   const [opening, setOpening] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [guided, setGuided] = useState(false);
   const Editor = guided ? GuidedPrivacyEditor : PrivacyProfileEditor;
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
   const canAuthor = access.canOperate;
+
+  async function handleRefresh() {
+    if (refreshing || versions.loading || collectors.loading || assignments.loading) {
+      return;
+    }
+    setRefreshing(true);
+    try {
+      await Promise.all([versions.revalidate(), collectors.revalidate(), assignments.revalidate()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function select(id: string) {
     setParams({ version: id });
@@ -103,6 +116,23 @@ export function PrivacyProfilesPage() {
       title="Privacy profiles"
       description="Versioned privacy profiles with custom detectors. Every privacy profile version needs a second person to approve it before an administrator can assign it to collectors."
     >
+      <div className="fleet-updated">
+        <span>Versions, collector sync status and assignment history</span>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || versions.loading || collectors.loading || assignments.loading}
+          onClick={() => void handleRefresh()}
+        >
+          <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {(versions.refreshError || collectors.refreshError || assignments.refreshError) && (
+        <div className="alert" role="status">
+          Could not refresh privacy profiles:{" "}
+          {versions.refreshError ?? collectors.refreshError ?? assignments.refreshError}
+        </div>
+      )}
       {message && (
         <div
           className={`alert alert--${message.tone}`}

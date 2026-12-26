@@ -1,4 +1,4 @@
-import { CheckCircle2, KeyRound } from "lucide-react";
+import { CheckCircle2, KeyRound, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useApi } from "../api";
 import {
@@ -18,19 +18,37 @@ import { PackInstallApprovals } from "./PackInstallApprovals";
 export function ApprovalsPage() {
   const api = useApi();
   const [refresh, setRefresh] = useState(0);
+  const [childRefresh, setChildRefresh] = useState(0);
   const pending = useResource<Collector[]>("/api/collectors?status=Pending", refresh);
   const history = useResource<Approval[]>("/api/approvals", refresh);
   const access = useAccess();
   const canApprove = access.canApprove;
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  async function handleRefresh() {
+    if (refreshing || pending.loading || history.loading) {
+      return;
+    }
+    setRefreshing(true);
+    try {
+      setChildRefresh((value) => value + 1);
+      await Promise.all([pending.revalidate(), history.revalidate()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function decide(
     formElement: HTMLFormElement,
     collector: Collector,
     action: "approve" | "reject"
   ) {
+    if (busyId !== null) {
+      return;
+    }
     const form = new FormData(formElement);
     const reason = String(form.get("reason") ?? "").trim();
     if (!reason) {
@@ -64,6 +82,22 @@ export function ApprovalsPage() {
       title="Enrolment approvals"
       description="A collector cannot heartbeat as active, and a new source cannot be installed, until an authorised approver records a decision."
     >
+      <div className="fleet-updated">
+        <span>Collector enrolments, source setups and pack installs</span>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || pending.loading || history.loading}
+          onClick={() => void handleRefresh()}
+        >
+          <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {(pending.refreshError || history.refreshError) && (
+        <div className="alert" role="status">
+          Could not refresh approvals: {pending.refreshError ?? history.refreshError}
+        </div>
+      )}
       {statusMessage && <div className="alert" role="status">{statusMessage}</div>}
       {actionError && <div className="alert alert--danger" role="alert">{actionError}</div>}
       <ResourceState loading={pending.loading} error={pending.error} data={pending.data} onRetry={() => void pending.reload()}>
@@ -160,9 +194,25 @@ export function ApprovalsPage() {
         }
       </ResourceState>
 
-      <SourceSetupApprovals access={access.data} canApprove={canApprove} />
+      <SourceSetupApprovals
+        access={access.data}
+        canApprove={canApprove}
+        refreshKey={childRefresh}
+        onStatus={(message) => {
+          setActionError(null);
+          setStatusMessage(message);
+        }}
+      />
 
-      <PackInstallApprovals access={access.data} canApprove={canApprove} />
+      <PackInstallApprovals
+        access={access.data}
+        canApprove={canApprove}
+        refreshKey={childRefresh}
+        onStatus={(message) => {
+          setActionError(null);
+          setStatusMessage(message);
+        }}
+      />
 
       <section className="sheet section-gap">
         <div className="section-heading">

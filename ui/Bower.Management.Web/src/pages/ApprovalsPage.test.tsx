@@ -118,4 +118,33 @@ describe("ApprovalsPage", () => {
     expect(recordedReason).toBe("Matched asset register BWR-210");
     expect(await screen.findByText("Approval queue clear")).toBeTruthy();
   });
+
+  it("refreshes pending requests manually and shows a stale notice when refresh fails", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/collectors?status=Pending")) {
+          calls += 1;
+          return calls === 1 ? respond([pendingCollector]) : respond({ error: "Management API offline" }, 503);
+        }
+        return respond([]);
+      })
+    );
+
+    renderApprovals({
+      objectId: "approver-1",
+      displayName: "Sam Approver",
+      roles: ["Bower.Approver"],
+      developmentAuthentication: false
+    });
+
+    expect(await screen.findByText("app-syd-01")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+
+    const stale = await screen.findByText(/Could not refresh approvals/i);
+    expect(stale.getAttribute("role")).toBe("status");
+    expect(screen.getByText("app-syd-01")).toBeTruthy();
+  });
 });

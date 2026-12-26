@@ -6,9 +6,19 @@ import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
 import type { Access, PackInstallRequestRecord } from "../types";
 
-export function PackInstallApprovals({ access, canApprove }: { access: Access | null; canApprove: boolean }) {
+export function PackInstallApprovals({
+  access,
+  canApprove,
+  refreshKey = 0,
+  onStatus
+}: {
+  access: Access | null;
+  canApprove: boolean;
+  refreshKey?: number;
+  onStatus?: (message: string) => void;
+}) {
   const [refresh, setRefresh] = useState(0);
-  const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests", refresh);
+  const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests", refresh + refreshKey);
 
   return (
     <section className="sheet section-gap" aria-labelledby="pack-approvals-heading">
@@ -29,7 +39,10 @@ export function PackInstallApprovals({ access, canApprove }: { access: Access | 
                   item={item}
                   access={access}
                   canApprove={canApprove}
-                  onDecided={() => setRefresh((value) => value + 1)}
+                  onDecided={(message) => {
+                    onStatus?.(message);
+                    setRefresh((value) => value + 1);
+                  }}
                 />
               ))}
             </div>
@@ -55,7 +68,7 @@ function PackInstallApprovalCard({
   item: PackInstallRequestRecord;
   access: Access | null;
   canApprove: boolean;
-  onDecided: () => void;
+  onDecided: (message: string) => void;
 }) {
   const api = useApi();
   const [reason, setReason] = useState("");
@@ -64,6 +77,9 @@ function PackInstallApprovalCard({
   const own = access !== null && access.objectId === item.requestedByObjectId;
 
   async function decide(action: "approve" | "reject") {
+    if (busy) {
+      return;
+    }
     if (!reason.trim()) {
       setError("Enter a reason before recording the decision.");
       return;
@@ -75,7 +91,11 @@ function PackInstallApprovalCard({
         method: "POST",
         body: JSON.stringify({ reason: reason.trim() })
       });
-      onDecided();
+      onDecided(
+        action === "approve"
+          ? `Recorded approval for ${item.packName} v${item.packVersion}.`
+          : `Recorded rejection for ${item.packName} v${item.packVersion}.`
+      );
     } catch (decisionError) {
       setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
     } finally {

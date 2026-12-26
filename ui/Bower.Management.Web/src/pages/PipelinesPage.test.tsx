@@ -117,4 +117,22 @@ describe("PipelinesPage visual flow", () => {
     expect(await screen.findByText("Live pipeline flow")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Sample redacted events/i })).toBeNull();
   });
+
+  it("rejects oversized pasted samples in CustomLogWorkbench before calling the API", async () => {
+    const fetchMock = stubApi(["Bower.Operator"]);
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    const sampleInput = await screen.findByLabelText("Sample records");
+    fireEvent.change(sampleInput, { target: { value: "a".repeat(256 * 1024 + 10) } });
+    fireEvent.click(screen.getByRole("button", { name: "Infer parser and schema" }));
+
+    expect(await screen.findByText("Sample cannot exceed 256 KiB.")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/custom-logs/generate"))).toBe(false);
+  });
 });

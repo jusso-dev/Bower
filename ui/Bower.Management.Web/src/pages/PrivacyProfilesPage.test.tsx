@@ -541,6 +541,30 @@ describe("Privacy profiles page", () => {
     expect(await screen.findByText("Roll out HR masking")).toBeTruthy();
     expect(screen.getByText("Ada Admin")).toBeTruthy();
   });
+
+  it("keeps loaded privacy profiles with a stale notice when manual refresh fails", async () => {
+    let versionCalls = 0;
+    stubApi({
+      roles: ["Bower.Viewer"],
+      handler: (path) => {
+        if (path === "/api/privacy-profiles") {
+          versionCalls += 1;
+          if (versionCalls > 1) {
+            return json({ error: "Database busy" }, 503);
+          }
+        }
+        return undefined;
+      }
+    });
+    renderApp("/privacy-profiles");
+
+    expect(await screen.findByText("In sync · contoso-hr@1.0.0")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+
+    const stale = await screen.findByText(/Could not refresh privacy profiles/i);
+    expect(stale.getAttribute("role")).toBe("status");
+    expect(screen.getByText("In sync · contoso-hr@1.0.0")).toBeTruthy();
+  });
 });
 
 function renderApp(path: string) {
