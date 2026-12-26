@@ -67,7 +67,7 @@ public sealed partial class GcpSecurityEventMapper
             throw PermissionContextError();
         }
 
-        using JsonDocument document = JsonDocument.Parse(json);
+        using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
         Dictionary<string, JsonElement> attributes = envelope.Attributes is null ? new(StringComparer.Ordinal) : new(envelope.Attributes);
         attributes["cloud.permissionChanges"] = document.RootElement.Clone();
         return envelope with

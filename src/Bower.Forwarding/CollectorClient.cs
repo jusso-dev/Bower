@@ -41,6 +41,11 @@ public sealed class CollectorClient
     public CollectorClient(HttpClient client, string? ingestToken)
     {
         ArgumentNullException.ThrowIfNull(client);
+        if (ingestToken is not null && ingestToken.Any(char.IsControl))
+        {
+            throw new ArgumentException("Ingest token must not contain control characters.", nameof(ingestToken));
+        }
+
         this.client = client;
         this.ingestToken = ingestToken;
     }
@@ -88,7 +93,7 @@ public sealed class CollectorClient
             SendOutcome outcome = Classify(status);
             if (outcome != SendOutcome.InvalidReceipt)
             {
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
+                await DrainBestEffortAsync(response.Content, deadline.Token, cancellationToken);
                 return outcome;
             }
 
@@ -97,12 +102,12 @@ public sealed class CollectorClient
                 (response.Headers.TryGetValues(IngestReceipt.Header, out var echoed) && echoed.SequenceEqual([correlation])
                 || status == HttpStatusCode.RequestEntityTooLarge && request.Content.Headers.ContentLength > RedactedEventIdentity.MaximumDocumentBytes))
             {
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
+                await DrainBestEffortAsync(response.Content, deadline.Token, cancellationToken);
                 return SendOutcome.Rejected;
             }
 
             using JsonDocument? receipt = await ReadJsonAsync(response.Content, deadline.Token);
-            using JsonDocument sent = JsonDocument.Parse(json);
+            using JsonDocument sent = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 64 });
             if (receipt is null || Text(sent.RootElement, "eventId") is not { Length: > 0 } id
                 || Text(receipt.RootElement, "eventId") != id) return SendOutcome.InvalidReceipt;
             if (refusal)
@@ -154,6 +159,20 @@ public sealed class CollectorClient
         }
     }
 
+    private static async Task DrainBestEffortAsync(HttpContent content, CancellationToken deadlineToken, CancellationToken callerToken)
+    {
+        try
+        {
+            await HttpGuardHelpers.DrainBoundedAsync(content, 16 * 1024, deadlineToken);
+        }
+        catch (Exception exception) when (
+            exception is HttpRequestException or IOException
+                || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
+        {
+            // Keep the classified HTTP status even if draining the error body stalls or fails.
+        }
+    }
+
     private static async Task<JsonDocument?> ReadJsonAsync(HttpContent content, CancellationToken token)
     {
         if (!string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
@@ -163,9 +182,15 @@ public sealed class CollectorClient
         }
 
         byte[]? body = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, 64 * 1024, token);
-        return body is null
-            ? null
-            : JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
+        if (body is null)
+        {
+            return null;
+        }
+
+        ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+            ? body.AsMemory(3)
+            : body;
+        return JsonDocument.Parse(payload, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
     }
 
     private TimeSpan ResolveRequestTimeout() =>

@@ -72,14 +72,17 @@ public static class FirehoseLogObjectReader
             origins.Add(origin);
         }
 
-        if (!TryReadJsonSequence(data, Consider))
+        ReadOnlySpan<byte> payload = data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF
+            ? data.AsSpan(3)
+            : data;
+        if (!TryReadJsonSequence(payload, Consider))
         {
             // Firehose message extraction writes raw messages, which need not be JSON.
             envelopes.Clear();
             origins.Clear();
             logEvents = 0;
             skipped = 0;
-            foreach (string line in Encoding.UTF8.GetString(data).Split('\n'))
+            foreach (string line in Encoding.UTF8.GetString(payload).Split('\n'))
             {
                 if (!string.IsNullOrWhiteSpace(line))
                 {
@@ -162,7 +165,7 @@ public static class FirehoseLogObjectReader
         }
     }
 
-    private static bool TryReadJsonSequence(byte[] data, Action<string, CloudWatchLogsOrigin?> consider)
+    private static bool TryReadJsonSequence(ReadOnlySpan<byte> data, Action<string, CloudWatchLogsOrigin?> consider)
     {
         List<(string Message, CloudWatchLogsOrigin? Origin)> messages = [];
         Utf8JsonReader reader = new(data, new JsonReaderOptions { MaxDepth = 64, AllowMultipleValues = true });

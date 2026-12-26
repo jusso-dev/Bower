@@ -116,7 +116,8 @@ public sealed class MicrosoftCloudHttp(
         && string.IsNullOrEmpty(uri.UserInfo)
         && string.IsNullOrEmpty(uri.Fragment)
         && string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase)
-        && uri.OriginalString.Length <= MaximumUriLength;
+        && uri.OriginalString.Length <= MaximumUriLength
+        && !uri.OriginalString.Any(char.IsControl);
 
     public async Task<MicrosoftCloudResponse> SendAsync(
         HttpMethod method,
@@ -360,7 +361,10 @@ public sealed class MicrosoftCloudHttp(
 
         try
         {
-            return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
+            ReadOnlyMemory<byte> payload = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+                ? bytes.AsMemory(3)
+                : bytes;
+            return JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
         }
         catch (JsonException)
         {
@@ -392,8 +396,11 @@ public sealed class MicrosoftCloudHttp(
                 return false;
             }
 
+            ReadOnlyMemory<byte> payload = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+                ? bytes.AsMemory(3)
+                : bytes;
             using JsonDocument document = JsonDocument.Parse(
-                bytes,
+                payload,
                 new JsonDocumentOptions { MaxDepth = 16 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("error", out JsonElement error)

@@ -29,6 +29,7 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
     private readonly HttpClient client;
     private readonly string collectorId;
     private readonly TimeProvider time;
+    private int disposed;
 
     public RelayOutput(HttpClient client, string collectorId, TimeProvider? clock = null)
     {
@@ -39,6 +40,11 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(collectorId);
+        if (collectorId.Any(char.IsControl))
+        {
+            throw new ArgumentException("Collector id must not contain control characters.", nameof(collectorId));
+        }
+
         this.client = client;
         this.collectorId = collectorId;
         time = clock ?? TimeProvider.System;
@@ -46,7 +52,13 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
 
     public string Id => OutputId;
 
-    public void Dispose() => client.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            client.Dispose();
+        }
+    }
 
     public async Task<DeliveryResult> DeliverAsync(
         IReadOnlyList<QueuedEvent> events,
@@ -330,7 +342,10 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
 
         try
         {
-            RelayBatchResponse? response = JsonSerializer.Deserialize(body, RelayJsonContext.Default.RelayBatchResponse);
+            ReadOnlySpan<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+                ? body.AsSpan(3)
+                : body;
+            RelayBatchResponse? response = JsonSerializer.Deserialize(payload, RelayJsonContext.Default.RelayBatchResponse);
             return response is { SchemaVersion: RelayProtocol.SchemaVersion, Results: not null, Ledger: not null }
                 && RelayProtocol.IsValidIdentifier(response.RelayId)
                 && response.Ledger.Sequence >= 0
