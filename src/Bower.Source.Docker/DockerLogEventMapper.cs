@@ -82,30 +82,28 @@ public sealed partial class DockerLogEventMapper(DockerMapperOptions options)
     /// </summary>
     private static string? TryMapSemantic(DockerContainer container, string text)
     {
-        JsonObject? envelope;
         try
         {
-            envelope = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { MaxDepth = 32 }) as JsonObject;
+            JsonObject? envelope = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { MaxDepth = 32 }) as JsonObject;
+            if (envelope is null
+                || envelope["schemaVersion"] is not JsonValue
+                || envelope["eventType"] is not JsonValue
+                || envelope["eventId"] is not JsonValue)
+            {
+                return null;
+            }
+
+            JsonObject labels = envelope["labels"] as JsonObject ?? [];
+            labels["docker.containerId"] = container.ShortId;
+            labels["docker.containerName"] = container.Name;
+            labels["docker.image"] = container.Image;
+            envelope["labels"] = labels;
+            return envelope.ToJsonString();
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }
-
-        if (envelope is null
-            || envelope["schemaVersion"] is not JsonValue
-            || envelope["eventType"] is not JsonValue
-            || envelope["eventId"] is not JsonValue)
-        {
-            return null;
-        }
-
-        JsonObject labels = envelope["labels"] as JsonObject ?? [];
-        labels["docker.containerId"] = container.ShortId;
-        labels["docker.containerName"] = container.Name;
-        labels["docker.image"] = container.Image;
-        envelope["labels"] = labels;
-        return envelope.ToJsonString();
     }
 
     private SecurityEventEnvelope BuildSignal(
@@ -146,7 +144,7 @@ public sealed partial class DockerLogEventMapper(DockerMapperOptions options)
                 Instance = container.Name
             },
             Actor = user is null ? null : new ActorContext { Username = user },
-            Source = address is not null && IPAddress.TryParse(address, out _)
+            Source = address is not null && IsIpLiteral(address)
                 ? new SourceContext { IpAddress = address }
                 : null,
             Target = new TargetContext { Type = "container", Id = container.ShortId, Name = container.Name },
@@ -171,6 +169,10 @@ public sealed partial class DockerLogEventMapper(DockerMapperOptions options)
             }
         };
     }
+
+    private static bool IsIpLiteral(string value) =>
+        (value.Contains('.', StringComparison.Ordinal) || value.Contains(':', StringComparison.Ordinal))
+        && IPAddress.TryParse(value, out _);
 
     private static string? Label(DockerContainer container, string name) =>
         container.Labels.TryGetValue(name, out string? value) && !string.IsNullOrWhiteSpace(value)

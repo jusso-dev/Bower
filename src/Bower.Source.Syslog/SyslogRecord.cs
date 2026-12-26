@@ -41,6 +41,7 @@ public static class SyslogRecord
             new("severity", message.Severity.ToString(CultureInfo.InvariantCulture)),
             new("timestamp", message.Timestamp is { } timestamp ? Format(timestamp) : received)
         ];
+        HashSet<string> seen = new(fields.Select(item => item.Key), StringComparer.Ordinal);
         Add("hostname", message.Hostname);
         Add("appName", message.AppName);
         Add("procId", message.ProcId);
@@ -75,7 +76,7 @@ public static class SyslogRecord
 
         void Add(string name, string? value)
         {
-            if (value is not null && value.Length <= MaximumValueLength)
+            if (value is not null && value.Length <= MaximumValueLength && seen.Add(name))
             {
                 fields.Add(new KeyValuePair<string, string>(name, value));
             }

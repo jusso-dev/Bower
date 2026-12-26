@@ -179,31 +179,36 @@ public static class WecDoctorEvaluator
         {
             findings.Add(new("FAIL", "wec", "No WinRM HTTPS listener found on port 5986; configure HTTPS (5986) for WEF."));
         }
-        else if (winrm.Port != 5986)
-        {
-            findings.Add(new("WARN", "wec", $"WinRM HTTPS listener is on port {winrm.Port} instead of standard port 5986."));
-        }
-        else if (!winrm.CertificateFound || winrm.CertificateNotAfter is null)
-        {
-            findings.Add(new("FAIL", "wec", "WinRM HTTPS listener certificate was not found in LocalMachine\\My."));
-        }
         else
         {
-            TimeSpan remaining = winrm.CertificateNotAfter.Value - now;
-            if (remaining <= TimeSpan.Zero)
+            if (winrm.Port != 5986)
             {
-                findings.Add(new("FAIL", "wec",
-                    $"WinRM HTTPS listener certificate expired on {winrm.CertificateNotAfter.Value:yyyy-MM-dd}."));
+                findings.Add(new("WARN", "wec", $"WinRM HTTPS listener is on port {winrm.Port} instead of standard port 5986."));
             }
-            else if (remaining.TotalDays < certificateWarningDays)
+
+            if (!winrm.CertificateFound || winrm.CertificateNotAfter is null)
             {
-                findings.Add(new("WARN", "wec",
-                    $"WinRM HTTPS listener certificate expires in {Math.Floor(remaining.TotalDays):F0} day(s) ({winrm.CertificateNotAfter.Value:yyyy-MM-dd})."));
+                findings.Add(new("FAIL", "wec", "WinRM HTTPS listener certificate was not found in LocalMachine\\My."));
             }
             else
             {
-                findings.Add(new("PASS", "wec",
-                    $"WinRM HTTPS listener active on port 5986; certificate valid for {Math.Floor(remaining.TotalDays):F0} day(s)."));
+                TimeSpan remaining = winrm.CertificateNotAfter.Value - now;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    findings.Add(new("FAIL", "wec",
+                        $"WinRM HTTPS listener certificate expired on {winrm.CertificateNotAfter.Value:yyyy-MM-dd}."));
+                }
+                else if (remaining.TotalDays < certificateWarningDays)
+                {
+                    findings.Add(new("WARN", "wec",
+                        $"WinRM HTTPS listener certificate expires in {Math.Floor(remaining.TotalDays):F0} day(s) ({winrm.CertificateNotAfter.Value:yyyy-MM-dd})."));
+                }
+                else
+                {
+                    int displayPort = winrm.Port ?? 5986;
+                    findings.Add(new("PASS", "wec",
+                        $"WinRM HTTPS listener active on port {displayPort}; certificate valid for {Math.Floor(remaining.TotalDays):F0} day(s)."));
+                }
             }
         }
 
@@ -323,7 +328,11 @@ public static class WecDoctorEvaluator
         {
             if (inListener && isHttps && enabled)
             {
-                found = (true, port, thumbprint);
+                // Prefer the standard WEF HTTPS listener on port 5986 when multiple HTTPS listeners exist.
+                if (found is null || (port == 5986 && found.Value.Item2 != 5986))
+                {
+                    found = (true, port, thumbprint);
+                }
             }
 
             isHttps = false;

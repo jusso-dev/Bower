@@ -11,7 +11,7 @@ public sealed record WecEventSourceRuntimeStatus(
     string Machine,
     string State,
     DateTimeOffset? LastHeartbeatAt,
-    int? LastErrorCode);
+    long? LastErrorCode);
 
 /// <summary>
 /// Runtime summary of one Windows Event Collector subscription (<c>wecutil gr</c>),
@@ -64,7 +64,7 @@ public static partial class WecRuntimeStatusParser
         string? currentMachine = null;
         string currentState = "unknown";
         DateTimeOffset? currentHeartbeat = null;
-        int? currentError = null;
+        long? currentError = null;
 
         void CommitCurrent()
         {
@@ -149,7 +149,7 @@ public static partial class WecRuntimeStatusParser
                 }
                 else if (propKey.Equals("LastError", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (int.TryParse(propValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int code))
+                    if (long.TryParse(propValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out long code))
                     {
                         currentError = code;
                         if (code != 0 && currentState is "unknown" or "active")
@@ -192,8 +192,15 @@ public static partial class WecRuntimeStatusParser
 
     private static bool TryKeyValue(string line, out string key, out string value)
     {
+        if (line.Contains("::", StringComparison.Ordinal))
+        {
+            key = string.Empty;
+            value = string.Empty;
+            return false;
+        }
+
         int colon = line.IndexOf(':', StringComparison.Ordinal);
-        if (colon <= 0)
+        if (colon <= 0 || (colon < line.Length - 1 && line[colon + 1] != ' '))
         {
             key = string.Empty;
             value = string.Empty;
@@ -202,7 +209,7 @@ public static partial class WecRuntimeStatusParser
 
         key = line[..colon].Trim();
         value = line[(colon + 1)..].Trim();
-        return key.Length > 0 && !key.Contains(' ', StringComparison.Ordinal);
+        return key.Length > 0 && key.All(ch => char.IsAsciiLetter(ch) || ch is '_' or '-');
     }
 
     private static string NormaliseState(string raw) =>
@@ -318,16 +325,20 @@ public sealed class WindowsWecRuntimeReader(TimeProvider? clock = null) : IWecRu
         char[] buffer = new char[4096];
         StringBuilder output = new();
         int remaining = maximumBytes;
-        while (remaining > 0)
+        while (true)
         {
-            int read = await reader.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remaining)), cancellationToken);
+            int read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken);
             if (read == 0)
             {
                 break;
             }
 
-            output.Append(buffer, 0, read);
-            remaining -= read;
+            if (remaining > 0)
+            {
+                int keep = Math.Min(read, remaining);
+                output.Append(buffer, 0, keep);
+                remaining -= keep;
+            }
         }
 
         return output.ToString();

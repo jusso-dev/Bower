@@ -94,6 +94,11 @@ internal sealed class TransformValue
                     HashSet<string> names = new(StringComparer.Ordinal);
                     foreach (JsonProperty property in element.EnumerateObject())
                     {
+                        if (fields.Count >= TransformLimits.MaximumRecordFields)
+                        {
+                            throw new TransformException(TransformErrorCodes.InputInvalid);
+                        }
+
                         string name = ValidText(property.Name);
                         if (!names.Add(name))
                         {
@@ -115,6 +120,11 @@ internal sealed class TransformValue
                     List<TransformValue> items = [];
                     foreach (JsonElement item in element.EnumerateArray())
                     {
+                        if (items.Count >= TransformLimits.MaximumArrayLength)
+                        {
+                            throw new TransformException(TransformErrorCodes.InputInvalid);
+                        }
+
                         items.Add(From(item, depth + 1));
                     }
 
@@ -201,38 +211,53 @@ internal sealed class TransformValue
         return builder.ToString();
     }
 
+    private static void EnsureOutputSize(StringBuilder builder)
+    {
+        if (builder.Length > TransformLimits.MaximumOutputLength)
+        {
+            throw new TransformException(TransformErrorCodes.SizeExceeded);
+        }
+    }
+
     private static void Write(StringBuilder builder, TransformValue value)
     {
         switch (value.Kind)
         {
             case TransformKind.Null:
                 builder.Append("null");
+                EnsureOutputSize(builder);
                 break;
             case TransformKind.Bool:
                 builder.Append(value.Bool ? "true" : "false");
+                EnsureOutputSize(builder);
                 break;
             case TransformKind.Int:
                 builder.Append(value.Int.ToString(CultureInfo.InvariantCulture));
+                EnsureOutputSize(builder);
                 break;
             case TransformKind.Number:
                 builder.Append(value.Text);
+                EnsureOutputSize(builder);
                 break;
             case TransformKind.String:
                 WriteString(builder, value.Text);
                 break;
             case TransformKind.Array:
                 builder.Append('[');
+                EnsureOutputSize(builder);
                 for (int index = 0; index < value.Items.Count; index++)
                 {
                     if (index > 0)
                     {
                         builder.Append(',');
+                        EnsureOutputSize(builder);
                     }
 
                     Write(builder, value.Items[index]);
                 }
 
                 builder.Append(']');
+                EnsureOutputSize(builder);
                 break;
             default:
                 WriteObject(builder, value.Fields);
@@ -243,24 +268,29 @@ internal sealed class TransformValue
     private static void WriteObject(StringBuilder builder, IReadOnlyList<KeyValuePair<string, TransformValue>> fields)
     {
         builder.Append('{');
+        EnsureOutputSize(builder);
         for (int index = 0; index < fields.Count; index++)
         {
             if (index > 0)
             {
                 builder.Append(',');
+                EnsureOutputSize(builder);
             }
 
             WriteString(builder, fields[index].Key);
             builder.Append(':');
+            EnsureOutputSize(builder);
             Write(builder, fields[index].Value);
         }
 
         builder.Append('}');
+        EnsureOutputSize(builder);
     }
 
     private static void WriteString(StringBuilder builder, string text)
     {
         builder.Append('"');
+        EnsureOutputSize(builder);
         foreach (char current in text)
         {
             switch (current)
@@ -298,8 +328,11 @@ internal sealed class TransformValue
 
                     break;
             }
+
+            EnsureOutputSize(builder);
         }
 
         builder.Append('"');
+        EnsureOutputSize(builder);
     }
 }

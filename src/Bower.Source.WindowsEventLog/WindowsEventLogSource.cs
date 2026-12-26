@@ -779,7 +779,7 @@ public sealed class WindowsEventLogSource : IAsyncDisposable
 
             long lastEvent = Interlocked.Read(ref LastEventTicks);
             DateTimeOffset reference = lastEvent == 0 ? sourceStartedAt : new DateTimeOffset(lastEvent, TimeSpan.Zero);
-            return (now - reference).TotalSeconds > limit;
+            return (now - reference) > TimeSpan.FromSeconds(limit);
         }
 
         public WindowsEventSubscriptionStatus Snapshot(DateTimeOffset now, DateTimeOffset sourceStartedAt)
@@ -793,8 +793,9 @@ public sealed class WindowsEventLogSource : IAsyncDisposable
             if (Options.MaxSilentSeconds is { } limit)
             {
                 DateTimeOffset reference = lastEventAt ?? sourceStartedAt;
-                silentSeconds = Math.Max(0, (long)(now - reference).TotalSeconds);
-                isSilent = silentSeconds > limit;
+                TimeSpan elapsed = now - reference;
+                silentSeconds = Math.Max(0, (long)elapsed.TotalSeconds);
+                isSilent = elapsed > TimeSpan.FromSeconds(limit);
             }
 
             return new WindowsEventSubscriptionStatus(

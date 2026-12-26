@@ -2,10 +2,13 @@ namespace Bower.Pipeline;
 
 public static class PipelineValidator
 {
+    private const int MaximumEdges = 256;
+
     private static readonly string[] SourceTypes =
     [
         "http-collector", "sqlserver", "aws-cloudtrail", "aws-guardduty", "aws-securityhub",
-        "aws-cloudwatch", "file-tail", "ama-companion", "ec2-host"
+        "aws-cloudwatch", "file-tail", "ama-companion", "ec2-host",
+        "syslog", "windows-eventlog", "docker", "microsoft-cloud", "gcp-audit", "gcp-scc"
     ];
 
     // Azure Monitor / Sentinel delivery is the "azure-logs-ingestion" output (Logs
@@ -32,8 +35,15 @@ public static class PipelineValidator
 
     private static readonly HashSet<string> SecretKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "password", "secret", "token", "apikey", "connectionstring", "privatekey"
+        "password", "secret", "token", "apikey", "connectionstring", "privatekey",
+        "authorization", "clientsecret", "accesskey", "secretkey", "sas", "sastoken",
+        "passphrase", "signingkey", "hmackey"
     };
+
+    private static readonly string[] SecretValuePrefixes =
+    [
+        "Bearer ", "Splunk ", "-----BEGIN ", "SharedAccessKey=", "AccountKey=", "@Microsoft.KeyVault("
+    ];
 
     public static PipelineValidationResult Validate(TelemetryPipeline pipeline)
     {
@@ -65,31 +75,43 @@ public static class PipelineValidator
             issues.Add(new PipelineValidationIssue("nodes-too-many", "Pipeline cannot exceed 64 nodes."));
         }
 
+        if (pipeline.Edges.Count > MaximumEdges)
+        {
+            issues.Add(new PipelineValidationIssue("edges-too-many", $"Pipeline cannot exceed {MaximumEdges} edges."));
+        }
+
         Dictionary<string, PipelineNode> nodes = new(StringComparer.Ordinal);
         foreach (PipelineNode node in pipeline.Nodes)
         {
-            if (string.IsNullOrWhiteSpace(node.Id) || !nodes.TryAdd(node.Id, node))
+            if (node is null || string.IsNullOrWhiteSpace(node.Id) || !nodes.TryAdd(node.Id, node))
             {
-                issues.Add(new PipelineValidationIssue("node-id", "Node ids must be unique and non-empty.", node.Id));
+                issues.Add(new PipelineValidationIssue("node-id", "Node ids must be unique and non-empty.", node?.Id));
                 continue;
             }
 
             ValidateNode(node, issues);
         }
 
+        HashSet<(string From, string To)> seenEdges = [];
         foreach (PipelineEdge edge in pipeline.Edges)
         {
-            if (!nodes.ContainsKey(edge.From) || !nodes.ContainsKey(edge.To))
+            if (edge is null || string.IsNullOrWhiteSpace(edge.From) || string.IsNullOrWhiteSpace(edge.To)
+                || !nodes.ContainsKey(edge.From) || !nodes.ContainsKey(edge.To))
             {
                 issues.Add(
                     new PipelineValidationIssue(
                         "edge-unknown-node",
-                        $"Edge '{edge.From}' -> '{edge.To}' references unknown node."));
+                        $"Edge '{edge?.From}' -> '{edge?.To}' references unknown node."));
+                continue;
             }
 
             if (string.Equals(edge.From, edge.To, StringComparison.Ordinal))
             {
                 issues.Add(new PipelineValidationIssue("edge-self", "Self-edges are not allowed.", edge.From));
+            }
+            else if (!seenEdges.Add((edge.From, edge.To)))
+            {
+                issues.Add(new PipelineValidationIssue("edge-duplicate", $"Duplicate edge '{edge.From}' -> '{edge.To}' is not allowed.", edge.From));
             }
         }
 
@@ -98,14 +120,27 @@ public static class PipelineValidator
         HashSet<string> connected = new(StringComparer.Ordinal);
         foreach (PipelineEdge edge in pipeline.Edges)
         {
-            connected.Add(edge.From);
-            connected.Add(edge.To);
+            if (edge is null)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(edge.From))
+            {
+                connected.Add(edge.From);
+            }
+
+            if (!string.IsNullOrWhiteSpace(edge.To))
+            {
+                connected.Add(edge.To);
+            }
         }
 
         HashSet<string> reported = new(StringComparer.Ordinal);
         foreach (PipelineNode node in pipeline.Nodes)
         {
-            if (!string.IsNullOrWhiteSpace(node.Id)
+            if (node is not null
+                && !string.IsNullOrWhiteSpace(node.Id)
                 && !connected.Contains(node.Id)
                 && reported.Add(node.Id))
             {
@@ -119,7 +154,8 @@ public static class PipelineValidator
 
         List<string> order = [];
         if (nodes.Count == pipeline.Nodes.Count &&
-            pipeline.Edges.All(edge => nodes.ContainsKey(edge.From) && nodes.ContainsKey(edge.To)))
+            pipeline.Edges.All(edge => edge is not null && edge.From is not null && edge.To is not null
+                && nodes.ContainsKey(edge.From) && nodes.ContainsKey(edge.To)))
         {
             if (!TryTopologicalSort(pipeline.Nodes, pipeline.Edges, out order, out string? cycleNode))
             {
@@ -278,7 +314,9 @@ public static class PipelineValidator
         foreach ((string key, string value) in node.Config)
         {
             string normalized = string.Concat(key.Where(char.IsLetterOrDigit));
-            if (SecretKeys.Contains(normalized))
+            bool looksLikeSecretValue = value is not null && SecretValuePrefixes.Any(
+                prefix => value.Contains(prefix, StringComparison.OrdinalIgnoreCase));
+            if (SecretKeys.Contains(normalized) || looksLikeSecretValue)
             {
                 issues.Add(
                     new PipelineValidationIssue(
@@ -287,7 +325,7 @@ public static class PipelineValidator
                         node.Id));
             }
 
-            if (value.Length > 4_096)
+            if (value is { Length: > 4_096 })
             {
                 issues.Add(
                     new PipelineValidationIssue(

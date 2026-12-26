@@ -216,6 +216,16 @@ public static class PolicyLoader
     public static void ValidateSet(IReadOnlyCollection<LoadedPolicy> policies)
     {
         ArgumentNullException.ThrowIfNull(policies);
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (LoadedPolicy item in policies)
+        {
+            string id = item.Policy.Metadata.Id;
+            if (!ids.Add(id))
+            {
+                throw new InvalidDataException($"Policy id '{id}' is defined more than once.");
+            }
+        }
+
         if (!policies.Any(item => item.Policy.Suppression is not null))
         {
             return;

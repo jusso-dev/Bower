@@ -1,0 +1,160 @@
+using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
+using Bower.Source.WindowsEventLog;
+
+namespace Bower.UnitTests;
+
+public sealed class WefSoapProtocolTests
+{
+    private static readonly WindowsEventSubscriptionOptions SecurityLogonSubscription = new(
+        Id: "wef-security-logon",
+        Channel: "ForwardedEvents",
+        EventIds: [4625],
+        Pack: "windows-security-logon",
+        Parser: 0,
+        Providers: ["Microsoft-Windows-Security-Auditing"]);
+
+    private static string SampleEventXml(
+        int eventId = 4625,
+        long recordId = 101,
+        string provider = "Microsoft-Windows-Security-Auditing",
+        string computer = "dc01.corp.example",
+        string username = "alice") =>
+        $"""<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="{provider}"/><EventID>{eventId}</EventID><Version>0</Version><Level>0</Level><Task>12544</Task><Opcode>0</Opcode><Keywords>0x8010000000000000</Keywords><TimeCreated SystemTime="2026-12-20T04:15:30.1234567Z"/><EventRecordID>{recordId}</EventRecordID><Channel>Security</Channel><Computer>{computer}</Computer></System><EventData><Data Name="TargetUserName">{username}</Data><Data Name="IpAddress">198.51.100.42</Data></EventData></Event>""";
+
+    private static string BuildEventsEnvelope(
+        IEnumerable<string> eventElements,
+        string subscriptionId = "bower-security-logon",
+        string machineId = "dc01.corp.example",
+        string messageId = "uuid:01941234-5678-7abc-8def-0123456789ab",
+        string? bookmarkXml = """<BookmarkList><Bookmark Channel="Security" RecordId="101" IsCurrent="true"/></BookmarkList>""")
+    {
+        string bookmarkHeader = bookmarkXml is null ? string.Empty : $"<w:Bookmark>{bookmarkXml}</w:Bookmark>";
+        return $"""
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+                        xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+                        xmlns:w="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd"
+                        xmlns:e="http://schemas.xmlsoap.org/ws/2004/08/eventing"
+                        xmlns:m="http://schemas.microsoft.com/wbem/wsman/1/machineid"
+                        xmlns:wl="http://schemas.microsoft.com/wbem/wsman/1/windows/EventLog">
+              <s:Header>
+                <a:Action>http://schemas.dmtf.org/wbem/wsman/1/wsman/Events</a:Action>
+                <a:MessageID>{messageId}</a:MessageID>
+                <e:Identifier>{subscriptionId}</e:Identifier>
+                <m:MachineID>{machineId}</m:MachineID>
+                {bookmarkHeader}
+              </s:Header>
+              <s:Body>
+                <wl:Events>
+                  {string.Join('\n', eventElements)}
+                </wl:Events>
+              </s:Body>
+            </s:Envelope>
+            """;
+    }
+
+    [Fact]
+    public void ParseAndEvaluateBatch_AcceptsAllowListedEscapedAndInlineEventsAndFiltersOthers()
+    {
+        string escaped4625 = $"<wl:Event>{System.Security.SecurityElement.Escape(SampleEventXml(4625, 101))}</wl:Event>";
+        string inline4625 = $"<wl:Event>{SampleEventXml(4625, 102, username: "bob")}</wl:Event>";
+        string deniedEventId = $"<wl:Event>{System.Security.SecurityElement.Escape(SampleEventXml(4624, 103))}</wl:Event>";
+        string deniedProvider = $"<wl:Event>{System.Security.SecurityElement.Escape(SampleEventXml(4625, 104, provider: "Other-Provider"))}</wl:Event>";
+        string malformedEvent = "<wl:Event>&lt;not-valid-xml</wl:Event>";
+
+        string soap = BuildEventsEnvelope([escaped4625, inline4625, deniedEventId, deniedProvider, malformedEvent]);
+        WefSoapEnvelope parsed = WefSoapEnvelopeParser.Parse(Encoding.UTF8.GetBytes(soap));
+
+        Assert.Equal(WefSoapAction.Events, parsed.Action);
+        Assert.Equal("bower-security-logon", parsed.SubscriptionId);
+        Assert.Equal("dc01.corp.example", parsed.MachineId);
+        Assert.Equal("uuid:01941234-5678-7abc-8def-0123456789ab", parsed.MessageId);
+        Assert.NotNull(parsed.BookmarkXml);
+        Assert.Equal(101L, WindowsNativeBookmark.Position(parsed.BookmarkXml!, "Security"));
+        Assert.Equal(5, parsed.RawEvents.Count);
+
+        WefBatchEvaluation evaluated = WefSoapEnvelopeParser.EvaluateBatch(parsed, SecurityLogonSubscription);
+        Assert.Equal(2, evaluated.Accepted.Count);
+        Assert.Equal(2, evaluated.FilteredOutCount);
+        Assert.Equal(1, evaluated.MalformedCount);
+        Assert.Equal(0, evaluated.OversizedCount);
+
+        using JsonDocument doc = JsonDocument.Parse(evaluated.Accepted[0].RecordJson);
+        Assert.Equal("wef-security-logon", doc.RootElement.GetProperty("subscription").GetString());
+        Assert.Equal("4625", doc.RootElement.GetProperty("eventId").GetString());
+        Assert.Equal("alice", doc.RootElement.GetProperty("data.TargetUserName").GetString());
+    }
+
+    [Fact]
+    public void Parse_HandlesHeartbeatAndEndActions()
+    {
+        const string heartbeatSoap = """
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+                        xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+                        xmlns:e="http://schemas.xmlsoap.org/ws/2004/08/eventing"
+                        xmlns:m="http://schemas.microsoft.com/wbem/wsman/1/machineid">
+              <s:Header>
+                <a:Action>http://schemas.dmtf.org/wbem/wsman/1/wsman/Heartbeat</a:Action>
+                <a:MessageID>uuid:hb-1</a:MessageID>
+                <e:Identifier>bower-security-logon</e:Identifier>
+                <m:MachineID>dc02.corp.example</m:MachineID>
+              </s:Header>
+              <s:Body/>
+            </s:Envelope>
+            """;
+
+        WefSoapEnvelope parsed = WefSoapEnvelopeParser.Parse(heartbeatSoap);
+        Assert.Equal(WefSoapAction.Heartbeat, parsed.Action);
+        Assert.Equal("dc02.corp.example", parsed.MachineId);
+        Assert.Empty(parsed.RawEvents);
+    }
+
+    [Fact]
+    public void Parse_RejectsXxeDtdOversizedEnvelopeOversizedBatchUnsupportedActionAndBadBookmark()
+    {
+        const string xxe = """
+            <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Header/><s:Body>&xxe;</s:Body></s:Envelope>
+            """;
+        Assert.Equal(WefSoapFailures.XmlInvalid, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(xxe)).Code);
+
+        byte[] oversized = new byte[WefSoapLimits.MaximumEnvelopeBytes + 1];
+        Assert.Equal(WefSoapFailures.EnvelopeTooLarge, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(oversized)).Code);
+
+        string tooManyEvents = BuildEventsEnvelope(Enumerable.Repeat("<wl:Event/>", WefSoapLimits.MaximumEventsPerBatch + 1));
+        Assert.Equal(WefSoapFailures.BatchTooLarge, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(tooManyEvents)).Code);
+
+        string badSub = BuildEventsEnvelope([], subscriptionId: "../escape");
+        Assert.Equal(WefSoapFailures.SubscriptionInvalid, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(badSub)).Code);
+
+        string badBookmark = BuildEventsEnvelope([], bookmarkXml: "<NotABookmarkList/>");
+        Assert.Equal(WefSoapFailures.BookmarkInvalid, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(badBookmark)).Code);
+
+        const string unsupportedAction = """
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+                        xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing">
+              <s:Header><a:Action>http://example.invalid/custom/Action</a:Action></s:Header>
+              <s:Body/>
+            </s:Envelope>
+            """;
+        Assert.Equal(WefSoapFailures.ActionUnsupported, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(unsupportedAction)).Code);
+    }
+
+    [Fact]
+    public void Responses_ProduceWellFormedUtf8Soap12AckAndFault()
+    {
+        string ackXml = WefSoapResponses.Ack("uuid:req-1", "uuid:resp-1");
+        Assert.StartsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>", ackXml, StringComparison.Ordinal);
+        XDocument ackDoc = XDocument.Parse(ackXml);
+        XNamespace soap = WefSoapEnvelopeParser.SoapEnvelopeNamespace;
+        XNamespace wsa = WefSoapEnvelopeParser.AddressingNamespace;
+        Assert.Equal(WefSoapEnvelopeParser.ActionAck, ackDoc.Root!.Element(soap + "Header")!.Element(wsa + "Action")!.Value);
+        Assert.Equal("uuid:req-1", ackDoc.Root!.Element(soap + "Header")!.Element(wsa + "RelatesTo")!.Value);
+
+        string faultXml = WefSoapResponses.Fault("uuid:req-2", "InvalidParameter", "Subscription rejected.", "uuid:resp-2");
+        XDocument faultDoc = XDocument.Parse(faultXml);
+        Assert.NotNull(faultDoc.Root!.Element(soap + "Body")!.Element(soap + "Fault"));
+        Assert.Contains("Subscription rejected.", faultXml, StringComparison.Ordinal);
+    }
+}

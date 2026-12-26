@@ -374,7 +374,8 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
             }
 
             cursor = page.Next is null ? Close(cursor) : cursor with { Page = page.Next };
-            version = await CommitAsync(input, cursor, version, cancellationToken);
+            // Not cancellable: every record on this page is already durably handled.
+            version = await CommitAsync(input, cursor, version, CancellationToken.None);
             input.Observe(cursor);
             if (page.Next is null)
             {
@@ -456,7 +457,7 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
                         if (index > startOffset)
                         {
                             cursor = cursor with { BlobOffset = index };
-                            version = await CommitAsync(input, cursor, version, cancellationToken);
+                            version = await CommitAsync(input, cursor, version, CancellationToken.None);
                             input.Observe(cursor);
                         }
 
@@ -470,7 +471,7 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
                     if (submitted >= options.MaxRecordsPerPoll && index + 1 < records.Count)
                     {
                         cursor = cursor with { BlobOffset = index + 1 };
-                        version = await CommitAsync(input, cursor, version, cancellationToken);
+                        version = await CommitAsync(input, cursor, version, CancellationToken.None);
                         input.Observe(cursor);
                         return new MicrosoftCloudPollResult(submitted, false, true);
                     }
@@ -480,19 +481,19 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
                 if (remaining is not null)
                 {
                     cursor = cursor with { PendingBlobs = remaining, BlobOffset = null };
-                    version = await CommitAsync(input, cursor, version, cancellationToken);
+                    version = await CommitAsync(input, cursor, version, CancellationToken.None);
                     input.Observe(cursor);
                 }
                 else if (cursor.Page is not null)
                 {
                     cursor = cursor with { PendingBlobs = null, BlobOffset = null };
-                    version = await CommitAsync(input, cursor, version, cancellationToken);
+                    version = await CommitAsync(input, cursor, version, CancellationToken.None);
                     input.Observe(cursor);
                 }
                 else
                 {
                     cursor = Close(cursor);
-                    version = await CommitAsync(input, cursor, version, cancellationToken);
+                    version = await CommitAsync(input, cursor, version, CancellationToken.None);
                     input.Observe(cursor);
                     DateTimeOffset settled = clock.GetUtcNow() - TimeSpan.FromSeconds(options.SettleDelaySeconds);
                     bool more = settled - span.End > TimeSpan.FromSeconds(configuration.PollIntervalSeconds);

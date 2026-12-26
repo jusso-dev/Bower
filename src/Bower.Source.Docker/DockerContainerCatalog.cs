@@ -160,13 +160,42 @@ public static class DockerContainerCatalog
         try
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using JsonDocument document = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 32 });
+            byte[]? bytes = ReadBoundedBytes(stream, MaximumMetadataBytes);
+            if (bytes is null)
+            {
+                return null;
+            }
+
+            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
             return document.RootElement.Clone();
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
             // Docker rewrites metadata atomically, but tolerate a racing or unreadable file.
             return null;
+        }
+    }
+
+    private static byte[]? ReadBoundedBytes(Stream stream, int maximumBytes)
+    {
+        using MemoryStream buffer = new();
+        byte[] chunk = new byte[8192];
+        int total = 0;
+        while (true)
+        {
+            int read = stream.Read(chunk, 0, chunk.Length);
+            if (read == 0)
+            {
+                return buffer.ToArray();
+            }
+
+            total += read;
+            if (total > maximumBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
         }
     }
 
