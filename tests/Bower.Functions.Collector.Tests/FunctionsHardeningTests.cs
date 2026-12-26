@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using Azure.Core;
 
@@ -10,6 +11,12 @@ public sealed class FunctionsHardeningTests
     [Fact]
     public async Task Entra_metadata_http_client_disables_redirects_and_bounds_buffer()
     {
+        using SocketsHttpHandler metadataHandler = EntraJwtValidator.CreateMetadataHttpHandler();
+        Assert.Equal(SslProtocols.Tls12 | SslProtocols.Tls13, metadataHandler.SslOptions.EnabledSslProtocols);
+
+        using SocketsHttpHandler tableHandler = TableEventIdentityStore.CreateHttpHandler();
+        Assert.Equal(SslProtocols.Tls12 | SslProtocols.Tls13, tableHandler.SslOptions.EnabledSslProtocols);
+
         using HttpClient client = EntraJwtValidator.CreateMetadataHttpClient();
         Assert.Equal(TimeSpan.FromSeconds(15), client.Timeout);
         Assert.Equal(1_048_576, client.MaxResponseContentBufferSize);

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Authentication;
 using Bower.Contracts;
 
 namespace Bower.Sdk;
@@ -13,6 +14,7 @@ internal sealed class LocalCollectorTransport : IDisposable
     private readonly string? ingestToken;
     private readonly TimeProvider clock;
     private readonly TimeSpan requestTimeout;
+    private int disposed;
 
     public LocalCollectorTransport(LocalCollectorOptions options, TimeProvider? clock = null)
     {
@@ -20,6 +22,16 @@ internal sealed class LocalCollectorTransport : IDisposable
         ingestToken = options.IngestToken;
         requestTimeout = options.RequestTimeout;
         Uri baseAddress = new(EnsureTrailingSlash(options.Endpoint));
+        SocketsHttpHandler handler = CreateHttpHandler(baseAddress, options.RequestTimeout);
+        client = new HttpClient(handler, disposeHandler: true)
+        {
+            BaseAddress = baseAddress,
+            Timeout = options.RequestTimeout
+        };
+    }
+
+    internal static SocketsHttpHandler CreateHttpHandler(Uri baseAddress, TimeSpan requestTimeout)
+    {
         SocketsHttpHandler handler = new()
         {
             // Never route cleartext loopback traffic (and IngestToken) through HTTP_PROXY.
@@ -28,13 +40,10 @@ internal sealed class LocalCollectorTransport : IDisposable
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            ConnectTimeout = options.RequestTimeout < TimeSpan.FromSeconds(10) ? options.RequestTimeout : TimeSpan.FromSeconds(10)
+            ConnectTimeout = requestTimeout < TimeSpan.FromSeconds(10) ? requestTimeout : TimeSpan.FromSeconds(10)
         };
-        client = new HttpClient(handler, disposeHandler: true)
-        {
-            BaseAddress = baseAddress,
-            Timeout = options.RequestTimeout
-        };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return handler;
     }
 
     public async Task SendAsync(
@@ -114,7 +123,10 @@ internal sealed class LocalCollectorTransport : IDisposable
 
     public void Dispose()
     {
-        client.Dispose();
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            client.Dispose();
+        }
     }
 
     private static string EnsureTrailingSlash(string value)

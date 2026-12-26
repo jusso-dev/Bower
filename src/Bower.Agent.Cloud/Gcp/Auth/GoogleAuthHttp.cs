@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Authentication;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -20,6 +21,7 @@ internal sealed partial class GoogleAuthHttp : IDisposable
 
     private readonly HttpClient metadata;
     private readonly HttpClient web;
+    private int disposed;
 
     public GoogleAuthHttp(HttpMessageHandler metadataHandler, HttpMessageHandler webHandler, bool disposeHandlers)
     {
@@ -27,24 +29,30 @@ internal sealed partial class GoogleAuthHttp : IDisposable
         web = new HttpClient(webHandler, disposeHandlers) { Timeout = TimeSpan.FromSeconds(30) };
     }
 
-    public static GoogleAuthHttp CreateDefault() =>
-        new(
-            new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                AutomaticDecompression = DecompressionMethods.None,
-                ConnectTimeout = TimeSpan.FromSeconds(10),
-                UseProxy = false,
-                UseCookies = false
-            },
-            new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                AutomaticDecompression = DecompressionMethods.None,
-                ConnectTimeout = TimeSpan.FromSeconds(10),
-                UseCookies = false
-            },
-            disposeHandlers: true);
+    public static GoogleAuthHttp CreateDefault()
+    {
+        SocketsHttpHandler metadataHandler = new()
+        {
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            UseProxy = false,
+            UseCookies = false
+        };
+        metadataHandler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+
+        SocketsHttpHandler webHandler = new()
+        {
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            UseCookies = false
+        };
+        webHandler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return new GoogleAuthHttp(metadataHandler, webHandler, disposeHandlers: true);
+    }
 
     /// <summary>
     /// Sends a request and returns the bounded body of a 2xx response. Plain HTTP is only
@@ -91,8 +99,11 @@ internal sealed partial class GoogleAuthHttp : IDisposable
 
     public void Dispose()
     {
-        metadata.Dispose();
-        web.Dispose();
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            metadata.Dispose();
+            web.Dispose();
+        }
     }
 
     /// <summary>The metadata servers (GCE, AWS IMDS, Azure IMDS) and loopback.</summary>
@@ -136,7 +147,7 @@ internal sealed partial class GoogleAuthHttp : IDisposable
         }
     }
 
-    [GeneratedRegex("^[A-Za-z_]{1,64}$")]
+    [GeneratedRegex(@"^[A-Za-z_]{1,64}\z")]
     private static partial Regex ErrorCodePattern();
 }
 

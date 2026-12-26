@@ -173,7 +173,7 @@ public static partial class CrashRecovery
     }
 
     // .<name>.<32 hex>.tmp, exactly as the collector's atomic writers name them.
-    [GeneratedRegex(@"^\.[A-Za-z0-9._-]{1,128}\.[0-9a-f]{32}\.tmp$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\.[A-Za-z0-9._-]{1,128}\.[0-9a-f]{32}\.tmp\z", RegexOptions.CultureInvariant)]
     private static partial Regex AtomicTemporary();
 }
 

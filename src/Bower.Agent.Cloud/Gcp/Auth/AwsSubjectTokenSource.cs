@@ -203,9 +203,9 @@ internal sealed partial class AwsSubjectTokenSource
                     $"credential_source.{field} must be the AWS metadata server (169.254.169.254 or fd00:ec2::254).");
     }
 
-    [GeneratedRegex("^[a-z]{2}(-[a-z]+)+-[0-9]+$")]
+    [GeneratedRegex(@"^[a-z]{2}(-[a-z]+)+-[0-9]+\z")]
     private static partial Regex RegionPattern();
 
-    [GeneratedRegex("^[A-Za-z0-9+=,.@_-]{1,128}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9+=,.@_-]{1,128}\z")]
     private static partial Regex RoleNamePattern();
 }

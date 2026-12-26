@@ -664,6 +664,6 @@ public sealed partial class EvidenceRunner(
     private static int? ReadInt(JsonObject? properties, string name) =>
         properties?[name] is JsonValue value && value.TryGetValue(out int result) ? result : null;
 
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,62}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,62}\z", RegexOptions.CultureInvariant)]
     private static partial Regex TableName();
 }

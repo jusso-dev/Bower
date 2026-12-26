@@ -637,9 +637,9 @@ internal static partial class InitCommands
         writer.Write(content);
     }
 
-    [GeneratedRegex("^dcr-[A-Za-z0-9-]+$")]
+    [GeneratedRegex(@"^dcr-[A-Za-z0-9-]+\z")]
     private static partial Regex DcrIdPattern();
 
-    [GeneratedRegex("^[A-Za-z0-9._:-]{1,253}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9._:-]{1,253}\z")]
     private static partial Regex HostPattern();
 }

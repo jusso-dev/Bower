@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 using Bower.Abstractions;
 
@@ -192,15 +193,20 @@ internal static partial class CliOptions
         return new Uri(text.EndsWith('/') ? text : text + "/");
     }
 
-    /// <summary>Creates a hardened CLI <see cref="SocketsHttpHandler"/> with redirects, cookies, and decompression disabled.</summary>
-    public static SocketsHttpHandler CreateDefaultHandler() =>
-        new()
+    /// <summary>Creates a hardened CLI <see cref="SocketsHttpHandler"/> with TLS 1.2/1.3 and redirects, cookies, and decompression disabled.</summary>
+    public static SocketsHttpHandler CreateDefaultHandler()
+    {
+        SocketsHttpHandler handler = new()
         {
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             ConnectTimeout = TimeSpan.FromSeconds(10)
         };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return handler;
+    }
 
     /// <summary>Creates a CLI <see cref="HttpClient"/> that never follows HTTP redirects with bearer tokens.</summary>
     public static HttpClient CreateHttpClient(Uri? baseAddress, TimeSpan timeout) =>

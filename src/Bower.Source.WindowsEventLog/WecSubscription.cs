@@ -191,14 +191,14 @@ public static partial class WecSubscription
 
     }
 
-    [GeneratedRegex("^[A-Za-z0-9._-]{1,128}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9._-]{1,128}\z")]
     private static partial Regex SubscriptionName();
 
     // Owner, group and ACEs only; no XML metacharacters can appear.
-    [GeneratedRegex(@"^O:[A-Z0-9-]+G:[A-Z0-9-]+D:(\([A-Za-z0-9;-]+\))+$")]
+    [GeneratedRegex(@"^O:[A-Z0-9-]+G:[A-Z0-9-]+D:(\([A-Za-z0-9;-]+\))+\z")]
     private static partial Regex Sddl();
 
-    [GeneratedRegex("^[0-9A-Fa-f]{40}$")]
+    [GeneratedRegex(@"^[0-9A-Fa-f]{40}\z")]
     private static partial Regex Thumbprint();
 
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
