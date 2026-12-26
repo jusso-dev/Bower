@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -317,6 +318,54 @@ public sealed class WecRuntimeAndDoctorTests
         finally
         {
             await app.StopAsync(cancellation);
+        }
+    }
+
+    [Fact]
+    public void WecParsersAndDoctor_HandleUtf8BomInvalidPortsAndNonInvariantCulture()
+    {
+        WecSubscriptionRuntimeStatus bomRuntime = WecRuntimeStatusParser.Parse(
+            "bower-security-logon",
+            "\uFEFFSubscription: bower-security-logon\nRunTimeStatus: Active\nEventSources:\n  dc01.corp.example\n    RunTimeStatus: Active\n",
+            Now);
+        Assert.Equal("active", bomRuntime.State);
+        Assert.Equal(1, bomRuntime.ActiveClients);
+
+        Assert.Equal("Running", WecDoctorEvaluator.ParseServiceState("\uFEFFSTATE : 4 RUNNING\n"));
+        Assert.True(WecDoctorEvaluator.ParseSubscriptionEnabled("\uFEFFEnabled: true\n"));
+
+        (bool enabled, long? maxSize, long? fileSize) = WecDoctorEvaluator.ParseChannelProperties(
+            "\uFEFFenabled: true\nmaxSize: 1073741824\n",
+            "\uFEFFfileSize: 536870912\n");
+        Assert.True(enabled);
+        Assert.Equal(1_073_741_824L, maxSize);
+        Assert.Equal(536_870_912L, fileSize);
+
+        (bool hasHttps, int? invalidPort, string? thumbprint) = WecDoctorEvaluator.ParseWinRmListeners(
+            "\uFEFFListener\n  Transport = HTTPS\n  Port = 70000\n  Enabled = true\n  CertificateThumbprint = ab cd\n");
+        Assert.True(hasHttps);
+        Assert.Null(invalidPort);
+        Assert.Equal("ABCD", thumbprint);
+
+        WecHostSnapshot snapshot = new(
+            IsWindows: true,
+            ServiceState: "Running",
+            Subscriptions: [],
+            Channel: new WecChannelSnapshot("ForwardedEvents", true, true, 2L * 1024 * 1024 * 1024, 1_800_000_000L),
+            WinRmHttps: new WecWinRmListenerSnapshot(true, 5986, "ABCD", true, Now.AddDays(45)));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => WecDoctorEvaluator.Evaluate(snapshot, Now, certificateWarningDays: -1));
+
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            IReadOnlyList<WecDoctorFinding> findings = WecDoctorEvaluator.Evaluate(snapshot, Now);
+            Assert.Contains(findings, item => item.Detail.Contains("83.8% full", StringComparison.Ordinal));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
         }
     }
 

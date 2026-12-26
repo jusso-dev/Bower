@@ -257,7 +257,6 @@ public sealed class PackGalleryService
 
     private static PrivacyPolicy BuildPrivacyPolicy(string? privacyProfileYaml, out string[] summary)
     {
-        byte[] key = RandomNumberGenerator.GetBytes(32);
         if (string.IsNullOrWhiteSpace(privacyProfileYaml))
         {
             summary =
@@ -267,7 +266,22 @@ public sealed class PackGalleryService
             return PrivacyPolicy.CreateDefault();
         }
 
-        LoadedPrivacyProfile loaded = PrivacyProfileLoader.Load(privacyProfileYaml, key, "gallery-preview");
+        byte[] key = RandomNumberGenerator.GetBytes(32);
+        LoadedPrivacyProfile loaded;
+        try
+        {
+            loaded = PrivacyProfileLoader.Load(privacyProfileYaml, key, "gallery-preview");
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw;
+        }
+
+        if (!ReferenceEquals(loaded.Policy.HmacKey, key))
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
         List<string> lines =
         [
             $"Bundled privacy profile {loaded.Id} v{loaded.Version} (Australian defaults active)."

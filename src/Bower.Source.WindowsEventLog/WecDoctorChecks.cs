@@ -62,6 +62,7 @@ public static class WecDoctorEvaluator
         int certificateWarningDays = DefaultCertificateWarningDays)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentOutOfRangeException.ThrowIfNegative(certificateWarningDays);
         List<WecDoctorFinding> findings = [];
 
         if (!snapshot.IsWindows)
@@ -155,17 +156,20 @@ public static class WecDoctorEvaluator
             if (maxBytes < RecommendedChannelMinimumBytes)
             {
                 findings.Add(new("WARN", "wec",
-                    $"Channel '{channel.Name}' maxSize is {maxMiB:F0} MiB (recommended >= 1024 MiB to absorb collector outages); fill {fillPercent:F1}%."));
+                    string.Create(CultureInfo.InvariantCulture,
+                        $"Channel '{channel.Name}' maxSize is {maxMiB:F0} MiB (recommended >= 1024 MiB to absorb collector outages); fill {fillPercent:F1}%.")));
             }
             else if (fillRatio >= ChannelFillWarningRatio)
             {
                 findings.Add(new("WARN", "wec",
-                    $"Channel '{channel.Name}' is {fillPercent:F1}% full ({maxMiB:F0} MiB maxSize)."));
+                    string.Create(CultureInfo.InvariantCulture,
+                        $"Channel '{channel.Name}' is {fillPercent:F1}% full ({maxMiB:F0} MiB maxSize).")));
             }
             else
             {
                 findings.Add(new("PASS", "wec",
-                    $"Channel '{channel.Name}' is enabled ({maxMiB:F0} MiB maxSize, {fillPercent:F1}% full)."));
+                    string.Create(CultureInfo.InvariantCulture,
+                        $"Channel '{channel.Name}' is enabled ({maxMiB:F0} MiB maxSize, {fillPercent:F1}% full).")));
             }
         }
 
@@ -196,18 +200,21 @@ public static class WecDoctorEvaluator
                 if (remaining <= TimeSpan.Zero)
                 {
                     findings.Add(new("FAIL", "wec",
-                        $"WinRM HTTPS listener certificate expired on {winrm.CertificateNotAfter.Value:yyyy-MM-dd}."));
+                        string.Create(CultureInfo.InvariantCulture,
+                            $"WinRM HTTPS listener certificate expired on {winrm.CertificateNotAfter.Value:yyyy-MM-dd}.")));
                 }
                 else if (remaining.TotalDays < certificateWarningDays)
                 {
                     findings.Add(new("WARN", "wec",
-                        $"WinRM HTTPS listener certificate expires in {Math.Floor(remaining.TotalDays):F0} day(s) ({winrm.CertificateNotAfter.Value:yyyy-MM-dd})."));
+                        string.Create(CultureInfo.InvariantCulture,
+                            $"WinRM HTTPS listener certificate expires in {Math.Floor(remaining.TotalDays):F0} day(s) ({winrm.CertificateNotAfter.Value:yyyy-MM-dd}).")));
                 }
                 else
                 {
                     int displayPort = winrm.Port ?? 5986;
                     findings.Add(new("PASS", "wec",
-                        $"WinRM HTTPS listener active on port {displayPort}; certificate valid for {Math.Floor(remaining.TotalDays):F0} day(s)."));
+                        string.Create(CultureInfo.InvariantCulture,
+                            $"WinRM HTTPS listener active on port {displayPort}; certificate valid for {Math.Floor(remaining.TotalDays):F0} day(s).")));
                 }
             }
         }
@@ -218,7 +225,7 @@ public static class WecDoctorEvaluator
     public static string ParseServiceState(string scQueryOutput)
     {
         ArgumentNullException.ThrowIfNull(scQueryOutput);
-        foreach (string line in scQueryOutput.Split('\n'))
+        foreach (string line in StripUtf8Bom(scQueryOutput).Split('\n'))
         {
             string trimmed = line.Trim();
             if (!trimmed.StartsWith("STATE", StringComparison.OrdinalIgnoreCase))
@@ -248,7 +255,7 @@ public static class WecDoctorEvaluator
     public static bool ParseSubscriptionEnabled(string wecutilGsOutput)
     {
         ArgumentNullException.ThrowIfNull(wecutilGsOutput);
-        foreach (string line in wecutilGsOutput.Split('\n'))
+        foreach (string line in StripUtf8Bom(wecutilGsOutput).Split('\n'))
         {
             string trimmed = line.Trim();
             int colon = trimmed.IndexOf(':', StringComparison.Ordinal);
@@ -271,7 +278,7 @@ public static class WecDoctorEvaluator
         long? maxSize = null;
         long? fileSize = null;
 
-        foreach (string line in wevtutilGlOutput.Split('\n'))
+        foreach (string line in StripUtf8Bom(wevtutilGlOutput).Split('\n'))
         {
             string trimmed = line.Trim();
             int colon = trimmed.IndexOf(':', StringComparison.Ordinal);
@@ -293,7 +300,7 @@ public static class WecDoctorEvaluator
             }
         }
 
-        foreach (string line in wevtutilGliOutput.Split('\n'))
+        foreach (string line in StripUtf8Bom(wevtutilGliOutput).Split('\n'))
         {
             string trimmed = line.Trim();
             int colon = trimmed.IndexOf(':', StringComparison.Ordinal);
@@ -341,7 +348,7 @@ public static class WecDoctorEvaluator
             thumbprint = null;
         }
 
-        foreach (string rawLine in winrmOutput.Split('\n'))
+        foreach (string rawLine in StripUtf8Bom(winrmOutput).Split('\n'))
         {
             string trimmed = rawLine.Trim();
             if (trimmed.Equals("Listener", StringComparison.OrdinalIgnoreCase))
@@ -373,7 +380,8 @@ public static class WecDoctorEvaluator
                 enabled = value.Equals("true", StringComparison.OrdinalIgnoreCase);
             }
             else if (key.Equals("Port", StringComparison.OrdinalIgnoreCase)
-                && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedPort))
+                && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedPort)
+                && parsedPort is >= 1 and <= 65535)
             {
                 port = parsedPort;
             }
@@ -386,6 +394,9 @@ public static class WecDoctorEvaluator
         Commit();
         return found ?? (false, null, null);
     }
+
+    private static string StripUtf8Bom(string value) =>
+        value.StartsWith('\uFEFF') ? value[1..] : value;
 }
 
 /// <summary>Live Windows implementation of <see cref="IWecHostProbe"/> using fixed-argument system utilities.</summary>
@@ -485,19 +496,25 @@ public sealed class WindowsWecHostProbe(TimeProvider? clock = null) : IWecHostPr
         {
             using X509Store store = new(StoreName.My, StoreLocation.LocalMachine);
             store.Open(OpenFlags.ReadOnly);
-            X509Certificate2Collection matches = store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
-            if (matches.Count == 0)
+            X509Certificate2Collection allCertificates = store.Certificates;
+            try
             {
-                return new WecWinRmListenerSnapshot(true, port, thumbprint, false, null);
-            }
+                X509Certificate2Collection matches = allCertificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
+                if (matches.Count == 0)
+                {
+                    return new WecWinRmListenerSnapshot(true, port, thumbprint, false, null);
+                }
 
-            DateTimeOffset notAfter = new DateTimeOffset(matches[0].NotAfter.ToUniversalTime(), TimeSpan.Zero);
-            foreach (X509Certificate2 certificate in matches)
+                DateTimeOffset notAfter = new DateTimeOffset(matches[0].NotAfter.ToUniversalTime(), TimeSpan.Zero);
+                return new WecWinRmListenerSnapshot(true, port, thumbprint, true, notAfter);
+            }
+            finally
             {
-                certificate.Dispose();
+                foreach (X509Certificate2 certificate in allCertificates)
+                {
+                    certificate.Dispose();
+                }
             }
-
-            return new WecWinRmListenerSnapshot(true, port, thumbprint, true, notAfter);
         }
         catch (Exception)
         {

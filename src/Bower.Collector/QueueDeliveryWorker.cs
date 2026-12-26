@@ -404,8 +404,9 @@ public sealed partial class QueueDeliveryWorker(
     {
         "destination-azure-credential-failed" or "destination-azure-paused" or "destination-azure-unavailable"
             or "destination-azure-cancelled" or "azure-http-400-isolated" or "azure-http-413-isolated"
-            or "destination-ama-cancelled" or "record-exceeds-ama-file-limit"
-            or "destination-relay-unavailable" or "destination-relay-response-invalid" or "destination-relay-result-missing"
+            or "destination-ama-cancelled" or "destination-ama-io-error" or "record-exceeds-ama-file-limit"
+            or "destination-relay-unavailable" or "destination-relay-cancelled"
+            or "destination-relay-response-invalid" or "destination-relay-result-missing"
             or "payload-invalid-json" or "payload-event-id-mismatch" or "payload-too-large"
             or "preflight-record-too-large" or "preflight-field-too-large" or "preflight-type-mismatch"
             or "preflight-time-generated-missing"
@@ -478,10 +479,12 @@ public sealed partial class QueueDeliveryWorker(
         string safe = baseCode switch
         {
             "destination-azure-credential-failed" or "destination-azure-paused" or "destination-azure-unavailable"
-                or "destination-azure-cancelled" or "destination-output-timeout" or "destination-ama-cancelled"
+                or "destination-azure-cancelled" or "destination-output-timeout"
+                or "destination-ama-cancelled" or "destination-ama-io-error"
                 or "destination-ama-syslog-unavailable" or "destination-ama-syslog-busy" or "destination-ama-syslog-access-denied"
                 or "destination-ama-syslog-cancelled"
-                or "destination-relay-unavailable" or "destination-relay-response-invalid" or "destination-relay-result-missing"
+                or "destination-relay-unavailable" or "destination-relay-cancelled"
+                or "destination-relay-response-invalid" or "destination-relay-result-missing"
                 or "payload-invalid-json" or "payload-event-id-mismatch" or "payload-too-large"
                 or "preflight-record-too-large" or "preflight-field-too-large" or "preflight-type-mismatch"
                 or "preflight-time-generated-missing"

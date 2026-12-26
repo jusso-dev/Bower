@@ -52,6 +52,11 @@ public sealed class QueueArchive
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         ArgumentException.ThrowIfNullOrWhiteSpace(collectorId);
+        if (collectorId.Any(char.IsControl))
+        {
+            throw new ArgumentException("Collector ID contains invalid control characters.", nameof(collectorId));
+        }
+
         this.directory = Path.GetFullPath(directory);
         this.collectorId = collectorId;
         this.clock = clock ?? TimeProvider.System;
@@ -463,6 +468,11 @@ public sealed class QueueArchive
             await foreach (ArchivedEvent item in ReadSegmentAsync(segmentPath, cancellationToken))
             {
                 count++;
+                if (count > manifest.EventCount)
+                {
+                    return ArchiveVerification.Broken(verified, manifests.Count, manifest.SegmentFile, "manifest-mismatch");
+                }
+
                 if (item.Sequence != expected)
                 {
                     return ArchiveVerification.Broken(verified, manifests.Count, manifest.SegmentFile, "sequence-gap");
@@ -574,7 +584,7 @@ public sealed class QueueArchive
         string manifestTemporary,
         CancellationToken cancellationToken)
     {
-        await using (FileStream file = new(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        await using (FileStream file = CreatePrivateTemporaryStream(temporary))
         {
             await using (GZipStream gzip = new(file, CompressionLevel.Optimal, leaveOpen: true))
             await using (StreamWriter writer = new(gzip, new UTF8Encoding(false)))
@@ -620,7 +630,7 @@ public sealed class QueueArchive
             previousHash,
             rows[^1].ChainHash,
             clock.GetUtcNow());
-        await using (FileStream file = new(manifestTemporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        await using (FileStream file = CreatePrivateTemporaryStream(manifestTemporary))
         {
             await JsonSerializer.SerializeAsync(file, manifest, ArchiveJsonContext.Default.ArchiveManifest, cancellationToken);
             file.Flush(flushToDisk: true);
@@ -708,10 +718,15 @@ public sealed class QueueArchive
                     manifestJson,
                     ArchiveJsonContext.Default.ArchiveManifest)
                 ?? throw new InvalidDataException($"Archive manifest empty: {Path.GetFileName(path)}");
-            if (!string.Equals(manifest.Kind, ManifestKind, StringComparison.Ordinal)
+            if (!string.Equals(manifest.ApiVersion, "bower.security/v1", StringComparison.Ordinal)
+                || !string.Equals(manifest.Kind, ManifestKind, StringComparison.Ordinal)
                 || !IsSafeSegmentFileName(manifest.SegmentFile)
+                || string.IsNullOrWhiteSpace(manifest.SegmentSha256)
+                || string.IsNullOrWhiteSpace(manifest.PreviousChainHash)
+                || string.IsNullOrWhiteSpace(manifest.LastChainHash)
                 || manifest.FirstSequence < 1
                 || manifest.LastSequence < manifest.FirstSequence
+                || manifest.LastSequence == long.MaxValue
                 || manifest.EventCount != manifest.LastSequence - manifest.FirstSequence + 1)
             {
                 throw new InvalidDataException($"Archive manifest invalid: {Path.GetFileName(path)}");
@@ -736,6 +751,7 @@ public sealed class QueueArchive
     private static bool IsSafeSegmentFileName(string? name) =>
         !string.IsNullOrEmpty(name)
         && name is not ("." or "..")
+        && !name.Any(char.IsControl)
         && !name.Contains('/', StringComparison.Ordinal)
         && !name.Contains('\\', StringComparison.Ordinal)
         && name.EndsWith(SegmentSuffix, StringComparison.Ordinal)
@@ -811,14 +827,44 @@ public sealed class QueueArchive
         }
     }
 
-    private static ArchivedEvent DeserializeArchivedEvent(string line) =>
-        JsonSerializer.Deserialize(line, ArchiveJsonContext.Default.ArchivedEvent)
-        ?? throw new InvalidDataException("Archived line is empty.");
+    private static ArchivedEvent DeserializeArchivedEvent(string line)
+    {
+        ArchivedEvent item = JsonSerializer.Deserialize(line, ArchiveJsonContext.Default.ArchivedEvent)
+            ?? throw new InvalidDataException("Archived line is empty.");
+        if (item.Sequence < 1
+            || item.EventId is null
+            || item.ReceivedAt is null
+            || item.ChainHash is null
+            || item.Payload is null)
+        {
+            throw new InvalidDataException("Archived line is missing required fields.");
+        }
+
+        return item;
+    }
 
     private static async Task<string> DigestAsync(string path, CancellationToken cancellationToken)
     {
         await using FileStream file = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         return $"sha256:{Convert.ToHexStringLower(await SHA256.HashDataAsync(file, cancellationToken))}";
+    }
+
+    private static FileStream CreatePrivateTemporaryStream(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        }
+
+        // Create with 0600 atomically on Unix so archived event segments and manifests
+        // are owner-only from creation with no world-readable window before rename.
+        return new FileStream(path, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        });
     }
 
     private static void RestrictPermissions(string path)

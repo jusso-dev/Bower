@@ -263,7 +263,7 @@ public static partial class DcrDrift
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex Whitespace();
 
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,44}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,44}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ColumnName();
 
     [GeneratedRegex(@"parse\s+kind\s*=\s*regex", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

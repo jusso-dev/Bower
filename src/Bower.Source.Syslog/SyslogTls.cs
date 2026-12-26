@@ -242,20 +242,27 @@ internal sealed class SyslogTlsMaterial
     public static SyslogTlsFiles ReadFiles(SyslogListenerOptions options)
     {
         SyslogTlsOptions tls = options.Tls!;
-        byte[] certificate = ReadBounded(tls.CertificateFile);
+        bool combinedBundle = string.Equals(tls.PrivateKeyFile, tls.CertificateFile, StringComparison.Ordinal);
+        byte[] certificate = ReadBounded(tls.CertificateFile, sensitive: combinedBundle);
         // One bundle file may hold both the certificate chain and the key.
-        byte[] key = string.Equals(tls.PrivateKeyFile, tls.CertificateFile, StringComparison.Ordinal)
-            ? certificate
-            : ReadBounded(tls.PrivateKeyFile);
-        byte[]? authorities = tls.ClientCertificateAuthorityFile is { } authorityFile ? ReadBounded(authorityFile) : null;
-        byte[]? lists = tls.ClientCertificateRevocationListFile is { } listFile ? ReadBounded(listFile) : null;
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (byte[]? part in new[] { certificate, key, authorities, lists })
+        byte[] key = combinedBundle ? certificate : ReadBounded(tls.PrivateKeyFile, sensitive: true);
+        try
         {
-            hash.AppendData(part is null ? [0] : SHA256.HashData(part));
-        }
+            byte[]? authorities = tls.ClientCertificateAuthorityFile is { } authorityFile ? ReadBounded(authorityFile) : null;
+            byte[]? lists = tls.ClientCertificateRevocationListFile is { } listFile ? ReadBounded(listFile) : null;
+            using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (byte[]? part in new[] { certificate, key, authorities, lists })
+            {
+                hash.AppendData(part is null ? [0] : SHA256.HashData(part));
+            }
 
-        return new SyslogTlsFiles(certificate, key, authorities, lists, hash.GetHashAndReset());
+            return new SyslogTlsFiles(certificate, key, authorities, lists, hash.GetHashAndReset());
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw;
+        }
     }
 
     /// <summary><see cref="ReadFiles"/> with the start-up error message (no path or content).</summary>
@@ -379,7 +386,7 @@ internal sealed class SyslogTlsMaterial
     /// Reads one TLS file. Refuses directories and anything that is not a non-empty regular
     /// file (a FIFO, device or socket reports no size and is never opened, so a read cannot block).
     /// </summary>
-    internal static byte[] ReadBounded(string path)
+    internal static byte[] ReadBounded(string path, bool sensitive = false)
     {
         FileInfo info = new(path);
         if (!info.Exists || info.Length <= 0 || info.Length > MaximumFileBytes)
@@ -394,8 +401,20 @@ internal sealed class SyslogTlsMaterial
         }
 
         byte[] bytes = new byte[stream.Length];
-        stream.ReadExactly(bytes);
-        return bytes;
+        try
+        {
+            stream.ReadExactly(bytes);
+            return bytes;
+        }
+        catch
+        {
+            if (sensitive)
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
+
+            throw;
+        }
     }
 
     /// <summary>Handshake options for one connection; its accepted client chain is kept in <paramref name="session"/>.</summary>

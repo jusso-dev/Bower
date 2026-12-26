@@ -349,9 +349,15 @@ public sealed class GoogleCredentialTests
     [Theory]
     [InlineData("audience", "https://attacker.example/pool")]
     [InlineData("audience", "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p")]
+    [InlineData("audience", "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/aws\n")]
+    [InlineData("audience", "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p bad/providers/aws")]
     [InlineData("token_url", "https://attacker.example/v1/token")]
     [InlineData("token_url", "http://sts.googleapis.com/v1/token")]
     [InlineData("token_url", "https://sts.googleapis.com.attacker.example/v1/token")]
+    [InlineData("token_url", "https://sts.googleapis.com/v1/token?key=leak")]
+    [InlineData("token_url", "https://sts.googleapis.com/v1/token#frag")]
+    [InlineData("universe_domain", "googleapis.com.")]
+    [InlineData("universe_domain", "foo..example.com")]
     [InlineData("service_account_impersonation_url", "https://attacker.example/v1/x:generateAccessToken")]
     [InlineData("service_account_impersonation_url", "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/x:signJwt")]
     [InlineData("subject_token_type", "urn:ietf:params:aws:token-type:aws4_request")]
@@ -381,6 +387,61 @@ public sealed class GoogleCredentialTests
     }
 
     [Fact]
+    public async Task ExternalAccount_StripsUtf8BomFromSubjectTokenFilesAndRefusesColonHeaderName()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+
+        string textTokenPath = Path.Combine(directory.Path, "subject-bom.txt");
+        File.WriteAllBytes(textTokenPath, [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("bom-text-jwt\n")]);
+        FakeHttp textHttp = new(_ => Json(HttpStatusCode.OK, StsToken("sts-from-bom-text")));
+        Dictionary<string, object?> textConfig = ExternalAccount(new Dictionary<string, object?> { ["file"] = textTokenPath });
+        using (GoogleAccessTokenSource textTokens = FileSource(directory, textConfig, textHttp))
+        {
+            Assert.Equal("sts-from-bom-text", await textTokens.GetAccessTokenAsync(cancellation));
+            Assert.Equal("bom-text-jwt", Form(Assert.Single(textHttp.Requests).Body)["subject_token"]);
+        }
+
+        string jsonTokenPath = Path.Combine(directory.Path, "subject-bom.json");
+        File.WriteAllBytes(jsonTokenPath, [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"access_token":"bom-json-jwt"}""")]);
+        FakeHttp jsonHttp = new(_ => Json(HttpStatusCode.OK, StsToken("sts-from-bom-json")));
+        Dictionary<string, object?> jsonConfig = ExternalAccount(new Dictionary<string, object?>
+        {
+            ["file"] = jsonTokenPath,
+            ["format"] = new Dictionary<string, object?>
+            {
+                ["type"] = "json",
+                ["subject_token_field_name"] = "access_token"
+            }
+        });
+        using (GoogleAccessTokenSource jsonTokens = FileSource(directory, jsonConfig, jsonHttp))
+        {
+            Assert.Equal("sts-from-bom-json", await jsonTokens.GetAccessTokenAsync(cancellation));
+            Assert.Equal("bom-json-jwt", Form(Assert.Single(jsonHttp.Requests).Body)["subject_token"]);
+        }
+
+        Dictionary<string, object?> badHeaderConfig = ExternalAccount(new Dictionary<string, object?>
+        {
+            ["url"] = "http://127.0.0.1:8085/token",
+            ["headers"] = new Dictionary<string, string> { ["X-Bad:Header"] = "value" }
+        });
+        using GoogleAccessTokenSource badHeaderTokens = FileSource(
+            directory,
+            badHeaderConfig,
+            new FakeHttp(_ => throw new InvalidOperationException("no HTTP expected")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => badHeaderTokens.GetAccessTokenAsync(cancellation));
+
+        Dictionary<string, object?> oversizedAudience = ExternalAccount(new Dictionary<string, object?> { ["file"] = textTokenPath });
+        oversizedAudience["audience"] = "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/"
+            + new string('a', 500) + "/providers/aws";
+        using GoogleAccessTokenSource oversizedTokens = FileSource(
+            directory,
+            oversizedAudience,
+            new FakeHttp(_ => throw new InvalidOperationException("no HTTP expected")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => oversizedTokens.InitializeAsync(cancellation));
+    }
+
+    [Fact]
     public async Task ExternalAccount_RefusesExecutableSourceEvenWhenAllowedByEnvironment()
     {
         using TemporaryDirectory directory = new();
@@ -401,6 +462,51 @@ public sealed class GoogleCredentialTests
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => tokens.InitializeAsync(TestContext.Current.CancellationToken));
         Assert.Contains("Executable", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExternalAccount_HonoursInjectedEnvironmentRootsAndRejectsControlCharacters()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using TemporaryDirectory allowedDir = new();
+        using TemporaryDirectory otherDir = new();
+        string outsideToken = Write(otherDir, "subject", "subject-jwt");
+        Dictionary<string, object?> outsideConfig = ExternalAccount(new Dictionary<string, object?> { ["file"] = outsideToken });
+        string outsideAdc = Write(otherDir, "adc.json", JsonSerializer.Serialize(outsideConfig, TestJson.Default.DictionaryStringObject));
+        using GoogleAccessTokenSource outside = Source(
+            new FakeHttp(_ => Json(HttpStatusCode.OK, StsToken("x"))),
+            new FakeClock(Now),
+            new Dictionary<string, string>
+            {
+                ["GOOGLE_APPLICATION_CREDENTIALS"] = outsideAdc,
+                ["BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS"] = allowedDir.Path
+            });
+        InvalidOperationException outsideError = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => outside.GetAccessTokenAsync(cancellation));
+        Assert.Contains("BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS", outsideError.Message, StringComparison.Ordinal);
+
+        // Control character in credential_source.file path must be rejected before file I/O.
+        Dictionary<string, object?> controlPathConfig = ExternalAccount(new Dictionary<string, object?>
+        {
+            ["file"] = Path.Combine(allowedDir.Path, "tok\0en")
+        });
+        using GoogleAccessTokenSource controlPath = FileSource(
+            allowedDir,
+            controlPathConfig,
+            new FakeHttp(_ => Json(HttpStatusCode.OK, StsToken("x"))));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controlPath.GetAccessTokenAsync(cancellation));
+
+        // Control character in credential_source.headers value or whitespace in header name must be rejected.
+        Dictionary<string, object?> badHeaderConfig = ExternalAccount(new Dictionary<string, object?>
+        {
+            ["url"] = "http://127.0.0.1:8080/token",
+            ["headers"] = new Dictionary<string, string> { ["Bad Name"] = "value" }
+        });
+        using GoogleAccessTokenSource badHeader = FileSource(
+            allowedDir,
+            badHeaderConfig,
+            new FakeHttp(_ => Text("subject-jwt")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => badHeader.GetAccessTokenAsync(cancellation));
     }
 
     // ---- Workload Identity Federation: file and URL sources.

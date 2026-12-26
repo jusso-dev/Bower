@@ -1,3 +1,4 @@
+using System.Security.Authentication;
 using System.Security.Claims;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
@@ -85,15 +86,22 @@ internal sealed class EntraJwtValidator
 
     public IConfigurationManager<OpenIdConnectConfiguration> Metadata => metadata;
 
-    internal static HttpClient CreateMetadataHttpClient() =>
-        new(new SocketsHttpHandler
+    internal static SocketsHttpHandler CreateMetadataHttpHandler()
+    {
+        SocketsHttpHandler handler = new()
         {
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = System.Net.DecompressionMethods.None,
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             ConnectTimeout = TimeSpan.FromSeconds(10)
-        })
+        };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return handler;
+    }
+
+    internal static HttpClient CreateMetadataHttpClient() =>
+        new(CreateMetadataHttpHandler())
         {
             Timeout = TimeSpan.FromSeconds(15),
             MaxResponseContentBufferSize = 1_048_576
@@ -121,7 +129,9 @@ internal sealed class EntraJwtValidator
         }
 
         string token = authorizationHeader[prefix.Length..].Trim();
-        if (token.Length == 0 || token.Length > EntraProducerAuthenticator.MaximumTokenLength)
+        if (token.Length == 0
+            || token.Length > EntraProducerAuthenticator.MaximumTokenLength
+            || token.Any(char.IsControl))
         {
             return (null, AuthenticationFailure.Invalid);
         }

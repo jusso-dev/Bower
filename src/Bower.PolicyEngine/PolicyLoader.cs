@@ -52,6 +52,11 @@ public static class PolicyLoader
     public static LoadedPolicy LoadYaml(string yaml, string sourceName)
     {
         ArgumentNullException.ThrowIfNull(yaml);
+        if (yaml.StartsWith('\uFEFF'))
+        {
+            yaml = yaml[1..];
+        }
+
         if (Encoding.UTF8.GetByteCount(yaml) > MaximumPolicyBytes)
         {
             throw new InvalidDataException("Policy exceeds maximum size.");
@@ -98,6 +103,14 @@ public static class PolicyLoader
             throw new InvalidDataException("Policy metadata id and version are required.");
         }
 
+        if (policy.Metadata.Id.Length > 256
+            || policy.Metadata.Version.Length > 128
+            || ContainsControlCharacter(policy.Metadata.Id)
+            || ContainsControlCharacter(policy.Metadata.Version))
+        {
+            throw new InvalidDataException("Policy metadata id and version must not contain control characters or exceed length bounds.");
+        }
+
         // Default deny: a policy must name the exact event types it approves. A
         // category-only match would accept any new or unknown type in that category.
         if (policy.Match?.EventTypes is not { Count: > 0 } eventTypes
@@ -106,7 +119,7 @@ public static class PolicyLoader
             throw new InvalidDataException("Policy match must list at least one eventType.");
         }
 
-        if (eventTypes.Count > 256 || eventTypes.Any(value => value.Length > 256))
+        if (eventTypes.Count > 256 || eventTypes.Any(value => value.Length > 256 || ContainsControlCharacter(value)))
         {
             throw new InvalidDataException("Policy match eventTypes must contain at most 256 values of at most 256 characters.");
         }
@@ -133,7 +146,7 @@ public static class PolicyLoader
                 "Policy match eventCategories must be a list of non-blank values.");
         }
 
-        if (policy.Match.EventCategories.Count > 256 || policy.Match.EventCategories.Any(value => value.Length > 256))
+        if (policy.Match.EventCategories.Count > 256 || policy.Match.EventCategories.Any(value => value.Length > 256 || ContainsControlCharacter(value)))
         {
             throw new InvalidDataException(
                 "Policy match eventCategories must contain at most 256 values of at most 256 characters.");
@@ -249,7 +262,7 @@ public static class PolicyLoader
     private static void ValidatePredicate(List<string>? values, string name, string[]? allowed = null)
     {
         if (values is not null && (values.Count is 0 or > 256
-            || values.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 256
+            || values.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 256 || ContainsControlCharacter(value)
                 || allowed is not null && !allowed.Contains(value, StringComparer.Ordinal))))
         {
             throw new InvalidDataException($"Policy match {name} must contain 1–256 approved non-blank values.");
@@ -264,11 +277,24 @@ public static class PolicyLoader
                 $"Policy requirements {name} must be a list of non-blank field paths.");
         }
 
-        if (paths.Count > 256 || paths.Any(value => value.Length > 256))
+        if (paths.Count > 256 || paths.Any(value => value.Length > 256 || ContainsControlCharacter(value)))
         {
             throw new InvalidDataException(
                 $"Policy requirements {name} must contain at most 256 paths of at most 256 characters.");
         }
+    }
+
+    private static bool ContainsControlCharacter(string value)
+    {
+        foreach (char character in value)
+        {
+            if (char.IsControl(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Parses a named action. Numeric values are rejected.</summary>

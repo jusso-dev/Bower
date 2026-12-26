@@ -1,5 +1,7 @@
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Bower.Forwarding;
@@ -21,6 +23,7 @@ public sealed class RelayHttp : IDisposable
     private readonly Uri relay;
     private readonly X509Certificate2 clientCertificate;
     private readonly X509Certificate2Collection? roots;
+    private int disposed;
 
     public RelayHttp(CollectorSettings settings)
     {
@@ -31,7 +34,15 @@ public sealed class RelayHttp : IDisposable
             settings.RelayClientCertificateFile!,
             settings.RelayClientKeyFile!,
             "BOWER_RELAY_CLIENT_CERTIFICATE_FILE and BOWER_RELAY_CLIENT_KEY_FILE");
-        roots = settings.RelayCaBundle is null ? null : ReadCaBundle(settings.RelayCaBundle);
+        try
+        {
+            roots = settings.RelayCaBundle is null ? null : ReadCaBundle(settings.RelayCaBundle);
+        }
+        catch
+        {
+            clientCertificate.Dispose();
+            throw;
+        }
     }
 
     public Uri RelayUrl => relay;
@@ -44,6 +55,7 @@ public sealed class RelayHttp : IDisposable
             AllowAutoRedirect = false,
             UseCookies = false,
             UseProxy = false,
+            AutomaticDecompression = DecompressionMethods.None,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             ConnectTimeout = TimeSpan.FromSeconds(10)
         };
@@ -114,6 +126,11 @@ public sealed class RelayHttp : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
         clientCertificate.Dispose();
         if (roots is not null)
         {
@@ -121,11 +138,14 @@ public sealed class RelayHttp : IDisposable
             {
                 root.Dispose();
             }
+
+            roots.Clear();
         }
     }
 
     private SslClientAuthenticationOptions ClientOptions() => new()
     {
+        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
         ApplicationProtocols = [SslApplicationProtocol.Http11],
         ClientCertificates = [clientCertificate],
         // The relay pins certificates and sends no acceptable-issuer list: always offer ours.

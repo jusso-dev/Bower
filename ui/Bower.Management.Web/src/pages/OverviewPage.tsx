@@ -1,4 +1,5 @@
 import { ShieldCheck } from "lucide-react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Page,
@@ -13,12 +14,45 @@ import { formatDate, shortHash } from "../lib/format";
 import type { Overview, PrivacyProfileDrift } from "../types";
 
 export function OverviewPage() {
-  const { data, loading, error, reload } = useResource<Overview>("/api/overview");
+  const { data, loading, error, refreshError, reload, revalidate } = useResource<Overview>("/api/overview");
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
+
+  async function refreshOverview() {
+    if (refreshInFlight.current || loading) {
+      return;
+    }
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      await revalidate();
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
+  }
+
   return (
     <Page
       title="Fleet posture"
       description="Exceptions first: approval, collection, queue, delivery and privacy profile conditions needing action."
     >
+      <div className="fleet-updated">
+        <p>Live fleet summary from collector heartbeats</p>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || loading}
+          onClick={() => void refreshOverview()}
+        >
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {refreshError && data && (
+        <div className="alert" role="status">
+          Could not refresh fleet posture. Showing what was last loaded.
+        </div>
+      )}
       <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
         {(overview) => {
           // Reporting + degraded is every known source; unknown is the part of degraded

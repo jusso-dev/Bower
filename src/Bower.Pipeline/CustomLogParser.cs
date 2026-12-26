@@ -398,6 +398,14 @@ public static partial class CustomLogParser
             {
                 issues.Add($"Duplicate source field name '{field.SourceName}'.");
             }
+            if (field.OcsfPath is not null && (field.OcsfPath.Length > 128 || field.OcsfPath.Any(char.IsControl)))
+            {
+                issues.Add($"Invalid OCSF path on source field '{field.SourceName}'.");
+            }
+            if (field.AsimField is not null && (field.AsimField.Length > 128 || field.AsimField.Any(char.IsControl)))
+            {
+                issues.Add($"Invalid ASIM field on source field '{field.SourceName}'.");
+            }
             if (IsProhibited(field.SourceName))
             {
                 issues.Add($"Prohibited source field name '{field.SourceName}'.");
@@ -438,7 +446,7 @@ public static partial class CustomLogParser
                     && IsValidLabelKey(target[7..]));
 
             if (configuration.Format != CustomLogFormat.Json
-                || metadata.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 128)
+                || metadata.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 128 || value.Any(char.IsControl))
                 || runtime.EventResult is not ("success" or "failure" or "denied" or "unknown")
                 || runtime.Match is null || runtime.Match.Count is < 1 or > 16
                 || runtime.Fields is null || runtime.Fields.Count is < 2 or > 16
@@ -477,6 +485,12 @@ public static partial class CustomLogParser
         out Detection detection)
     {
         ValidateSample(sample);
+        if (sample.StartsWith('\uFEFF'))
+        {
+            sample = sample[1..];
+            ArgumentException.ThrowIfNullOrWhiteSpace(sample);
+        }
+
         string normalized = sample.Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace('\r', '\n');
         string[] lines;
@@ -678,6 +692,10 @@ public static partial class CustomLogParser
                 int line = 1;
                 foreach (JsonElement element in document.RootElement.EnumerateArray())
                 {
+                    if (parsed.Count >= MaximumLines)
+                    {
+                        throw new InvalidDataException($"Sample cannot exceed {MaximumLines} records.");
+                    }
                     if (element.ValueKind != JsonValueKind.Object)
                     {
                         records = [];
@@ -745,6 +763,11 @@ public static partial class CustomLogParser
 
         foreach (JsonProperty property in element.EnumerateObject())
         {
+            if (values.Count >= MaximumFields)
+            {
+                break;
+            }
+
             string name = prefix is null ? property.Name : $"{prefix}.{property.Name}";
             if (!IsValidFieldName(name) || IsProhibited(name))
             {

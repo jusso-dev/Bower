@@ -469,18 +469,18 @@ internal static partial class SourceSetupRegistry
     private static readonly SearchValues<char> ControlCharacters = SearchValues.Create(
         [.. Enumerable.Range(0, 32).Select(value => (char)value), '\u007f']);
 
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]*$")]
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*\z")]
     internal static partial Regex IdentifierPattern();
 
-    [GeneratedRegex("^/[A-Za-z0-9._/ -]*$")]
+    [GeneratedRegex(@"^/[A-Za-z0-9._/ -]*\z")]
     private static partial Regex PosixPath();
 
-    [GeneratedRegex(@"^[A-Za-z]:\\[A-Za-z0-9._\\ ()-]*$")]
+    [GeneratedRegex(@"^[A-Za-z]:\\[A-Za-z0-9._\\ ()-]*\z")]
     private static partial Regex WindowsPath();
 
-    [GeneratedRegex("^https://[a-z0-9-]{3,24}\\.vault\\.azure\\.net/secrets/[A-Za-z0-9-]{1,127}(/[a-f0-9]{32})?$")]
+    [GeneratedRegex(@"^https://[a-z0-9-]{3,24}\.vault\.azure\.net/secrets/[A-Za-z0-9-]{1,127}(/[a-f0-9]{32})?\z")]
     internal static partial Regex KeyVaultSecretUrl();
 
-    [GeneratedRegex("^https?://[A-Za-z0-9.:\\[\\]-]+(/[A-Za-z0-9._~/-]*)?$")]
+    [GeneratedRegex(@"^https?://[A-Za-z0-9.:\[\]-]+(/[A-Za-z0-9._~/-]*)?\z")]
     private static partial Regex SafeUrl();
 }

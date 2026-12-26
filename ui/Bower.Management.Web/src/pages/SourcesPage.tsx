@@ -26,10 +26,26 @@ export function SourcesPage() {
   const [params, setParams] = useSearchParams();
   const requestId = params.get("request");
   const [refresh, setRefresh] = useState(0);
+  const [refreshingRequests, setRefreshingRequests] = useState(false);
   const types = useResource<SourceTypeDefinition[]>("/api/sources/types");
   const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests", refresh);
   const access = useAccess();
   const canOperate = access.canOperate;
+  const refreshInFlight = useRef(false);
+
+  async function refreshRequests() {
+    if (refreshInFlight.current) {
+      return;
+    }
+    refreshInFlight.current = true;
+    setRefreshingRequests(true);
+    try {
+      await requests.revalidate();
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshingRequests(false);
+    }
+  }
 
   return (
     <Page
@@ -67,13 +83,29 @@ export function SourcesPage() {
       <section className="sheet section-gap" aria-labelledby="source-requests-heading">
         <div className="section-heading">
           <h2 id="source-requests-heading">Source setup requests</h2>
-          {requestId && (
-            <Link className="button button--secondary" to="/sources">
-              <Plug aria-hidden="true" />
-              Add another source
-            </Link>
-          )}
+          <div className="button-row">
+            <button
+              className="button button--secondary"
+              type="button"
+              disabled={refreshingRequests || requests.loading}
+              onClick={() => void refreshRequests()}
+            >
+              {refreshingRequests ? "Refreshing…" : "Refresh"}
+            </button>
+            {requestId && (
+              <Link className="button button--secondary" to="/sources">
+                <Plug aria-hidden="true" />
+                Add another source
+              </Link>
+            )}
+          </div>
         </div>
+        {requests.refreshError && requests.data && (
+          <div className="alert" role="status">
+            <strong>Source setup requests may be out of date.</strong>{" "}
+            <span>Could not refresh ({requests.refreshError}). Showing the last loaded snapshot.</span>
+          </div>
+        )}
         <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
           {(items) =>
             items.length ? (
@@ -154,6 +186,7 @@ function SourceSetupWizard({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyInFlight = useRef(false);
   const type = types.find((item) => item.id === typeId) ?? null;
   const eligible = (collectors.data ?? []).filter((item) => item.status === "Approved" || item.status === "Active");
   const valid = result?.valid === true;
@@ -178,10 +211,11 @@ function SourceSetupWizard({
   }
 
   async function check() {
-    if (!type) {
+    if (!type || busyInFlight.current) {
       return;
     }
     const checkedRevision = revision.current;
+    busyInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -198,18 +232,20 @@ function SourceSetupWizard({
       if (checkedRevision !== revision.current) return;
       setError(checkError instanceof Error ? checkError.message : "The check failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(false);
     }
   }
 
   async function submit() {
-    if (!type || !valid) {
+    if (!type || !valid || busyInFlight.current) {
       return;
     }
     if (!reason.trim()) {
       setError("Enter a reason before asking for approval.");
       return;
     }
+    busyInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -226,6 +262,7 @@ function SourceSetupWizard({
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "The request failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(false);
     }
   }
@@ -475,16 +512,48 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
   const [selected, setSelected] = useState<RequestStep | null>(null);
   const [polls, setPolls] = useState(0);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const [checking, setChecking] = useState(false);
   const [tapBusy, setTapBusy] = useState(false);
   const [tapError, setTapError] = useState<string | null>(null);
   const [tapResult, setTapResult] = useState<PipelineTapResponse | null>(null);
+  const downloadInFlight = useRef(false);
+  const checkInFlight = useRef(false);
+  const tapInFlight = useRef(false);
   const data = request.data;
   const waiting =
     data !== null &&
     (data.status === "pending-review" || (data.status === "approved" && data.check.state !== "complete"));
 
+  async function downloadSignedCopy(requestDetailId: string) {
+    if (downloadInFlight.current) {
+      return;
+    }
+    downloadInFlight.current = true;
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      await download(
+        `/api/sources/requests/${encodeURIComponent(requestDetailId)}/signed`,
+        `bower-source-setup-${requestDetailId}.json`
+      );
+    } catch (failure: unknown) {
+      setDownloadError(
+        failure instanceof ApiError && failure.status === 503
+          ? "Signing is not set up on the management server. Ask an administrator to configure a source setup signing key, or install from the approved text below."
+          : "The signed copy could not be downloaded."
+      );
+    } finally {
+      downloadInFlight.current = false;
+      setDownloading(false);
+    }
+  }
+
   async function sampleLiveEvent(collectorId: string) {
+    if (tapInFlight.current) {
+      return;
+    }
+    tapInFlight.current = true;
     setTapBusy(true);
     setTapError(null);
     try {
@@ -499,6 +568,7 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
     } catch (error) {
       setTapError(error instanceof Error ? error.message : "Could not load a live redacted sample.");
     } finally {
+      tapInFlight.current = false;
       setTapBusy(false);
     }
   }
@@ -618,22 +688,11 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
                             <button
                               className="button button--secondary"
                               type="button"
-                              onClick={() => {
-                                setDownloadError(null);
-                                download(
-                                  `/api/sources/requests/${encodeURIComponent(detail.id)}/signed`,
-                                  `bower-source-setup-${detail.id}.json`
-                                ).catch((failure: unknown) =>
-                                  setDownloadError(
-                                    failure instanceof ApiError && failure.status === 503
-                                      ? "Signing is not set up on the management server. Ask an administrator to configure a source setup signing key, or install from the approved text below."
-                                      : "The signed copy could not be downloaded."
-                                  )
-                                );
-                              }}
+                              disabled={downloading}
+                              onClick={() => void downloadSignedCopy(detail.id)}
                             >
                               <Download aria-hidden="true" />
-                              Download signed copy
+                              {downloading ? "Downloading…" : "Download signed copy"}
                             </button>
                           </div>
                         </div>
@@ -672,8 +731,15 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
                           type="button"
                           disabled={checking}
                           onClick={() => {
+                            if (checkInFlight.current) {
+                              return;
+                            }
+                            checkInFlight.current = true;
                             setChecking(true);
-                            void revalidate().finally(() => setChecking(false));
+                            void revalidate().finally(() => {
+                              checkInFlight.current = false;
+                              setChecking(false);
+                            });
                           }}
                         >
                           <RefreshCw aria-hidden="true" />

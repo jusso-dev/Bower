@@ -129,8 +129,19 @@ public sealed class WefSubscriptionEndpointHandler
 
         if (envelope.Action == WefSoapAction.Enumerate)
         {
-            string xml = await BuildEnumerateResponseAsync(envelope.MessageId, machineId, cancellationToken);
-            return new WefEndpointResponse(200, SoapMediaType, xml);
+            try
+            {
+                string xml = await BuildEnumerateResponseAsync(envelope.MessageId, machineId, cancellationToken);
+                return new WefEndpointResponse(200, SoapMediaType, xml);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Bookmark store is temporarily unavailable; retry later.");
+            }
         }
 
         if (envelope.SubscriptionId is null
@@ -152,7 +163,7 @@ public sealed class WefSubscriptionEndpointHandler
                     Interlocked.Increment(ref tracker.Heartbeats);
                 }
 
-                Interlocked.Exchange(ref tracker.LastSeenTicks, now.UtcTicks);
+                UpdateLastSeen(tracker, now.UtcTicks);
             }
 
             return new WefEndpointResponse(200, SoapMediaType, WefSoapResponses.Ack(envelope.MessageId));
@@ -183,7 +194,20 @@ public sealed class WefSubscriptionEndpointHandler
         await gate.WaitAsync(cancellationToken);
         try
         {
-            SourceCursorSnapshot? snapshot = await cursors.ReadAsync(clientKey, cancellationToken);
+            SourceCursorSnapshot? snapshot;
+            try
+            {
+                snapshot = await cursors.ReadAsync(clientKey, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Bookmark store is temporarily unavailable; retry later.");
+            }
+
             WefBatchEvaluation evaluation = WefSoapEnvelopeParser.EvaluateBatch(envelope, subscription);
             ClientTracker? tracker = TryTrackClient(clientKey, subscription.Id, machineId, now);
 
@@ -191,9 +215,22 @@ public sealed class WefSubscriptionEndpointHandler
             long duplicates = 0;
             bool backpressure = false;
 
-            IWindowsEventBatch? batch = evaluation.Accepted.Count > 0 && sink is IWindowsEventBatchSink batchSink
-                ? await batchSink.BeginBatchAsync(cancellationToken)
-                : null;
+            IWindowsEventBatch? batch;
+            try
+            {
+                batch = evaluation.Accepted.Count > 0 && sink is IWindowsEventBatchSink batchSink
+                    ? await batchSink.BeginBatchAsync(cancellationToken)
+                    : null;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Event submission failed; retry later.");
+            }
+
             IWindowsEventAtomicBatch? atomic = batch as IWindowsEventAtomicBatch;
             bool commitWithCursor = atomic is not null
                 && envelope.BookmarkXml is not null
@@ -244,7 +281,7 @@ public sealed class WefSubscriptionEndpointHandler
                     if (tracker is not null)
                     {
                         Interlocked.Increment(ref tracker.Backpressure);
-                        Interlocked.Exchange(ref tracker.LastSeenTicks, now.UtcTicks);
+                        UpdateLastSeen(tracker, now.UtcTicks);
                     }
 
                     return Fault(503, envelope.MessageId, WefEndpointFailures.Backpressure, "Collector queue is applying backpressure; retry later.");
@@ -252,13 +289,22 @@ public sealed class WefSubscriptionEndpointHandler
 
                 if (commitWithCursor)
                 {
-                    WindowsEventAtomicCommit result = await atomic!.CommitWithCursorAsync(
-                        cursors,
-                        clientKey,
-                        snapshot?.Version ?? 0,
-                        envelope.BookmarkXml!,
-                        clock.GetUtcNow(),
-                        CancellationToken.None);
+                    WindowsEventAtomicCommit result;
+                    try
+                    {
+                        result = await atomic!.CommitWithCursorAsync(
+                            cursors,
+                            clientKey,
+                            snapshot?.Version ?? 0,
+                            envelope.BookmarkXml!,
+                            clock.GetUtcNow(),
+                            CancellationToken.None);
+                    }
+                    catch (Exception)
+                    {
+                        return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Event commit failed; retry later.");
+                    }
+
                     if (result == WindowsEventAtomicCommit.Refused)
                     {
                         if (tracker is not null)
@@ -276,7 +322,17 @@ public sealed class WefSubscriptionEndpointHandler
                 }
                 else
                 {
-                    if (batch is not null && !await batch.CommitAsync(CancellationToken.None))
+                    bool committed;
+                    try
+                    {
+                        committed = batch is null || await batch.CommitAsync(CancellationToken.None);
+                    }
+                    catch (Exception)
+                    {
+                        return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Event commit failed; retry later.");
+                    }
+
+                    if (!committed)
                     {
                         if (tracker is not null)
                         {
@@ -289,12 +345,21 @@ public sealed class WefSubscriptionEndpointHandler
                     if (envelope.BookmarkXml is not null
                         && !string.Equals(envelope.BookmarkXml, snapshot?.Value, StringComparison.Ordinal))
                     {
-                        bool advanced = await cursors.TryAdvanceAsync(
-                            clientKey,
-                            snapshot?.Version ?? 0,
-                            envelope.BookmarkXml,
-                            clock.GetUtcNow(),
-                            CancellationToken.None);
+                        bool advanced;
+                        try
+                        {
+                            advanced = await cursors.TryAdvanceAsync(
+                                clientKey,
+                                snapshot?.Version ?? 0,
+                                envelope.BookmarkXml,
+                                clock.GetUtcNow(),
+                                CancellationToken.None);
+                        }
+                        catch (Exception)
+                        {
+                            return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Bookmark store is temporarily unavailable; retry later.");
+                        }
+
                         if (!advanced)
                         {
                             return Fault(503, envelope.MessageId, WefEndpointFailures.CursorConflict, "Bookmark cursor conflict; retry later.");
@@ -323,7 +388,7 @@ public sealed class WefSubscriptionEndpointHandler
                     tracker.HasBookmark = true;
                 }
 
-                Interlocked.Exchange(ref tracker.LastSeenTicks, now.UtcTicks);
+                UpdateLastSeen(tracker, now.UtcTicks);
             }
 
             return new WefEndpointResponse(200, SoapMediaType, WefSoapResponses.Ack(envelope.MessageId));
@@ -445,6 +510,21 @@ public sealed class WefSubscriptionEndpointHandler
         }
 
         return (int)(hash % ClientLockStripes);
+    }
+
+    private static void UpdateLastSeen(ClientTracker tracker, long candidateTicks)
+    {
+        long observed = Interlocked.Read(ref tracker.LastSeenTicks);
+        while (candidateTicks > observed)
+        {
+            long prior = Interlocked.CompareExchange(ref tracker.LastSeenTicks, candidateTicks, observed);
+            if (prior == observed)
+            {
+                return;
+            }
+
+            observed = prior;
+        }
     }
 
     private static WefEndpointResponse Fault(int statusCode, string? relatesTo, string code, string reason) =>

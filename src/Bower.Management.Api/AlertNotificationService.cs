@@ -82,14 +82,19 @@ public sealed class AlertNotificationOptions
                     $"Incomplete SMTP alert configuration: {EmailHostSetting}, {EmailFromSetting} and {EmailToSetting} must all be set together.");
             }
 
-            if (!MailAddress.TryCreate(from, out _))
+            if (host.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
+            {
+                throw new InvalidOperationException($"{EmailHostSetting} must not contain whitespace or control characters.");
+            }
+
+            if (from.Any(char.IsControl) || !MailAddress.TryCreate(from, out _))
             {
                 throw new InvalidOperationException($"{EmailFromSetting} must be a valid email address.");
             }
 
             foreach (string recipient in recipients)
             {
-                if (!MailAddress.TryCreate(recipient, out _))
+                if (recipient.Any(char.IsControl) || !MailAddress.TryCreate(recipient, out _))
                 {
                     throw new InvalidOperationException($"{EmailToSetting} contains an invalid email address.");
                 }
@@ -148,9 +153,9 @@ public sealed class AlertNotificationOptions
 
             int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
             string value = Encoding.UTF8.GetString(buffer, offset, total - offset).Trim();
-            if (string.IsNullOrEmpty(value))
+            if (string.IsNullOrEmpty(value) || value.Any(char.IsControl))
             {
-                throw new InvalidOperationException($"{settingName} file must not be empty.");
+                throw new InvalidOperationException($"{settingName} file must contain a non-empty value without control characters.");
             }
 
             return value;
@@ -246,11 +251,16 @@ public sealed class TeamsWebhookAlertChannel(
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        TimeSpan timeout = client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout > TimeSpan.Zero
+            ? client.Timeout
+            : TimeSpan.FromSeconds(15);
+        deadline.CancelAfter(timeout);
         using HttpResponseMessage response = await client.SendAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken);
-        await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+            deadline.Token);
+        await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
         response.EnsureSuccessStatusCode();
     }
 }

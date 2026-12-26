@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Authentication;
 using Bower.Contracts;
 
 namespace Bower.Sdk;
@@ -12,25 +13,37 @@ internal sealed class LocalCollectorTransport : IDisposable
     private readonly HttpClient client;
     private readonly string? ingestToken;
     private readonly TimeProvider clock;
+    private readonly TimeSpan requestTimeout;
+    private int disposed;
 
     public LocalCollectorTransport(LocalCollectorOptions options, TimeProvider? clock = null)
     {
         this.clock = clock ?? TimeProvider.System;
         ingestToken = options.IngestToken;
+        requestTimeout = options.RequestTimeout;
         Uri baseAddress = new(EnsureTrailingSlash(options.Endpoint));
+        SocketsHttpHandler handler = CreateHttpHandler(baseAddress, options.RequestTimeout);
+        client = new HttpClient(handler, disposeHandler: true)
+        {
+            BaseAddress = baseAddress,
+            Timeout = options.RequestTimeout
+        };
+    }
+
+    internal static SocketsHttpHandler CreateHttpHandler(Uri baseAddress, TimeSpan requestTimeout)
+    {
         SocketsHttpHandler handler = new()
         {
             // Never route cleartext loopback traffic (and IngestToken) through HTTP_PROXY.
             UseProxy = string.Equals(baseAddress.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase),
             AllowAutoRedirect = false,
             UseCookies = false,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+            AutomaticDecompression = DecompressionMethods.None,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            ConnectTimeout = requestTimeout < TimeSpan.FromSeconds(10) ? requestTimeout : TimeSpan.FromSeconds(10)
         };
-        client = new HttpClient(handler, disposeHandler: true)
-        {
-            BaseAddress = baseAddress,
-            Timeout = options.RequestTimeout
-        };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return handler;
     }
 
     public async Task SendAsync(
@@ -46,7 +59,9 @@ internal sealed class LocalCollectorTransport : IDisposable
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ingestToken);
         }
 
-        using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attemptCts.CancelAfter(requestTimeout);
+        using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
         if (!response.IsSuccessStatusCode)
         {
             TimeSpan? retryAfter = response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
@@ -54,18 +69,18 @@ internal sealed class LocalCollectorTransport : IDisposable
                 : null;
             try
             {
-                await DrainBoundedAsync(response.Content, cancellationToken);
+                await DrainBoundedAsync(response.Content, attemptCts.Token);
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
-                // Keep the original HTTP status code if draining the error body fails.
+                // Keep the original HTTP status code if draining the error body fails or times out.
             }
 
             throw new CollectorHttpException(response.StatusCode, retryAfter);
         }
 
-        // Drain the small JSON response body so HTTP/1.1 returns the connection to the pool.
-        await DrainBoundedAsync(response.Content, cancellationToken);
+        // Drain the small JSON response body within the request timeout so HTTP/1.1 returns the connection to the pool.
+        await DrainBoundedAsync(response.Content, attemptCts.Token);
     }
 
     internal static TimeSpan? ParseRetryAfter(RetryConditionHeaderValue? header, DateTimeOffset now)
@@ -108,7 +123,10 @@ internal sealed class LocalCollectorTransport : IDisposable
 
     public void Dispose()
     {
-        client.Dispose();
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            client.Dispose();
+        }
     }
 
     private static string EnsureTrailingSlash(string value)

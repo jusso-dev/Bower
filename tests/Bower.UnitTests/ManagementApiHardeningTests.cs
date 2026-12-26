@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
+using Azure.Core;
 using Bower.Integrity;
 using Bower.Management.Api;
 using Bower.Pipeline;
@@ -10,6 +11,8 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -90,6 +93,16 @@ public sealed class ManagementApiHardeningTests
 
         await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => client.GetDeadLettersAsync(10, ct));
         Assert.True(handler.BodyDrained);
+
+        // A response that stalls while streaming the body after headers must time out via the linked deadline.
+        using HttpClient stalledHttp = new(new StallingBodyHandler()) { Timeout = TimeSpan.FromMilliseconds(150) };
+        using HttpDurableIngestClient stalledClient = HttpDurableIngestClient.Create(
+            new Uri("https://ingest.example.test"),
+            null,
+            null,
+            httpClient: stalledHttp);
+        await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => stalledClient.GetDeadLettersAsync(10, ct));
+        stalledClient.Dispose();
     }
 
     [Fact]
@@ -224,6 +237,33 @@ public sealed class ManagementApiHardeningTests
         await Assert.ThrowsAsync<HttpRequestException>(() => channel.SendAsync(message, ct));
         Assert.True(handler.BodyDrained);
 
+        // Reject control characters or whitespace in SMTP host and control characters in addresses.
+        foreach (Dictionary<string, string?> badSmtp in new[]
+        {
+            new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = "smtp\r\n.example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test"
+            },
+            new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = "smtp example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test"
+            },
+            new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = "smtp.example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts\0@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test"
+            }
+        })
+        {
+            IConfiguration badConfig = new ConfigurationBuilder().AddInMemoryCollection(badSmtp).Build();
+            Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badConfig));
+        }
+
         // SMTP header sanitisation strips CRLF/control chars and clamps length.
         string cleaned = SmtpEmailAlertChannel.SanitizeHeaderValue("Alert\r\nBcc: evil@example.test\t\0  " + new string('x', 250));
         Assert.DoesNotContain('\r', cleaned);
@@ -251,6 +291,257 @@ public sealed class ManagementApiHardeningTests
                 new CustomLogInput(null, Path.Combine(temp.Path, "bad\0path.log")),
                 temp.Path,
                 ct));
+        await Assert.ThrowsAsync<CustomLogInputException>(() =>
+            CustomLogSampleReader.ReadAsync(
+                new CustomLogInput(null, Path.Combine(temp.Path, "bad\npath.log")),
+                temp.Path,
+                ct));
+
+        // Multibyte UTF-8 sample whose UTF-16 char count is below the limit but UTF-8 byte length exceeds it must fail closed.
+        string utf8OversizedPath = Path.Combine(temp.Path, "utf8-big.log");
+        string multibyte = new('\u4E2D', (CustomLogParser.MaximumSampleBytes / 2) + 16);
+        File.WriteAllText(utf8OversizedPath, multibyte, Encoding.UTF8);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            CustomLogSampleReader.ReadAsync(new CustomLogInput(null, utf8OversizedPath), temp.Path, ct));
+    }
+
+    [Fact]
+    public async Task ManagementHandlersAndForms_RejectControlCharsAndTrailingNewlines_AndHandleUtf8Bom()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // Durable ingest client accepts UTF-8 BOM JSON responses, rejects control-char replay reasons and control-char bearer tokens.
+        using (HttpClient bomHttp = new(new StaticJsonHandler("""{"queueName":"dlq","activeMessages":0,"deadLetterMessages":1,"scheduledMessages":0,"reasonCounts":[],"items":[]}""", prependBom: true)))
+        using (HttpDurableIngestClient bomClient = HttpDurableIngestClient.Create(new Uri("https://ingest.example.test"), null, null, httpClient: bomHttp))
+        {
+            DurableIngestDeadLetterResponse deadLetters = await bomClient.GetDeadLettersAsync(10, ct);
+            Assert.Equal("dlq", deadLetters.QueueName);
+            Assert.Equal(1, deadLetters.DeadLetterMessages);
+            await Assert.ThrowsAsync<ArgumentException>(() => bomClient.ReplayDeadLettersAsync(
+                new DurableIngestReplayRequest(null, "bad\r\nreason", 10),
+                TestEvents.Now,
+                ct));
+        }
+
+        using (HttpClient okHttp = new(new StaticJsonHandler("{}", prependBom: false)))
+        using (HttpDurableIngestClient badTokenClient = HttpDurableIngestClient.Create(
+            new Uri("https://ingest.example.test"),
+            "api://bower-functions",
+            new FixedTokenCredential("token-with\u0007control"),
+            httpClient: okHttp))
+        {
+            await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => badTokenClient.GetDeadLettersAsync(5, ct));
+        }
+
+        // AlertNotificationOptions rejects control characters inside secret files.
+        using SqliteTemporaryDirectory temp = new();
+        string badPass = Path.Combine(temp.Path, "bad-smtp.pass");
+        File.WriteAllText(badPass, "secret\u0007value\n");
+        IConfiguration badAlertConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = "smtp.example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test",
+                [AlertNotificationOptions.EmailUsernameSetting] = "mailer",
+                [AlertNotificationOptions.EmailPasswordFileSetting] = badPass
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badAlertConfig));
+
+        // Policy form, privacy profile form, and source setup handle BOM-prefixed YAML and reject control chars / trailing newlines.
+        await using WebApplication app = ManagementApplication.Build(
+            [
+                "--BOWER_AUTH_MODE=development",
+                $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(temp.Path, "mgmt-bom.db")}"
+            ],
+            builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.AddAuthentication(HardeningAuthHandler.SchemeName)
+                    .AddScheme<AuthenticationSchemeOptions, HardeningAuthHandler>(HardeningAuthHandler.SchemeName, _ => { });
+                builder.Services.PostConfigure<AuthenticationOptions>(options =>
+                {
+                    options.DefaultAuthenticateScheme = HardeningAuthHandler.SchemeName;
+                    options.DefaultChallengeScheme = HardeningAuthHandler.SchemeName;
+                });
+            },
+            environmentName: "Development");
+        await ManagementApplication.InitializeAsync(app, ct);
+        await app.StartAsync(ct);
+        using HttpClient api = app.GetTestClient();
+
+        const string bomPolicyYaml = "\uFEFFapiVersion: bower.security/v1\nkind: TelemetryPolicy\nmetadata:\n  id: BWR-POL-BOM\n  name: BOM test\n  version: 1.0.0\n  owner: Security Operations\nmatch:\n  eventCategories:\n    - authentication\n  eventTypes:\n    - authentication_failure\nrequirements:\n  requiredFields:\n    - timeGenerated\n    - eventType\n    - eventResult\n    - application.name\n  atLeastOne:\n    - actor.username\n  recommendedFields:\n    - source.ipAddress\ndecision:\n  action: accept\n  minimumValueScore: 70\n  neverSample: true\n";
+        using (HttpRequestMessage req = new(HttpMethod.Post, "/api/policies/form"))
+        {
+            req.Headers.Add("X-Test-Roles", BowerRoles.Operator);
+            req.Headers.Add("X-Test-Oid", "op-1");
+            req.Content = JsonContent.Create(
+                new PolicyFormRequest(
+                    bomPolicyYaml,
+                    new PolicyForm("BWR-POL-BOM", "BOM test", "1.0.1", "Security Operations", ["authentication"], ["authentication_failure"], ["timeGenerated", "eventType", "eventResult", "application.name"], ["actor.username"], ["source.ipAddress"], "accept", 70, true, null)),
+                ManagementJsonContext.Default.PolicyFormRequest);
+            using HttpResponseMessage resp = await api.SendAsync(req, ct);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            PolicyFormResult? result = await resp.Content.ReadFromJsonAsync(ManagementJsonContext.Default.PolicyFormResult, ct);
+            Assert.NotNull(result);
+            Assert.True(result.Valid);
+        }
+
+        using (HttpRequestMessage badReq = new(HttpMethod.Post, "/api/policies/form"))
+        {
+            badReq.Headers.Add("X-Test-Roles", BowerRoles.Operator);
+            badReq.Headers.Add("X-Test-Oid", "op-1");
+            badReq.Content = JsonContent.Create(
+                new PolicyFormRequest(
+                    bomPolicyYaml,
+                    new PolicyForm("BWR-POL\nBAD", "BOM test", "1.0.1", "Security Operations", ["authentication"], ["authentication_failure"], ["timeGenerated", "eventType", "eventResult", "application.name"], ["actor.username"], ["source.ipAddress"], "accept", 70, true, null)),
+                ManagementJsonContext.Default.PolicyFormRequest);
+            using HttpResponseMessage badResp = await api.SendAsync(badReq, ct);
+            Assert.Equal(HttpStatusCode.OK, badResp.StatusCode);
+            PolicyFormResult? badResult = await badResp.Content.ReadFromJsonAsync(ManagementJsonContext.Default.PolicyFormResult, ct);
+            Assert.NotNull(badResult);
+            Assert.False(badResult.Valid);
+            Assert.Contains(badResult.Errors, err => err.Contains("control characters", StringComparison.OrdinalIgnoreCase));
+        }
+
+        const string privacyYaml = "apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: guided-clean\n  version: 1.0.0\n  description: Example\ndetectors:\n  id.email: hmac\nfields:\n  - path: attributes.message\n    action: truncate\n    maxLength: 24\n";
+        using (HttpRequestMessage privacyReq = new(HttpMethod.Post, "/api/privacy-profiles/form"))
+        {
+            privacyReq.Headers.Add("X-Test-Roles", BowerRoles.Operator);
+            privacyReq.Headers.Add("X-Test-Oid", "op-1");
+            privacyReq.Content = JsonContent.Create(
+                new PrivacyFormRequest(privacyYaml, null),
+                ManagementJsonContext.Default.PrivacyFormRequest);
+            using HttpResponseMessage privacyResp = await api.SendAsync(privacyReq, ct);
+            Assert.Equal(HttpStatusCode.OK, privacyResp.StatusCode);
+        }
+
+        using (HttpRequestMessage badPrivacyReq = new(HttpMethod.Post, "/api/privacy-profiles/form"))
+        {
+            badPrivacyReq.Headers.Add("X-Test-Roles", BowerRoles.Operator);
+            badPrivacyReq.Headers.Add("X-Test-Oid", "op-1");
+            badPrivacyReq.Content = JsonContent.Create(
+                new PrivacyFormRequest(privacyYaml, new PrivacyForm("bad\nid", "1.0.0", "desc", [])),
+                ManagementJsonContext.Default.PrivacyFormRequest);
+            using HttpResponseMessage badPrivacyResp = await api.SendAsync(badPrivacyReq, ct);
+            Assert.Equal(HttpStatusCode.BadRequest, badPrivacyResp.StatusCode);
+        }
+
+        // Source setup rejects trailing-newline injection (\z regex anchor).
+        using (HttpRequestMessage planReq = new(HttpMethod.Post, "/api/sources/plan"))
+        {
+            planReq.Headers.Add("X-Test-Roles", BowerRoles.Operator);
+            planReq.Headers.Add("X-Test-Oid", "op-1");
+            planReq.Content = JsonContent.Create(
+                new SourceSetupDraft(
+                    "syslog",
+                    "edge-01",
+                    new Dictionary<string, string>
+                    {
+                        ["protocol"] = "tls",
+                        ["address"] = "0.0.0.0",
+                        ["port"] = "6514",
+                        ["allowedSenders"] = "10.20.0.0/24",
+                        ["certificateFile"] = "/etc/bower/syslog/server.pem",
+                        ["privateKeyFile"] = "/etc/bower/syslog/server-key.pem",
+                        ["appName"] = "sshd\n",
+                        ["collectorHost"] = "collector.example.org"
+                    }),
+                ManagementJsonContext.Default.SourceSetupDraft);
+            using HttpResponseMessage planResp = await api.SendAsync(planReq, ct);
+            Assert.Equal(HttpStatusCode.OK, planResp.StatusCode);
+            SourceSetupPlanResult? plan = await planResp.Content.ReadFromJsonAsync(
+                ManagementJsonContext.Default.SourceSetupPlanResult, ct);
+            Assert.NotNull(plan);
+            Assert.False(plan.Valid);
+        }
+    }
+
+    [Fact]
+    public async Task AllPostEndpoints_CarryExplicitBoundedRequestSizeLimitMetadata()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory temp = new();
+        await using WebApplication app = ManagementApplication.Build(
+            [
+                "--BOWER_AUTH_MODE=development",
+                $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(temp.Path, "mgmt.db")}"
+            ],
+            builder => builder.WebHost.UseTestServer(),
+            environmentName: "Development");
+
+        await ManagementApplication.InitializeAsync(app, ct);
+        await app.StartAsync(ct);
+
+        EndpointDataSource dataSource = app.Services.GetRequiredService<EndpointDataSource>();
+        List<RouteEndpoint> postEndpoints = dataSource.Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods
+                .Contains(HttpMethods.Post, StringComparer.OrdinalIgnoreCase) == true)
+            .ToList();
+
+        Assert.NotEmpty(postEndpoints);
+        foreach (RouteEndpoint endpoint in postEndpoints)
+        {
+            IRequestSizeLimitMetadata? limit = endpoint.Metadata.GetMetadata<IRequestSizeLimitMetadata>();
+            Assert.True(
+                limit is { MaxRequestBodySize: > 0 and <= 1_048_576 },
+                $"POST endpoint '{endpoint.RoutePattern.RawText}' must declare an explicit bounded RequestSizeLimitAttribute (<= 1 MiB).");
+        }
+    }
+
+    private sealed class FixedTokenCredential(string value) : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new(value, DateTimeOffset.UtcNow.AddHours(1));
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(new AccessToken(value, DateTimeOffset.UtcNow.AddHours(1)));
+    }
+
+    private sealed class StaticJsonHandler(string json, bool prependBom) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(json);
+            byte[] payload = prependBom ? [0xEF, 0xBB, 0xBF, .. utf8] : utf8;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(payload)
+            });
+        }
+    }
+
+    private sealed class StallingBodyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response = new(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StallingStream())
+            };
+            return Task.FromResult(response);
+        }
+    }
+
+    private sealed class StallingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class SingleClientFactory(HttpMessageHandler handler) : IHttpClientFactory

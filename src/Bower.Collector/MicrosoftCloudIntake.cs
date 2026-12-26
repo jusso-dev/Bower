@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Authentication;
 using Azure.Core;
 using Azure.Identity;
 using Bower.Packs;
@@ -56,15 +57,22 @@ internal static class MicrosoftCloudRoutes
     /// HTTPS only, no automatic redirects (a redirect could carry the bearer token to another
     /// host), the system proxy and trust store, bounded connection lifetime.
     /// </summary>
-    public static HttpClient CreateHttpClient() =>
-        new(new SocketsHttpHandler
+    public static SocketsHttpHandler CreateHttpHandler()
+    {
+        SocketsHttpHandler handler = new()
         {
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             ConnectTimeout = TimeSpan.FromSeconds(30)
-        })
+        };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return handler;
+    }
+
+    public static HttpClient CreateHttpClient() =>
+        new(CreateHttpHandler())
         {
             Timeout = TimeSpan.FromSeconds(100)
         };

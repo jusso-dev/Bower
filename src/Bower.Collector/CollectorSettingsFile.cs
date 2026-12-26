@@ -281,6 +281,6 @@ public static partial class CollectorSettingsFile
         || sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)
         || sid.Value == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"; // TrustedInstaller
 
-    [GeneratedRegex("^(BOWER|AZURE)_[A-Z0-9_]{1,128}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(BOWER|AZURE)_[A-Z0-9_]{1,128}\z", RegexOptions.CultureInvariant)]
     private static partial Regex Name();
 }

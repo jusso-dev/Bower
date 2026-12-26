@@ -184,5 +184,12 @@ public sealed class WefSoapProtocolTests
         WefBatchEvaluation forwardedResult = WefSoapEnvelopeParser.EvaluateBatch(parsed, SecurityLogonSubscription);
         Assert.Equal(2, forwardedResult.Accepted.Count);
         Assert.Equal(0, forwardedResult.FilteredOutCount);
+
+        // BOM-prefixed escaped bookmark text inside <w:Bookmark> is accepted cleanly.
+        string bomBookmark = "\uFEFF" + System.Security.SecurityElement.Escape(
+            """<BookmarkList><Bookmark Channel="Security" RecordId="202" IsCurrent="true"/></BookmarkList>""");
+        string soapWithBomBookmark = BuildEventsEnvelope([], bookmarkXml: bomBookmark);
+        WefSoapEnvelope parsedBookmark = WefSoapEnvelopeParser.Parse(soapWithBomBookmark);
+        Assert.Equal(202L, WindowsNativeBookmark.Position(parsedBookmark.BookmarkXml!, "Security"));
     }
 }

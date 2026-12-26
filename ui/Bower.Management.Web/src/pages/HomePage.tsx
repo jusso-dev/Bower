@@ -1,5 +1,5 @@
-import { BellOff, CheckCircle2, CircleDashed, Clock3, ShieldCheck, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { BellOff, CheckCircle2, CircleDashed, Clock3, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { GlossaryText } from "../components/glossary";
@@ -35,19 +35,43 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
   const [muteReason, setMuteReason] = useState("");
   const [muteBusy, setMuteBusy] = useState(false);
   const [muteError, setMuteError] = useState<string | null>(null);
+  const [muteStatus, setMuteStatus] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
+  const muteInFlight = useRef(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => void revalidate(), refreshMilliseconds);
     return () => window.clearInterval(timer);
   }, [revalidate]);
 
+  async function handleRefresh() {
+    if (refreshInFlight.current || loading || refreshing) {
+      return;
+    }
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      await revalidate();
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
+  }
+
   async function submitMute(conditionId: string) {
+    if (muteInFlight.current || muteBusy) {
+      return;
+    }
     if (!muteReason.trim()) {
+      setMuteStatus(null);
       setMuteError("Enter a reason before muting this alert.");
       return;
     }
+    muteInFlight.current = true;
     setMuteBusy(true);
     setMuteError(null);
+    setMuteStatus(null);
     try {
       await api("/api/alerts/mute", {
         method: "POST",
@@ -59,28 +83,34 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
       });
       setMutingId(null);
       setMuteReason("");
+      setMuteStatus("Alert muted. Notifications are paused for the selected window.");
       await revalidate();
     } catch (err) {
       setMuteError(err instanceof Error ? err.message : "Could not mute alert.");
     } finally {
+      muteInFlight.current = false;
       setMuteBusy(false);
     }
   }
 
   async function unmute(item: HomeAttention) {
-    if (!item.muteId) {
+    if (muteInFlight.current || muteBusy || !item.muteId) {
       return;
     }
+    muteInFlight.current = true;
     setMuteBusy(true);
     setMuteError(null);
+    setMuteStatus(null);
     try {
       await api(`/api/alerts/mutes/${encodeURIComponent(item.muteId)}/unmute`, {
         method: "POST"
       });
+      setMuteStatus("Notifications unmuted.");
       await revalidate();
     } catch (err) {
       setMuteError(err instanceof Error ? err.message : "Could not unmute alert.");
     } finally {
+      muteInFlight.current = false;
       setMuteBusy(false);
     }
   }
@@ -95,6 +125,17 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
       <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
         {(home) => (
           <>
+            <div className="fleet-updated">
+              <span>Updated {formatDate(home.generatedAt)}</span>
+              <button
+                className="button button--secondary"
+                type="button"
+                disabled={refreshing}
+                onClick={() => void handleRefresh()}
+              >
+                <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh"}
+              </button>
+            </div>
             {refreshError && (
               <div className="alert" role="status">
                 <strong>Could not refresh.</strong>
@@ -151,6 +192,11 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                 <h2 id="home-attention">What needs my attention?</h2>
                 <TrafficLight state={home.state} />
               </header>
+              {muteStatus && (
+                <div className="alert" role="status">
+                  {muteStatus}
+                </div>
+              )}
               {muteError && (
                 <div className="alert alert--danger" role="alert">
                   {muteError}
@@ -214,6 +260,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                                   type="text"
                                   maxLength={500}
                                   required
+                                  autoFocus
                                   value={muteReason}
                                   placeholder="Example: scheduled maintenance window CHG-412"
                                   onChange={(event) => setMuteReason(event.target.value)}
@@ -240,6 +287,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                                   setMutingId(item.id);
                                   setMuteReason("");
                                   setMuteError(null);
+                                  setMuteStatus(null);
                                 }}
                               >
                                 Mute alert

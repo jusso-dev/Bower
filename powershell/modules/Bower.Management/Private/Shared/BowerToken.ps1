@@ -57,7 +57,10 @@ function Resolve-BowerToken {
         $expiresOn = $Result.ExpiresOn
     }
 
-    if ($token -is [string] -and $token.Length -gt 0) {
+    if ($token -is [string] -and -not [string]::IsNullOrWhiteSpace($token)) {
+        if ($token -match '[\x00-\x1F\x7F]') {
+            throw [System.InvalidOperationException]::new("$Source returned a token containing control characters.")
+        }
         $token = ConvertTo-BowerSecureString -Value $token
     }
 

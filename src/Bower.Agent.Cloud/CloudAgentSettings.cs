@@ -301,6 +301,6 @@ public sealed partial record CloudAgentSettings
                 : throw new InvalidOperationException($"{name} must be an integer.");
     }
 
-    [GeneratedRegex("^projects/[a-z][a-z0-9.:-]{4,61}[a-z0-9]/subscriptions/[A-Za-z][A-Za-z0-9._~+%-]{2,254}$")]
+    [GeneratedRegex(@"^projects/[a-z][a-z0-9.:-]{4,61}[a-z0-9]/subscriptions/[A-Za-z][A-Za-z0-9._~+%-]{2,254}\z")]
     private static partial Regex SubscriptionPattern();
 }

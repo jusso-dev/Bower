@@ -337,6 +337,11 @@ public static class WefSoapEnvelopeParser
         string xml = list is not null
             ? list.ToString(SaveOptions.DisableFormatting)
             : bookmarkElement.Value.Trim();
+        if (xml.StartsWith('\uFEFF'))
+        {
+            xml = xml[1..].TrimStart();
+        }
+
         if (string.IsNullOrEmpty(xml))
         {
             return null;

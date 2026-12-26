@@ -34,7 +34,7 @@ function Get-BowerPrivacyProfileAssignment {
         [SupportsWildcards()]
         [string] $CollectorId = '*',
 
-        [ValidatePattern('^[0-9a-f]{32}$')]
+        [ValidatePattern('^[0-9a-f]{32}\z')]
         [string] $VersionId
     )
 

@@ -36,19 +36,27 @@ public sealed record DockerMapperOptions
 /// Bower JSON events and recognised authentication signals leave the sidecar. Every
 /// event is then redacted and policy-checked by the collector.
 /// </summary>
-public sealed partial class DockerLogEventMapper(DockerMapperOptions options)
+public sealed partial class DockerLogEventMapper
 {
     public const string SourceAdapter = "docker.json-file";
 
-    private readonly string configurationHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(
-        Encoding.UTF8.GetBytes($"{options.SidecarId}\u001f{options.Version}\u001f{options.DefaultEnvironment}")));
+    private readonly DockerMapperOptions options;
+    private readonly string configurationHash;
+
+    public DockerLogEventMapper(DockerMapperOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        this.options = options;
+        configurationHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{options.SidecarId}\u001f{options.Version}\u001f{options.DefaultEnvironment}")));
+    }
 
     public DockerMappedEvent Map(DockerContainer container, DockerLogRecord record, DateTimeOffset observedAt)
     {
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(record);
 
-        string text = record.Text.Trim();
+        string text = record.Text.TrimStart('\uFEFF').Trim();
         if (text.Length == 0)
         {
             return new DockerMappedEvent(DockerMappingKind.Unrecognised, null, null);
@@ -174,10 +182,18 @@ public sealed partial class DockerLogEventMapper(DockerMapperOptions options)
         (value.Contains('.', StringComparison.Ordinal) || value.Contains(':', StringComparison.Ordinal))
         && IPAddress.TryParse(value, out _);
 
-    private static string? Label(DockerContainer container, string name) =>
-        container.Labels.TryGetValue(name, out string? value) && !string.IsNullOrWhiteSpace(value)
-            ? (value.Length <= 128 ? value : value[..128])
-            : null;
+    private static string? Label(DockerContainer container, string name)
+    {
+        if (!container.Labels.TryGetValue(name, out string? value)
+            || string.IsNullOrWhiteSpace(value)
+            || value.Any(char.IsControl))
+        {
+            return null;
+        }
+
+        string trimmed = value.Trim();
+        return trimmed.Length <= 128 ? trimmed : trimmed[..128];
+    }
 
     private static string? Group(Match match, string name)
     {

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthenticationProvider } from "../auth";
@@ -116,5 +116,121 @@ describe("PipelinesPage visual flow", () => {
 
     expect(await screen.findByText("Live pipeline flow")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Sample redacted events/i })).toBeNull();
+  });
+
+  it("rejects oversized pasted samples in CustomLogWorkbench before calling the API", async () => {
+    const fetchMock = stubApi(["Bower.Operator"]);
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    const sampleInput = await screen.findByLabelText("Sample records");
+    fireEvent.change(sampleInput, { target: { value: "a".repeat(256 * 1024 + 10) } });
+    fireEvent.click(screen.getByRole("button", { name: "Infer parser and schema" }));
+
+    expect(await screen.findByText("Sample cannot exceed 256 KiB.")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/custom-logs/generate"))).toBe(false);
+  });
+
+  it("refreshes pipeline templates manually and shows a stale notice on failure", async () => {
+    let templateCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return json({ objectId: "u1", displayName: "Alex", roles: ["Bower.Viewer"], developmentAuthentication: true });
+        }
+        if (path === "/api/pipelines/live") {
+          return json([sampleFlow]);
+        }
+        if (path === "/api/pipelines/templates") {
+          templateCalls += 1;
+          return templateCalls === 1
+            ? json([{ id: "t1", name: "Sentinel app", version: "1.0.0", description: "HTTP to Sentinel", nodes: [], edges: [] }])
+            : json({ error: "Service unavailable" }, 503);
+        }
+        return json({ error: `Unexpected ${path}` }, 500);
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Sentinel app")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Refresh templates/i }));
+    expect(await screen.findByText(/Could not refresh pipeline templates/i)).toBeTruthy();
+    expect(screen.getByText("Sentinel app")).toBeTruthy();
+  });
+
+  it("preserves live flow on refresh failure and discards stale tap responses after switching collectors", async () => {
+    const secondFlow: CollectorPipelineFlow = {
+      ...sampleFlow,
+      collectorId: "edge-02",
+      machineName: "edge-02.corp.example"
+    };
+    let liveCalls = 0;
+    let resolveTap: ((response: Response) => void) | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return Promise.resolve(json({ objectId: "u1", displayName: "Alex", roles: ["Bower.Operator"], developmentAuthentication: true }));
+        }
+        if (path === "/api/pipelines/live") {
+          liveCalls += 1;
+          return Promise.resolve(
+            liveCalls === 1 ? json([sampleFlow, secondFlow]) : json({ error: "Upstream timeout" }, 503)
+          );
+        }
+        if (path === "/api/pipelines/templates") {
+          return Promise.resolve(json([]));
+        }
+        if (path === "/api/pipelines/collectors/edge-01/tap" && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveTap = resolve;
+          });
+        }
+        return Promise.resolve(json({ error: `Unexpected ${path}` }, 500));
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Live pipeline flow")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Sample redacted events/i }));
+    await waitFor(() => expect(resolveTap).toBeDefined());
+    fireEvent.change(screen.getByLabelText("Collector"), { target: { value: "edge-02" } });
+    resolveTap!(
+      json({
+        collectorId: "edge-01",
+        mode: "cli",
+        command: "bower tap --stale-edge-01",
+        note: "Stale response for edge-01.",
+        frames: [],
+        capturedAt: "2026-11-22T07:01:00Z"
+      })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh flow/i }));
+    expect(await screen.findByText(/Live pipeline flow may be out of date/i)).toBeTruthy();
+    expect(screen.queryByText(/bower tap --stale-edge-01/)).toBeNull();
   });
 });

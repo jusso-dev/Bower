@@ -1,14 +1,24 @@
 import { CheckCircle2, KeyRound } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "../api";
 import { EmptyState, ResourceState } from "../components/ui";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
 import type { Access, PackInstallRequestRecord } from "../types";
 
-export function PackInstallApprovals({ access, canApprove }: { access: Access | null; canApprove: boolean }) {
+export function PackInstallApprovals({
+  access,
+  canApprove,
+  refreshKey = 0,
+  onStatus
+}: {
+  access: Access | null;
+  canApprove: boolean;
+  refreshKey?: number;
+  onStatus?: (message: string) => void;
+}) {
   const [refresh, setRefresh] = useState(0);
-  const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests", refresh);
+  const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests", refresh + refreshKey);
 
   return (
     <section className="sheet section-gap" aria-labelledby="pack-approvals-heading">
@@ -16,6 +26,11 @@ export function PackInstallApprovals({ access, canApprove }: { access: Access | 
         <h2 id="pack-approvals-heading">Pack installation requests</h2>
         <span>Two people: one asks, another decides</span>
       </div>
+      {requests.refreshError && requests.data && (
+        <div className="alert" role="status">
+          Could not refresh pack installation requests: {requests.refreshError}. Showing what was last loaded.
+        </div>
+      )}
       <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
         {(items) => {
           const pending = Array.isArray(items)
@@ -29,7 +44,10 @@ export function PackInstallApprovals({ access, canApprove }: { access: Access | 
                   item={item}
                   access={access}
                   canApprove={canApprove}
-                  onDecided={() => setRefresh((value) => value + 1)}
+                  onDecided={(message) => {
+                    onStatus?.(message);
+                    setRefresh((value) => value + 1);
+                  }}
                 />
               ))}
             </div>
@@ -55,19 +73,24 @@ function PackInstallApprovalCard({
   item: PackInstallRequestRecord;
   access: Access | null;
   canApprove: boolean;
-  onDecided: () => void;
+  onDecided: (message: string) => void;
 }) {
   const api = useApi();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const own = access !== null && access.objectId === item.requestedByObjectId;
 
   async function decide(action: "approve" | "reject") {
+    if (busyInFlight.current || busy) {
+      return;
+    }
     if (!reason.trim()) {
       setError("Enter a reason before recording the decision.");
       return;
     }
+    busyInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -75,10 +98,15 @@ function PackInstallApprovalCard({
         method: "POST",
         body: JSON.stringify({ reason: reason.trim() })
       });
-      onDecided();
+      onDecided(
+        action === "approve"
+          ? `Recorded approval for ${item.packName} v${item.packVersion}.`
+          : `Recorded rejection for ${item.packName} v${item.packVersion}.`
+      );
     } catch (decisionError) {
       setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(false);
     }
   }

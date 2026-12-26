@@ -58,7 +58,7 @@ internal sealed class PackRecordIntake(
     public static CustomLogParserConfiguration? Parser(PolicyBundle bundle, string pack, int parser)
     {
         LoadedPack? loaded = bundle.LoadedPacks.SingleOrDefault(item => item.Manifest.Id == pack);
-        return loaded is not null && parser < loaded.Parsers.Count && loaded.Parsers[parser].Runtime is not null
+        return loaded is not null && parser >= 0 && parser < loaded.Parsers.Count && loaded.Parsers[parser].Runtime is not null
             ? loaded.Parsers[parser]
             : null;
     }

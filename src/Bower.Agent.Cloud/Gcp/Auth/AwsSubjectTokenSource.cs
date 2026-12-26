@@ -196,15 +196,16 @@ internal sealed partial class AwsSubjectTokenSource
         return Uri.TryCreate(value, UriKind.Absolute, out Uri? url)
             && url.Scheme == Uri.UriSchemeHttp
             && string.IsNullOrEmpty(url.UserInfo)
+            && string.IsNullOrEmpty(url.Fragment)
             && url.DnsSafeHost is "169.254.169.254" or "fd00:ec2::254"
                 ? url
                 : throw new InvalidOperationException(
                     $"credential_source.{field} must be the AWS metadata server (169.254.169.254 or fd00:ec2::254).");
     }
 
-    [GeneratedRegex("^[a-z]{2}(-[a-z]+)+-[0-9]+$")]
+    [GeneratedRegex(@"^[a-z]{2}(-[a-z]+)+-[0-9]+\z")]
     private static partial Regex RegionPattern();
 
-    [GeneratedRegex("^[A-Za-z0-9+=,.@_-]{1,128}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9+=,.@_-]{1,128}\z")]
     private static partial Regex RoleNamePattern();
 }

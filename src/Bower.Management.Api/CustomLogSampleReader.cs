@@ -35,7 +35,7 @@ public static class CustomLogSampleReader
                 "Server path input is disabled. Configure BOWER_CUSTOM_LOG_ROOTS.");
         }
 
-        if (input.Path!.Contains('\0', StringComparison.Ordinal))
+        if (input.Path!.Any(char.IsControl))
         {
             throw new CustomLogInputException("Server path is invalid.");
         }
@@ -61,13 +61,6 @@ public static class CustomLogSampleReader
         }
 
         RejectSymbolicLinks(root, fullPath);
-        FileInfo information = new(fullPath);
-        if (information.Length > CustomLogParser.MaximumSampleBytes)
-        {
-            throw new InvalidDataException(
-                $"Sample cannot exceed {CustomLogParser.MaximumSampleBytes} bytes.");
-        }
-
         await using FileStream stream = new(
             fullPath,
             FileMode.Open,
@@ -79,9 +72,16 @@ public static class CustomLogSampleReader
         // check. A swap and swap-back between the checks is still possible; roots should
         // be directories only trusted operators can write to.
         RejectSymbolicLinks(root, fullPath);
+        if (stream.CanSeek && stream.Length > CustomLogParser.MaximumSampleBytes)
+        {
+            throw new InvalidDataException(
+                $"Sample cannot exceed {CustomLogParser.MaximumSampleBytes} bytes.");
+        }
+
         using StreamReader reader = new(stream, detectEncodingFromByteOrderMarks: true);
         StringBuilder sample = new();
         char[] buffer = new char[4096];
+        int totalBytes = 0;
         while (true)
         {
             int read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken);
@@ -89,12 +89,13 @@ public static class CustomLogSampleReader
             {
                 break;
             }
-            sample.Append(buffer, 0, read);
-            if (sample.Length > CustomLogParser.MaximumSampleBytes)
+            totalBytes += Encoding.UTF8.GetByteCount(buffer, 0, read);
+            if (totalBytes > CustomLogParser.MaximumSampleBytes)
             {
                 throw new InvalidDataException(
                     $"Sample cannot exceed {CustomLogParser.MaximumSampleBytes} bytes.");
             }
+            sample.Append(buffer, 0, read);
         }
         return sample.ToString();
     }
@@ -121,7 +122,7 @@ public static class CustomLogSampleReader
             FileSystemInfo entry = Directory.Exists(current)
                 ? new DirectoryInfo(current)
                 : new FileInfo(current);
-            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+            if (entry.LinkTarget is not null || (entry.Attributes & FileAttributes.ReparsePoint) != 0)
             {
                 throw new UnauthorizedAccessException(
                     "Symbolic links are not allowed in custom-log sample paths.");

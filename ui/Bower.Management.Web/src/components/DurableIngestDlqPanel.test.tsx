@@ -230,4 +230,74 @@ describe("DurableIngestDlqPanel", () => {
     });
     expect(screen.getByText("azure-http-400-isolated")).toBeTruthy();
   });
+
+  it("prunes stale selections when a previously selected message disappears after refresh", async () => {
+    let dlqCalls = 0;
+    let replayPayload: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({
+            objectId: "op-1",
+            displayName: "Operator",
+            roles: ["Bower.Operator"],
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          dlqCalls += 1;
+          return respond(
+            dlqCalls === 1
+              ? sampleDlq
+              : {
+                  ...sampleDlq,
+                  deadLetterMessages: 1,
+                  items: [sampleDlq.items[0]!]
+                }
+          );
+        }
+        if (path === "/api/durable-ingest/dead-letters/replay" && init?.method === "POST") {
+          replayPayload = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return respond({
+            replayed: 1,
+            skipped: 0,
+            replayedSequenceNumbers: [41],
+            auditedAtUtc: "2026-12-05T10:15:00Z"
+          });
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByLabelText("Select dead letter #42"));
+    expect(screen.getByRole("button", { name: /Replay selected \(1\)/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh queue/i }));
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Select dead letter #42")).toBeNull();
+    });
+    expect(screen.getByRole("button", { name: /Replay matching dead letters/i })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Audit justification"), {
+      target: { value: "Replay remaining item" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Replay matching dead letters/i }));
+    await waitFor(() => {
+      expect(replayPayload).not.toBeNull();
+    });
+    expect(replayPayload).toEqual({
+      sequenceNumbers: null,
+      reason: null,
+      maxCount: 50,
+      justification: "Replay remaining item"
+    });
+  });
 });

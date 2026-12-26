@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -55,10 +56,10 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
         this.environment = environment;
         this.time = time;
         this.scopes = scopes;
-        string universe = GoogleOAuth.UniverseDomain(file);
+        string universe = GoogleOAuth.UniverseDomain(file, environment);
 
         audience = file.Audience ?? string.Empty;
-        if (!AudiencePattern().IsMatch(audience))
+        if (audience.Length > 512 || !AudiencePattern().IsMatch(audience))
         {
             throw new InvalidOperationException(
                 "The external_account audience must be a workload or workforce identity pool provider "
@@ -146,9 +147,17 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
         using HttpRequestMessage request = GoogleOAuth.FormPost(tokenUrl, fields);
         if (clientId is not null)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue(
-                "Basic",
-                Convert.ToBase64String(Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}")));
+            byte[] basicBytes = Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}");
+            try
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue(
+                    "Basic",
+                    Convert.ToBase64String(basicBytes));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(basicBytes);
+            }
         }
 
         HttpResult result = await http.SendAsync(
@@ -260,9 +269,10 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
                 using HttpRequestMessage request = new(HttpMethod.Get, url);
                 foreach ((string name, string value) in headers)
                 {
-                    if (!request.Headers.TryAddWithoutValidation(name, value)
-                        || value.Contains('\r', StringComparison.Ordinal)
-                        || value.Contains('\n', StringComparison.Ordinal))
+                    if (string.IsNullOrWhiteSpace(name)
+                        || name.Any(character => char.IsWhiteSpace(character) || char.IsControl(character) || character == ':')
+                        || value.Any(char.IsControl)
+                        || !request.Headers.TryAddWithoutValidation(name, value))
                     {
                         throw new InvalidOperationException("credential_source.headers contains an invalid header.");
                     }
@@ -299,16 +309,17 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
             : (true, format.SubjectTokenFieldName);
     }
 
-    private static async Task<byte[]> ReadFileAsync(string path, CancellationToken cancellationToken)
+    private async Task<byte[]> ReadFileAsync(string path, CancellationToken cancellationToken)
     {
-        if (!Path.IsPathFullyQualified(path)
+        if (path.Any(char.IsControl)
+            || !Path.IsPathFullyQualified(path)
             || path.Split(['/', '\\']).Any(segment => segment == ".."))
         {
             throw new InvalidOperationException("credential_source.file must be a canonical absolute path without '..' segments.");
         }
 
         string fullPath = Path.GetFullPath(path);
-        string? allowedRootsRaw = Environment.GetEnvironmentVariable("BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS");
+        string? allowedRootsRaw = environment("BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS");
         if (!string.IsNullOrWhiteSpace(allowedRootsRaw))
         {
             StringComparison comparison = OperatingSystem.IsWindows()
@@ -319,7 +330,21 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             bool permitted = roots.Any(root =>
             {
-                string canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+                string canonicalRoot;
+                try
+                {
+                    if (root.Any(char.IsControl))
+                    {
+                        throw new InvalidOperationException("BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS contains an invalid path.");
+                    }
+
+                    canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+                }
+                catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    throw new InvalidOperationException("BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS contains an invalid path.", exception);
+                }
+
                 return fullPath.StartsWith(canonicalRoot, comparison);
             });
             if (!permitted)
@@ -356,14 +381,17 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
 
     private static string Extract(byte[] body, bool json, string? field, string origin)
     {
+        ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+            ? body.AsMemory(3)
+            : body;
         if (!json)
         {
-            return Encoding.UTF8.GetString(body).Trim();
+            return Encoding.UTF8.GetString(payload.Span).Trim();
         }
 
         try
         {
-            using JsonDocument document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 16 });
+            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 16 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty(field!, out JsonElement value)
                 && value.ValueKind == JsonValueKind.String
@@ -381,6 +409,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
     /// //iam.{universe}/locations/{l}/workforcePools/{p}/providers/{id}.
     /// </summary>
     [GeneratedRegex(
-        "^//iam\\.[a-z0-9.-]+/(projects/[^/]+/locations/[^/]+/workloadIdentityPools|locations/[^/]+/workforcePools)/[^/]+/providers/[^/]+$")]
+        @"\A//iam\.[a-z0-9.-]+/(projects/[A-Za-z0-9._-]+/locations/[A-Za-z0-9._-]+/workloadIdentityPools|locations/[A-Za-z0-9._-]+/workforcePools)/[A-Za-z0-9._-]+/providers/[A-Za-z0-9._-]+\z",
+        RegexOptions.CultureInvariant)]
     private static partial Regex AudiencePattern();
 }

@@ -35,7 +35,7 @@ function Approve-BowerPrivacyProfileVersion {
     param(
         [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
         [Alias('VersionId')]
-        [ValidatePattern('^[0-9a-f]{32}$')]
+        [ValidatePattern('^[0-9a-f]{32}\z')]
         [string] $Id,
 
         [Parameter(Mandatory)]

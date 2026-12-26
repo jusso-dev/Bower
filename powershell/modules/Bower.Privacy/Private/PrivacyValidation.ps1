@@ -89,6 +89,9 @@ function Invoke-BowerRemotePrivacyValidation {
         [System.IO.File]::ReadAllText($existingPath, [System.Text.Encoding]::UTF8)
     }
     elseif (-not [string]::IsNullOrWhiteSpace($Content)) {
+        if ([System.Text.Encoding]::UTF8.GetByteCount($Content) -gt 262144) {
+            throw [System.ArgumentException]::new('Privacy profile content exceeds the 256 KiB limit.')
+        }
         $Content
     }
     else {

@@ -51,7 +51,7 @@ internal static class EvidenceCommands
             CancellationToken.None);
 
         string? key = CliOptions.Get(args, "--signing-key") is { } keyPath
-            ? CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Signing key")
+            ? CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true)
             : null;
         SignedEvidence signed = EvidenceRunner.Sign(bundle, key);
         string json = JsonSerializer.Serialize(signed, CliJsonContext.Default.SignedEvidence);
@@ -169,10 +169,9 @@ internal static class QueueCommands
         bool headOk = true;
         if (CliOptions.Get(args, "--expect-head") is { } expected)
         {
-            string[] parts = expected.Split(':', 2);
-            long sequence = long.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture);
-            headOk = result.HeadSequence > sequence
-                || (result.HeadSequence == sequence && parts.Length == 2 && parts[1] == result.HeadHash);
+            LedgerHead expectedHead = ParseExpectedHead(expected);
+            headOk = result.HeadSequence > expectedHead.Sequence
+                || (result.HeadSequence == expectedHead.Sequence && expectedHead.Hash == result.HeadHash);
             if (!headOk)
             {
                 Console.WriteLine("  head-regression    The ledger is behind or differs from the witnessed head.");
@@ -181,6 +180,17 @@ internal static class QueueCommands
 
         Console.WriteLine(result.Intact && headOk ? "Ledger intact." : "Ledger verification FAILED.");
         return result.Intact && headOk ? 0 : 1;
+    }
+
+    internal static LedgerHead ParseExpectedHead(string value)
+    {
+        string[] parts = value.Split(':', 2);
+        return parts.Length == 2
+            && long.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long sequence)
+            && parts[1].Length == 64
+            && parts[1].All(char.IsAsciiHexDigitLower)
+                ? new LedgerHead(sequence, parts[1])
+                : throw new ArgumentException("--expect-head must be SEQUENCE:HASH (64 lower-case hex digits).");
     }
 
     /// <summary>
@@ -229,19 +239,38 @@ internal static class TokenCommands
     /// <summary>bower token generate [--id PRODUCER]</summary>
     public static int Generate(string[] args)
     {
-        byte[] bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
-        string token = Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        if (CliOptions.Get(args, "--id") is { } producer)
+        string? producer = CliOptions.Get(args, "--id");
+        if (producer is not null && (string.IsNullOrWhiteSpace(producer) || CliOptions.ContainsControlCharacter(producer)))
         {
-            string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)));
-            Console.Error.WriteLine($"Give this token to producer '{producer}' (shown once):");
-            Console.WriteLine(token);
-            Console.Error.WriteLine("Add this line to the collector's BOWER_INGEST_TOKENS_FILE (remove it to revoke):");
-            Console.Error.WriteLine($"{producer} sha256:{digest}");
+            throw new ArgumentException("--id must be a non-empty producer identifier without control characters.");
         }
-        else
+
+        byte[] bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        byte[]? tokenUtf8 = null;
+        try
         {
-            Console.WriteLine(token);
+            string token = Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            if (producer is not null)
+            {
+                tokenUtf8 = System.Text.Encoding.UTF8.GetBytes(token);
+                string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(tokenUtf8));
+                Console.Error.WriteLine($"Give this token to producer '{producer}' (shown once):");
+                Console.WriteLine(token);
+                Console.Error.WriteLine("Add this line to the collector's BOWER_INGEST_TOKENS_FILE (remove it to revoke):");
+                Console.Error.WriteLine($"{producer} sha256:{digest}");
+            }
+            else
+            {
+                Console.WriteLine(token);
+            }
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+            if (tokenUtf8 is not null)
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(tokenUtf8);
+            }
         }
 
         return 0;

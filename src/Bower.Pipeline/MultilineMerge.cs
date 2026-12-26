@@ -87,9 +87,9 @@ public sealed record CustomLogMultilineRule(
                 $"Multiline flushTimeoutMilliseconds must be between {MinimumFlushTimeoutMilliseconds} and {MaximumFlushTimeoutMilliseconds}.");
         }
 
-        if (rule.JoinSeparator is null || rule.JoinSeparator.Length > MaximumJoinSeparatorLength)
+        if (rule.JoinSeparator is null || rule.JoinSeparator.Length > MaximumJoinSeparatorLength || rule.JoinSeparator.Contains('\0'))
         {
-            issues.Add($"Multiline joinSeparator cannot be null or exceed {MaximumJoinSeparatorLength} characters.");
+            issues.Add($"Multiline joinSeparator cannot be null, contain NUL bytes or exceed {MaximumJoinSeparatorLength} characters.");
         }
     }
 
@@ -197,7 +197,7 @@ public sealed class MultilineLineMerger
             return emitted;
         }
 
-        int combinedBytes = bufferedBytes + separatorBytes + lineBytes;
+        long combinedBytes = (long)bufferedBytes + separatorBytes + lineBytes;
         if (bufferedLines + 1 > rule.MaxLines || combinedBytes > rule.MaxBytes)
         {
             emitted.Add(TakeBuffered(reachedLimit: true));
@@ -216,7 +216,7 @@ public sealed class MultilineLineMerger
         buffer.Append(rule.JoinSeparator);
         buffer.Append(line);
         bufferedLines++;
-        bufferedBytes = combinedBytes;
+        bufferedBytes = (int)combinedBytes;
         lastLineAt = timestamp;
 
         if (bufferedLines >= rule.MaxLines || bufferedBytes >= rule.MaxBytes)

@@ -112,6 +112,23 @@ Describe 'Test-BowerSecurityEvent' {
         $event.attributes = @{ blob = 'x' * 1048576 }
         ($event | Test-BowerSecurityEvent -Detailed).Errors[0] | Should -BeLike '*the collector accepts at most 1048576 bytes*'
     }
+
+    It 'rejects circular or deeply nested objects without stack overflow' {
+        $event = New-TestEvent
+        $loop = @{}
+        $loop.self = $loop
+        $event.attributes = $loop
+        $result = $event | Test-BowerSecurityEvent -Detailed
+        $result.Valid | Should -BeFalse
+        $result.Errors[0] | Should -BeLike '*maximum nesting depth*'
+    }
+
+    It 'rejects oversized raw JSON strings before parsing' {
+        $oversizedJson = ' ' * (4 * 1048576 + 16)
+        $result = $oversizedJson | Test-BowerSecurityEvent -Detailed
+        $result.Valid | Should -BeFalse
+        $result.Errors[0] | Should -BeLike '*maximum supported input size*'
+    }
 }
 
 Describe 'Send-BowerSecurityEvent to a collector' {
@@ -260,6 +277,25 @@ Describe 'Send-BowerSecurityEvent to a collector' {
         Mock -ModuleName Bower.Events Invoke-RestMethod { throw [System.Net.Http.HttpRequestException]::new('Connection refused (127.0.0.1:4319)') }
         { New-TestEvent | Send-BowerSecurityEvent } | Should -Throw '*Connection refused*'
     }
+
+    It 'bounds long API error messages and skips parsing oversized error bodies' {
+        $longError = 'e' * 600
+        Mock -ModuleName Bower.Events Invoke-RestMethod { throw (New-HttpErrorRecord -StatusCode 400 -Body (@{ error = $longError } | ConvertTo-Json -Compress)) }
+        $result = New-TestEvent | Send-BowerSecurityEvent -WarningAction SilentlyContinue
+        $result.Message | Should -BeLike 'HTTP 400 (BadRequest): *...'
+        $result.Message.Length | Should -BeLessOrEqual 530
+
+        $hugeBody = '{"error":"' + ('x' * 70000) + '"}'
+        Mock -ModuleName Bower.Events Invoke-RestMethod { throw (New-HttpErrorRecord -StatusCode 400 -Body $hugeBody) }
+        $hugeResult = New-TestEvent | Send-BowerSecurityEvent -WarningAction SilentlyContinue
+        $hugeResult.Message | Should -Be 'HTTP 400 (BadRequest).'
+    }
+
+    It 'rejects whitespace-only string tokens from a token provider' {
+        { New-TestEvent | Send-BowerSecurityEvent -Uri https://collector.example.test -TokenProvider { '   ' } } |
+            Should -Throw '*did not return a token*'
+        Should -Invoke -ModuleName Bower.Events Invoke-RestMethod -Times 0
+    }
 }
 
 Describe 'Send-BowerSecurityEvent retry and backoff' {
@@ -396,6 +432,41 @@ Describe 'Get-BowerAzAccessToken' {
         Mock -ModuleName Bower.Events Get-Command { $null } -ParameterFilter { $Name -eq 'Get-AzAccessToken' }
         Mock -ModuleName Bower.Events Import-Module { } -ParameterFilter { $Name -eq 'Az.Accounts' }
         { InModuleScope Bower.Events { Get-BowerAzAccessToken -ResourceUrl 'api://fn' } } | Should -Throw '*Az.Accounts is not available*-AccessToken*'
+    }
+}
+
+Describe 'Input validation and error sanitisation hardening' {
+    It 'rejects trailing newlines in EventType and TimeGenerated' {
+        { New-BowerSecurityEvent -EventCategory authentication -EventType "authentication_failure`n" -EventAction login -EventResult failure -ApplicationName billing -ApplicationEnvironment prod } | Should -Throw
+
+        $event = New-TestEvent 'trailing-nl'
+        $event.eventType = "authentication_failure`n"
+        $event | Test-BowerSecurityEvent | Should -BeFalse
+
+        $badTime = New-TestEvent 'trailing-time-nl'
+        $badTime.timeGenerated = "2026-10-07T01:00:00Z`n"
+        $badTime | Test-BowerSecurityEvent | Should -BeFalse
+    }
+
+    It 'rejects control characters in string tokens without disclosing the value and sanitises API errors' {
+        $marker = "synthetic-secret-canary`nwith-newline"
+        $thrown = $null
+        try {
+            InModuleScope Bower.Events -Parameters @{ Raw = $marker } {
+                param($Raw)
+                Resolve-BowerToken -Result $Raw -Source 'UnitTestProvider'
+            }
+        }
+        catch {
+            $thrown = $_.Exception.Message
+        }
+        $thrown | Should -Match 'control characters'
+        $thrown | Should -Not -Match 'synthetic-secret-canary'
+
+        $sanitised = InModuleScope Bower.Events {
+            Get-BowerApiErrorMessage -StatusCode 400 -Body '{"error":"bad\u0007input\r\nline"}'
+        }
+        $sanitised | Should -Be 'HTTP 400 (BadRequest): bad input line'
     }
 }
 

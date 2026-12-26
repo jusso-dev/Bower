@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Azure.Core;
@@ -51,6 +52,8 @@ public static partial class CollectorApplication
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.Limits.MaxRequestBodySize = JsonEventRedactor.MaximumPayloadBytes;
+            options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
+            options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(60);
             options.AddServerHeader = false;
         });
         builder.Logging.ClearProviders();
@@ -631,10 +634,27 @@ public static partial class CollectorApplication
                             statusCode: StatusCodes.Status413PayloadTooLarge);
                     }
 
-                    byte[]? buffer = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-                        context.Request.Body,
-                        JsonEventRedactor.MaximumPayloadBytes,
-                        cancellationToken);
+                    byte[]? buffer;
+                    using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                    {
+                        bodyTimeout.CancelAfter(TimeSpan.FromSeconds(30));
+                        try
+                        {
+                            buffer = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                                context.Request.Body,
+                                JsonEventRedactor.MaximumPayloadBytes,
+                                bodyTimeout.Token);
+                        }
+                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                        {
+                            EchoCorrelation(context);
+                            return Results.Json(
+                                new ErrorResponse("Request body timed out."),
+                                CollectorJsonContext.Default.ErrorResponse,
+                                statusCode: StatusCodes.Status408RequestTimeout);
+                        }
+                    }
+
                     if (buffer is null)
                     {
                         EchoCorrelation(context);
@@ -644,108 +664,117 @@ public static partial class CollectorApplication
                             statusCode: StatusCodes.Status413PayloadTooLarge);
                     }
 
-                    // The JSON reader accepts invalid UTF-8 inside a string and only fails when the
-                    // value is transcoded, which surfaced as an unhandled 500. Reject it up front,
-                    // before authorization or processing reads any string.
-                    ReadOnlyMemory<byte> utf8Body = buffer.Length >= 3
-                        && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF
-                        ? buffer.AsMemory(3)
-                        : buffer;
-                    if (!System.Text.Unicode.Utf8.IsValid(utf8Body.Span))
-                    {
-                        EchoCorrelation(context);
-                        return Results.Json(
-                            new ErrorResponse("Request body must be valid UTF-8 JSON."),
-                            CollectorJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status400BadRequest);
-                    }
-
-                    JsonDocument document;
                     try
                     {
-                        document = JsonDocument.Parse(utf8Body, new JsonDocumentOptions { MaxDepth = 64 });
-                    }
-                    catch (JsonException)
-                    {
-                        EchoCorrelation(context);
-                        return Results.Json(
-                            new ErrorResponse("Request body must be valid JSON."),
-                            CollectorJsonContext.Default.ErrorResponse,
-                            statusCode: StatusCodes.Status400BadRequest);
-                    }
-
-                    using (document)
-                    {
-                        JsonElement candidate = document.RootElement;
-
-                        // Record which producer credential sent the event (never the token).
-                        string producer = context.Items[IngestAuthenticationFilter.ProducerItem] as string ?? "anonymous";
-                        if (!authorization.IsAuthorized(producer, candidate))
-                        {
-                            return Results.Json(
-                                new ErrorResponse("Producer is not authorized for this event identity."),
-                                CollectorJsonContext.Default.ErrorResponse,
-                                statusCode: StatusCodes.Status403Forbidden);
-                        }
-
-                        ProcessingResult result;
-                        try
-                        {
-                            // Origin only from a producer the operator trusts to report it (the cloud
-                            // forwarder); never from the event, so an application cannot choose it.
-                            EventOrigin? origin = OriginHeader.Read(
-                                context.Request.Headers[OriginHeader.Name].ToString(), producer,
-                                context.RequestServices.GetRequiredService<CollectorSettings>().OriginProducers);
-                            result = await processor.ProcessAsync(
-                                candidate.GetRawText(),
-                                identity with { SourceAdapter = $"local-http:{producer}", Origin = origin },
-                                cancellationToken);
-                        }
-                        catch (QueueCapacityExceededException)
-                        {
-                            // Backpressure: producers should buffer and retry.
-                            return Results.Json(
-                                new ErrorResponse("Collector queue is at capacity; retry later."),
-                                CollectorJsonContext.Default.ErrorResponse,
-                                statusCode: StatusCodes.Status503ServiceUnavailable);
-                        }
-
-                        IngestResponse response = new(
-                            result.EventId,
-                            result.Action.ToString().ToLowerInvariant(),
-                            result.Queued,
-                            result.Duplicate,
-                            result.Reasons,
-                            result.PolicyDecision is null
-                                ? null
-                                : new IngestPolicyResponse(
-                                    result.PolicyDecision.PolicyId,
-                                    result.PolicyDecision.PolicyVersion,
-                                    result.PolicyDecision.PolicyHash,
-                                    result.PolicyDecision.Score))
-                        { Suppressed = result.Suppressed };
-
-                        int statusCode = result.RedactionRetryRequired ? StatusCodes.Status503ServiceUnavailable : result.Action switch
-                        {
-                            DecisionAction.Accept or DecisionAction.RedactAndAccept => result.Duplicate ? 200 : 202,
-                            DecisionAction.Reject => 422,
-                            _ => 400
-                        };
-                        if (result.Reasons.Contains(EventIdentityConflicts.Reason, StringComparer.Ordinal))
-                        {
-                            conflicts.Record(producer, authentication.Required);
-                            statusCode = StatusCodes.Status409Conflict;
-                            response = response with { Remediation = EventIdentityConflicts.Remediation };
-                        }
-                        if (statusCode == StatusCodes.Status503ServiceUnavailable && result.RedactionRetryRequired)
-                        {
-                            context.Response.Headers.RetryAfter = RedactionRetryAfterSeconds;
-                        }
-                        if (statusCode is 400 or 409 or 422)
+                        // The JSON reader accepts invalid UTF-8 inside a string and only fails when the
+                        // value is transcoded, which surfaced as an unhandled 500. Reject it up front,
+                        // before authorization or processing reads any string.
+                        ReadOnlyMemory<byte> utf8Body = buffer.Length >= 3
+                            && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF
+                            ? buffer.AsMemory(3)
+                            : buffer;
+                        if (!System.Text.Unicode.Utf8.IsValid(utf8Body.Span))
                         {
                             EchoCorrelation(context);
+                            return Results.Json(
+                                new ErrorResponse("Request body must be valid UTF-8 JSON."),
+                                CollectorJsonContext.Default.ErrorResponse,
+                                statusCode: StatusCodes.Status400BadRequest);
                         }
-                        return Results.Json(response, CollectorJsonContext.Default.IngestResponse, statusCode: statusCode);
+
+                        JsonDocument document;
+                        try
+                        {
+                            document = JsonDocument.Parse(utf8Body, new JsonDocumentOptions { MaxDepth = 64 });
+                        }
+                        catch (JsonException)
+                        {
+                            EchoCorrelation(context);
+                            return Results.Json(
+                                new ErrorResponse("Request body must be valid JSON."),
+                                CollectorJsonContext.Default.ErrorResponse,
+                                statusCode: StatusCodes.Status400BadRequest);
+                        }
+
+                        using (document)
+                        {
+                            JsonElement candidate = document.RootElement;
+
+                            // Record which producer credential sent the event (never the token).
+                            string producer = context.Items[IngestAuthenticationFilter.ProducerItem] as string ?? "anonymous";
+                            if (!authorization.IsAuthorized(producer, candidate))
+                            {
+                                return Results.Json(
+                                    new ErrorResponse("Producer is not authorized for this event identity."),
+                                    CollectorJsonContext.Default.ErrorResponse,
+                                    statusCode: StatusCodes.Status403Forbidden);
+                            }
+
+                            ProcessingResult result;
+                            try
+                            {
+                                // Origin only from a producer the operator trusts to report it (the cloud
+                                // forwarder); never from the event, so an application cannot choose it.
+                                EventOrigin? origin = OriginHeader.Read(
+                                    context.Request.Headers[OriginHeader.Name].ToString(), producer,
+                                    context.RequestServices.GetRequiredService<CollectorSettings>().OriginProducers);
+                                result = await processor.ProcessAsync(
+                                    candidate.GetRawText(),
+                                    identity with { SourceAdapter = $"local-http:{producer}", Origin = origin },
+                                    cancellationToken);
+                            }
+                            catch (QueueCapacityExceededException)
+                            {
+                                // Backpressure: producers should buffer and retry.
+                                return Results.Json(
+                                    new ErrorResponse("Collector queue is at capacity; retry later."),
+                                    CollectorJsonContext.Default.ErrorResponse,
+                                    statusCode: StatusCodes.Status503ServiceUnavailable);
+                            }
+
+                            IngestResponse response = new(
+                                result.EventId,
+                                result.Action.ToString().ToLowerInvariant(),
+                                result.Queued,
+                                result.Duplicate,
+                                result.Reasons,
+                                result.PolicyDecision is null
+                                    ? null
+                                    : new IngestPolicyResponse(
+                                        result.PolicyDecision.PolicyId,
+                                        result.PolicyDecision.PolicyVersion,
+                                        result.PolicyDecision.PolicyHash,
+                                        result.PolicyDecision.Score))
+                            { Suppressed = result.Suppressed };
+
+                            int statusCode = result.RedactionRetryRequired ? StatusCodes.Status503ServiceUnavailable : result.Action switch
+                            {
+                                DecisionAction.Accept or DecisionAction.RedactAndAccept => result.Duplicate ? 200 : 202,
+                                DecisionAction.Reject => 422,
+                                _ => 400
+                            };
+                            if (result.Reasons.Contains(EventIdentityConflicts.Reason, StringComparer.Ordinal))
+                            {
+                                conflicts.Record(producer, authentication.Required);
+                                statusCode = StatusCodes.Status409Conflict;
+                                response = response with { Remediation = EventIdentityConflicts.Remediation };
+                            }
+                            if (statusCode == StatusCodes.Status503ServiceUnavailable && result.RedactionRetryRequired)
+                            {
+                                context.Response.Headers.RetryAfter = RedactionRetryAfterSeconds;
+                            }
+                            if (statusCode is 400 or 409 or 422)
+                            {
+                                EchoCorrelation(context);
+                            }
+                            return Results.Json(response, CollectorJsonContext.Default.IngestResponse, statusCode: statusCode);
+                        }
+                    }
+                    finally
+                    {
+                        // JsonDocument.Parse(ReadOnlyMemory<byte>) wraps buffer without copying, so zero
+                        // the raw pre-redaction payload only after the document has been disposed.
+                        CryptographicOperations.ZeroMemory(buffer);
                     }
                 })
             .AddEndpointFilter<IngestAuthenticationFilter>()

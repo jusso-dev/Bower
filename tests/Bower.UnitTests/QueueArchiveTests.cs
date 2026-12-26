@@ -330,7 +330,7 @@ public sealed class QueueArchiveParityTests
         using (TemporaryDirectory dir = new())
         {
             string segmentPath = Path.Combine(dir.Path, "segment-000000000001.jsonl.gz");
-            byte[] badGzip = [0x1F, 0x8B, 0x08, 0x00, 0xFF, 0xFF, 0xFF, 0xFF];
+            byte[] badGzip = [0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xFF, 0xFF, 0xFF, 0xFF];
             File.WriteAllBytes(segmentPath, badGzip);
             string sha = $"sha256:{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(badGzip))}";
             File.WriteAllText(Path.Combine(dir.Path, "segment-000000000001.manifest.json"),
@@ -375,6 +375,50 @@ public sealed class QueueArchiveParityTests
             File.WriteAllText(Path.Combine(dir.Path, "segment-000000000001.manifest.json"),
                 $$"""{"apiVersion":"bower.security/v1","kind":"BowerArchiveSegment","collectorId":"c1","segmentFile":{{escaped}},"segmentSha256":"sha256:00","firstSequence":1,"lastSequence":1,"eventCount":1,"previousChainHash":"genesis","lastChainHash":"abc","createdAt":"2026-12-01T00:00:00Z"}""");
 
+            QueueArchive archive = new(dir.Path, "c1");
+            ArchiveVerification verification = await archive.VerifyAsync(cancellationToken: ct);
+            Assert.False(verification.Intact);
+            Assert.Equal("manifest-invalid", verification.BreakReason);
+        }
+    }
+
+    [Fact]
+    public async Task VerifyAsync_FailsClosedOnNullFieldArchivedEventAndInvalidManifestMetadata()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // 1. Corrupt segment line with missing fields ({}) fails closed as segment-corrupt instead of throwing ArgumentNullException.
+        using (TemporaryDirectory dir = new())
+        {
+            string segmentPath = Path.Combine(dir.Path, "segment-000000000001.jsonl.gz");
+            using (FileStream fs = File.Create(segmentPath))
+            using (System.IO.Compression.GZipStream gz = new(fs, System.IO.Compression.CompressionLevel.Fastest))
+            using (StreamWriter writer = new(gz))
+            {
+                writer.WriteLine("{}");
+            }
+
+            string sha = $"sha256:{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(segmentPath)))}";
+            File.WriteAllText(Path.Combine(dir.Path, "segment-000000000001.manifest.json"),
+                $$"""{"apiVersion":"bower.security/v1","kind":"BowerArchiveSegment","collectorId":"c1","segmentFile":"segment-000000000001.jsonl.gz","segmentSha256":"{{sha}}","firstSequence":1,"lastSequence":1,"eventCount":1,"previousChainHash":"genesis","lastChainHash":"abc","createdAt":"2026-12-01T00:00:00Z"}""");
+
+            QueueArchive archive = new(dir.Path, "c1");
+            ArchiveVerification verification = await archive.VerifyAsync(cancellationToken: ct);
+            Assert.False(verification.Intact);
+            Assert.Equal("segment-corrupt", verification.BreakReason);
+        }
+
+        // 2. Manifest with wrong apiVersion, blank digest, or overflow boundary lastSequence fails closed as manifest-invalid.
+        string[] invalidManifests =
+        [
+            """{"apiVersion":"bower.security/v99","kind":"BowerArchiveSegment","collectorId":"c1","segmentFile":"segment-000000000001.jsonl.gz","segmentSha256":"sha256:00","firstSequence":1,"lastSequence":1,"eventCount":1,"previousChainHash":"genesis","lastChainHash":"abc","createdAt":"2026-12-01T00:00:00Z"}""",
+            """{"apiVersion":"bower.security/v1","kind":"BowerArchiveSegment","collectorId":"c1","segmentFile":"segment-000000000001.jsonl.gz","segmentSha256":"","firstSequence":1,"lastSequence":1,"eventCount":1,"previousChainHash":"genesis","lastChainHash":"abc","createdAt":"2026-12-01T00:00:00Z"}""",
+            """{"apiVersion":"bower.security/v1","kind":"BowerArchiveSegment","collectorId":"c1","segmentFile":"segment-000000000001.jsonl.gz","segmentSha256":"sha256:00","firstSequence":9223372036854775807,"lastSequence":9223372036854775807,"eventCount":1,"previousChainHash":"genesis","lastChainHash":"abc","createdAt":"2026-12-01T00:00:00Z"}"""
+        ];
+        foreach (string manifestJson in invalidManifests)
+        {
+            using TemporaryDirectory dir = new();
+            File.WriteAllText(Path.Combine(dir.Path, "segment-000000000001.manifest.json"), manifestJson);
             QueueArchive archive = new(dir.Path, "c1");
             ArchiveVerification verification = await archive.VerifyAsync(cancellationToken: ct);
             Assert.False(verification.Intact);

@@ -68,7 +68,7 @@ function New-BowerCustomDetector {
     [OutputType([string])]
     param(
         [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
-        [ValidateScript({ $_.Length -le 64 -and $_ -cmatch '^custom\.[a-z0-9]+(-[a-z0-9]+)*$' }, ErrorMessage = "Custom detector id '{0}' must be custom.<name> using lowercase letters, digits and hyphens (at most 64 characters).")]
+        [ValidateScript({ $_.Length -le 64 -and $_ -cmatch '^custom\.[a-z0-9]+(-[a-z0-9]+)*\z' }, ErrorMessage = "Custom detector id '{0}' must be custom.<name> using lowercase letters, digits and hyphens (at most 64 characters).")]
         [string] $Id,
 
         [Parameter(Mandatory, ValueFromPipelineByPropertyName)]

@@ -14,6 +14,7 @@ internal static class PrivacyProfileEndpoints
     // A 256 KiB profile can double when JSON-escaped; previews add a 64 KiB sample.
     private const long SubmissionBodyLimit = 640 * 1024;
     private const long PreviewBodyLimit = 1024 * 1024;
+    private const long ActionBodyLimit = 16 * 1024;
 
     public static void Map(RouteGroupBuilder api)
     {
@@ -94,6 +95,7 @@ internal static class PrivacyProfileEndpoints
                 (string id, ApprovalRequest request, ClaimsPrincipal user, ManagementStore store,
                     TimeProvider clock, CancellationToken cancellationToken) =>
                     ReviewAsync(id, true, request, user, store, clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(ActionBodyLimit))
             .RequireAuthorization("Approve");
 
         api.MapPost(
@@ -101,6 +103,7 @@ internal static class PrivacyProfileEndpoints
                 (string id, ApprovalRequest request, ClaimsPrincipal user, ManagementStore store,
                     TimeProvider clock, CancellationToken cancellationToken) =>
                     ReviewAsync(id, false, request, user, store, clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(ActionBodyLimit))
             .RequireAuthorization("Approve");
 
         api.MapGet(
@@ -116,6 +119,7 @@ internal static class PrivacyProfileEndpoints
                     ApiResults.IsHexId(request.VersionId)
                         ? AssignAsync(id, request.VersionId, request.Reason, user, store, clock, cancellationToken)
                         : Task.FromResult<IResult>(Results.BadRequest(new ErrorResponse("Privacy profile version was not found."))))
+            .WithMetadata(new RequestSizeLimitAttribute(ActionBodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapPost(
@@ -123,6 +127,7 @@ internal static class PrivacyProfileEndpoints
                 (string id, ApprovalRequest request, ClaimsPrincipal user, ManagementStore store,
                     TimeProvider clock, CancellationToken cancellationToken) =>
                     AssignAsync(id, null, request.Reason, user, store, clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(ActionBodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapGet(

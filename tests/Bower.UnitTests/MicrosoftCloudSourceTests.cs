@@ -710,6 +710,115 @@ public sealed class MicrosoftCloudSourceTests
         Assert.Null(MicrosoftCloudCursor.Deserialize(value, kind));
     }
 
+    [Fact]
+    public async Task Http_TimesOutStalledResponseBodyAndRejectsControlCharToken()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using HttpClient stalledClient = new(new StalledBodyHandler()) { Timeout = TimeSpan.FromMilliseconds(150) };
+        MicrosoftCloudHttp stalledHttp = new(stalledClient, new FakeTokens(), new FakeClock(Now), () => 0.0)
+        {
+            MaximumAttempts = 2,
+            BaseDelay = TimeSpan.Zero
+        };
+
+        MicrosoftCloudException timeoutEx = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+            stalledHttp.SendAsync(
+                HttpMethod.Get,
+                new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                Audit(),
+                "https://graph.microsoft.com/.default",
+                "graph.microsoft.com",
+                cancellation));
+        Assert.Equal(MicrosoftCloudFailures.Unavailable, timeoutEx.Code);
+
+        using HttpClient okClient = new(new FakeGraph());
+        MicrosoftCloudHttp badTokenHttp = new(okClient, new BadTokenProvider(), new FakeClock(Now), () => 0.0);
+        MicrosoftCloudException authEx = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+            badTokenHttp.SendAsync(
+                HttpMethod.Get,
+                new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                Audit(),
+                "https://graph.microsoft.com/.default",
+                "graph.microsoft.com",
+                cancellation));
+        Assert.Equal(MicrosoftCloudFailures.Unauthorised, authEx.Code);
+        Assert.DoesNotContain("bad-secret", authEx.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Configuration_ParseHandlesBomRejectsOversizedAndControlChars_AndCursorHandlesNull()
+    {
+        Assert.Null(MicrosoftCloudCursor.Deserialize(null, MicrosoftCloudKinds.IntuneAudit));
+        Assert.Throws<InvalidDataException>(() => MicrosoftCloudSourceConfigurationLoader.Parse(new string(' ', 300_000)));
+
+        string bomJson = "\uFEFF" + $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "MicrosoftCloudSource",
+              "inputs": [
+                {
+                  "id": "intune-audit",
+                  "sourceKind": "intune-audit",
+                  "tenantId": "{{Tenant}}",
+                  "route": { "pack": "microsoft-intune", "parser": 0 }
+                }
+              ]
+            }
+            """;
+        MicrosoftCloudSourceConfiguration parsed = MicrosoftCloudSourceConfigurationLoader.Parse(bomJson);
+        Assert.Single(parsed.Inputs);
+
+        string controlPackJson = $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "MicrosoftCloudSource",
+              "inputs": [
+                {
+                  "id": "intune-audit",
+                  "sourceKind": "intune-audit",
+                  "tenantId": "{{Tenant}}",
+                  "route": { "pack": "microsoft\nintune", "parser": 0 }
+                }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => MicrosoftCloudSourceConfigurationLoader.Parse(controlPackJson));
+    }
+
+    private sealed class BadTokenProvider : IMicrosoftCloudTokenProvider
+    {
+        public ValueTask<string> GetTokenAsync(MicrosoftCloudInputOptions input, string scope, bool forceRefresh, CancellationToken cancellationToken) =>
+            ValueTask.FromResult("bad-secret\r\nX-Injected: yes");
+    }
+
+    private sealed class StalledBodyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new HangingStream())
+            });
+
+        private sealed class HangingStream : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return 0;
+            }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+
     internal static MicrosoftCloudInputOptions Audit() =>
         new("intune-audit", MicrosoftCloudKinds.IntuneAudit, Tenant, new MicrosoftCloudRoute("microsoft-intune", 0));
 

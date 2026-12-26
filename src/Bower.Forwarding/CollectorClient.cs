@@ -32,8 +32,24 @@ public enum SendOutcome
 /// Shared by agents (Docker sidecar, cloud sources) so every forwarder applies the
 /// same at-least-once rule: acknowledge upstream only on Accepted or Rejected.
 /// </summary>
-public sealed class CollectorClient(HttpClient client, string? ingestToken)
+public sealed class CollectorClient
 {
+    private static readonly TimeSpan FallbackRequestTimeout = TimeSpan.FromSeconds(100);
+    private readonly HttpClient client;
+    private readonly string? ingestToken;
+
+    public CollectorClient(HttpClient client, string? ingestToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        if (ingestToken is not null && ingestToken.Any(char.IsControl))
+        {
+            throw new ArgumentException("Ingest token must not contain control characters.", nameof(ingestToken));
+        }
+
+        this.client = client;
+        this.ingestToken = ingestToken;
+    }
+
     public Task<SendOutcome> SendAsync(string json, CancellationToken cancellationToken) =>
         SendAsync(json, null, cancellationToken);
 
@@ -43,6 +59,12 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
     /// </summary>
     public async Task<SendOutcome> SendAsync(string json, string? origin, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(json);
+        if (origin is not null && origin.Any(char.IsControl))
+        {
+            throw new ArgumentException("Origin header must not contain control characters.", nameof(origin));
+        }
+
         using HttpRequestMessage request = new(HttpMethod.Post, "v1/events")
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
@@ -62,7 +84,7 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
         try
         {
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(client.Timeout);
+            deadline.CancelAfter(ResolveRequestTimeout());
             using HttpResponseMessage response = await client.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
@@ -71,7 +93,7 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
             SendOutcome outcome = Classify(status);
             if (outcome != SendOutcome.InvalidReceipt)
             {
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
+                await DrainBestEffortAsync(response.Content, deadline.Token, cancellationToken);
                 return outcome;
             }
 
@@ -80,12 +102,12 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
                 (response.Headers.TryGetValues(IngestReceipt.Header, out var echoed) && echoed.SequenceEqual([correlation])
                 || status == HttpStatusCode.RequestEntityTooLarge && request.Content.Headers.ContentLength > RedactedEventIdentity.MaximumDocumentBytes))
             {
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
+                await DrainBestEffortAsync(response.Content, deadline.Token, cancellationToken);
                 return SendOutcome.Rejected;
             }
 
             using JsonDocument? receipt = await ReadJsonAsync(response.Content, deadline.Token);
-            using JsonDocument sent = JsonDocument.Parse(json);
+            using JsonDocument sent = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 64 });
             if (receipt is null || Text(sent.RootElement, "eventId") is not { Length: > 0 } id
                 || Text(receipt.RootElement, "eventId") != id) return SendOutcome.InvalidReceipt;
             if (refusal)
@@ -119,7 +141,7 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
             using HttpRequestMessage probe = new(HttpMethod.Get, "health/intake");
             if (!string.IsNullOrEmpty(ingestToken)) probe.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ingestToken);
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(client.Timeout);
+            deadline.CancelAfter(ResolveRequestTimeout());
             using HttpResponseMessage response = await client.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.StatusCode != HttpStatusCode.OK)
             {
@@ -137,6 +159,20 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
         }
     }
 
+    private static async Task DrainBestEffortAsync(HttpContent content, CancellationToken deadlineToken, CancellationToken callerToken)
+    {
+        try
+        {
+            await HttpGuardHelpers.DrainBoundedAsync(content, 16 * 1024, deadlineToken);
+        }
+        catch (Exception exception) when (
+            exception is HttpRequestException or IOException
+                || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
+        {
+            // Keep the classified HTTP status even if draining the error body stalls or fails.
+        }
+    }
+
     private static async Task<JsonDocument?> ReadJsonAsync(HttpContent content, CancellationToken token)
     {
         if (!string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
@@ -146,10 +182,21 @@ public sealed class CollectorClient(HttpClient client, string? ingestToken)
         }
 
         byte[]? body = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, 64 * 1024, token);
-        return body is null
-            ? null
-            : JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        if (body is null)
+        {
+            return null;
+        }
+
+        ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+            ? body.AsMemory(3)
+            : body;
+        return JsonDocument.Parse(payload, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
     }
+
+    private TimeSpan ResolveRequestTimeout() =>
+        client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout > TimeSpan.Zero
+            ? client.Timeout
+            : FallbackRequestTimeout;
 
     private static string? Text(JsonElement root, string key) =>
         root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out JsonElement field)

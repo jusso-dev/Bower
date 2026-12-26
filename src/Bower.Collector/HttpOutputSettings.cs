@@ -201,6 +201,12 @@ public sealed class HttpOutputSettings
             }
         }
 
+        if (string.IsNullOrEmpty(token) || token.Any(char.IsControl))
+        {
+            throw new InvalidOperationException(
+                "BOWER_HTTP_TOKEN_FILE / BOWER_HTTP_TOKEN must be a non-empty token without control characters.");
+        }
+
         if (CollectorSettings.ContainsSettingReference(token))
         {
             throw new InvalidOperationException(

@@ -37,7 +37,7 @@ function Get-BowerPrivacyProfileVersion {
     param(
         [Parameter(Mandatory, ParameterSetName = 'Id', ValueFromPipelineByPropertyName, Position = 0)]
         [Alias('VersionId')]
-        [ValidatePattern('^[0-9a-f]{32}$')]
+        [ValidatePattern('^[0-9a-f]{32}\z')]
         [string] $Id,
 
         [Parameter(ParameterSetName = 'List')]

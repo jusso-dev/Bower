@@ -47,6 +47,17 @@ public static class SourceExpectationsLoader
 
     public static SourceExpectations Parse(string json)
     {
+        ArgumentNullException.ThrowIfNull(json);
+        if (json.Length > 0 && json[0] == '\uFEFF')
+        {
+            json = json[1..];
+        }
+
+        if (System.Text.Encoding.UTF8.GetByteCount(json) > MaximumBytes)
+        {
+            throw new InvalidDataException("Source expectations exceed 256 KiB.");
+        }
+
         SourceExpectations? expectations;
         try
         {
@@ -74,9 +85,11 @@ public static class SourceExpectationsLoader
         {
             if (source is null
                 || string.IsNullOrWhiteSpace(source.Application)
-                || string.IsNullOrWhiteSpace(source.Environment))
+                || string.IsNullOrWhiteSpace(source.Environment)
+                || source.Application.Any(char.IsControl)
+                || source.Environment.Any(char.IsControl))
             {
-                throw new InvalidDataException("Each expected source needs an application and an environment.");
+                throw new InvalidDataException("Each expected source needs an application and an environment without control characters.");
             }
 
             if (source.MaximumSilenceMinutes is < 1 or > MaximumSilenceMinutesLimit)

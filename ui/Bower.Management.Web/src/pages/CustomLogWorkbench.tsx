@@ -1,4 +1,4 @@
-import { type ChangeEvent, useState } from "react";
+import { type ChangeEvent, useRef, useState } from "react";
 import { downloadBlob } from "../lib/format";
 import { useApi } from "../api";
 import { EmptyState } from "../components/ui";
@@ -13,16 +13,56 @@ export function CustomLogWorkbench() {
   const [configuration, setConfiguration] = useState("");
   const [preview, setPreview] = useState<CustomLogPreview | null>(null);
   const [busy, setBusy] = useState<"generate" | "preview" | null>(null);
+  const busyInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const input = {
     sample: sourceMode === "sample" ? sample : null,
-    path: sourceMode === "path" ? path : null
+    path: sourceMode === "path" ? path.trim() : null
   };
 
+  function parseConfigurationJson(): CustomLogParserConfiguration | null {
+    try {
+      const parsed: unknown = JSON.parse(configuration);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        setStatusMessage(null);
+        setError("Parser configuration must be a JSON object.");
+        return null;
+      }
+      return parsed as CustomLogParserConfiguration;
+    } catch {
+      setStatusMessage(null);
+      setError("Parser configuration is not valid JSON.");
+      return null;
+    }
+  }
+
   async function generate() {
+    if (busyInFlight.current || busy !== null) {
+      return;
+    }
+    if (sourceMode === "sample") {
+      if (!sample.trim()) {
+        setStatusMessage(null);
+        setError("Paste or upload sample records before inferring.");
+        return;
+      }
+      if (new TextEncoder().encode(sample).length > 256 * 1024) {
+        setStatusMessage(null);
+        setError("Sample cannot exceed 256 KiB.");
+        return;
+      }
+    } else if (!path.trim()) {
+      setStatusMessage(null);
+      setError("Enter a server path before inferring.");
+      return;
+    }
+
+    busyInFlight.current = true;
     setBusy("generate");
     setError(null);
+    setStatusMessage(null);
     setGeneration(null);
     setPreview(null);
     try {
@@ -33,37 +73,47 @@ export function CustomLogWorkbench() {
       setGeneration(result);
       setConfiguration(JSON.stringify(result.configuration, null, 2));
       setPreview(result.preview);
+      setStatusMessage(`Inferred ${result.format} parser with ${result.schema.fields.length} field(s).`);
     } catch (requestError) {
       setError(
         requestError instanceof Error ? requestError.message : "Parser generation failed."
       );
     } finally {
+      busyInFlight.current = false;
       setBusy(null);
     }
   }
 
   async function validatePreview() {
-    let parsedConfiguration: CustomLogParserConfiguration;
-    try {
-      parsedConfiguration = JSON.parse(configuration) as CustomLogParserConfiguration;
-    } catch {
-      setError("Parser configuration is not valid JSON.");
+    if (busyInFlight.current || busy !== null) {
+      return;
+    }
+    const parsedConfiguration = parseConfigurationJson();
+    if (!parsedConfiguration) {
       return;
     }
 
+    busyInFlight.current = true;
     setBusy("preview");
     setError(null);
+    setStatusMessage(null);
     try {
       const result = await api<CustomLogPreview>("/api/custom-logs/preview", {
         method: "POST",
         body: JSON.stringify({ input, configuration: parsedConfiguration })
       });
       setPreview(result);
+      setStatusMessage(
+        result.isValid
+          ? `Preview validated: ${result.parsedLineCount} parsed, ${result.rejectedLineCount} rejected.`
+          : `Preview needs review: ${result.parsedLineCount} parsed, ${result.rejectedLineCount} rejected.`
+      );
     } catch (requestError) {
       setError(
         requestError instanceof Error ? requestError.message : "Preview validation failed."
       );
     } finally {
+      busyInFlight.current = false;
       setBusy(null);
     }
   }
@@ -74,23 +124,27 @@ export function CustomLogWorkbench() {
       return;
     }
     if (file.size > 256 * 1024) {
+      setStatusMessage(null);
       setError("Sample file cannot exceed 256 KiB.");
       event.target.value = "";
       return;
     }
     setError(null);
-    setSample(await file.text());
+    setStatusMessage(null);
+    try {
+      setSample(await file.text());
+    } catch {
+      setError("Could not read the selected sample file.");
+      event.target.value = "";
+    }
   }
 
   function downloadPackage() {
     if (!generation) {
       return;
     }
-    let parsedConfiguration: CustomLogParserConfiguration;
-    try {
-      parsedConfiguration = JSON.parse(configuration) as CustomLogParserConfiguration;
-    } catch {
-      setError("Parser configuration is not valid JSON.");
+    const parsedConfiguration = parseConfigurationJson();
+    if (!parsedConfiguration) {
       return;
     }
     const packageDocument = JSON.stringify(
@@ -252,6 +306,12 @@ export function CustomLogWorkbench() {
           )}
         </section>
       </div>
+
+      {statusMessage && (
+        <div className="alert" role="status">
+          {statusMessage}
+        </div>
+      )}
 
       {error && (
         <div className="alert alert--danger" role="alert">

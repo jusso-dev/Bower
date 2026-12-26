@@ -10,6 +10,12 @@ function Resolve-BowerEventEndpoint {
     if (-not $Uri.IsAbsoluteUri) {
         throw [System.ArgumentException]::new('Uri must be an absolute http(s) URI.')
     }
+    if ($Uri.OriginalString -match '[\x00-\x1F\x7F]') {
+        throw [System.ArgumentException]::new('Uri must not contain control characters.')
+    }
+    if ($Uri.UserInfo) {
+        throw [System.ArgumentException]::new('Uri must not contain credentials.')
+    }
     if ($Uri.Query -or $Uri.Fragment) {
         throw [System.ArgumentException]::new('Uri must not contain a query string or fragment; authenticate with a bearer, Entra or SigV4 credential instead of URL keys.')
     }
@@ -140,9 +146,9 @@ function Send-BowerEventItem {
     }
 
     $content = $null
-    if ($response.Body) {
+    if ($response.Body -and $response.Body.Length -le 65536) {
         try {
-            $content = $response.Body | ConvertFrom-Json -ErrorAction Stop
+            $content = $response.Body | ConvertFrom-Json -Depth 16 -ErrorAction Stop
         }
         catch {
             $content = $null

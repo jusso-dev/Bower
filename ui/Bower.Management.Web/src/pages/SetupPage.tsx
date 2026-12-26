@@ -1,4 +1,4 @@
-import { Download, KeyRound, Send } from "lucide-react";
+import { Download, KeyRound, RefreshCw, Send } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useApi, useApiDownload } from "../api";
@@ -28,9 +28,25 @@ export function SetupPage() {
   const [selected, setSelected] = useState<SetupStepId | null>(null);
   const [failures, setFailures] = useState(0);
   const [polls, setPolls] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
   const running = setup.data?.latestRun?.state === "running";
   const announcement = useAnnouncement(setup.data);
   const pollDelay = Math.min(POLL_MILLISECONDS * 2 ** failures, MAX_POLL_MILLISECONDS);
+
+  async function handleRefresh() {
+    if (refreshInFlight.current || setup.loading) {
+      return;
+    }
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      await revalidate();
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
+  }
 
   // Open the first unfinished step once, then stay on the step the person chose, so saving
   // shows that step's new state instead of jumping ahead.
@@ -63,6 +79,19 @@ export function SetupPage() {
       <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-testid="setup-announcer">
         {announcement}
       </p>
+      {setup.data && (
+        <div className="fleet-updated">
+          <span>Server-backed setup progress</span>
+          <button
+            className="button button--secondary"
+            type="button"
+            disabled={refreshing || setup.loading}
+            onClick={() => void handleRefresh()}
+          >
+            <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+      )}
       {setup.refreshError && setup.data && (
         <div className="alert" role="status">
           Could not refresh setup progress. Showing what was last loaded
@@ -261,7 +290,12 @@ function StepBody({
 function useAction(onChanged: () => Promise<unknown>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
   async function run(action: () => Promise<unknown>) {
+    if (inFlight.current) {
+      return;
+    }
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -270,10 +304,11 @@ function useAction(onChanged: () => Promise<unknown>) {
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : "The request failed.");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
-  return { busy, error, run };
+  return { busy, error, setError, run };
 }
 
 function ActionError({ error }: { error: string | null }) {
@@ -295,6 +330,9 @@ function DestinationBody({
   const download = useApiDownload();
   const save = useAction(onChanged);
   const [checking, setChecking] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const checkInFlight = useRef(false);
+  const downloadInFlight = useRef(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [result, setResult] = useState<SetupCheckResult | null>(null);
   const destination = status.destination;
@@ -302,20 +340,32 @@ function DestinationBody({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const workspaceId = String(form.get("workspaceId") ?? "").trim();
+    const workspaceResourceId = String(form.get("workspaceResourceId") ?? "").trim();
+    const dcrResourceId = String(form.get("dcrResourceId") ?? "").trim();
+    const table = String(form.get("table") ?? "").trim();
+    if (!workspaceId) {
+      save.setError("Enter a workspace ID before saving.");
+      return;
+    }
     void save.run(() =>
       api("/api/setup/destination", {
         method: "POST",
         body: JSON.stringify({
-          workspaceId: String(form.get("workspaceId") ?? ""),
-          workspaceResourceId: String(form.get("workspaceResourceId") ?? ""),
-          dcrResourceId: String(form.get("dcrResourceId") ?? ""),
-          table: String(form.get("table") ?? "")
+          workspaceId,
+          workspaceResourceId,
+          dcrResourceId,
+          table
         })
       })
     );
   }
 
   async function check() {
+    if (checkInFlight.current) {
+      return;
+    }
+    checkInFlight.current = true;
     setChecking(true);
     setCheckError(null);
     try {
@@ -324,7 +374,25 @@ function DestinationBody({
       setResult(null);
       setCheckError(error instanceof Error ? error.message : "The check failed.");
     } finally {
+      checkInFlight.current = false;
       setChecking(false);
+    }
+  }
+
+  async function downloadTemplate() {
+    if (downloadInFlight.current) {
+      return;
+    }
+    downloadInFlight.current = true;
+    setDownloading(true);
+    setCheckError(null);
+    try {
+      await download("/api/setup/dcr-template", "bower-dcr.json");
+    } catch (error: unknown) {
+      setCheckError(error instanceof Error ? error.message : "The download failed.");
+    } finally {
+      downloadInFlight.current = false;
+      setDownloading(false);
     }
   }
 
@@ -428,14 +496,11 @@ function DestinationBody({
           <button
             className="button button--secondary"
             type="button"
-            onClick={() =>
-              void download("/api/setup/dcr-template", "bower-dcr.json").catch((error: unknown) =>
-                setCheckError(error instanceof Error ? error.message : "The download failed.")
-              )
-            }
+            disabled={downloading}
+            onClick={() => void downloadTemplate()}
           >
             <Download aria-hidden="true" />
-            Download DCR template
+            {downloading ? "Downloading…" : "Download DCR template"}
           </button>
         </div>
         {!status.canary.verifierConfigured && (
@@ -570,9 +635,34 @@ function CanaryBody({
 function ProofBody({ run }: { run: SetupCanaryRun | null }) {
   const download = useApiDownload();
   const [error, setError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const downloadInFlight = useRef(false);
   if (!run || run.state === "running") {
     return null;
   }
+
+  async function downloadBundle() {
+    if (!run || downloadInFlight.current) {
+      return;
+    }
+    downloadInFlight.current = true;
+    setDownloading(true);
+    setError(null);
+    try {
+      await download(
+        `/api/setup/canary/runs/${encodeURIComponent(run.id)}/bundle`,
+        `bower-evidence-${run.id}.json`
+      );
+    } catch (downloadError: unknown) {
+      setError(
+        downloadError instanceof Error ? downloadError.message : "The download failed."
+      );
+    } finally {
+      downloadInFlight.current = false;
+      setDownloading(false);
+    }
+  }
+
   return (
     <>
       <dl className="detail-list">
@@ -594,21 +684,15 @@ function ProofBody({ run }: { run: SetupCanaryRun | null }) {
             <button
               className="button button--secondary"
               type="button"
-              onClick={() =>
-                void download(
-                  `/api/setup/canary/runs/${encodeURIComponent(run.id)}/bundle`,
-                  `bower-evidence-${run.id}.json`
-                ).catch((downloadError: unknown) =>
-                  setError(
-                    downloadError instanceof Error ? downloadError.message : "The download failed."
-                  )
-                )
-              }
+              disabled={downloading}
+              onClick={() => void downloadBundle()}
             >
               <Download aria-hidden="true" />
-              {run.mode === "simulated"
-                ? "Download simulated evidence bundle"
-                : "Download evidence bundle"}
+              {downloading
+                ? "Downloading…"
+                : run.mode === "simulated"
+                  ? "Download simulated evidence bundle"
+                  : "Download evidence bundle"}
             </button>
           </div>
           <p className="form-help">

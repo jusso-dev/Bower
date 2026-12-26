@@ -29,6 +29,9 @@ function Assert-BowerTransportUri {
     if ($null -eq $Uri -or -not $Uri.IsAbsoluteUri) {
         throw [System.ArgumentException]::new("$Name must be an absolute http(s) URI.")
     }
+    if ($Uri.OriginalString -match '[\x00-\x1F\x7F]') {
+        throw [System.ArgumentException]::new("$Name must not contain control characters.")
+    }
     if ($Uri.UserInfo) {
         throw [System.ArgumentException]::new("$Name must not contain credentials.")
     }
@@ -123,9 +126,9 @@ function Get-BowerApiErrorMessage {
 
     $detail = $null
     $json = $null
-    if (-not [string]::IsNullOrWhiteSpace($Body)) {
+    if (-not [string]::IsNullOrWhiteSpace($Body) -and $Body.Length -le 65536) {
         try {
-            $json = $Body | ConvertFrom-Json -ErrorAction Stop
+            $json = $Body | ConvertFrom-Json -Depth 16 -ErrorAction Stop
         }
         catch {
             $json = $null
@@ -150,6 +153,16 @@ function Get-BowerApiErrorMessage {
         elseif ($names -contains 'title' -and $json.title -is [string]) {
             $detail = $json.title
         }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($detail)) {
+        $detail = ($detail -replace '[\x00-\x1F\x7F]+', ' ').Trim()
+        if ($detail.Length -gt 500) {
+            $detail = $detail.Substring(0, 500) + '...'
+        }
+    }
+    else {
+        $detail = $null
     }
 
     $reason = [System.Net.HttpStatusCode]$StatusCode

@@ -1,5 +1,5 @@
-import { FilePlus2, KeyRound, ShieldCheck, ShieldOff } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { FilePlus2, KeyRound, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api";
 import {
@@ -57,6 +57,9 @@ export function PrivacyProfilesPage() {
     null
   );
   const [opening, setOpening] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
+  const openInFlight = useRef(false);
   const [guided, setGuided] = useState(false);
   const Editor = guided ? GuidedPrivacyEditor : PrivacyProfileEditor;
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
@@ -64,12 +67,29 @@ export function PrivacyProfilesPage() {
   );
   const canAuthor = access.canOperate;
 
+  async function handleRefresh() {
+    if (refreshInFlight.current || refreshing || versions.loading || collectors.loading || assignments.loading) {
+      return;
+    }
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      await Promise.all([versions.revalidate(), collectors.revalidate(), assignments.revalidate()]);
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
+  }
+
   function select(id: string) {
     setParams({ version: id });
     focusDetailHeading();
   }
 
   async function openEditor(useForms = false) {
+    if (openInFlight.current) {
+      return;
+    }
     setGuided(useForms);
     const sourceId = selectedId ?? versions.data?.[0]?.id ?? null;
     setMessage(null);
@@ -77,6 +97,7 @@ export function PrivacyProfilesPage() {
       setEditor({ content: starterProfile, basedOn: null });
       return;
     }
+    openInFlight.current = true;
     setOpening(true);
     try {
       const source = await api<PrivacyProfileVersionDetail>(
@@ -89,6 +110,7 @@ export function PrivacyProfilesPage() {
         text: error instanceof Error ? error.message : "Could not load the version to prefill."
       });
     } finally {
+      openInFlight.current = false;
       setOpening(false);
     }
   }
@@ -103,6 +125,23 @@ export function PrivacyProfilesPage() {
       title="Privacy profiles"
       description="Versioned privacy profiles with custom detectors. Every privacy profile version needs a second person to approve it before an administrator can assign it to collectors."
     >
+      <div className="fleet-updated">
+        <span>Versions, collector sync status and assignment history</span>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || versions.loading || collectors.loading || assignments.loading}
+          onClick={() => void handleRefresh()}
+        >
+          <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {(versions.refreshError || collectors.refreshError || assignments.refreshError) && (
+        <div className="alert" role="status">
+          Could not refresh privacy profiles:{" "}
+          {versions.refreshError ?? collectors.refreshError ?? assignments.refreshError}
+        </div>
+      )}
       {message && (
         <div
           className={`alert alert--${message.tone}`}

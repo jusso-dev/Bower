@@ -118,4 +118,82 @@ describe("ApprovalsPage", () => {
     expect(recordedReason).toBe("Matched asset register BWR-210");
     expect(await screen.findByText("Approval queue clear")).toBeTruthy();
   });
+
+  it("refreshes pending requests manually and shows a stale notice when refresh fails", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/collectors?status=Pending")) {
+          calls += 1;
+          return calls === 1 ? respond([pendingCollector]) : respond({ error: "Management API offline" }, 503);
+        }
+        return respond([]);
+      })
+    );
+
+    renderApprovals({
+      objectId: "approver-1",
+      displayName: "Sam Approver",
+      roles: ["Bower.Approver"],
+      developmentAuthentication: false
+    });
+
+    expect(await screen.findByText("app-syd-01")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+
+    const stale = await screen.findByText(/Could not refresh approvals/i);
+    expect(stale.getAttribute("role")).toBe("status");
+    expect(screen.getByText("app-syd-01")).toBeTruthy();
+  });
+
+  it("disables sibling decision buttons while an approval is in flight", async () => {
+    const secondCollector: Collector = {
+      ...pendingCollector,
+      id: "edge-mel-02",
+      machineName: "app-mel-02"
+    };
+    let resolveApproval: ((response: Response) => void) | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/api/collectors?status=Pending")) {
+          return Promise.resolve(respond([pendingCollector, secondCollector]));
+        }
+        if (url.includes("/api/approvals/edge-syd-01/approve") && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveApproval = resolve;
+          });
+        }
+        return Promise.resolve(respond([]));
+      })
+    );
+
+    renderApprovals({
+      objectId: "approver-1",
+      displayName: "Sam Approver",
+      roles: ["Bower.Approver"],
+      developmentAuthentication: false
+    });
+
+    expect(await screen.findByText("app-syd-01")).toBeTruthy();
+    const reasons = screen.getAllByLabelText("Decision reason");
+    fireEvent.change(reasons[0]!, { target: { value: "Matched change BWR-300" } });
+    const approveButtons = screen.getAllByRole("button", { name: "Approve" });
+    fireEvent.click(approveButtons[0]!);
+
+    await waitFor(() => {
+      const recordingButton = screen.getByRole("button", { name: "Recording…" }) as HTMLButtonElement;
+      const otherApprove = screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+      expect(recordingButton.disabled).toBe(true);
+      expect(otherApprove.disabled).toBe(true);
+    });
+
+    resolveApproval!(respond({ ok: true }));
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe("Recorded approval for app-syd-01.");
+    });
+  });
 });

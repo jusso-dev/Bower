@@ -1,3 +1,5 @@
+using System.Net;
+using System.Security.Authentication;
 using Amazon;
 using Amazon.S3;
 using Amazon.SQS;
@@ -32,7 +34,19 @@ try
     {
         client.BaseAddress = settings.CollectorUrl;
         client.Timeout = TimeSpan.FromSeconds(10);
-    }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+    }).ConfigurePrimaryHttpMessageHandler(() =>
+    {
+        SocketsHttpHandler handler = new()
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return handler;
+    });
     builder.Services.AddSingleton(services => new CollectorClient(
         services.GetRequiredService<IHttpClientFactory>().CreateClient("bower-collector"),
         settings.IngestToken));
@@ -74,7 +88,19 @@ try
             client.BaseAddress = gcp.Endpoint;
             // Pull holds the request open while it waits for messages.
             client.Timeout = TimeSpan.FromSeconds(90);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+        }).ConfigurePrimaryHttpMessageHandler(() =>
+        {
+            SocketsHttpHandler handler = new()
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                AutomaticDecompression = DecompressionMethods.None,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+                ConnectTimeout = TimeSpan.FromSeconds(10)
+            };
+            handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+            return handler;
+        });
         builder.Services.AddSingleton<IHostedService>(services => new CloudForwarderWorker(
             new PubSubMessageSource(
                 services.GetRequiredService<IHttpClientFactory>().CreateClient("pubsub"),

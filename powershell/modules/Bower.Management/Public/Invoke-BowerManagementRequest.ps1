@@ -36,7 +36,7 @@ function Invoke-BowerManagementRequest {
         [string] $Method = 'GET',
 
         [Parameter(Mandatory)]
-        [ValidatePattern('^/[A-Za-z0-9._~%/-]*$')]
+        [ValidatePattern('^/[A-Za-z0-9._~%/-]*\z')]
         [string] $Path,
 
         [AllowNull()]

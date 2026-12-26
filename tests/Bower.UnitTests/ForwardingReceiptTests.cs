@@ -55,6 +55,35 @@ public sealed class ForwardingReceiptTests
         Assert.True(stream.DrainedToEnd);
     }
 
+    [Fact]
+    public async Task CollectorClient_ValidatesArgumentsOriginHeaderAndHandlesInfiniteClientTimeout()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        Assert.Throws<ArgumentNullException>(() => new CollectorClient(null!, null));
+
+        using HttpClient http = new(new Handler("application/json", """{"eventId":"x","decision":"accept","queued":true}"""))
+        {
+            BaseAddress = new Uri("https://collector.invalid/"),
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+        CollectorClient client = new(http, null);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => client.SendAsync(null!, cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.SendAsync("""{"eventId":"x"}""", "cloudwatch-logs\r\nX-Injected: 1", cancellation));
+
+        Assert.Equal(SendOutcome.Accepted, await client.SendAsync("""{"eventId":"x"}""", cancellation));
+
+        string deepJson = new string('{', 24) + new string('}', 24);
+        using HttpClient deepHttp = new(new Handler("application/json", deepJson))
+        {
+            BaseAddress = new Uri("https://collector.invalid/")
+        };
+        Assert.Equal(
+            SendOutcome.InvalidReceipt,
+            await new CollectorClient(deepHttp, null).SendAsync("""{"eventId":"x"}""", cancellation));
+    }
+
     private sealed class StreamHandler(HttpStatusCode status, Stream body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>

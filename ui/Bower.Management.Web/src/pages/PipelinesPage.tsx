@@ -1,4 +1,5 @@
-import { GitBranch } from "lucide-react";
+import { GitBranch, RefreshCw } from "lucide-react";
+import { useRef, useState } from "react";
 import { PipelineFlowDiagram } from "../components/PipelineFlowDiagram";
 import { Page, EmptyState, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
@@ -8,9 +9,26 @@ import { CustomLogWorkbench } from "./CustomLogWorkbench";
 
 export function PipelinesPage() {
   const { canOperate: canEdit } = useAccess();
-  const { data, loading, error, reload } = useResource<PipelineTemplate[]>(
+  const { data, loading, error, refreshError, reload, revalidate } = useResource<PipelineTemplate[]>(
     "/api/pipelines/templates"
   );
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
+
+  async function handleRefresh() {
+    if (refreshInFlight.current || loading) {
+      return;
+    }
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      await revalidate();
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
+  }
+
   return (
     <Page
       title="Pipeline builder"
@@ -22,13 +40,28 @@ export function PipelinesPage() {
           Viewing only. An operator can sample redacted events and generate parser configuration. You can inspect live pipeline counters and read the available templates below.
         </p>}
       </div>
+      {refreshError && data && (
+        <div className="alert section-gap" role="status">
+          Could not refresh pipeline templates: {refreshError}. Showing what was last loaded.
+        </div>
+      )}
       <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
         {(templates) =>
           templates.length ? (
             <section className="section-gap">
               <div className="subsection-heading">
                 <h2>Pipeline templates</h2>
-                <span>{templates.length} available</span>
+                <div className="button-row">
+                  <span>{templates.length} available</span>
+                  <button
+                    className="button button--secondary"
+                    type="button"
+                    disabled={refreshing || loading}
+                    onClick={() => void handleRefresh()}
+                  >
+                    <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh templates"}
+                  </button>
+                </div>
               </div>
               <div className="workbench-grid">
                 {templates.map((template) => (

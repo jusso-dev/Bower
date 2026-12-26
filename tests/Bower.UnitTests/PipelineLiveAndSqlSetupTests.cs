@@ -102,6 +102,17 @@ public sealed class PipelineLiveAndSqlSetupTests
         Assert.Empty(tapBody.Frames);
         Assert.Contains("--source portal", tapBody.Command, StringComparison.Ordinal);
 
+        // Leading hyphens in tap filters are dropped so they cannot inject extra CLI flags.
+        using HttpResponseMessage flagTap = await oper.PostAsJsonAsync(
+            "/api/pipelines/collectors/edge-01/tap",
+            new PipelineTapRequest(Source: "--insecure", EventType: "-x", Limit: 5),
+            cancellation);
+        Assert.Equal(HttpStatusCode.OK, flagTap.StatusCode);
+        PipelineTapResponse flagBody = (await flagTap.Content.ReadFromJsonAsync<PipelineTapResponse>(ManagementApiTests.ApiJson, cancellation))!;
+        Assert.DoesNotContain("--source", flagBody.Command, StringComparison.Ordinal);
+        Assert.DoesNotContain("--event-type", flagBody.Command, StringComparison.Ordinal);
+        Assert.DoesNotContain("--insecure", flagBody.Command, StringComparison.Ordinal);
+
         List<AuditRecord> audits = (await viewer.GetFromJsonAsync<List<AuditRecord>>(
             "/api/audit", ManagementApiTests.ApiJson, cancellation))!;
         Assert.Contains(audits, row => row.Action == "pipeline.tap-sampled" && row.TargetId == "edge-01");

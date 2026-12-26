@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Bower.Contracts;
@@ -36,12 +37,25 @@ public static partial class CollectorApplication
                 {
                     return PackError(413, "pack-record-too-large");
                 }
-                byte[]? buffer = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-                    context.Request.Body, PackRuntime.MaximumRecordBytes, cancellationToken);
+                byte[]? buffer;
+                using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                {
+                    bodyTimeout.CancelAfter(TimeSpan.FromSeconds(30));
+                    try
+                    {
+                        buffer = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                            context.Request.Body, PackRuntime.MaximumRecordBytes, bodyTimeout.Token);
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        return PackError(408, "pack-record-timeout");
+                    }
+                }
                 if (buffer is null)
                 {
                     return PackError(413, "pack-record-too-large");
                 }
+                int bufferLength = buffer.Length;
                 string rawJson;
                 try
                 {
@@ -49,6 +63,10 @@ public static partial class CollectorApplication
                     rawJson = new UTF8Encoding(false, true).GetString(buffer, offset, buffer.Length - offset);
                 }
                 catch (DecoderFallbackException) { return PackError(400, "pack-record-invalid"); }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(buffer);
+                }
 
                 SecurityEventEnvelope? envelope;
                 try
@@ -65,7 +83,7 @@ public static partial class CollectorApplication
                     // policy or the queue, and only the stable code is reported.
                     ProcessingResult quarantined = ProcessingResult.Failed(
                         DecisionAction.Quarantine, exception.Code, ProcessingStage.Transform);
-                    telemetry.Record(quarantined, buffer.Length);
+                    telemetry.Record(quarantined, bufferLength);
                     // Metadata only: stage, action and code. The raw record is never tapped.
                     tap.Publish(quarantined);
                     return Results.Json(

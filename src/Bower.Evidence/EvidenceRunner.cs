@@ -71,6 +71,7 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
     private async Task<(int Status, JsonObject? Body)> SendAsync(
         HttpMethod method, Uri uri, string? token, string? json, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(http);
         using HttpRequestMessage request = new(method, uri);
         if (json is not null)
         {
@@ -79,24 +80,45 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
 
         if (!string.IsNullOrEmpty(token))
         {
+            if (BoundedResponseReader.ContainsControlCharacter(token))
+            {
+                throw new ArgumentException("Ingest token contains invalid control characters.", nameof(token));
+            }
+
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
 
-        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        JsonObject? body = null;
+        TimeSpan timeout = BoundedResponseReader.ResolveTimeout(http);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attemptCts.CancelAfter(timeout);
         try
         {
-            string? raw = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(raw))
+            using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+            JsonObject? body = null;
+            try
             {
-                body = JsonSerializer.Deserialize(raw, EvidenceWebJsonContext.Default.JsonObject);
+                string? raw = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, attemptCts.Token);
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    body = JsonSerializer.Deserialize(raw, EvidenceWebJsonContext.Default.JsonObject);
+                }
             }
-        }
-        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
-        {
-        }
+            catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
+            {
+            }
+            catch (Exception exception) when (!response.IsSuccessStatusCode
+                && !cancellationToken.IsCancellationRequested
+                && exception is IOException or HttpRequestException or OperationCanceledException)
+            {
+                // Preserve non-2xx HTTP status (e.g. 401/403/503) if the error body stalls or resets.
+            }
 
-        return ((int)response.StatusCode, body);
+            return ((int)response.StatusCode, body);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && attemptCts.IsCancellationRequested)
+        {
+            throw BoundedResponseReader.CreateTimeoutException(timeout, exception);
+        }
     }
 }
 
@@ -144,6 +166,13 @@ public sealed partial class EvidenceRunner(
         if (!TableName().IsMatch(options.Table))
         {
             throw new ArgumentException("Table must be a Log Analytics table name such as BowerSecurity_CL.");
+        }
+
+        if (BoundedResponseReader.ContainsControlCharacter(options.ApplicationName)
+            || BoundedResponseReader.ContainsControlCharacter(options.Environment)
+            || (options.WorkspaceId is not null && BoundedResponseReader.ContainsControlCharacter(options.WorkspaceId)))
+        {
+            throw new ArgumentException("Evidence options contain invalid control characters.", nameof(options));
         }
 
         if (!string.Equals(options.ProbeProfile ?? ProbeProfiles.Generic, ProbeProfiles.Generic, StringComparison.Ordinal))
@@ -491,15 +520,20 @@ public sealed partial class EvidenceRunner(
     /// </summary>
     public static SignedEvidence Parse(string json)
     {
+        if (json is not null && json.StartsWith('\uFEFF'))
+        {
+            json = json[1..];
+        }
+
         try
         {
-            SignedEvidence? evidence = JsonSerializer.Deserialize(json, EvidenceJsonContext.Default.SignedEvidence);
+            SignedEvidence? evidence = JsonSerializer.Deserialize(json!, EvidenceJsonContext.Default.SignedEvidence);
             if (evidence?.Bundle is not null)
             {
                 return evidence;
             }
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException or ArgumentNullException)
         {
         }
 
@@ -648,6 +682,6 @@ public sealed partial class EvidenceRunner(
     private static int? ReadInt(JsonObject? properties, string name) =>
         properties?[name] is JsonValue value && value.TryGetValue(out int result) ? result : null;
 
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,62}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,62}\z", RegexOptions.CultureInvariant)]
     private static partial Regex TableName();
 }

@@ -8,6 +8,7 @@ counts, keys of missing events, hashes and settings. Never print private keys, t
 queue payloads.
 """
 import argparse
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -233,7 +234,7 @@ def status_summary():
 def queue_keys(prefix):
     if not QUEUE.exists():
         return set(), set()
-    with sqlite3.connect("file:" + str(QUEUE) + "?mode=ro", uri=True, timeout=30) as db:
+    with contextlib.closing(sqlite3.connect("file:" + str(QUEUE) + "?mode=ro", uri=True, timeout=30)) as db:
         rows = db.execute("select event_id, delivered_at from queue_events where event_id like ?", (prefix + "%",)).fetchall()
     return {r[0] for r in rows}, {r[0] for r in rows if r[1] is not None}
 
@@ -302,7 +303,7 @@ def measure(args):
 def collector_snapshot(args):
     queue = {}
     if QUEUE.exists():
-        with sqlite3.connect("file:" + str(QUEUE) + "?mode=ro", uri=True, timeout=30) as db:
+        with contextlib.closing(sqlite3.connect("file:" + str(QUEUE) + "?mode=ro", uri=True, timeout=30)) as db:
             queue = {"events": db.execute("select count(*) from queue_events").fetchone()[0],
                      "undelivered": db.execute("select count(*) from queue_events where delivered_at is null").fetchone()[0]}
     pid = sh("systemctl", "show", "bower", "--property=MainPID", "--value")

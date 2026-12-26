@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { SourcePlanView } from "../components/SourcePlanView";
@@ -12,9 +12,19 @@ import type { Access, SourceSetupRequestDetail, SourceSetupRequestSummary } from
  * Source setup requests waiting for a decision. The API refuses a decision by the requester
  * (four-eyes); the console says so up front instead of offering a button that cannot work.
  */
-export function SourceSetupApprovals({ access, canApprove }: { access: Access | null; canApprove: boolean }) {
+export function SourceSetupApprovals({
+  access,
+  canApprove,
+  refreshKey = 0,
+  onStatus
+}: {
+  access: Access | null;
+  canApprove: boolean;
+  refreshKey?: number;
+  onStatus?: (message: string) => void;
+}) {
   const [refresh, setRefresh] = useState(0);
-  const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests", refresh);
+  const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests", refresh + refreshKey);
 
   return (
     <section className="sheet section-gap" aria-labelledby="source-approvals-heading">
@@ -22,6 +32,11 @@ export function SourceSetupApprovals({ access, canApprove }: { access: Access | 
         <h2 id="source-approvals-heading">Source setup requests</h2>
         <span>Two people: one asks, another decides</span>
       </div>
+      {requests.refreshError && requests.data && (
+        <div className="alert" role="status">
+          Could not refresh source setup requests: {requests.refreshError}. Showing what was last loaded.
+        </div>
+      )}
       <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
         {(items) => {
           const pending = items.filter((item) => item.status === "pending-review");
@@ -33,7 +48,10 @@ export function SourceSetupApprovals({ access, canApprove }: { access: Access | 
                   id={item.id}
                   access={access}
                   canApprove={canApprove}
-                  onDecided={() => setRefresh((value) => value + 1)}
+                  onDecided={(message) => {
+                    onStatus?.(message);
+                    setRefresh((value) => value + 1);
+                  }}
                 />
               ))}
             </div>
@@ -59,19 +77,24 @@ function SourceSetupApproval({
   id: string;
   access: Access | null;
   canApprove: boolean;
-  onDecided: () => void;
+  onDecided: (message: string) => void;
 }) {
   const api = useApi();
   const request = useResource<SourceSetupRequestDetail>(`/api/sources/requests/${encodeURIComponent(id)}`);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function decide(action: "approve" | "reject") {
+  async function decide(action: "approve" | "reject", label: string) {
+    if (busyInFlight.current || busy) {
+      return;
+    }
     if (!reason.trim()) {
       setError("Enter a reason before recording the decision.");
       return;
     }
+    busyInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -79,10 +102,15 @@ function SourceSetupApproval({
         method: "POST",
         body: JSON.stringify({ reason: reason.trim() })
       });
-      onDecided();
+      onDecided(
+        action === "approve"
+          ? `Recorded approval for ${label}.`
+          : `Recorded rejection for ${label}.`
+      );
     } catch (decisionError) {
       setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
     } finally {
+      busyInFlight.current = false;
       setBusy(false);
     }
   }
@@ -135,7 +163,7 @@ function SourceSetupApproval({
                 className="approval-form"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void decide("approve");
+                  void decide("approve", `${detail.typeTitle} on ${detail.collectorId}`);
                 }}
               >
                 {error && (
@@ -164,7 +192,7 @@ function SourceSetupApproval({
                     className="button button--danger"
                     type="button"
                     disabled={busy}
-                    onClick={() => void decide("reject")}
+                    onClick={() => void decide("reject", `${detail.typeTitle} on ${detail.collectorId}`)}
                   >
                     Reject
                   </button>

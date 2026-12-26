@@ -69,4 +69,15 @@ describe("Guided privacy editor", () => {
     fireEvent.change(screen.getByLabelText("Why this change is needed"), { target: { value: "Needs review" } });
     expect((screen.getByRole("button", { name: "Ask another person to approve" }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("renders non-JSON redacted preview text safely without throwing", async () => {
+    api.mockResolvedValueOnce(result).mockResolvedValueOnce({
+      ...result,
+      preview: { valid: true, redacted: "plain-redacted-text", findings: [], errors: [] }
+    });
+    mount();
+    await screen.findByLabelText("New version");
+    fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+    expect((await screen.findByLabelText("Protected privacy example")).textContent).toBe("plain-redacted-text");
+  });
 });

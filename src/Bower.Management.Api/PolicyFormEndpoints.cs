@@ -234,12 +234,12 @@ internal static class PolicyFormEndpoints
         updatedYaml = originalYaml;
         error = null;
 
-        if (string.IsNullOrWhiteSpace(form.Id) || form.Id.Length > 128
-            || string.IsNullOrWhiteSpace(form.Name) || form.Name.Length > 200
-            || string.IsNullOrWhiteSpace(form.Version) || form.Version.Length > 64
-            || string.IsNullOrWhiteSpace(form.Owner) || form.Owner.Length > 200)
+        if (string.IsNullOrWhiteSpace(form.Id) || form.Id.Length > 128 || form.Id.Any(char.IsControl)
+            || string.IsNullOrWhiteSpace(form.Name) || form.Name.Length > 200 || form.Name.Any(char.IsControl)
+            || string.IsNullOrWhiteSpace(form.Version) || form.Version.Length > 64 || form.Version.Any(char.IsControl)
+            || string.IsNullOrWhiteSpace(form.Owner) || form.Owner.Length > 200 || form.Owner.Any(char.IsControl))
         {
-            error = "Policy id, name, version and owner are required.";
+            error = "Policy id, name, version and owner are required and must not contain control characters.";
             return false;
         }
 
@@ -263,8 +263,9 @@ internal static class PolicyFormEndpoints
             return false;
         }
 
+        string normalizedYaml = originalYaml.StartsWith('\uFEFF') ? originalYaml[1..] : originalYaml;
         YamlStream stream = new();
-        stream.Load(new StringReader(originalYaml));
+        stream.Load(new StringReader(normalizedYaml));
         YamlMappingNode root = (YamlMappingNode)stream.Documents[0].RootNode;
 
         YamlMappingNode metadata = EnsureMapping(root, "metadata");

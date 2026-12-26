@@ -53,6 +53,11 @@ public sealed class RelayDownstreams
             throw new InvalidOperationException(Invalid);
         }
 
+        if (json.Length >= 3 && json[0] == 0xEF && json[1] == 0xBB && json[2] == 0xBF)
+        {
+            json = json[3..];
+        }
+
         try
         {
             using JsonDocument document = JsonDocument.Parse(json.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });

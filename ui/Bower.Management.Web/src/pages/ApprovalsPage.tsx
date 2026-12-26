@@ -1,5 +1,5 @@
-import { CheckCircle2, KeyRound } from "lucide-react";
-import { useState } from "react";
+import { CheckCircle2, KeyRound, RefreshCw } from "lucide-react";
+import { useRef, useState } from "react";
 import { useApi } from "../api";
 import {
   Page,
@@ -18,19 +18,41 @@ import { PackInstallApprovals } from "./PackInstallApprovals";
 export function ApprovalsPage() {
   const api = useApi();
   const [refresh, setRefresh] = useState(0);
+  const [childRefresh, setChildRefresh] = useState(0);
   const pending = useResource<Collector[]>("/api/collectors?status=Pending", refresh);
   const history = useResource<Approval[]>("/api/approvals", refresh);
   const access = useAccess();
   const canApprove = access.canApprove;
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const busyInFlight = useRef(false);
+  const refreshInFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  async function handleRefresh() {
+    if (refreshInFlight.current || refreshing || pending.loading || history.loading) {
+      return;
+    }
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      setChildRefresh((value) => value + 1);
+      await Promise.all([pending.revalidate(), history.revalidate()]);
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
+  }
 
   async function decide(
     formElement: HTMLFormElement,
     collector: Collector,
     action: "approve" | "reject"
   ) {
+    if (busyInFlight.current || busyId !== null) {
+      return;
+    }
     const form = new FormData(formElement);
     const reason = String(form.get("reason") ?? "").trim();
     if (!reason) {
@@ -38,6 +60,7 @@ export function ApprovalsPage() {
       setActionError("Enter a reason before recording the decision.");
       return;
     }
+    busyInFlight.current = true;
     setBusyId(collector.id);
     setActionError(null);
     setStatusMessage(null);
@@ -55,6 +78,7 @@ export function ApprovalsPage() {
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Decision failed.");
     } finally {
+      busyInFlight.current = false;
       setBusyId(null);
     }
   }
@@ -64,6 +88,22 @@ export function ApprovalsPage() {
       title="Enrolment approvals"
       description="A collector cannot heartbeat as active, and a new source cannot be installed, until an authorised approver records a decision."
     >
+      <div className="fleet-updated">
+        <span>Collector enrolments, source setups and pack installs</span>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || pending.loading || history.loading}
+          onClick={() => void handleRefresh()}
+        >
+          <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {(pending.refreshError || history.refreshError) && (
+        <div className="alert" role="status">
+          Could not refresh approvals: {pending.refreshError ?? history.refreshError}
+        </div>
+      )}
       {statusMessage && <div className="alert" role="status">{statusMessage}</div>}
       {actionError && <div className="alert alert--danger" role="alert">{actionError}</div>}
       <ResourceState loading={pending.loading} error={pending.error} data={pending.data} onRetry={() => void pending.reload()}>
@@ -117,14 +157,14 @@ export function ApprovalsPage() {
                       <button
                         className="button button--primary"
                         type="submit"
-                        disabled={busyId === collector.id}
+                        disabled={busyId !== null}
                       >
                         {busyId === collector.id ? "Recording…" : "Approve"}
                       </button>
                       <button
                         className="button button--danger"
                         type="button"
-                        disabled={busyId === collector.id}
+                        disabled={busyId !== null}
                         onClick={(event) => {
                           const form = event.currentTarget.form;
                           if (form) {
@@ -160,9 +200,25 @@ export function ApprovalsPage() {
         }
       </ResourceState>
 
-      <SourceSetupApprovals access={access.data} canApprove={canApprove} />
+      <SourceSetupApprovals
+        access={access.data}
+        canApprove={canApprove}
+        refreshKey={childRefresh}
+        onStatus={(message) => {
+          setActionError(null);
+          setStatusMessage(message);
+        }}
+      />
 
-      <PackInstallApprovals access={access.data} canApprove={canApprove} />
+      <PackInstallApprovals
+        access={access.data}
+        canApprove={canApprove}
+        refreshKey={childRefresh}
+        onStatus={(message) => {
+          setActionError(null);
+          setStatusMessage(message);
+        }}
+      />
 
       <section className="sheet section-gap">
         <div className="section-heading">

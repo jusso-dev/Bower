@@ -152,10 +152,11 @@ public static class PrivacyProfileInspector
     {
         // The strict loader already accepted this document, so it is one well-formed
         // mapping; read only the metadata the loader does not expose.
+        string normalized = content.StartsWith('\uFEFF') ? content[1..] : content;
         YamlStream stream = [];
         try
         {
-            stream.Load(new StringReader(content));
+            stream.Load(new StringReader(normalized));
         }
         catch (YamlDotNet.Core.YamlException)
         {

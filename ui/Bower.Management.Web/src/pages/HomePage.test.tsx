@@ -275,6 +275,25 @@ describe("Home page", () => {
     expect(screen.getByText(/Partly\. 4 of 5/)).toBeTruthy();
     expect(fetch.mock.calls.filter(([input]) => String(input).includes("/api/home"))).toHaveLength(2);
   });
+
+  it("supports manual refresh without waiting for the 60-second timer", async () => {
+    let calls = 0;
+    const fetch = stubHome(() =>
+      calls++ === 0
+        ? json(home)
+        : json({
+            ...home,
+            flow: { ...home.flow, summary: "Yes. All 5 collectors are sending events." }
+          })
+    );
+    renderApp("/");
+
+    expect(await screen.findByText(/Partly\. 4 of 5/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+
+    expect(await screen.findByText(/Yes\. All 5/)).toBeTruthy();
+    expect(fetch.mock.calls.filter(([input]) => String(input).includes("/api/home"))).toHaveLength(2);
+  });
 });
 
 function renderApp(path: string) {

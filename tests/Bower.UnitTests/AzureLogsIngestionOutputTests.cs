@@ -683,6 +683,42 @@ public sealed class AzureLogsIngestionOutputTests
         Assert.Throws<InvalidOperationException>(() => controller.Release());
     }
 
+    [Fact]
+    public async Task Deliver_HandlesDuplicateEventIdsAndValidatesNullAndRelativeEndpoint()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        AzureLogsIngestionOptions baseOptions = new()
+        {
+            Id = "sentinel",
+            Endpoint = new Uri("https://example.ingest.monitor.azure.com"),
+            DcrImmutableId = "dcr-0123456789abcdef0123456789abcdef",
+            StreamName = "Custom-BowerSecurity"
+        };
+
+        Assert.Throws<ArgumentNullException>(() => new AzureLogsIngestionOutput(null!, new ThrowingCredential(null)));
+        Assert.Throws<ArgumentNullException>(() => new AzureLogsIngestionOutput(baseOptions, null!));
+        Assert.Throws<ArgumentException>(() => new AzureLogsIngestionOutput(
+            baseOptions with { Endpoint = new Uri("/relative/path", UriKind.Relative) },
+            new ThrowingCredential(null)));
+
+        using RecordingHandler handler = new(_ => HttpStatusCode.NoContent);
+        using HttpClient httpClient = new(handler);
+        using AzureLogsIngestionOutput output = new(
+            baseOptions,
+            new ThrowingCredential(null),
+            new LogsIngestionClientOptions { Transport = new HttpClientTransport(httpClient) });
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => output.DeliverAsync(null!, cancellationToken));
+
+        QueuedEvent duplicateA = Event("dup-1");
+        QueuedEvent duplicateB = Event("dup-1");
+        DeliveryResult result = await output.DeliverAsync([duplicateA, duplicateB], cancellationToken);
+
+        Assert.Equal(2, result.AcknowledgedEventIds.Count);
+        Assert.Empty(result.Failures);
+        Assert.Equal("azure-logs-ingestion:accepted:owned-batches", result.DestinationAcknowledgement);
+    }
+
     private sealed class ThrowingHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

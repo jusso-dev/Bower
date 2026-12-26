@@ -104,7 +104,8 @@ public static partial class WecRuntimeStatusParser
             currentError = null;
         }
 
-        foreach (string rawLine in output.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
+        string cleaned = output.StartsWith('\uFEFF') ? output[1..] : output;
+        foreach (string rawLine in cleaned.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
         {
             if (string.IsNullOrWhiteSpace(rawLine))
             {
@@ -222,7 +223,7 @@ public static partial class WecRuntimeStatusParser
             _ => "unknown"
         };
 
-    [GeneratedRegex("^[A-Za-z0-9._-]{1,128}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9._-]{1,128}\z")]
     private static partial Regex ValidName();
 }
 

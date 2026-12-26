@@ -33,6 +33,8 @@ public static class PackRuntime
     /// </param>
     public static SecurityEventEnvelope? Parse(CustomLogParserConfiguration parser, string raw, DateTimeOffset evaluationTime)
     {
+        ArgumentNullException.ThrowIfNull(parser);
+        ArgumentNullException.ThrowIfNull(raw);
         if (Encoding.UTF8.GetByteCount(raw) > MaximumRecordBytes)
         {
             throw new InvalidDataException("pack-record-too-large");

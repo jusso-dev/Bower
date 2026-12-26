@@ -1,5 +1,5 @@
 import { Play, Timer } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "../api";
 import { EmptyState, JobStateLabel, Page, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
@@ -41,17 +41,28 @@ export function JobsPage() {
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
+  const refreshInFlight = useRef(false);
+  const runInFlight = useRef(false);
 
   async function refreshAll() {
+    if (refreshInFlight.current) {
+      return;
+    }
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await Promise.all([jobs.revalidate(), collectors.revalidate()]);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   }
 
   async function runNow(id: string) {
+    if (runInFlight.current) {
+      return;
+    }
+    runInFlight.current = true;
     setBusyId(id);
     setMessage(null);
     try {
@@ -64,6 +75,7 @@ export function JobsPage() {
         text: error instanceof Error ? error.message : "Could not queue the job."
       });
     } finally {
+      runInFlight.current = false;
       setBusyId(null);
     }
   }
@@ -155,7 +167,7 @@ export function JobsPage() {
                             <button
                               className="button button--secondary"
                               type="button"
-                              disabled={busyId === job.id}
+                              disabled={busyId !== null}
                               onClick={() => void runNow(job.id)}
                             >
                               <Play aria-hidden="true" />

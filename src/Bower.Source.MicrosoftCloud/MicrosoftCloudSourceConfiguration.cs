@@ -129,35 +129,37 @@ public static class MicrosoftCloudSourceConfigurationLoader
 
     public static MicrosoftCloudSourceConfiguration LoadFile(string path)
     {
-        FileInfo info = new(path);
-        if (!info.Exists)
+        string? json;
+        try
         {
-            throw new FileNotFoundException("Microsoft cloud source configuration file does not exist.", path);
+            json = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumBytes);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new FileNotFoundException("Microsoft cloud source configuration file does not exist.", path, exception);
         }
 
-        if (info.Length > MaximumBytes)
-        {
-            throw new InvalidDataException("Microsoft cloud source configuration file exceeds 256 KiB.");
-        }
-
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        byte[]? bytes = HttpGuardHelpers.ReadBoundedAsync(stream, MaximumBytes, CancellationToken.None).GetAwaiter().GetResult();
-        if (bytes is null)
+        if (json is null)
         {
             throw new InvalidDataException("Microsoft cloud source configuration file exceeds 256 KiB.");
         }
 
-        ReadOnlySpan<byte> span = bytes;
-        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
-        {
-            span = span[3..];
-        }
-
-        return Parse(Encoding.UTF8.GetString(span));
+        return Parse(json);
     }
 
     public static MicrosoftCloudSourceConfiguration Parse(string json)
     {
+        ArgumentNullException.ThrowIfNull(json);
+        if (json.Length > 0 && json[0] == '\uFEFF')
+        {
+            json = json[1..];
+        }
+
+        if (Encoding.UTF8.GetByteCount(json) > MaximumBytes)
+        {
+            throw new InvalidDataException("Microsoft cloud source configuration file exceeds 256 KiB.");
+        }
+
         MicrosoftCloudSourceConfiguration? configuration;
         try
         {
@@ -219,7 +221,7 @@ public static class MicrosoftCloudSourceConfigurationLoader
             throw Invalid(id, "tenantId must be a lowercase GUID.");
         }
 
-        if (input.Route is null || string.IsNullOrWhiteSpace(input.Route.Pack) || input.Route.Parser < 0)
+        if (input.Route is null || string.IsNullOrWhiteSpace(input.Route.Pack) || input.Route.Pack.Any(char.IsControl) || input.Route.Parser < 0)
         {
             throw Invalid(id, "route needs a pack and a parser index of 0 or more.");
         }
@@ -231,7 +233,9 @@ public static class MicrosoftCloudSourceConfigurationLoader
                 throw Invalid(id, "credential.clientId must be a GUID.");
             }
 
-            if (string.IsNullOrWhiteSpace(credential.CertificatePath) || !Path.IsPathFullyQualified(credential.CertificatePath))
+            if (string.IsNullOrWhiteSpace(credential.CertificatePath)
+                || credential.CertificatePath.Any(char.IsControl)
+                || !Path.IsPathFullyQualified(credential.CertificatePath))
             {
                 throw Invalid(id, "credential.certificatePath must be an absolute path to a PEM or PFX certificate with its private key.");
             }

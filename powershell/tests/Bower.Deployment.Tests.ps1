@@ -190,13 +190,21 @@ Describe 'Deploy-BowerAzureFunction' {
         Should -Invoke -ModuleName Bower.Deployment Invoke-BowerCli -Times 1 -Exactly -ParameterFilter { Test-ArgumentSequence $ArgumentList @('deployment', 'group', 'create') }
     }
 
-    It 'validates resource IDs and the ingestion endpoint' {
+    It 'validates resource IDs, ingestion endpoint query/fragment and oversized producer scopes' {
         $bad = $script:FunctionParameters.Clone()
         $bad.DcrResourceId = '/subscriptions/x/resourceGroups/rg'
         { Deploy-BowerAzureFunction @bad } | Should -Throw
         $bad = $script:FunctionParameters.Clone()
         $bad.LogsIngestionEndpoint = 'http://dce.example'
         { Deploy-BowerAzureFunction @bad } | Should -Throw '*https*'
+        $bad = $script:FunctionParameters.Clone()
+        $bad.LogsIngestionEndpoint = 'https://bower-dce.australiaeast-1.ingest.monitor.azure.com/?sig=abc'
+        { Deploy-BowerAzureFunction @bad } | Should -Throw '*query or fragment*'
+        $oversizedScopes = Join-Path $TestDrive 'oversized-scopes.json'
+        [System.IO.File]::WriteAllText($oversizedScopes, ('[' + (' ' * 270000) + ']'))
+        $bad = $script:FunctionParameters.Clone()
+        $bad.ProducerScopesPath = $oversizedScopes
+        { Deploy-BowerAzureFunction @bad } | Should -Throw '*256 KiB*'
     }
 
     It 'explains how to proceed when the default template is not present' {
@@ -323,7 +331,7 @@ Describe 'New-BowerEntraApplication' {
         Should -Invoke -ModuleName Bower.Deployment Invoke-BowerGraphCommand -Times 0
     }
 
-    It 'refuses manifests that carry secrets' {
+    It 'refuses manifests that carry secrets or are not JSON objects' {
         $directory = Join-Path $TestDrive 'entra'
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
         Copy-Item -Path (Join-Path $script:RepositoryRoot 'deploy/entra/spa-app-manifest.json') -Destination $directory
@@ -331,6 +339,9 @@ Describe 'New-BowerEntraApplication' {
         $api.passwordCredentials = @(@{ displayName = 'secret' })
         $api | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $directory 'api-app-manifest.json')
         { New-BowerEntraApplication -RedirectUri https://bower.example.gov.au -ManifestDirectory $directory } | Should -Throw '*never carry client secrets*'
+
+        Set-Content -LiteralPath (Join-Path $directory 'api-app-manifest.json') -Value '[]'
+        { New-BowerEntraApplication -RedirectUri https://bower.example.gov.au -ManifestDirectory $directory } | Should -Throw '*JSON object*'
     }
 }
 

@@ -198,9 +198,14 @@ public static class ServiceBusEnvelopeCodec
         return (envelope, bytes);
     }
 
-    public static bool TryDecode(BinaryData body, int maxBytes, out ServiceBusQueuedEnvelope? envelope)
+    public static bool TryDecode(BinaryData? body, int maxBytes, out ServiceBusQueuedEnvelope? envelope)
     {
         envelope = null;
+        if (body is null)
+        {
+            return false;
+        }
+
         ReadOnlyMemory<byte> memory = body.ToMemory();
         if (memory.Length == 0 || memory.Length > maxBytes)
         {
@@ -269,6 +274,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
     private readonly ServiceBusSender sender;
     private readonly ServiceBusAdministrationClient adminClient;
     private readonly TimeProvider clock;
+    private int disposed;
 
     public AzureServiceBusIngestBroker(
         string fullyQualifiedNamespace,
@@ -478,14 +484,15 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         Dictionary<string, int> reasons = new(StringComparer.Ordinal);
         foreach (ServiceBusReceivedMessage message in peeked)
         {
-            string reason = string.IsNullOrWhiteSpace(message.DeadLetterReason) ? "unknown" : message.DeadLetterReason;
+            string reason = SanitizeMetadataText(message.DeadLetterReason, 256, "unknown");
             reasons[reason] = reasons.TryGetValue(reason, out int current) ? current + 1 : 1;
 
             string? eventId = ReadSafeProperty(message, PropertyEventId, 128);
             string? eventType = ReadSafeProperty(message, PropertyEventType, 128);
+            string messageId = SanitizeMetadataText(message.MessageId, ServiceBusEnvelopeCodec.MaximumServiceBusMessageIdLength, string.Empty);
             items.Add(new DeadLetterMessageMetadata(
                 message.SequenceNumber,
-                message.MessageId ?? string.Empty,
+                messageId,
                 eventId,
                 eventType,
                 reason,
@@ -574,10 +581,46 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         target[PropertyOriginalSequenceNumber] = sequenceNumber;
     }
 
+    internal static string SanitizeMetadataText(string? value, int maxLength, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return fallback;
+        }
+
+        string trimmed = value.Trim();
+        StringBuilder cleaned = new(Math.Min(trimmed.Length, maxLength));
+        bool lastWasSpace = false;
+        foreach (char character in trimmed)
+        {
+            if (cleaned.Length >= maxLength)
+            {
+                break;
+            }
+
+            if (char.IsControl(character))
+            {
+                if (!lastWasSpace && cleaned.Length > 0)
+                {
+                    cleaned.Append(' ');
+                    lastWasSpace = true;
+                }
+
+                continue;
+            }
+
+            cleaned.Append(character);
+            lastWasSpace = character == ' ';
+        }
+
+        string result = cleaned.ToString().Trim();
+        return result.Length == 0 ? fallback : result;
+    }
+
     private static string? ReadSafeProperty(ServiceBusReceivedMessage message, string key, int maxLength)
     {
         if (message.ApplicationProperties.TryGetValue(key, out object? raw) && raw is string text
-            && text.Length > 0 && text.Length <= maxLength)
+            && text.Length > 0 && text.Length <= maxLength && !text.Any(char.IsControl))
         {
             return text;
         }
@@ -587,8 +630,19 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
 
     public async ValueTask DisposeAsync()
     {
-        await sender.DisposeAsync();
-        await client.DisposeAsync();
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await sender.DisposeAsync();
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
     }
 }
 

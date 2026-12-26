@@ -46,10 +46,23 @@ public sealed class CronSchedule
 
     public string Expression { get; }
 
+    public const int MaximumExpressionLength = 256;
+
     public static CronSchedule Parse(string expression)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(expression);
-        string[] fields = expression.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (expression.Length > MaximumExpressionLength)
+        {
+            throw new FormatException($"Cron expression exceeds {MaximumExpressionLength} characters.");
+        }
+
+        if (expression.Any(char.IsControl))
+        {
+            throw new FormatException("Cron expression cannot contain control characters.");
+        }
+
+        string trimmed = expression.Trim();
+        string[] fields = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (fields.Length != 5)
         {
             throw new FormatException("A cron expression needs five fields: minute hour day month weekday.");
@@ -80,11 +93,16 @@ public sealed class CronSchedule
     public DateTimeOffset GetNextOccurrence(DateTimeOffset after)
     {
         DateTime utc = after.UtcDateTime;
+        if (utc > DateTime.MaxValue.AddMinutes(-1))
+        {
+            throw new InvalidOperationException($"Cron expression '{Expression}' never matches.");
+        }
+
         DateTime candidate = new DateTime(utc.Year, utc.Month, utc.Day, utc.Hour, utc.Minute, 0, DateTimeKind.Utc)
             .AddMinutes(1);
         // Every valid expression matches within a leap-year span, including 29 February across
         // non-leap century years (for example 2096 to 2104, an eight-year gap).
-        DateTime limit = candidate.AddYears(9);
+        DateTime limit = candidate > DateTime.MaxValue.AddYears(-9) ? DateTime.MaxValue : candidate.AddYears(9);
         while (candidate < limit)
         {
             if ((months & (1 << candidate.Month)) == 0)

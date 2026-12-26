@@ -11,6 +11,8 @@ namespace Bower.YamlShared;
 /// </summary>
 internal static class YamlAliasGuard
 {
+    private const int MaximumNestingDepth = 64;
+
     public static void RequireBoundedAliases(
         string yaml,
         int maximumAliases,
@@ -18,7 +20,7 @@ internal static class YamlAliasGuard
         int maximumExpandedEvents)
     {
         Parser parser = new(new StringReader(yaml));
-        Dictionary<string, (long Bytes, int Events)> anchors = new(StringComparer.Ordinal);
+        Dictionary<string, (long Bytes, long Events)> anchors = new(StringComparer.Ordinal);
         Stack<AnchorFrame> frames = new();
         int aliases = 0;
         long totalEvents = 0;
@@ -31,10 +33,20 @@ internal static class YamlAliasGuard
             {
                 case MappingStart map:
                     frames.Push(new AnchorFrame(map.Anchor.IsEmpty ? null : map.Anchor.Value, 0, 1));
+                    if (frames.Count > MaximumNestingDepth)
+                    {
+                        throw new YamlException(map.Start, map.End, "YAML nesting depth exceeds allowed bounds.");
+                    }
+
                     totalEvents++;
                     break;
                 case SequenceStart seq:
                     frames.Push(new AnchorFrame(seq.Anchor.IsEmpty ? null : seq.Anchor.Value, 0, 1));
+                    if (frames.Count > MaximumNestingDepth)
+                    {
+                        throw new YamlException(seq.Start, seq.End, "YAML nesting depth exceeds allowed bounds.");
+                    }
+
                     totalEvents++;
                     break;
                 case MappingEnd or SequenceEnd:
@@ -70,15 +82,15 @@ internal static class YamlAliasGuard
                     {
                         AnchorFrame parent = frames.Peek();
                         parent.Bytes += bytes;
-                        parent.Events++;
+                        parent.Events += 1;
                     }
 
                     break;
                 case AnchorAlias alias:
                     aliases++;
-                    (long aliasBytes, int aliasEvents) = anchors.TryGetValue(alias.Value.Value, out (long Bytes, int Events) cost)
+                    (long aliasBytes, long aliasEvents) = anchors.TryGetValue(alias.Value.Value, out (long Bytes, long Events) cost)
                         ? cost
-                        : (1L, 1);
+                        : (1L, 1L);
                     totalBytes += aliasBytes;
                     totalEvents += aliasEvents;
                     if (frames.Count > 0)
@@ -106,10 +118,10 @@ internal static class YamlAliasGuard
         }
     }
 
-    private sealed class AnchorFrame(string? anchor, long bytes, int events)
+    private sealed class AnchorFrame(string? anchor, long bytes, long events)
     {
         public string? Anchor { get; } = anchor;
         public long Bytes { get; set; } = bytes;
-        public int Events { get; set; } = events;
+        public long Events { get; set; } = events;
     }
 }

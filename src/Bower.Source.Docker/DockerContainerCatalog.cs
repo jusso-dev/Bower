@@ -10,7 +10,7 @@ public sealed record DockerContainer(
     string Directory,
     IReadOnlyDictionary<string, string> Labels)
 {
-    public string ShortId => Id[..12];
+    public string ShortId => Id.Length <= 12 ? Id : Id[..12];
 
     public string LogPath => Path.Combine(Directory, $"{Id}-json.log");
 }
@@ -38,6 +38,8 @@ public static class DockerContainerCatalog
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.Root);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.OptInLabel);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumContainers, 0);
         if (!System.IO.Directory.Exists(options.Root))
         {
             throw new DirectoryNotFoundException(
@@ -142,36 +144,44 @@ public static class DockerContainerCatalog
             return null;
         }
 
-        string name = ReadString(root, "Name")?.TrimStart('/') ?? id[..12];
-        string image = settings.ValueKind == JsonValueKind.Object
-            ? ReadString(settings, "Image") ?? "unknown"
-            : "unknown";
+        string? rawName = ReadString(root, "Name")?.TrimStart('/').Trim();
+        string name = string.IsNullOrWhiteSpace(rawName) || rawName.Any(char.IsControl)
+            ? id[..12]
+            : rawName;
+        string? rawImage = settings.ValueKind == JsonValueKind.Object
+            ? ReadString(settings, "Image")?.Trim()
+            : null;
+        string image = string.IsNullOrWhiteSpace(rawImage) || rawImage.Any(char.IsControl)
+            ? "unknown"
+            : rawImage;
         return new DockerContainer(id, Bound(name, 128), Bound(image, 256), directory, labels);
     }
 
     private static JsonElement? ReadJson(string path)
     {
-        FileInfo file = new(path);
-        if (!file.Exists || file.Length > MaximumMetadataBytes)
-        {
-            return null;
-        }
-
         try
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.CanSeek && stream.Length > MaximumMetadataBytes)
+            {
+                return null;
+            }
+
             byte[]? bytes = ReadBoundedBytes(stream, MaximumMetadataBytes);
             if (bytes is null)
             {
                 return null;
             }
 
-            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
+            ReadOnlyMemory<byte> payload = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+                ? bytes.AsMemory(3)
+                : bytes;
+            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
             return document.RootElement.Clone();
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
-            // Docker rewrites metadata atomically, but tolerate a racing or unreadable file.
+            // Docker rewrites metadata atomically, but tolerate a racing, missing or unreadable file.
             return null;
         }
     }

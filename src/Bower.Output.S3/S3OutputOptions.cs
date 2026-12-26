@@ -127,7 +127,7 @@ public sealed partial record S3OutputOptions
                 "starting and ending with a letter or digit, without dots or reserved prefixes and suffixes.");
         }
 
-        if (!RegionPattern().IsMatch(Region))
+        if (string.IsNullOrEmpty(Region) || !RegionPattern().IsMatch(Region))
         {
             throw new InvalidOperationException("BOWER_S3_REGION must be an AWS region such as ap-southeast-2.");
         }
@@ -245,19 +245,19 @@ public sealed partial record S3OutputOptions
         : string.Equals(value, "false", StringComparison.OrdinalIgnoreCase) ? false
         : throw new InvalidOperationException($"{name} must be true or false.");
 
-    [GeneratedRegex("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z", RegexOptions.CultureInvariant)]
     private static partial Regex BucketPattern();
 
-    [GeneratedRegex("^[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}\z", RegexOptions.CultureInvariant)]
     private static partial Regex RegionPattern();
 
-    [GeneratedRegex("^[0-9]{12}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9]{12}\z", RegexOptions.CultureInvariant)]
     private static partial Regex AccountPattern();
 
     // No * ? $ { }: the prefix becomes an IAM resource ARN, where they are wildcards or variables.
-    [GeneratedRegex("^[A-Za-z0-9!_.'()=/-]+$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9!_.'()=/-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex PrefixPattern();
 
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex CollectorIdPattern();
 }

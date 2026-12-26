@@ -31,21 +31,28 @@ public static class ManagedEndpointControlVerifier
     public const string ProducerScopesKind = "bower.producer-scopes/v1";
     public const string EndpointConfigKind = "bower.collector-endpoint-config/v1";
 
+    public const int MaximumDocumentBytes = 1_048_576;
+
     public static VerifiedProducerScopeDeployment? VerifyProducerScopes(
         ReadOnlySpan<byte> utf8Document,
         string collectorId,
         IReadOnlyList<string> trustedPublicKeyPems,
         DateTimeOffset now)
     {
-        if (trustedPublicKeyPems.Count == 0 || utf8Document.IsEmpty)
+        if (trustedPublicKeyPems.Count == 0 || utf8Document.IsEmpty || utf8Document.Length > MaximumDocumentBytes)
         {
             return null;
+        }
+
+        if (utf8Document.Length >= 3 && utf8Document[0] == 0xEF && utf8Document[1] == 0xBB && utf8Document[2] == 0xBF)
+        {
+            utf8Document = utf8Document[3..];
         }
 
         JsonObject? root;
         try
         {
-            root = JsonNode.Parse(utf8Document) as JsonObject;
+            root = JsonNode.Parse(utf8Document, documentOptions: new JsonDocumentOptions { MaxDepth = 64 }) as JsonObject;
         }
         catch (JsonException)
         {
@@ -113,15 +120,20 @@ public static class ManagedEndpointControlVerifier
         IReadOnlyList<string> trustedPublicKeyPems,
         DateTimeOffset now)
     {
-        if (trustedPublicKeyPems.Count == 0 || utf8Document.IsEmpty)
+        if (trustedPublicKeyPems.Count == 0 || utf8Document.IsEmpty || utf8Document.Length > MaximumDocumentBytes)
         {
             return null;
+        }
+
+        if (utf8Document.Length >= 3 && utf8Document[0] == 0xEF && utf8Document[1] == 0xBB && utf8Document[2] == 0xBF)
+        {
+            utf8Document = utf8Document[3..];
         }
 
         JsonObject? root;
         try
         {
-            root = JsonNode.Parse(utf8Document) as JsonObject;
+            root = JsonNode.Parse(utf8Document, documentOptions: new JsonDocumentOptions { MaxDepth = 64 }) as JsonObject;
         }
         catch (JsonException)
         {

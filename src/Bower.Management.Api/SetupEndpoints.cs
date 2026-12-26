@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Bower.Dcr;
 using Bower.Evidence;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Bower.Management.Api;
 
@@ -19,6 +20,7 @@ public sealed record SetupEnvironment(bool DevelopmentAuthentication, string? Te
 internal static partial class SetupEndpoints
 {
     private const int ListedCollectors = 5;
+    private const long BodyLimit = 16 * 1024;
 
     public static void Map(RouteGroupBuilder api)
     {
@@ -70,6 +72,7 @@ internal static partial class SetupEndpoints
                         clock.GetUtcNow(), cancellationToken);
                     return Results.Ok((await store.GetSetupStateAsync(cancellationToken)).Destination);
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapPost(
@@ -77,6 +80,7 @@ internal static partial class SetupEndpoints
                 (ClaimsPrincipal user, ManagementStore store, SetupCanaryOptions options, ISetupEvidenceClientFactory factory,
                     TimeProvider clock, ILoggerFactory loggers, CancellationToken cancellationToken) =>
                     CheckDestinationAsync(user, store, options, factory, clock, loggers, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapGet(
@@ -104,6 +108,7 @@ internal static partial class SetupEndpoints
                         clock.GetUtcNow(), cancellationToken);
                     return Results.Ok((await store.GetSetupStateAsync(cancellationToken)).Probe);
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapPost(
@@ -155,6 +160,7 @@ internal static partial class SetupEndpoints
                         return Results.Conflict(new ErrorResponse("A test event is already in progress. Wait for it to finish."));
                     }
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapGet(
@@ -539,19 +545,19 @@ internal static partial class SetupEndpoints
 
     // Resource group names cannot start with '.', so no path segment can be '.' or '..'.
     [GeneratedRegex(
-        @"^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9_()-][A-Za-z0-9._()-]{0,89}/providers/Microsoft\.OperationalInsights/workspaces/[A-Za-z0-9][A-Za-z0-9-]{2,62}$",
+        @"^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9_()-][A-Za-z0-9._()-]{0,89}/providers/Microsoft\.OperationalInsights/workspaces/[A-Za-z0-9][A-Za-z0-9-]{2,62}\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex WorkspaceResourceIdPattern();
 
     [GeneratedRegex(
-        @"^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9_()-][A-Za-z0-9._()-]{0,89}/providers/Microsoft\.Insights/dataCollectionRules/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+        @"^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9_()-][A-Za-z0-9._()-]{0,89}/providers/Microsoft\.Insights/dataCollectionRules/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex DcrResourceIdPattern();
 
     // The same rule EvidenceRunner applies to --table.
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,62}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,62}\z", RegexOptions.CultureInvariant)]
     private static partial Regex TablePattern();
 
-    [GeneratedRegex("^[0-9a-f]{32}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9a-f]{32}\z", RegexOptions.CultureInvariant)]
     private static partial Regex RunIdPattern();
 }

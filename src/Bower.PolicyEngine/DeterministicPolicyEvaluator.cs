@@ -225,6 +225,7 @@ public sealed class DeterministicPolicyEvaluator : ITelemetryPolicyEvaluator
     {
         EventResult.Success => "success",
         EventResult.Failure => "failure",
+        EventResult.Denied => "denied",
         EventResult.Unknown => "unknown",
         _ => result.ToString().ToLowerInvariant()
     };

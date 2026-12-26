@@ -345,16 +345,16 @@ internal sealed partial class SyslogSourceSetup : SourceSetupType
         }
     };
 
-    [GeneratedRegex("^[a-z0-9-]{1,63}$")]
+    [GeneratedRegex(@"^[a-z0-9-]{1,63}\z")]
     private static partial Regex ListenerPattern();
 
-    [GeneratedRegex("^[A-Za-z0-9._/-]{1,48}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9._/-]{1,48}\z")]
     private static partial Regex AppNamePattern();
 
-    [GeneratedRegex("^[A-Za-z0-9._:-]{1,255}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9._:-]{1,255}\z")]
     internal static partial Regex HostPattern();
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,63}$")]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,63}\z")]
     private static partial Regex PackPattern();
 }
 
@@ -484,10 +484,10 @@ internal sealed partial class DockerSourceSetup : SourceSetupType
         }
     };
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9_.-]{0,62}$")]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9_.-]{0,62}\z")]
     private static partial Regex ServicePattern();
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9./:@_-]{0,255}$")]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9./:@_-]{0,255}\z")]
     private static partial Regex ImagePattern();
 }
 
@@ -610,10 +610,10 @@ internal sealed partial class AwsSourceSetup : SourceSetupType
         }
     };
 
-    [GeneratedRegex("^https://sqs\\.(?<region>[a-z]{2}(-[a-z]+)+-[0-9])\\.amazonaws\\.com/[0-9]{12}/[A-Za-z0-9_-]{1,80}(\\.fifo)?$")]
+    [GeneratedRegex(@"^https://sqs\.(?<region>[a-z]{2}(-[a-z]+)+-[0-9])\.amazonaws\.com/[0-9]{12}/[A-Za-z0-9_-]{1,80}(\.fifo)?\z")]
     private static partial Regex QueuePattern();
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\z")]
     private static partial Regex BucketPattern();
 }
 
@@ -727,7 +727,7 @@ internal sealed partial class GcpSourceSetup : SourceSetupType
         ["attributes"] = new JsonObject { ["gcp.status"] = "PERMISSION_DENIED" }
     };
 
-    [GeneratedRegex("^projects/(?<project>[a-z][a-z0-9-]{4,28}[a-z0-9])/subscriptions/[A-Za-z][A-Za-z0-9._~-]{2,254}$")]
+    [GeneratedRegex(@"^projects/(?<project>[a-z][a-z0-9-]{4,28}[a-z0-9])/subscriptions/[A-Za-z][A-Za-z0-9._~-]{2,254}\z")]
     private static partial Regex SubscriptionPattern();
 }
 
@@ -870,7 +870,7 @@ internal sealed partial class AmaSourceSetup : SourceSetupType
         ["attributes"] = new JsonObject { ["ama.delivery"] = values["delivery"] }
     };
 
-    [GeneratedRegex("^[A-Za-z][A-Za-z0-9_]{0,41}_CL$")]
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,41}_CL\z")]
     private static partial Regex TablePattern();
 }
 

@@ -1,3 +1,4 @@
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -118,15 +119,25 @@ internal sealed class SetupEvidenceClientFactory : ISetupEvidenceClientFactory, 
 {
     // Each collector, query and ARM request times out after 30 seconds, as in the CLI.
     // Disable redirects so bearer tokens can never follow a redirect to another host.
-    private readonly HttpClient http = new(new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-    })
+    private readonly HttpClient http = new(CreateHttpHandler())
     {
         Timeout = TimeSpan.FromSeconds(30)
     };
+    private int disposed;
+
+    internal static SocketsHttpHandler CreateHttpHandler()
+    {
+        SocketsHttpHandler handler = new()
+        {
+            AllowAutoRedirect = false,
+            AutomaticDecompression = System.Net.DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            UseCookies = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+        };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return handler;
+    }
 
     public SetupEvidenceClients Create(SetupCanaryOptions options)
     {
@@ -141,7 +152,13 @@ internal sealed class SetupEvidenceClientFactory : ISetupEvidenceClientFactory, 
             credential is null ? null : new ArmReader(http, credential));
     }
 
-    public void Dispose() => http.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            http.Dispose();
+        }
+    }
 }
 
 /// <summary>Fixed, plain-English text for each outcome. Raw Azure and framework detail stays server side.</summary>
@@ -329,6 +346,10 @@ internal sealed partial class SetupCanaryService(
         try
         {
             token = await ReadBoundedAsync(options.IngestTokenFile!, SetupCanaryOptions.MaximumTokenBytes, cancellationToken);
+            if (token.Any(char.IsControl))
+            {
+                throw new InvalidDataException("Ingest token must not contain control characters.");
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
         {

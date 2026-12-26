@@ -87,7 +87,7 @@ function New-BowerPolicy {
     [OutputType([string], [System.IO.FileInfo])]
     param(
         [Parameter(Mandatory)]
-        [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')]
+        [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z')]
         [string] $Id,
 
         [Parameter(Mandatory)]
@@ -95,7 +95,7 @@ function New-BowerPolicy {
         [string] $Name,
 
         [Parameter(Mandatory)]
-        [ValidatePattern('^\d+\.\d+\.\d+$')]
+        [ValidatePattern('^\d+\.\d+\.\d+\z')]
         [string] $Version,
 
         [Parameter(Mandatory)]
@@ -103,23 +103,23 @@ function New-BowerPolicy {
         [string] $Owner,
 
         [ValidateCount(1, 64)]
-        [ValidatePattern('^[a-z0-9][a-z0-9._-]{0,127}$')]
+        [ValidatePattern('^[a-z0-9][a-z0-9._-]{0,127}\z')]
         [string[]] $EventCategory,
 
         [ValidateCount(1, 64)]
-        [ValidatePattern('^[a-z0-9][a-z0-9._-]{0,127}$')]
+        [ValidatePattern('^[a-z0-9][a-z0-9._-]{0,127}\z')]
         [string[]] $EventType,
 
         [ValidateCount(1, 64)]
-        [ValidatePattern('^[A-Za-z][A-Za-z0-9.]{0,127}$')]
+        [ValidatePattern('^[A-Za-z][A-Za-z0-9.]{0,127}\z')]
         [string[]] $RequiredField,
 
         [ValidateCount(1, 64)]
-        [ValidatePattern('^[A-Za-z][A-Za-z0-9.]{0,127}$')]
+        [ValidatePattern('^[A-Za-z][A-Za-z0-9.]{0,127}\z')]
         [string[]] $AtLeastOne,
 
         [ValidateCount(1, 64)]
-        [ValidatePattern('^[A-Za-z][A-Za-z0-9.]{0,127}$')]
+        [ValidatePattern('^[A-Za-z][A-Za-z0-9.]{0,127}\z')]
         [string[]] $RecommendedField,
 
         [ValidateSet('accept', 'redact-and-accept', 'reject', 'quarantine', 'sample', 'aggregate', 'dead-letter')]

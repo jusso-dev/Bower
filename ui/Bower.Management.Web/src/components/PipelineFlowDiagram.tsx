@@ -1,5 +1,5 @@
 import { Activity, ArrowRight, Eye, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "../api";
 import { EmptyState, ResourceState } from "./ui";
 import { useResource } from "../hooks/useResource";
@@ -7,16 +7,38 @@ import { formatDate, shortHash } from "../lib/format";
 import type { CollectorPipelineFlow, PipelineTapResponse } from "../types";
 
 export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
-  const [refresh, setRefresh] = useState(0);
-  const flows = useResource<CollectorPipelineFlow[]>("/api/pipelines/live", refresh);
+  const flows = useResource<CollectorPipelineFlow[]>("/api/pipelines/live");
   const [selectedCollectorId, setSelectedCollectorId] = useState<string>("");
   const [selectedStageId, setSelectedStageId] = useState<string>("collect");
   const [tapResult, setTapResult] = useState<PipelineTapResponse | null>(null);
   const [tapBusy, setTapBusy] = useState(false);
   const [tapError, setTapError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
+  const tapInFlight = useRef(false);
+  const tapGeneration = useRef(0);
   const api = useApi();
 
+  async function refreshFlow() {
+    if (refreshInFlight.current) {
+      return;
+    }
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      await flows.revalidate();
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
+  }
+
   async function runTap(collectorId: string) {
+    if (tapInFlight.current) {
+      return;
+    }
+    const generation = tapGeneration.current;
+    tapInFlight.current = true;
     setTapBusy(true);
     setTapError(null);
     try {
@@ -27,11 +49,18 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
           body: JSON.stringify({ limit: 10 })
         }
       );
-      setTapResult(response);
+      if (tapGeneration.current === generation) {
+        setTapResult(response);
+      }
     } catch (error) {
-      setTapError(error instanceof Error ? error.message : "Could not sample events.");
+      if (tapGeneration.current === generation) {
+        setTapError(error instanceof Error ? error.message : "Could not sample events.");
+      }
     } finally {
-      setTapBusy(false);
+      if (tapGeneration.current === generation) {
+        tapInFlight.current = false;
+        setTapBusy(false);
+      }
     }
   }
 
@@ -47,14 +76,21 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
         <button
           type="button"
           className="button button--secondary"
-          onClick={() => setRefresh((n) => n + 1)}
+          disabled={refreshing || flows.loading}
+          onClick={() => void refreshFlow()}
         >
           <RefreshCw aria-hidden="true" />
-          Refresh flow
+          {refreshing ? "Refreshing…" : "Refresh flow"}
         </button>
       </div>
 
       <div className="sheet-body">
+        {flows.refreshError && flows.data && (
+          <div className="alert" role="status">
+            <strong>Live pipeline flow may be out of date.</strong>{" "}
+            <span>Could not refresh ({flows.refreshError}). Showing the last loaded snapshot.</span>
+          </div>
+        )}
         <ResourceState loading={flows.loading} error={flows.error} data={flows.data} onRetry={() => void flows.reload()}>
           {(items) => {
             if (!items.length) {
@@ -88,6 +124,9 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                       id="pipeline-collector-select"
                       value={active.collectorId}
                       onChange={(event) => {
+                        tapGeneration.current += 1;
+                        tapInFlight.current = false;
+                        setTapBusy(false);
                         setSelectedCollectorId(event.target.value);
                         setTapResult(null);
                         setTapError(null);

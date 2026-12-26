@@ -69,6 +69,7 @@ internal static class SourceSetupEndpoints
                 (string id, ApprovalRequest request, ClaimsPrincipal user, ManagementStore store,
                     TimeProvider clock, CancellationToken cancellationToken) =>
                     ReviewAsync(id, true, request, user, store, clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Approve");
 
         api.MapPost(
@@ -76,6 +77,7 @@ internal static class SourceSetupEndpoints
                 (string id, ApprovalRequest request, ClaimsPrincipal user, ManagementStore store,
                     TimeProvider clock, CancellationToken cancellationToken) =>
                     ReviewAsync(id, false, request, user, store, clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Approve");
 
         api.MapGet(

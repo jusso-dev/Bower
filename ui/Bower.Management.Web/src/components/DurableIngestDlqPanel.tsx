@@ -1,5 +1,5 @@
 import { RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ApiError, useApi } from "../api";
 import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
@@ -17,8 +17,11 @@ export function DurableIngestDlqPanel() {
   const [reasonFilter, setReasonFilter] = useState("");
   const [justification, setJustification] = useState("");
   const [replaying, setReplaying] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [feedback, setFeedback] = useState<{ heading: string; detail: string } | null>(null);
   const [replayError, setReplayError] = useState<string | null>(null);
+  const replayInFlight = useRef(false);
+  const refreshInFlight = useRef(false);
 
   const toggleSequence = useCallback((sequenceNumber: number) => {
     setSelected((current) =>
@@ -37,15 +40,35 @@ export function DurableIngestDlqPanel() {
   const visibleItems = reasonFilter
     ? snapshot.items.filter((item) => item.reason === reasonFilter)
     : snapshot.items;
+  const visibleSequences = new Set(visibleItems.map((item) => item.sequenceNumber));
+  const activeSelected = selected.filter((sequenceNumber) => visibleSequences.has(sequenceNumber));
+
+  async function refreshQueue() {
+    if (refreshInFlight.current) {
+      return;
+    }
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      await dlq.revalidate();
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
+  }
 
   async function handleReplay(event: React.FormEvent) {
     event.preventDefault();
+    if (replayInFlight.current) {
+      return;
+    }
     const trimmed = justification.trim();
     if (trimmed.length < 3) {
       setReplayError("Enter a short justification (at least 3 characters) for the audit log.");
       return;
     }
 
+    replayInFlight.current = true;
     setReplaying(true);
     setReplayError(null);
     setFeedback(null);
@@ -53,9 +76,9 @@ export function DurableIngestDlqPanel() {
       const result = await api<DurableIngestReplayResponse>("/api/durable-ingest/dead-letters/replay", {
         method: "POST",
         body: JSON.stringify({
-          sequenceNumbers: selected.length > 0 ? selected : null,
+          sequenceNumbers: activeSelected.length > 0 ? activeSelected : null,
           reason: reasonFilter || null,
-          maxCount: selected.length > 0 ? selected.length : 50,
+          maxCount: activeSelected.length > 0 ? activeSelected.length : 50,
           justification: trimmed
         })
       });
@@ -76,6 +99,7 @@ export function DurableIngestDlqPanel() {
     } catch (caught) {
       setReplayError(caught instanceof ApiError ? caught.message : "Could not replay dead-letter messages.");
     } finally {
+      replayInFlight.current = false;
       setReplaying(false);
     }
   }
@@ -92,9 +116,10 @@ export function DurableIngestDlqPanel() {
         <button
           className="button button--secondary"
           type="button"
-          onClick={() => void dlq.revalidate()}
+          disabled={refreshing || dlq.loading}
+          onClick={() => void refreshQueue()}
         >
-          <RefreshCw aria-hidden="true" size={14} /> Refresh queue
+          <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh queue"}
         </button>
       </div>
 
@@ -175,7 +200,7 @@ export function DurableIngestDlqPanel() {
                         <input
                           type="checkbox"
                           aria-label={`Select dead letter #${item.sequenceNumber}`}
-                          checked={selected.includes(item.sequenceNumber)}
+                          checked={activeSelected.includes(item.sequenceNumber)}
                           onChange={() => toggleSequence(item.sequenceNumber)}
                         />
                       </td>
@@ -208,8 +233,8 @@ export function DurableIngestDlqPanel() {
                 <RotateCcw aria-hidden="true" size={14} />{" "}
                 {replaying
                   ? "Replaying…"
-                  : selected.length > 0
-                    ? `Replay selected (${selected.length})`
+                  : activeSelected.length > 0
+                    ? `Replay selected (${activeSelected.length})`
                     : "Replay matching dead letters"}
               </button>
             </form>

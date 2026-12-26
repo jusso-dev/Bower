@@ -40,8 +40,13 @@ public sealed record MicrosoftCloudCursor(
     public string Serialize() => JsonSerializer.Serialize(this, MicrosoftCloudCursorJsonContext.Default.MicrosoftCloudCursor);
 
     /// <summary>Null for anything that is not a valid schema 1 cursor of <paramref name="kind"/>.</summary>
-    public static MicrosoftCloudCursor? Deserialize(string value, string kind)
+    public static MicrosoftCloudCursor? Deserialize(string? value, string kind)
     {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
         MicrosoftCloudCursor? cursor;
         try
         {

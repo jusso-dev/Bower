@@ -858,6 +858,34 @@ public sealed class QueueDeliveryWorkerTests
         Assert.Equal(1, (await inner.GetSnapshotAsync(cancellationToken)).Delivered);
     }
 
+    [Theory]
+    [InlineData("destination-ama-io-error")]
+    [InlineData("destination-relay-cancelled")]
+    public async Task DestinationAmaIoErrorAndRelayCancelled_ArePreservedInLogsAndActivity(string code)
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (SqliteEventStore store, FakeClock clock) = await CreateStoreAsync(directory, cancellationToken);
+        await store.EnqueueAsync(new QueuedEvent("ev-code-1", "sha256:ev-code-1", """{"eventId":"ev-code-1"}""", clock.UtcNow), cancellationToken);
+        RecordingLogger logger = new();
+        DeliveryActivity activity = new();
+        QueueDeliveryWorker worker = new(
+            store,
+            new FakeOutput(events => new DeliveryResult(
+                [],
+                [.. events.Select(item => new DeliveryFailure(item.EventId, code, true, null))],
+                null)),
+            clock,
+            new QueueDeliveryOptions(),
+            logger,
+            activity);
+
+        Assert.Equal(1, await worker.DeliverOnceAsync(cancellationToken));
+        Assert.NotNull(activity.LastFailure);
+        Assert.Equal(code, activity.LastFailure!.Code);
+        Assert.Contains(logger.Messages, message => message.Contains(code, StringComparison.Ordinal));
+    }
+
     private sealed class FakeOutput(Func<IReadOnlyList<QueuedEvent>, DeliveryResult> deliver) : IOutputAdapter
     {
         public string Id => "fake";

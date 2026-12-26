@@ -22,7 +22,7 @@ internal static class BundleCommands
         SqliteEventStore store = await QueueCommands.OpenStoreAsync(args);
         string outPath = CliOptions.Required(args, "--out");
         string signingKeyPath = CliOptions.Required(args, "--signing-key");
-        string signingKeyPem = CliOptions.ReadBoundedText(signingKeyPath, CliOptions.MaximumPemKeyBytes, "Signing key");
+        string signingKeyPem = CliOptions.ReadBoundedText(signingKeyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true);
         byte[]? encryptionKey = CliOptions.Get(args, "--encrypt-key-file") is { } encFile
             ? AirGappedBundle.ReadEncryptionKeyFile(encFile)
             : null;
@@ -214,13 +214,14 @@ internal static class BundleCommands
         string? managementStatus = null;
         bool anyHttpFailure = false;
 
+        TimeSpan requestTimeout = TimeSpan.FromSeconds(30);
         if (!dryRun && !string.IsNullOrWhiteSpace(collectorUrl))
         {
             Uri collectorBase = CliOptions.ValidateEndpointUrl(collectorUrl, "--collector-url");
-            using HttpClient client = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: handler is null)
+            using HttpClient client = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
             {
                 BaseAddress = collectorBase,
-                Timeout = TimeSpan.FromSeconds(30)
+                Timeout = requestTimeout
             };
             if (ReadToken("BOWER_INGEST_TOKEN", "BOWER_INGEST_TOKEN_FILE") is { Length: > 0 } token)
             {
@@ -232,7 +233,7 @@ internal static class BundleCommands
                 using StringContent content = new(payload, Encoding.UTF8, "application/json");
                 using HttpRequestMessage post = new(HttpMethod.Post, "v1/events") { Content = content };
                 using HttpResponseMessage response = await client.SendAsync(post, HttpCompletionOption.ResponseHeadersRead);
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, CancellationToken.None);
+                await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
                 string code = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 collectorResponses[code] = collectorResponses.GetValueOrDefault(code) + 1;
                 if (!response.IsSuccessStatusCode)
@@ -245,10 +246,10 @@ internal static class BundleCommands
         if (!dryRun && !string.IsNullOrWhiteSpace(managementUrl))
         {
             Uri managementBase = CliOptions.ValidateEndpointUrl(managementUrl, "--management-url");
-            using HttpClient mgmt = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: handler is null)
+            using HttpClient mgmt = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
             {
                 BaseAddress = managementBase,
-                Timeout = TimeSpan.FromSeconds(30)
+                Timeout = requestTimeout
             };
             if (ReadToken("BOWER_MANAGEMENT_TOKEN", "BOWER_MANAGEMENT_TOKEN_FILE") is { Length: > 0 } mgmtToken)
             {
@@ -260,7 +261,7 @@ internal static class BundleCommands
             using StringContent content = new(reportJson, Encoding.UTF8, "application/json");
             using HttpRequestMessage post = new(HttpMethod.Post, "api/fleet/offline-import") { Content = content };
             using HttpResponseMessage response = await mgmt.SendAsync(post, HttpCompletionOption.ResponseHeadersRead);
-            await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, CancellationToken.None);
+            await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
             managementStatus = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
             if (!response.IsSuccessStatusCode)
             {
@@ -302,10 +303,32 @@ internal static class BundleCommands
                 throw new ArgumentException($"{fileEnvName} exceeds the {MaximumTokenFileBytes}-byte limit.");
             }
 
-            return content.Trim();
+            string trimmed = content.Trim();
+            if (trimmed.Length == 0)
+            {
+                return null;
+            }
+
+            if (CliOptions.ContainsControlCharacter(trimmed))
+            {
+                throw new ArgumentException($"{fileEnvName} contains invalid control characters.");
+            }
+
+            return trimmed;
         }
 
         string? direct = Environment.GetEnvironmentVariable(envName);
-        return string.IsNullOrWhiteSpace(direct) ? null : direct.Trim();
+        if (string.IsNullOrWhiteSpace(direct))
+        {
+            return null;
+        }
+
+        string trimmedDirect = direct.Trim();
+        if (CliOptions.ContainsControlCharacter(trimmedDirect))
+        {
+            throw new ArgumentException($"{envName} contains invalid control characters.");
+        }
+
+        return trimmedDirect;
     }
 }

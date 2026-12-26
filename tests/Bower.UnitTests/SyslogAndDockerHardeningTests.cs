@@ -1,5 +1,6 @@
 using System.Text;
 using Bower.Source.Docker;
+using Bower.Source.File;
 using Bower.Source.Syslog;
 using Bower.Source.WindowsEventLog;
 
@@ -81,6 +82,21 @@ public sealed class SyslogAndDockerHardeningTests
     {
         Assert.Null(DockerLogCursor.Deserialize(new string('x', 20_000)));
         Assert.Null(DockerLogCursor.Deserialize("   "));
+        Assert.Null(DockerLogCursor.Deserialize("""{"schemaVersion":1,"fingerprint":null,"offset":0}"""));
+
+        DockerContainer shortIdContainer = new(
+            "abc123",
+            "web",
+            "app:1.0",
+            "/nonexistent",
+            new Dictionary<string, string>(StringComparer.Ordinal));
+        Assert.Equal("abc123", shortIdContainer.ShortId);
+
+        Assert.Throws<ArgumentNullException>(() => new DockerLogEventMapper(null!));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            DockerContainerCatalog.Discover(new DockerCatalogOptions { Root = "/nonexistent", MaximumContainers = 0 }));
+        Assert.Throws<ArgumentException>(() =>
+            DockerContainerCatalog.Discover(new DockerCatalogOptions { Root = "/nonexistent", OptInLabel = "   " }));
 
         DockerContainer container = new(
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -95,5 +111,140 @@ public sealed class SyslogAndDockerHardeningTests
             DockerJsonLogReader.Read(container, null, new DockerLogReaderOptions { MaximumRecordsPerBatch = 0 }));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             DockerJsonLogReader.Read(container, null, new DockerLogReaderOptions { MaximumBytesPerBatch = -1 }));
+    }
+
+    [Fact]
+    public void FileTailReaderAndConfig_RejectOversizedCursorsInvalidOptionsAndOversizedParse()
+    {
+        Assert.Null(FileTailCursor.Deserialize(new string('x', 20_000)));
+        Assert.False(FileTailCursor.IsOtherSchema(new string('x', 20_000)));
+
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { MaxLineBytes = 0 }, cancellation));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { MaxLinesPerBatch = 0 }, cancellation));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { MaxBytesPerBatch = 0 }, cancellation));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { RotationGracePolls = -1 }, cancellation));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FileTailReader.Read(null, null, null, new FileTailReaderOptions { RotationDrainMaxPolls = -1 }, cancellation));
+
+        Assert.Throws<InvalidDataException>(() => FileTailSourceConfigurationLoader.Parse(new string(' ', 300_000)));
+
+        string root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "bower-filetail-bom-root"));
+        string file = Path.Combine(root, "auth.log");
+        string bomJson = "\uFEFF" + $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "FileTailSource",
+              "allowedRoots": [{{System.Text.Json.JsonSerializer.Serialize(root)}}],
+              "inputs": [
+                {
+                  "id": "auth",
+                  "path": {{System.Text.Json.JsonSerializer.Serialize(file)}},
+                  "route": { "pack": "linux-authlog-ssh", "parser": 0 }
+                }
+              ]
+            }
+            """;
+        FileTailSourceConfiguration parsed = FileTailSourceConfigurationLoader.Parse(bomJson);
+        Assert.Single(parsed.Inputs);
+    }
+
+    [Fact]
+    public void SyslogConfiguration_ParseHandlesBomRejectsOversizedAndControlChars()
+    {
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(new string(' ', 300_000)));
+
+        string bomJson = "\uFEFF" + """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SyslogSource",
+              "listeners": [
+                {
+                  "id": "local-tcp",
+                  "protocol": "tcp",
+                  "port": 0,
+                  "allowedSenders": ["127.0.0.1"],
+                  "routes": [{ "pack": "linux-syslog-security", "parser": 0 }]
+                }
+              ]
+            }
+            """;
+        SyslogSourceConfiguration parsed = SyslogSourceConfigurationLoader.Parse(bomJson);
+        Assert.Single(parsed.Listeners);
+
+        string controlPackJson = """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SyslogSource",
+              "listeners": [
+                {
+                  "id": "local-tcp",
+                  "protocol": "tcp",
+                  "port": 0,
+                  "allowedSenders": ["127.0.0.1"],
+                  "routes": [{ "pack": "linux\nsyslog", "parser": 0 }]
+                }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(controlPackJson));
+    }
+
+    [Fact]
+    public void DockerCatalogMapperAndRelp_HandleUtf8BomFallbackNamesControlLabelsAndMaxBound()
+    {
+        using SqliteTemporaryDirectory temp = new();
+        const string containerId = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        string containerDir = Path.Combine(temp.Path, containerId);
+        Directory.CreateDirectory(containerDir);
+
+        string configJson = """
+            {
+              "Name": "/",
+              "Config": {
+                "Image": "   ",
+                "Labels": {
+                  "bower.collect": "true",
+                  "bower.application": "  payments-api  ",
+                  "bower.environment": "prod\ninjected"
+                }
+              }
+            }
+            """;
+        string hostConfigJson = """{"LogConfig":{"Type":"json-file"}}""";
+        File.WriteAllBytes(Path.Combine(containerDir, "config.v2.json"), [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(configJson)]);
+        File.WriteAllBytes(Path.Combine(containerDir, "hostconfig.json"), [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(hostConfigJson)]);
+
+        DockerCatalogResult discovered = DockerContainerCatalog.Discover(new DockerCatalogOptions { Root = temp.Path });
+        DockerContainer container = Assert.Single(discovered.Containers);
+        Assert.Equal(containerId[..12], container.Name);
+        Assert.Equal("unknown", container.Image);
+
+        DockerLogEventMapper mapper = new(new DockerMapperOptions { SidecarId = "sidecar-test", DefaultEnvironment = "staging" });
+        string semanticLine = "\uFEFF{\"schemaVersion\":\"1.0\",\"eventId\":\"evt-1\",\"eventType\":\"authentication.failure\"}";
+        DockerMappedEvent semantic = mapper.Map(
+            container,
+            new DockerLogRecord(semanticLine, "stdout", TestEvents.Now, "fp", 0, semanticLine.Length),
+            TestEvents.Now);
+        Assert.Equal(DockerMappingKind.SemanticEvent, semantic.Kind);
+        Assert.NotNull(semantic.Json);
+
+        DockerMappedEvent signal = mapper.Map(
+            container,
+            new DockerLogRecord("Invalid user alice from 203.0.113.10", "stderr", TestEvents.Now, "fp", 0, 36),
+            TestEvents.Now);
+        Assert.Equal(DockerMappingKind.RecognisedSignal, signal.Kind);
+        Assert.Contains("\"name\":\"payments-api\"", signal.Json!, StringComparison.Ordinal);
+        Assert.Contains("\"environment\":\"staging\"", signal.Json!, StringComparison.Ordinal);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RelpFrameReader(Stream.Null, int.MaxValue));
+
+        string missingPath = Path.Combine(temp.Path, "missing.log");
+        (FileTailPathState state, _) = FileTailPaths.Resolve(missingPath, [temp.Path], allowSymlink: false);
+        Assert.Equal(FileTailPathState.Missing, state);
     }
 }

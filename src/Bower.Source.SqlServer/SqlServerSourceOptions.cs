@@ -87,9 +87,9 @@ public sealed partial record SqlServerSourceOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(Table);
         ArgumentNullException.ThrowIfNull(Columns);
 
-        if (SourceId.Length > 128)
+        if (SourceId.Length > 128 || SourceId.Any(char.IsControl))
         {
-            throw new ArgumentException("Source identifier cannot exceed 128 characters.");
+            throw new ArgumentException("Source identifier must be at most 128 non-control characters.");
         }
 
         if (!Enum.IsDefined(CursorKind))
@@ -178,7 +178,7 @@ public sealed partial record SqlServerSourceOptions
         {
             connection = new SqlConnectionStringBuilder(ConnectionString);
         }
-        catch (ArgumentException)
+        catch (Exception exception) when (exception is ArgumentException or FormatException or KeyNotFoundException)
         {
             throw new ArgumentException(
                 "SQL Server connection string is invalid.",
@@ -220,7 +220,7 @@ public sealed partial record SqlServerSourceOptions
     }
 
     [GeneratedRegex(
-        "^[A-Za-z_][A-Za-z0-9_]*$",
+        @"\A[A-Za-z_][A-Za-z0-9_]*\z",
         RegexOptions.CultureInvariant,
         matchTimeoutMilliseconds: 100)]
     private static partial Regex IdentifierPattern();

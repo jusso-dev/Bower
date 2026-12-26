@@ -88,6 +88,8 @@ internal static class GoogleOAuth
             || !Uri.TryCreate(value, UriKind.Absolute, out Uri? url)
             || url.Scheme != Uri.UriSchemeHttps
             || !string.IsNullOrEmpty(url.UserInfo)
+            || !string.IsNullOrEmpty(url.Query)
+            || !string.IsNullOrEmpty(url.Fragment)
             || !url.IsDefaultPort
             || !url.Host.EndsWith("." + universeDomain, StringComparison.OrdinalIgnoreCase))
         {
@@ -98,13 +100,16 @@ internal static class GoogleOAuth
         return url;
     }
 
-    public static string UniverseDomain(GoogleCredentialFile file)
+    public static string UniverseDomain(GoogleCredentialFile file, Func<string, string?>? environment = null)
     {
         string universe = string.IsNullOrWhiteSpace(file.UniverseDomain) ? DefaultUniverseDomain : file.UniverseDomain.Trim();
         // A bare DNS name: letters, digits, dots and hyphens.
-        if (!universe.Contains('.', StringComparison.Ordinal)
+        if (universe.Length > 253
+            || !universe.Contains('.', StringComparison.Ordinal)
             || !universe.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-')
-            || universe.StartsWith('.'))
+            || universe.StartsWith('.')
+            || universe.EndsWith('.')
+            || universe.Contains("..", StringComparison.Ordinal))
         {
             throw new InvalidOperationException("The Google credential file field universe_domain is not a domain name.");
         }
@@ -114,7 +119,7 @@ internal static class GoogleOAuth
         {
             // A tampered credential file must not redirect STS/IAM tokens to an arbitrary
             // universe_domain unless the operator explicitly pinned that domain via env.
-            string? allowedUniverse = Environment.GetEnvironmentVariable("BOWER_GCP_UNIVERSE_DOMAIN")?.Trim();
+            string? allowedUniverse = (environment ?? Environment.GetEnvironmentVariable)("BOWER_GCP_UNIVERSE_DOMAIN")?.Trim();
             if (string.IsNullOrEmpty(allowedUniverse)
                 || !string.Equals(normalized, allowedUniverse, StringComparison.OrdinalIgnoreCase))
             {

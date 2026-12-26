@@ -15,6 +15,17 @@ export function AccessPage() {
       title="Access control"
       description="Entra groups receive Bower app roles; validated role claims drive API authorisation."
     >
+      <div className="fleet-updated">
+        <p>Current signed-in identity and assigned Bower roles</p>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={loading}
+          onClick={() => reload()}
+        >
+          {loading ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
       <ResourceState loading={loading} error={error} data={data} onRetry={reload}>
         {(access) => (
           <div className="access-layout">

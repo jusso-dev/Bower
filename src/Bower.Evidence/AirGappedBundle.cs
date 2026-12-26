@@ -126,6 +126,12 @@ public static class AirGappedBundle
             throw new ArgumentException($"Encryption key must be exactly {AesKeyBytes} bytes (AES-256-GCM).", nameof(encryptionKey));
         }
 
+        if (BoundedResponseReader.ContainsControlCharacter(manifestTemplate.BundleId)
+            || BoundedResponseReader.ContainsControlCharacter(manifestTemplate.CollectorId))
+        {
+            throw new ArgumentException("Bundle manifest identity fields contain invalid control characters.", nameof(manifestTemplate));
+        }
+
         StringBuilder ndjson = new();
         long count = 0;
         foreach (string line in redactedEventJsonLines)
@@ -142,87 +148,111 @@ public static class AirGappedBundle
         }
 
         byte[] plainBytes = Encoding.UTF8.GetBytes(ndjson.ToString());
-        string eventsSha256 = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(plainBytes));
-        bool encrypted = encryptionKey is not null;
-
-        AirGappedBundleManifest manifest = manifestTemplate with
-        {
-            Kind = AirGappedBundleManifest.CurrentKind,
-            EventCount = count,
-            EventsSha256 = eventsSha256,
-            Encrypted = encrypted
-        };
-
-        byte[] manifestCanonical = CanonicalJson.Bytes(
-            JsonSerializer.SerializeToNode(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)!);
-        string bundleHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(manifestCanonical));
-        DetachedSignature manifestSignature = DetachedSigner.Sign(manifestCanonical, signingPrivateKeyPem);
-
-        OfflineSiteReportDocument reportDoc = new(
-            OfflineSiteReportDocument.CurrentKind,
-            manifest.BundleId,
-            manifest.CollectorId,
-            manifest.MachineName,
-            manifest.Environment,
-            manifest.Version,
-            manifest.PolicyHash,
-            manifest.PrivacyProfileHash,
-            manifest.BundleSequence,
-            manifest.PreviousBundleHash,
-            bundleHash,
-            manifest.ToLedgerSequence,
-            manifest.LedgerHeadHash,
-            manifest.EventCount,
-            manifest.QueueDepth,
-            manifest.DeadLettered,
-            manifest.CreatedAt);
-        byte[] reportCanonical = CanonicalJson.Bytes(
-            JsonSerializer.SerializeToNode(reportDoc, AirGappedBundleJsonContext.Default.OfflineSiteReportDocument)!);
-        DetachedSignature reportSignature = DetachedSigner.Sign(reportCanonical, signingPrivateKeyPem);
-        SignedOfflineSiteReport signedReport = new(reportDoc, reportSignature);
-
-        byte[] payloadBytes = encrypted
-            ? EncryptPayload(plainBytes, encryptionKey!, manifestCanonical)
-            : plainBytes;
-
-        string fullOutput = Path.GetFullPath(outputPath);
-        string? directory = Path.GetDirectoryName(fullOutput);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        string tempPath = fullOutput + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            using (FileStream fs = new(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (ZipArchive zip = new(fs, ZipArchiveMode.Create, leaveOpen: false))
+            string eventsSha256 = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(plainBytes));
+            bool encrypted = encryptionKey is not null;
+
+            AirGappedBundleManifest manifest = manifestTemplate with
             {
-                WriteEntry(zip, ManifestEntry, JsonSerializer.SerializeToUtf8Bytes(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest));
-                WriteEntry(zip, ManifestSigEntry, JsonSerializer.SerializeToUtf8Bytes(manifestSignature, AirGappedBundleJsonContext.Default.DetachedSignature));
-                WriteEntry(zip, encrypted ? EncryptedEventsEntry : PlainEventsEntry, payloadBytes);
-                WriteEntry(zip, StatusReportEntry, JsonSerializer.SerializeToUtf8Bytes(signedReport, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport));
+                Kind = AirGappedBundleManifest.CurrentKind,
+                EventCount = count,
+                EventsSha256 = eventsSha256,
+                Encrypted = encrypted
+            };
+
+            byte[] manifestCanonical = CanonicalJson.Bytes(
+                JsonSerializer.SerializeToNode(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)!);
+            string bundleHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(manifestCanonical));
+            DetachedSignature manifestSignature = DetachedSigner.Sign(manifestCanonical, signingPrivateKeyPem);
+
+            OfflineSiteReportDocument reportDoc = new(
+                OfflineSiteReportDocument.CurrentKind,
+                manifest.BundleId,
+                manifest.CollectorId,
+                manifest.MachineName,
+                manifest.Environment,
+                manifest.Version,
+                manifest.PolicyHash,
+                manifest.PrivacyProfileHash,
+                manifest.BundleSequence,
+                manifest.PreviousBundleHash,
+                bundleHash,
+                manifest.ToLedgerSequence,
+                manifest.LedgerHeadHash,
+                manifest.EventCount,
+                manifest.QueueDepth,
+                manifest.DeadLettered,
+                manifest.CreatedAt);
+            byte[] reportCanonical = CanonicalJson.Bytes(
+                JsonSerializer.SerializeToNode(reportDoc, AirGappedBundleJsonContext.Default.OfflineSiteReportDocument)!);
+            DetachedSignature reportSignature = DetachedSigner.Sign(reportCanonical, signingPrivateKeyPem);
+            SignedOfflineSiteReport signedReport = new(reportDoc, reportSignature);
+
+            byte[] payloadBytes = encrypted
+                ? EncryptPayload(plainBytes, encryptionKey!, manifestCanonical)
+                : plainBytes;
+
+            string fullOutput = Path.GetFullPath(outputPath);
+            string? directory = Path.GetDirectoryName(fullOutput);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
             }
 
-            File.Move(tempPath, fullOutput, overwrite: true);
+            string tempPath = fullOutput + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                using (FileStream fs = CreatePrivateBundleStream(tempPath))
+                using (ZipArchive zip = new(fs, ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    WriteEntry(zip, ManifestEntry, JsonSerializer.SerializeToUtf8Bytes(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest));
+                    WriteEntry(zip, ManifestSigEntry, JsonSerializer.SerializeToUtf8Bytes(manifestSignature, AirGappedBundleJsonContext.Default.DetachedSignature));
+                    WriteEntry(zip, encrypted ? EncryptedEventsEntry : PlainEventsEntry, payloadBytes);
+                    WriteEntry(zip, StatusReportEntry, JsonSerializer.SerializeToUtf8Bytes(signedReport, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport));
+                }
+
+                File.Move(tempPath, fullOutput, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+
+            return new AirGappedExportResult(
+                fullOutput,
+                manifest.BundleId,
+                manifest.BundleSequence,
+                bundleHash,
+                manifest.FromLedgerSequence,
+                manifest.ToLedgerSequence,
+                manifest.EventCount,
+                encrypted);
         }
         finally
         {
-            if (File.Exists(tempPath))
-            {
-                File.Delete(tempPath);
-            }
+            CryptographicOperations.ZeroMemory(plainBytes);
+        }
+    }
+
+    private static FileStream CreatePrivateBundleStream(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         }
 
-        return new AirGappedExportResult(
-            fullOutput,
-            manifest.BundleId,
-            manifest.BundleSequence,
-            bundleHash,
-            manifest.FromLedgerSequence,
-            manifest.ToLedgerSequence,
-            manifest.EventCount,
-            encrypted);
+        // Create with 0600 atomically on Unix so security event bundles are owner-only from creation.
+        return new FileStream(path, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        });
     }
 
     private const int MaximumBundleEntries = 16;
@@ -236,8 +266,22 @@ public static class AirGappedBundle
         IEnumerable<string> trustedPublicKeyPems,
         long? expectedSequence = null,
         string? expectedPreviousBundleHash = null,
-        byte[]? decryptionKey = null) =>
-        VerifyCore(bundlePath, trustedPublicKeyPems, expectedSequence, expectedPreviousBundleHash, decryptionKey, out _);
+        byte[]? decryptionKey = null)
+    {
+        AirGappedBundleVerification result = VerifyCore(
+            bundlePath,
+            trustedPublicKeyPems,
+            expectedSequence,
+            expectedPreviousBundleHash,
+            decryptionKey,
+            out byte[]? plainBytes);
+        if (plainBytes is not null)
+        {
+            CryptographicOperations.ZeroMemory(plainBytes);
+        }
+
+        return result;
+    }
 
     private static AirGappedBundleVerification VerifyCore(
         string bundlePath,
@@ -256,134 +300,162 @@ public static class AirGappedBundle
             return Invalid("At least one trusted public key is required.");
         }
 
-        FileInfo info = new(bundlePath);
-        if (!info.Exists)
-        {
-            return Invalid("Bundle file does not exist.");
-        }
-
-        if (info.Length > MaximumBundleFileBytes)
-        {
-            return Invalid("Bundle file exceeds allowed size.");
-        }
-
         try
         {
-            using ZipArchive zip = ZipFile.OpenRead(bundlePath);
-            if (zip.Entries.Count > MaximumBundleEntries)
+            FileStream bundleStream;
+            try
             {
-                return Invalid("Bundle contains too many archive entries.");
+                bundleStream = new FileStream(bundlePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return Invalid("Bundle file does not exist.");
             }
 
-            HashSet<string> entryNames = new(StringComparer.OrdinalIgnoreCase);
-            foreach (ZipArchiveEntry entry in zip.Entries)
+            using (bundleStream)
             {
-                if (!entryNames.Add(entry.FullName))
+                if (bundleStream.Length > MaximumBundleFileBytes)
                 {
-                    return Invalid("Bundle contains duplicate archive entries.");
-                }
-            }
-
-            byte[]? manifestBytes = ReadEntry(zip, ManifestEntry, MaximumMetadataEntryBytes);
-            byte[]? sigBytes = ReadEntry(zip, ManifestSigEntry, MaximumMetadataEntryBytes);
-            byte[]? reportBytes = ReadEntry(zip, StatusReportEntry, MaximumMetadataEntryBytes);
-            if (manifestBytes is null || sigBytes is null || reportBytes is null)
-            {
-                return Invalid("Bundle is missing manifest.json, manifest.sig or status-report.json.");
-            }
-
-            AirGappedBundleManifest? manifest = JsonSerializer.Deserialize(
-                manifestBytes, AirGappedBundleJsonContext.Default.AirGappedBundleManifest);
-            DetachedSignature? signature = JsonSerializer.Deserialize(
-                sigBytes, AirGappedBundleJsonContext.Default.DetachedSignature);
-            SignedOfflineSiteReport? signedReport = JsonSerializer.Deserialize(
-                reportBytes, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport);
-            if (manifest is null || signature is null || signedReport is null)
-            {
-                return Invalid("Bundle metadata could not be parsed.");
-            }
-
-            if (!string.Equals(manifest.Kind, AirGappedBundleManifest.CurrentKind, StringComparison.Ordinal))
-            {
-                return Invalid("Unsupported bundle manifest kind.");
-            }
-
-            if (string.IsNullOrWhiteSpace(manifest.BundleId)
-                || string.IsNullOrWhiteSpace(manifest.CollectorId)
-                || manifest.BundleSequence < 1
-                || manifest.EventCount < 0
-                || manifest.FromLedgerSequence < 0
-                || manifest.ToLedgerSequence < manifest.FromLedgerSequence)
-            {
-                return Invalid("Bundle manifest contains invalid identity or sequence bounds.");
-            }
-
-            byte[] manifestCanonical = CanonicalJson.Bytes(
-                JsonSerializer.SerializeToNode(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)!);
-            if (!DetachedSigner.Verify(manifestCanonical, signature, keys))
-            {
-                return Invalid("Bundle manifest signature verification failed.");
-            }
-
-            string bundleHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(manifestCanonical));
-            if (!VerifyOfflineSiteReport(signedReport, keys)
-                || !string.Equals(signedReport.Report.BundleHash, bundleHash, StringComparison.Ordinal)
-                || !string.Equals(signedReport.Report.BundleId, manifest.BundleId, StringComparison.Ordinal)
-                || !string.Equals(signedReport.Report.CollectorId, manifest.CollectorId, StringComparison.Ordinal)
-                || signedReport.Report.BundleSequence != manifest.BundleSequence)
-            {
-                return Invalid("Bundle offline status report signature or binding verification failed.");
-            }
-
-            if (expectedSequence is { } seq && manifest.BundleSequence != seq)
-            {
-                return Invalid($"Expected bundle sequence {seq}, found {manifest.BundleSequence}.");
-            }
-
-            if (expectedPreviousBundleHash is { } prev
-                && !string.Equals(manifest.PreviousBundleHash, prev, StringComparison.Ordinal))
-            {
-                return Invalid("Bundle previousBundleHash does not match the expected chain hash.");
-            }
-
-            byte[]? rawPayload = ReadEntry(
-                zip,
-                manifest.Encrypted ? EncryptedEventsEntry : PlainEventsEntry,
-                MaximumPayloadEntryBytes);
-            if (rawPayload is null)
-            {
-                return Invalid("Bundle event payload entry is missing.");
-            }
-
-            byte[] plainBytes;
-            if (manifest.Encrypted)
-            {
-                if (decryptionKey is null || decryptionKey.Length != AesKeyBytes)
-                {
-                    return Invalid("Bundle is encrypted; provide a 32-byte --decrypt-key-file.");
+                    return Invalid("Bundle file exceeds allowed size.");
                 }
 
-                plainBytes = DecryptPayload(rawPayload, decryptionKey, manifestCanonical);
-            }
-            else
-            {
-                plainBytes = rawPayload;
-            }
+                using ZipArchive zip = new(bundleStream, ZipArchiveMode.Read);
+                if (zip.Entries.Count > MaximumBundleEntries)
+                {
+                    return Invalid("Bundle contains too many archive entries.");
+                }
 
-            string actualEventsHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(plainBytes));
-            if (!string.Equals(actualEventsHash, manifest.EventsSha256, StringComparison.Ordinal))
-            {
-                return Invalid("Event payload digest does not match signed manifest.");
-            }
+                HashSet<string> entryNames = new(StringComparer.OrdinalIgnoreCase);
+                foreach (ZipArchiveEntry entry in zip.Entries)
+                {
+                    if (!entryNames.Add(entry.FullName))
+                    {
+                        return Invalid("Bundle contains duplicate archive entries.");
+                    }
+                }
 
-            long actualLines = CountNonEmptyLines(plainBytes);
-            if (actualLines != manifest.EventCount)
-            {
-                return Invalid($"Event count mismatch: manifest declares {manifest.EventCount}, payload has {actualLines}.");
-            }
+                byte[]? manifestBytes = ReadEntry(zip, ManifestEntry, MaximumMetadataEntryBytes);
+                byte[]? sigBytes = ReadEntry(zip, ManifestSigEntry, MaximumMetadataEntryBytes);
+                byte[]? reportBytes = ReadEntry(zip, StatusReportEntry, MaximumMetadataEntryBytes);
+                if (manifestBytes is null || sigBytes is null || reportBytes is null)
+                {
+                    return Invalid("Bundle is missing manifest.json, manifest.sig or status-report.json.");
+                }
 
-            verifiedPlainBytes = plainBytes;
-            return new AirGappedBundleVerification(true, null, manifest, bundleHash, signedReport);
+                AirGappedBundleManifest? manifest = JsonSerializer.Deserialize(
+                    manifestBytes, AirGappedBundleJsonContext.Default.AirGappedBundleManifest);
+                DetachedSignature? signature = JsonSerializer.Deserialize(
+                    sigBytes, AirGappedBundleJsonContext.Default.DetachedSignature);
+                SignedOfflineSiteReport? signedReport = JsonSerializer.Deserialize(
+                    reportBytes, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport);
+                if (manifest is null || signature is null || signedReport is null)
+                {
+                    return Invalid("Bundle metadata could not be parsed.");
+                }
+
+                if (!string.Equals(manifest.Kind, AirGappedBundleManifest.CurrentKind, StringComparison.Ordinal))
+                {
+                    return Invalid("Unsupported bundle manifest kind.");
+                }
+
+                if (string.IsNullOrWhiteSpace(manifest.BundleId)
+                    || string.IsNullOrWhiteSpace(manifest.CollectorId)
+                    || BoundedResponseReader.ContainsControlCharacter(manifest.BundleId)
+                    || BoundedResponseReader.ContainsControlCharacter(manifest.CollectorId)
+                    || manifest.BundleSequence < 1
+                    || manifest.EventCount < 0
+                    || manifest.FromLedgerSequence < 0
+                    || manifest.ToLedgerSequence < manifest.FromLedgerSequence)
+                {
+                    return Invalid("Bundle manifest contains invalid identity or sequence bounds.");
+                }
+
+                string expectedPayloadEntry = manifest.Encrypted ? EncryptedEventsEntry : PlainEventsEntry;
+                if (entryNames.Count != 4
+                    || !entryNames.Contains(ManifestEntry)
+                    || !entryNames.Contains(ManifestSigEntry)
+                    || !entryNames.Contains(StatusReportEntry)
+                    || !entryNames.Contains(expectedPayloadEntry))
+                {
+                    return Invalid("Bundle contains unexpected or missing archive entries.");
+                }
+
+                byte[] manifestCanonical = CanonicalJson.Bytes(
+                    JsonSerializer.SerializeToNode(manifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)!);
+                if (!DetachedSigner.Verify(manifestCanonical, signature, keys))
+                {
+                    return Invalid("Bundle manifest signature verification failed.");
+                }
+
+                string bundleHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(manifestCanonical));
+                if (!VerifyOfflineSiteReport(signedReport, keys)
+                    || !string.Equals(signedReport.Report.BundleHash, bundleHash, StringComparison.Ordinal)
+                    || !string.Equals(signedReport.Report.BundleId, manifest.BundleId, StringComparison.Ordinal)
+                    || !string.Equals(signedReport.Report.CollectorId, manifest.CollectorId, StringComparison.Ordinal)
+                    || signedReport.Report.BundleSequence != manifest.BundleSequence)
+                {
+                    return Invalid("Bundle offline status report signature or binding verification failed.");
+                }
+
+                if (expectedSequence is { } seq && manifest.BundleSequence != seq)
+                {
+                    return Invalid($"Expected bundle sequence {seq}, found {manifest.BundleSequence}.");
+                }
+
+                if (expectedPreviousBundleHash is { } prev
+                    && !string.Equals(manifest.PreviousBundleHash, prev, StringComparison.Ordinal))
+                {
+                    return Invalid("Bundle previousBundleHash does not match the expected chain hash.");
+                }
+
+                byte[]? rawPayload = ReadEntry(zip, expectedPayloadEntry, MaximumPayloadEntryBytes);
+                if (rawPayload is null)
+                {
+                    return Invalid("Bundle event payload entry is missing.");
+                }
+
+                byte[] plainBytes;
+                if (manifest.Encrypted)
+                {
+                    if (decryptionKey is null || decryptionKey.Length != AesKeyBytes)
+                    {
+                        return Invalid("Bundle is encrypted; provide a 32-byte --decrypt-key-file.");
+                    }
+
+                    plainBytes = DecryptPayload(rawPayload, decryptionKey, manifestCanonical);
+                }
+                else
+                {
+                    plainBytes = rawPayload;
+                }
+
+                bool transferred = false;
+                try
+                {
+                    string actualEventsHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(plainBytes));
+                    if (!string.Equals(actualEventsHash, manifest.EventsSha256, StringComparison.Ordinal))
+                    {
+                        return Invalid("Event payload digest does not match signed manifest.");
+                    }
+
+                    long actualLines = CountNonEmptyLines(plainBytes);
+                    if (actualLines != manifest.EventCount)
+                    {
+                        return Invalid($"Event count mismatch: manifest declares {manifest.EventCount}, payload has {actualLines}.");
+                    }
+
+                    verifiedPlainBytes = plainBytes;
+                    transferred = true;
+                    return new AirGappedBundleVerification(true, null, manifest, bundleHash, signedReport);
+                }
+                finally
+                {
+                    if (!transferred)
+                    {
+                        CryptographicOperations.ZeroMemory(plainBytes);
+                    }
+                }
+            }
         }
         catch (Exception exception) when (exception is InvalidDataException or JsonException or CryptographicException or IOException or UnauthorizedAccessException)
         {
@@ -421,18 +493,30 @@ public static class AirGappedBundle
             out byte[]? plain);
         if (!verification.Valid || verification.Manifest is null || plain is null)
         {
+            if (plain is not null)
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
+
             return (verification, null);
         }
 
         List<string> lines = [];
-        using MemoryStream stream = new(plain);
-        using StreamReader reader = new(stream, Encoding.UTF8);
-        while (reader.ReadLine() is { } line)
+        try
         {
-            if (!string.IsNullOrWhiteSpace(line))
+            using MemoryStream stream = new(plain);
+            using StreamReader reader = new(stream, Encoding.UTF8);
+            while (reader.ReadLine() is { } line)
             {
-                lines.Add(line);
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    lines.Add(line);
+                }
             }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
         }
 
         return (verification, lines);
@@ -511,6 +595,8 @@ public static class AirGappedBundle
                 {
                     return decoded;
                 }
+
+                CryptographicOperations.ZeroMemory(decoded);
             }
             catch (FormatException)
             {
@@ -550,9 +636,17 @@ public static class AirGappedBundle
         ReadOnlySpan<byte> tag = span[NonceBytes..(NonceBytes + TagBytes)];
         ReadOnlySpan<byte> ciphertext = span[(NonceBytes + TagBytes)..];
         byte[] plaintext = new byte[ciphertext.Length];
-        using AesGcm aes = new(key, TagBytes);
-        aes.Decrypt(nonce, ciphertext, tag, plaintext, associatedData);
-        return plaintext;
+        try
+        {
+            using AesGcm aes = new(key, TagBytes);
+            aes.Decrypt(nonce, ciphertext, tag, plaintext, associatedData);
+            return plaintext;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+            throw;
+        }
     }
 
     private static void WriteEntry(ZipArchive zip, string name, byte[] bytes)

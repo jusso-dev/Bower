@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using Azure;
@@ -25,6 +26,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
     private readonly HttpClient? ownedHttpClient;
     private readonly TimeProvider clock;
     private readonly AdaptiveConcurrencyController concurrency;
+    private int disposed;
 
     public AzureLogsIngestionOutput(
         AzureLogsIngestionOptions options,
@@ -32,6 +34,8 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         LogsIngestionClientOptions? clientOptions = null,
         TimeProvider? timeProvider = null)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(credential);
         options.Validate();
         this.options = options;
         clock = timeProvider ?? TimeProvider.System;
@@ -55,16 +59,27 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         client = new LogsIngestionClient(options.Endpoint, credential, clientOptions);
     }
 
-    public void Dispose() => ownedHttpClient?.Dispose();
-
-    internal static SocketsHttpHandler CreateHttpHandler() => new()
+    public void Dispose()
     {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        AutomaticDecompression = DecompressionMethods.None,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-        ConnectTimeout = TimeSpan.FromSeconds(10)
-    };
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            ownedHttpClient?.Dispose();
+        }
+    }
+
+    internal static SocketsHttpHandler CreateHttpHandler()
+    {
+        SocketsHttpHandler handler = new()
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return handler;
+    }
 
     public string Id => options.Id;
 
@@ -76,6 +91,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         IReadOnlyList<QueuedEvent> events,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(events);
         if (events.Count == 0)
         {
             return new DeliveryResult([], [], null);
@@ -218,7 +234,15 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         HashSet<string> accepted = new(acknowledged, StringComparer.Ordinal);
         HashSet<string> isolated = new(isolatedBadRequests, StringComparer.Ordinal);
         HashSet<string> isolatedTooLarge = new(isolatedPayloadTooLarge, StringComparer.Ordinal);
-        Dictionary<string, int> recordSizes = records.ToDictionary(record => record.EventId, record => record.Utf8Json.Length, StringComparer.Ordinal);
+        Dictionary<string, int> recordSizes = new(records.Count, StringComparer.Ordinal);
+        foreach (PreparedRecord record in records)
+        {
+            int length = record.Utf8Json.Length;
+            if (!recordSizes.TryGetValue(record.EventId, out int existing) || length > existing)
+            {
+                recordSizes[record.EventId] = length;
+            }
+        }
         failures.AddRange(uploadFailures.Select(failure =>
         {
             if (accepted.Count > 0 && isolated.Contains(failure.EventId))
@@ -487,7 +511,12 @@ public sealed record AzureLogsIngestionOptions
         ArgumentNullException.ThrowIfNull(Endpoint);
         ArgumentException.ThrowIfNullOrWhiteSpace(DcrImmutableId);
         ArgumentException.ThrowIfNullOrWhiteSpace(StreamName);
-        if (!string.Equals(Endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
+        if (Id.Any(char.IsControl) || DcrImmutableId.Any(char.IsControl) || StreamName.Any(char.IsControl))
+        {
+            throw new ArgumentException("Azure ingestion identifiers must not contain control characters.");
+        }
+        if (!Endpoint.IsAbsoluteUri
+            || !string.Equals(Endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
         {
             throw new ArgumentException("Azure ingestion endpoint must use HTTPS.");
         }
@@ -591,7 +620,7 @@ internal sealed class RecordEncoder
         {
             if (utf8 is not null)
             {
-                ArrayPool<byte>.Shared.Return(utf8);
+                ArrayPool<byte>.Shared.Return(utf8, clearArray: true);
             }
         }
     }
