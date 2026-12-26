@@ -28,6 +28,9 @@ export function EnrolmentPage() {
   );
 
   async function refreshAll() {
+    if (refreshing) {
+      return;
+    }
     setRefreshing(true);
     try {
       await Promise.all([tokens.revalidate(), credentials.revalidate()]);
@@ -38,6 +41,9 @@ export function EnrolmentPage() {
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) {
+      return;
+    }
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const environment = String(form.get("environment") ?? "").trim();
@@ -79,7 +85,7 @@ export function EnrolmentPage() {
 
   async function revoke(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!revoking) {
+    if (!revoking || busy) {
       return;
     }
     const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();

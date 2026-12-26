@@ -43,6 +43,9 @@ export function JobsPage() {
   );
 
   async function refreshAll() {
+    if (refreshing) {
+      return;
+    }
     setRefreshing(true);
     try {
       await Promise.all([jobs.revalidate(), collectors.revalidate()]);
@@ -52,6 +55,9 @@ export function JobsPage() {
   }
 
   async function runNow(id: string) {
+    if (busyId !== null) {
+      return;
+    }
     setBusyId(id);
     setMessage(null);
     try {
@@ -155,7 +161,7 @@ export function JobsPage() {
                             <button
                               className="button button--secondary"
                               type="button"
-                              disabled={busyId === job.id}
+                              disabled={busyId !== null}
                               onClick={() => void runNow(job.id)}
                             >
                               <Play aria-hidden="true" />

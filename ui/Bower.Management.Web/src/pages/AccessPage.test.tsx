@@ -29,13 +29,15 @@ afterEach(() => {
 
 describe("AccessPage", () => {
   it("displays the current Entra session, assigned roles, and role specification", () => {
+    const reload = vi.fn();
     renderAccess({
       data: {
         objectId: "oid-1234",
         displayName: "Alex Operator",
         roles: ["Bower.Operator", "Bower.Viewer"],
         developmentAuthentication: false
-      }
+      },
+      reload
     });
 
     expect(screen.getByText("Alex Operator")).toBeTruthy();
@@ -43,6 +45,8 @@ describe("AccessPage", () => {
     expect(screen.getByText("Entra ID")).toBeTruthy();
     expect(screen.getAllByText("Bower.Operator").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Bower.Collector")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it("guides users without assigned Bower roles and supports retry on access error", () => {

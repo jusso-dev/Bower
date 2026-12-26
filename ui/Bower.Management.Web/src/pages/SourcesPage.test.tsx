@@ -230,7 +230,14 @@ function stub({
         return json(details[0], 201);
       }
       if (path === "/api/sources/requests") {
-        return json(details.filter((item) => item !== "error"));
+        const unique = Array.from(
+          new Map(
+            details
+              .filter((item): item is SourceSetupRequestDetail => item !== "error")
+              .map((item) => [item.id, item])
+          ).values()
+        );
+        return json(unique);
       }
       if (path.startsWith("/api/sources/requests/") && path.endsWith("/approve")) {
         return json(details[0]);
@@ -544,6 +551,30 @@ describe("Sources page", () => {
 
     const preview = await within(checkStep).findByLabelText("First live redacted event");
     expect(preview.textContent).toContain("[REDACTED:id.email]");
+  });
+
+  it("refreshes source setup requests and shows a stale banner if refresh fails", async () => {
+    const existing = detail("pending-review", check("in-progress", "Waiting for approval"));
+    stub({ details: [existing] });
+    const baseFetch = globalThis.fetch as unknown as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    let failRequests = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/sources/requests" && (init?.method ?? "GET") === "GET" && failRequests) {
+        return json({ title: "Gateway timeout" }, 503);
+      }
+      return baseFetch(input, init);
+    }));
+
+    renderAt("/sources");
+
+    const section = await screen.findByRole("region", { name: "Source setup requests" });
+    expect(await within(section).findByText("edge-01")).toBeTruthy();
+
+    failRequests = true;
+    fireEvent.click(within(section).getByRole("button", { name: "Refresh" }));
+    expect(await within(section).findByText("Source setup requests may be out of date.")).toBeTruthy();
+    expect(within(section).getByText("edge-01")).toBeTruthy();
   });
 });
 

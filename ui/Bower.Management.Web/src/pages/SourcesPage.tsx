@@ -26,10 +26,23 @@ export function SourcesPage() {
   const [params, setParams] = useSearchParams();
   const requestId = params.get("request");
   const [refresh, setRefresh] = useState(0);
+  const [refreshingRequests, setRefreshingRequests] = useState(false);
   const types = useResource<SourceTypeDefinition[]>("/api/sources/types");
   const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests", refresh);
   const access = useAccess();
   const canOperate = access.canOperate;
+
+  async function refreshRequests() {
+    if (refreshingRequests) {
+      return;
+    }
+    setRefreshingRequests(true);
+    try {
+      await requests.revalidate();
+    } finally {
+      setRefreshingRequests(false);
+    }
+  }
 
   return (
     <Page
@@ -67,13 +80,29 @@ export function SourcesPage() {
       <section className="sheet section-gap" aria-labelledby="source-requests-heading">
         <div className="section-heading">
           <h2 id="source-requests-heading">Source setup requests</h2>
-          {requestId && (
-            <Link className="button button--secondary" to="/sources">
-              <Plug aria-hidden="true" />
-              Add another source
-            </Link>
-          )}
+          <div className="button-row">
+            <button
+              className="button button--secondary"
+              type="button"
+              disabled={refreshingRequests || requests.loading}
+              onClick={() => void refreshRequests()}
+            >
+              {refreshingRequests ? "Refreshing…" : "Refresh"}
+            </button>
+            {requestId && (
+              <Link className="button button--secondary" to="/sources">
+                <Plug aria-hidden="true" />
+                Add another source
+              </Link>
+            )}
+          </div>
         </div>
+        {requests.refreshError && requests.data && (
+          <div className="alert" role="status">
+            <strong>Source setup requests may be out of date.</strong>{" "}
+            <span>Could not refresh ({requests.refreshError}). Showing the last loaded snapshot.</span>
+          </div>
+        )}
         <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
           {(items) =>
             items.length ? (
@@ -178,7 +207,7 @@ function SourceSetupWizard({
   }
 
   async function check() {
-    if (!type) {
+    if (!type || busy) {
       return;
     }
     const checkedRevision = revision.current;
@@ -203,7 +232,7 @@ function SourceSetupWizard({
   }
 
   async function submit() {
-    if (!type || !valid) {
+    if (!type || !valid || busy) {
       return;
     }
     if (!reason.trim()) {
@@ -485,6 +514,9 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
     (data.status === "pending-review" || (data.status === "approved" && data.check.state !== "complete"));
 
   async function sampleLiveEvent(collectorId: string) {
+    if (tapBusy) {
+      return;
+    }
     setTapBusy(true);
     setTapError(null);
     try {
@@ -672,6 +704,9 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
                           type="button"
                           disabled={checking}
                           onClick={() => {
+                            if (checking) {
+                              return;
+                            }
                             setChecking(true);
                             void revalidate().finally(() => setChecking(false));
                           }}

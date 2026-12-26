@@ -123,4 +123,95 @@ describe("PoliciesPage", () => {
       ).toBe("status");
     });
   });
+
+  it("validates blank trimmed policy fields locally and preserves templates when refresh fails", async () => {
+    const initialYaml = "apiVersion: bower.security/v1\nkind: TelemetryPolicy\n";
+    let failTemplates = false;
+    let formPosts = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/access/me") {
+        return new Response(
+          JSON.stringify({
+            objectId: "op-1",
+            displayName: "Alex Operator",
+            roles: ["Bower.Operator"],
+            developmentAuthentication: true
+          }),
+          { status: 200 }
+        );
+      }
+      if (path === "/api/policies/templates") {
+        if (failTemplates) {
+          return new Response(JSON.stringify({ title: "Temporarily unavailable" }), { status: 503 });
+        }
+        return new Response(
+          JSON.stringify([
+            {
+              id: "authentication-failure",
+              title: "Authentication failures",
+              description: "Auth failures",
+              content: initialYaml
+            }
+          ]),
+          { status: 200 }
+        );
+      }
+      if (path === "/api/policies/form" && init?.method === "POST") {
+        formPosts += 1;
+        return new Response(
+          JSON.stringify({
+            form: {
+              id: "BWR-POL-AUTH-FAILURE",
+              name: "Authentication failures",
+              version: "1.0.0",
+              owner: "Security Operations",
+              eventCategories: ["authentication"],
+              eventTypes: ["authentication_failure"],
+              requiredFields: ["timeGenerated", "eventType"],
+              atLeastOne: [],
+              recommendedFields: [],
+              action: "accept",
+              minimumValueScore: 70,
+              neverSample: true,
+              suppression: null
+            },
+            content: initialYaml,
+            valid: true,
+            errors: [],
+            policyHash: "sha256:aaaaaaaaaaaaaaaaaaaa",
+            diff: null,
+            preview: null
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/policies"]}>
+          <App />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    const policyIdInput = await screen.findByLabelText("Policy ID");
+    expect(formPosts).toBe(1);
+
+    fireEvent.change(policyIdInput, { target: { value: "   " } });
+    fireEvent.submit(policyIdInput.closest("form")!);
+
+    expect(
+      await screen.findByText("Enter a policy ID, version, and at least one event type before checking.")
+    ).toBeTruthy();
+    expect(formPosts).toBe(1);
+
+    failTemplates = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Policy templates may be out of date.")).toBeTruthy();
+    expect(screen.getByLabelText("Start from policy template")).toBeTruthy();
+  });
 });

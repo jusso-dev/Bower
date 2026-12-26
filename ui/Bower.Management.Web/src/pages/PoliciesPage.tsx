@@ -87,8 +87,21 @@ export function PoliciesPage() {
   const [form, setForm] = useState<PolicyForm | null>(null);
   const [result, setResult] = useState<PolicyFormResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  async function refreshTemplates() {
+    if (refreshing) {
+      return;
+    }
+    setRefreshing(true);
+    try {
+      await templates.revalidate();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   useEffect(() => {
     const first = templates.data?.[0];
@@ -126,7 +139,46 @@ export function PoliciesPage() {
   }, [api, baselineContent]);
 
   async function previewChanges() {
-    if (!form || !baselineContent) return;
+    if (!form || !baselineContent || busy) return;
+    if (!form.id.trim() || !form.version.trim() || form.eventTypes.length === 0) {
+      setError("Enter a policy ID, version, and at least one event type before checking.");
+      setStatusMessage(null);
+      return;
+    }
+    if (
+      !Number.isInteger(form.minimumValueScore) ||
+      form.minimumValueScore < 0 ||
+      form.minimumValueScore > 100
+    ) {
+      setError("Enter a minimum value score between 0 and 100.");
+      setStatusMessage(null);
+      return;
+    }
+    if (form.suppression?.enabled) {
+      if (form.suppression.keyFields.length === 0 || form.suppression.keyFields.length > 5) {
+        setError("Enter between 1 and 5 group-by fields when flood suppression is enabled.");
+        setStatusMessage(null);
+        return;
+      }
+      if (
+        !Number.isInteger(form.suppression.windowSeconds) ||
+        form.suppression.windowSeconds < 60 ||
+        form.suppression.windowSeconds > 3600
+      ) {
+        setError("Enter a suppression window length between 60 and 3600 seconds.");
+        setStatusMessage(null);
+        return;
+      }
+      if (
+        !Number.isInteger(form.suppression.allowPerWindow) ||
+        form.suppression.allowPerWindow < 0 ||
+        form.suppression.allowPerWindow > 1000
+      ) {
+        setError("Enter an allowed events per window value between 0 and 1000.");
+        setStatusMessage(null);
+        return;
+      }
+    }
     setBusy(true);
     setError(null);
     setStatusMessage(null);
@@ -177,6 +229,23 @@ export function PoliciesPage() {
       title="Policy editor"
       description="Edit telemetry policy decisions and flood suppression rules with plain-language controls, redacted sample previews, and population diffs."
     >
+      <div className="fleet-updated">
+        <p>Policy templates and guided preview</p>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || templates.loading}
+          onClick={() => void refreshTemplates()}
+        >
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {templates.refreshError && templates.data && (
+        <div className="alert" role="status">
+          <strong>Policy templates may be out of date.</strong>{" "}
+          <span>Could not refresh ({templates.refreshError}). Showing the last loaded snapshot.</span>
+        </div>
+      )}
       {error && (
         <div className="alert alert--danger" role="alert">
           {error}

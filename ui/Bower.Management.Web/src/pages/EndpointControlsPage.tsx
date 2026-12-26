@@ -69,6 +69,9 @@ export function EndpointControlsPage() {
   const [bulkResult, setBulkResult] = useState<FleetBulkActionResult | null>(null);
 
   async function refreshAll() {
+    if (refreshing) {
+      return;
+    }
     setRefreshing(true);
     try {
       await Promise.all([scopes.revalidate(), configs.revalidate()]);
@@ -90,6 +93,9 @@ export function EndpointControlsPage() {
   }
 
   async function runAction(action: () => Promise<void>, successText: string) {
+    if (busy) {
+      return;
+    }
     setBusy(true);
     setError(null);
     setMessage(null);
