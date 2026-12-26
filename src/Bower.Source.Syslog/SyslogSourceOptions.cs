@@ -178,18 +178,15 @@ public static class SyslogSourceConfigurationLoader
 
     public static SyslogSourceConfiguration LoadFile(string path)
     {
-        FileInfo info = new(path);
-        if (!info.Exists)
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        try
         {
-            throw new FileNotFoundException("Syslog source configuration file does not exist.", path);
+            return Parse(ReadBoundedUtf8(path, MaximumBytes));
         }
-
-        if (info.Length > MaximumBytes)
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
-            throw new InvalidDataException("Syslog source configuration file exceeds 256 KiB.");
+            throw new FileNotFoundException("Syslog source configuration file does not exist.", path, exception);
         }
-
-        return Parse(ReadBoundedUtf8(path, MaximumBytes));
     }
 
     private static string ReadBoundedUtf8(string path, int maximumBytes)
@@ -219,6 +216,17 @@ public static class SyslogSourceConfigurationLoader
 
     public static SyslogSourceConfiguration Parse(string json)
     {
+        ArgumentNullException.ThrowIfNull(json);
+        if (json.Length > 0 && json[0] == '\uFEFF')
+        {
+            json = json[1..];
+        }
+
+        if (Encoding.UTF8.GetByteCount(json) > MaximumBytes)
+        {
+            throw new InvalidDataException("Syslog source configuration file exceeds 256 KiB.");
+        }
+
         SyslogSourceConfiguration? configuration;
         try
         {
@@ -288,7 +296,13 @@ public static class SyslogSourceConfigurationLoader
 
         if ((listener.Protocol == "tls" && listener.Tls is null)
             || (listener.Protocol is "tcp" or "udp" && listener.Tls is not null)
-            || (listener.Tls is { } tls && (string.IsNullOrWhiteSpace(tls.CertificateFile) || string.IsNullOrWhiteSpace(tls.PrivateKeyFile))))
+            || (listener.Tls is { } tls
+                && (string.IsNullOrWhiteSpace(tls.CertificateFile)
+                    || string.IsNullOrWhiteSpace(tls.PrivateKeyFile)
+                    || tls.CertificateFile.Any(char.IsControl)
+                    || tls.PrivateKeyFile.Any(char.IsControl)
+                    || (tls.ClientCertificateAuthorityFile is { } caFile && caFile.Any(char.IsControl))
+                    || (tls.ClientCertificateRevocationListFile is { } crlFile && crlFile.Any(char.IsControl)))))
         {
             throw Invalid(id, "tls settings are required for protocol tls, optional for relp and not allowed otherwise.");
         }
@@ -344,7 +358,7 @@ public static class SyslogSourceConfigurationLoader
         List<SyslogRoute> routes = [];
         foreach (SyslogRoute route in listener.Routes)
         {
-            if (route is null || string.IsNullOrWhiteSpace(route.Pack) || route.Parser < 0)
+            if (route is null || string.IsNullOrWhiteSpace(route.Pack) || route.Pack.Any(char.IsControl) || route.Parser < 0)
             {
                 throw Invalid(id, "each route needs a pack id and a parser index of 0 or more.");
             }

@@ -152,4 +152,45 @@ public sealed class SyslogAndDockerHardeningTests
         FileTailSourceConfiguration parsed = FileTailSourceConfigurationLoader.Parse(bomJson);
         Assert.Single(parsed.Inputs);
     }
+
+    [Fact]
+    public void SyslogConfiguration_ParseHandlesBomRejectsOversizedAndControlChars()
+    {
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(new string(' ', 300_000)));
+
+        string bomJson = "\uFEFF" + """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SyslogSource",
+              "listeners": [
+                {
+                  "id": "local-tcp",
+                  "protocol": "tcp",
+                  "port": 0,
+                  "allowedSenders": ["127.0.0.1"],
+                  "routes": [{ "pack": "linux-syslog-security", "parser": 0 }]
+                }
+              ]
+            }
+            """;
+        SyslogSourceConfiguration parsed = SyslogSourceConfigurationLoader.Parse(bomJson);
+        Assert.Single(parsed.Listeners);
+
+        string controlPackJson = """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SyslogSource",
+              "listeners": [
+                {
+                  "id": "local-tcp",
+                  "protocol": "tcp",
+                  "port": 0,
+                  "allowedSenders": ["127.0.0.1"],
+                  "routes": [{ "pack": "linux\nsyslog", "parser": 0 }]
+                }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(controlPackJson));
+    }
 }

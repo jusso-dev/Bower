@@ -460,6 +460,11 @@ public sealed class QueueArchive
             await foreach (ArchivedEvent item in ReadSegmentAsync(segmentPath, cancellationToken))
             {
                 count++;
+                if (count > manifest.EventCount)
+                {
+                    return ArchiveVerification.Broken(verified, manifests.Count, manifest.SegmentFile, "manifest-mismatch");
+                }
+
                 if (item.Sequence != expected)
                 {
                     return ArchiveVerification.Broken(verified, manifests.Count, manifest.SegmentFile, "sequence-gap");
@@ -705,10 +710,15 @@ public sealed class QueueArchive
                     manifestJson,
                     ArchiveJsonContext.Default.ArchiveManifest)
                 ?? throw new InvalidDataException($"Archive manifest empty: {Path.GetFileName(path)}");
-            if (!string.Equals(manifest.Kind, ManifestKind, StringComparison.Ordinal)
+            if (!string.Equals(manifest.ApiVersion, "bower.security/v1", StringComparison.Ordinal)
+                || !string.Equals(manifest.Kind, ManifestKind, StringComparison.Ordinal)
                 || !IsSafeSegmentFileName(manifest.SegmentFile)
+                || string.IsNullOrWhiteSpace(manifest.SegmentSha256)
+                || string.IsNullOrWhiteSpace(manifest.PreviousChainHash)
+                || string.IsNullOrWhiteSpace(manifest.LastChainHash)
                 || manifest.FirstSequence < 1
                 || manifest.LastSequence < manifest.FirstSequence
+                || manifest.LastSequence == long.MaxValue
                 || manifest.EventCount != manifest.LastSequence - manifest.FirstSequence + 1)
             {
                 throw new InvalidDataException($"Archive manifest invalid: {Path.GetFileName(path)}");
@@ -787,9 +797,21 @@ public sealed class QueueArchive
         }
     }
 
-    private static ArchivedEvent DeserializeArchivedEvent(string line) =>
-        JsonSerializer.Deserialize(line, ArchiveJsonContext.Default.ArchivedEvent)
-        ?? throw new InvalidDataException("Archived line is empty.");
+    private static ArchivedEvent DeserializeArchivedEvent(string line)
+    {
+        ArchivedEvent item = JsonSerializer.Deserialize(line, ArchiveJsonContext.Default.ArchivedEvent)
+            ?? throw new InvalidDataException("Archived line is empty.");
+        if (item.Sequence < 1
+            || item.EventId is null
+            || item.ReceivedAt is null
+            || item.ChainHash is null
+            || item.Payload is null)
+        {
+            throw new InvalidDataException("Archived line is missing required fields.");
+        }
+
+        return item;
+    }
 
     private static async Task<string> DigestAsync(string path, CancellationToken cancellationToken)
     {

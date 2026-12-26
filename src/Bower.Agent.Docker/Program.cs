@@ -1,3 +1,4 @@
+using System.Net;
 using Bower.Abstractions;
 using Bower.Agent.Docker;
 using Bower.Forwarding;
@@ -29,7 +30,13 @@ try
     {
         client.BaseAddress = settings.CollectorUrl;
         client.Timeout = TimeSpan.FromSeconds(10);
-    }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+    }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = DecompressionMethods.None,
+        ConnectTimeout = TimeSpan.FromSeconds(10)
+    });
     builder.Services.AddSingleton(services => new CollectorClient(
         services.GetRequiredService<IHttpClientFactory>().CreateClient("bower-collector"),
         settings.IngestToken));

@@ -144,6 +144,14 @@ public sealed class MicrosoftCloudHttp(
                 token = await tokens.GetTokenAsync(input, scope, forceRefresh, cancellationToken);
                 // Refresh exactly once after a 401, never on the retries that follow it.
                 forceRefresh = false;
+                if (string.IsNullOrWhiteSpace(token) || token.Any(char.IsControl))
+                {
+                    throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, innerException: null);
+                }
+            }
+            catch (MicrosoftCloudException)
+            {
+                throw;
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
@@ -167,10 +175,13 @@ public sealed class MicrosoftCloudHttp(
                 request.Content = new ByteArrayContent([]);
             }
 
+            using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            attemptCts.CancelAfter(ResolveRequestTimeout());
+
             HttpResponseMessage response;
             try
             {
-                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
             }
             catch (Exception exception) when (IsTransport(exception, cancellationToken))
             {
@@ -183,7 +194,7 @@ public sealed class MicrosoftCloudHttp(
                 HttpStatusCode status = response.StatusCode;
                 if (status == HttpStatusCode.Unauthorized && !refreshed)
                 {
-                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
                     refreshed = true;
                     forceRefresh = true;
                     continue;
@@ -191,19 +202,19 @@ public sealed class MicrosoftCloudHttp(
 
                 if (status == HttpStatusCode.Unauthorized)
                 {
-                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, status);
                 }
 
                 if (status == HttpStatusCode.Forbidden)
                 {
-                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.PermissionDenied, status);
                 }
 
                 if ((int)status is >= 300 and < 400)
                 {
-                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.RedirectRefused, status);
                 }
 
@@ -218,13 +229,13 @@ public sealed class MicrosoftCloudHttp(
                     TimeSpan? retryAfter = RetryAfter(response.Headers.RetryAfter);
                     if (attempt >= MaximumAttempts || retryAfter > MaximumRetryAfter)
                     {
-                        await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+                        await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
                         throw new MicrosoftCloudException(
                             throttled ? MicrosoftCloudFailures.Throttled : MicrosoftCloudFailures.Unavailable, status);
                     }
 
                     Interlocked.Increment(ref inputCounters.Retries);
-                    await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
                     // A zero or past Retry-After falls back to jittered backoff, never a burst.
                     await WaitAsync(retryAfter is { } after && after > TimeSpan.Zero ? after : Backoff(attempt), cancellationToken);
                     continue;
@@ -232,14 +243,14 @@ public sealed class MicrosoftCloudHttp(
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    if (status == HttpStatusCode.BadRequest && await IsSubscriptionMissingAsync(response, cancellationToken))
+                    if (status == HttpStatusCode.BadRequest && await IsSubscriptionMissingAsync(response, attemptCts.Token, cancellationToken))
                     {
                         throw new MicrosoftCloudException(MicrosoftCloudFailures.SubscriptionMissing, status);
                     }
 
                     if (status != HttpStatusCode.BadRequest)
                     {
-                        await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+                        await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
                     }
 
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.RequestRefused, status);
@@ -251,8 +262,8 @@ public sealed class MicrosoftCloudHttp(
                 JsonDocument document;
                 try
                 {
-                    // Headers arrived; the body can still fail in transit. Retry that the same way.
-                    document = await ReadJsonAsync(response, cancellationToken);
+                    // Headers arrived; the body can still fail or stall in transit. Retry that the same way.
+                    document = await ReadJsonAsync(response, attemptCts.Token);
                 }
                 catch (Exception exception) when (IsTransport(exception, cancellationToken))
                 {
@@ -265,9 +276,27 @@ public sealed class MicrosoftCloudHttp(
         }
     }
 
+    private TimeSpan ResolveRequestTimeout() =>
+        client.Timeout is { } configured && configured > TimeSpan.Zero && configured != Timeout.InfiniteTimeSpan
+            ? configured
+            : TimeSpan.FromSeconds(100);
+
+    private static async Task TryDrainAsync(HttpContent content, CancellationToken attemptToken, CancellationToken callerToken)
+    {
+        try
+        {
+            await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(content, 16 * 1024, attemptToken);
+        }
+        catch (Exception exception) when (exception is IOException or HttpRequestException
+            || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
+        {
+            // Best-effort drain so a slow error body does not hang or mask the status code.
+        }
+    }
+
     private static bool IsTransport(Exception exception, CancellationToken cancellationToken) =>
         exception is HttpRequestException or IOException
-            || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested);
+            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested);
 
     private async Task RetryTransportAsync(int attempt, MicrosoftCloudRetryCounters inputCounters, CancellationToken cancellationToken)
     {
@@ -348,13 +377,16 @@ public sealed class MicrosoftCloudHttp(
     /// Office 365 Management Activity API returns HTTP 400 with error code AF20024 when the
     /// Audit.General subscription has not been started. Never exposes the body text.
     /// </summary>
-    private static async Task<bool> IsSubscriptionMissingAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private static async Task<bool> IsSubscriptionMissingAsync(
+        HttpResponseMessage response,
+        CancellationToken attemptToken,
+        CancellationToken callerToken)
     {
         try
         {
             const int maximumErrorBytes = 8_192;
             byte[]? bytes = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-                response.Content, maximumErrorBytes, cancellationToken);
+                response.Content, maximumErrorBytes, attemptToken);
             if (bytes is null || bytes.Length == 0)
             {
                 return false;
@@ -370,7 +402,7 @@ public sealed class MicrosoftCloudHttp(
                 && code.ValueKind == JsonValueKind.String
                 && string.Equals(code.GetString(), "AF20024", StringComparison.OrdinalIgnoreCase);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !callerToken.IsCancellationRequested)
         {
             return false;
         }
