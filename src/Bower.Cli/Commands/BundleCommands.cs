@@ -21,7 +21,7 @@ internal static class BundleCommands
         SqliteEventStore store = await QueueCommands.OpenStoreAsync(args);
         string outPath = CliOptions.Required(args, "--out");
         string signingKeyPath = CliOptions.Required(args, "--signing-key");
-        string signingKeyPem = await File.ReadAllTextAsync(signingKeyPath);
+        string signingKeyPem = CliOptions.ReadBoundedText(signingKeyPath, CliOptions.MaximumPemKeyBytes, "Signing key");
         byte[]? encryptionKey = CliOptions.Get(args, "--encrypt-key-file") is { } encFile
             ? AirGappedBundle.ReadEncryptionKeyFile(encFile)
             : null;
@@ -107,7 +107,9 @@ internal static class BundleCommands
             throw new ArgumentException("At least one --trusted-key PUBLIC.pem is required.");
         }
 
-        string[] keys = trustedKeyPaths.Select(File.ReadAllText).ToArray();
+        string[] keys = trustedKeyPaths
+            .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
+            .ToArray();
         long? expectedSeq = CliOptions.Has(args, "--expect-sequence")
             ? CliOptions.Long(args, "--expect-sequence", 0)
             : null;
@@ -153,7 +155,9 @@ internal static class BundleCommands
             throw new ArgumentException("At least one --trusted-key PUBLIC.pem is required.");
         }
 
-        string[] keys = trustedKeyPaths.Select(File.ReadAllText).ToArray();
+        string[] keys = trustedKeyPaths
+            .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
+            .ToArray();
         byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
             ? AirGappedBundle.ReadEncryptionKeyFile(decFile)
             : null;

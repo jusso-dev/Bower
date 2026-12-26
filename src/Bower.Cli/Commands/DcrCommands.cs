@@ -48,7 +48,7 @@ internal static class DcrCommands
         }
 
         string? ruleJson = CliOptions.Get(args, "--rule") is { } ruleFile
-            ? File.ReadAllText(ruleFile)
+            ? CliOptions.ReadBoundedText(ruleFile, CliOptions.MaximumJsonInputBytes, "DCR rule file")
             : CliOptions.Get(args, "--dcr-resource-id") is { } ruleId
                 ? (await AzureResources.GetRuleAsync(arm!, ruleId))?.ToJsonString()
                     ?? throw new InvalidOperationException("DCR not found or not readable with this credential.")
@@ -61,7 +61,7 @@ internal static class DcrCommands
         findings.AddRange(DcrDrift.CompareRule(ruleJson, schema));
 
         string? tableJson = CliOptions.Get(args, "--table") is { } tableFile
-            ? File.ReadAllText(tableFile)
+            ? CliOptions.ReadBoundedText(tableFile, CliOptions.MaximumJsonInputBytes, "Table file")
             : CliOptions.Get(args, "--workspace-resource-id") is { } workspaceId
                 ? (await AzureResources.GetTableAsync(arm!, workspaceId, schema.TableName))?.ToJsonString()
                 : null;

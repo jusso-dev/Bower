@@ -65,9 +65,9 @@ internal static class DoctorCommand
         {
             try
             {
-                trustedKeys.Add(File.ReadAllText(keyPath));
+                trustedKeys.Add(CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Trusted key"));
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 Fail("pack", $"Trusted key {Path.GetFileName(keyPath)} could not be read: {exception.Message}");
             }
@@ -103,7 +103,9 @@ internal static class DoctorCommand
         {
             try
             {
-                string profileYaml = profilePath is not null ? File.ReadAllText(profilePath) : packProfile!;
+                string profileYaml = profilePath is not null
+                    ? CliOptions.ReadBoundedText(profilePath, CliOptions.MaximumPrivacyProfileBytes, "Privacy profile")
+                    : packProfile!;
                 byte[]? key = CliOptions.Get(args, "--hmac-key-file") is { } keyFile ? PrivacyProfileLoader.ReadKeyFile(keyFile) : null;
                 privacy = PrivacyProfileLoader.Load(profileYaml, key).Policy;
                 Pass("privacy", $"Privacy profile loads; {privacy.FieldRules.Count} field rule(s), max field length {privacy.MaximumFieldLength}.");

@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Bower.Abstractions;
 
 namespace Bower.Cli.Commands;
 
@@ -40,7 +41,8 @@ internal static class TapAndTopCommands
             }
         }
 
-        using HttpClient http = new() { BaseAddress = new Uri(EnsureSlash(collector)), Timeout = Timeout.InfiniteTimeSpan };
+        Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector");
+        using HttpClient http = CliOptions.CreateHttpClient(collectorUri, Timeout.InfiniteTimeSpan);
         using HttpRequestMessage request = new(HttpMethod.Get, "v1/tap?" + string.Join('&', query));
         Authorize(request);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
@@ -100,7 +102,8 @@ internal static class TapAndTopCommands
             iterations = parsed;
         }
 
-        using HttpClient http = new() { BaseAddress = new Uri(EnsureSlash(collector)), Timeout = TimeSpan.FromSeconds(10) };
+        Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector");
+        using HttpClient http = CliOptions.CreateHttpClient(collectorUri, TimeSpan.FromSeconds(10));
         JsonDocument? previous = null;
         Stopwatch watch = Stopwatch.StartNew();
         long previousAt = 0;
@@ -142,15 +145,18 @@ internal static class TapAndTopCommands
     {
         using HttpRequestMessage request = new(HttpMethod.Get, "v1/status");
         Authorize(request);
-        using HttpResponseMessage response = await http.SendAsync(request);
+        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
         if (!response.IsSuccessStatusCode)
         {
+            await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, CancellationToken.None);
             throw new InvalidOperationException(response.StatusCode == HttpStatusCode.Unauthorized
                 ? "/v1/status returned HTTP 401: set BOWER_INGEST_TOKEN."
                 : $"/v1/status returned HTTP {(int)response.StatusCode}.");
         }
 
-        return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        byte[]? bytes = await HttpGuardHelpers.ReadBoundedAsync(response.Content, 2 * 1024 * 1024, CancellationToken.None)
+            ?? throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
+        return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 64 });
     }
 
     internal static string TapRefusal(HttpStatusCode status, string? error) => status switch
@@ -162,12 +168,22 @@ internal static class TapAndTopCommands
         _ => $"Tap refused: HTTP {(int)status}{(error is null ? string.Empty : $" ({error})")}."
     };
 
-    private static async Task<string?> ErrorCodeAsync(HttpResponseMessage response)
+    internal static async Task<string?> ErrorCodeAsync(HttpResponseMessage response)
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            return document.RootElement.TryGetProperty("error", out JsonElement error) ? error.GetString() : null;
+            byte[]? bytes = await HttpGuardHelpers.ReadBoundedAsync(response.Content, 64 * 1024, CancellationToken.None);
+            if (bytes is null || bytes.Length == 0)
+            {
+                return null;
+            }
+
+            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("error", out JsonElement error)
+                && error.ValueKind == JsonValueKind.String
+                ? error.GetString()
+                : null;
         }
         catch (JsonException)
         {
@@ -177,7 +193,7 @@ internal static class TapAndTopCommands
 
     private static void Authorize(HttpRequestMessage request)
     {
-        if (Environment.GetEnvironmentVariable("BOWER_INGEST_TOKEN") is { Length: > 0 } token)
+        if (CliOptions.ReadIngestToken() is { Length: > 0 } token)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
@@ -197,8 +213,6 @@ internal static class TapAndTopCommands
         return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out result)
             && result >= minimum && result <= maximum;
     }
-
-    private static string EnsureSlash(string value) => value.EndsWith('/') ? value : value + "/";
 
     private static int Fail(string message)
     {

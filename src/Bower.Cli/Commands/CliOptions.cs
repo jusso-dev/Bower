@@ -1,10 +1,19 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
+using Bower.Abstractions;
 
 namespace Bower.Cli.Commands;
 
 internal static partial class CliOptions
 {
+    public const int MaximumPemKeyBytes = 64 * 1024;
+    public const int MaximumPrivacyProfileBytes = 256 * 1024;
+    public const int MaximumPipelineBytes = 512 * 1024;
+    public const int MaximumJsonInputBytes = 1024 * 1024;
+    public const int MaximumEvidenceBytes = 4 * 1024 * 1024;
+    public const int MaximumTokenFileBytes = 4 * 1024;
+
     private const string TimestampShape = "YYYY-MM-DDTHH:MM[:SS[.FFFFFFF]](Z|+HH:MM|-HH:MM)";
 
     /// <summary>
@@ -140,5 +149,78 @@ internal static partial class CliOptions
         return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed)
             ? parsed
             : throw new ArgumentException($"{name} must be an integer.");
+    }
+
+    /// <summary>Reads a UTF-8 text file bounded to <paramref name="maximumBytes"/>.</summary>
+    public static string ReadBoundedText(string path, int maximumBytes, string label)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        FileInfo info = new(path);
+        if (!info.Exists)
+        {
+            throw new FileNotFoundException($"{label} file was not found.", path);
+        }
+
+        if (info.Length > maximumBytes)
+        {
+            throw new InvalidDataException($"{label} exceeds the maximum size of {maximumBytes} bytes.");
+        }
+
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[]? bytes = HttpGuardHelpers.ReadBoundedAsync(stream, maximumBytes, CancellationToken.None).GetAwaiter().GetResult();
+        if (bytes is null)
+        {
+            throw new InvalidDataException($"{label} exceeds the maximum size of {maximumBytes} bytes.");
+        }
+
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        return Encoding.UTF8.GetString(span);
+    }
+
+    /// <summary>Validates an absolute HTTP(S) base URL without credentials, query strings or fragments.</summary>
+    public static Uri ValidateEndpointUrl(string raw, string optionName)
+    {
+        if (string.IsNullOrWhiteSpace(raw)
+            || !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out Uri? uri)
+            || uri.Scheme is not ("http" or "https")
+            || string.IsNullOrEmpty(uri.Host)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment))
+        {
+            throw new ArgumentException(
+                $"{optionName} must be an absolute http:// or https:// URL without credentials, query strings or fragments.");
+        }
+
+        string text = uri.AbsoluteUri;
+        return new Uri(text.EndsWith('/') ? text : text + "/");
+    }
+
+    /// <summary>Creates a CLI <see cref="HttpClient"/> that never follows HTTP redirects with bearer tokens.</summary>
+    public static HttpClient CreateHttpClient(Uri? baseAddress, TimeSpan timeout) =>
+        new(new SocketsHttpHandler { AllowAutoRedirect = false }, disposeHandler: true)
+        {
+            BaseAddress = baseAddress,
+            Timeout = timeout
+        };
+
+    /// <summary>Reads the ingest bearer token from BOWER_INGEST_TOKEN_FILE (bounded 4 KiB) or BOWER_INGEST_TOKEN.</summary>
+    public static string? ReadIngestToken(Func<string, string?>? readEnvironment = null)
+    {
+        readEnvironment ??= Environment.GetEnvironmentVariable;
+        string? tokenFile = readEnvironment("BOWER_INGEST_TOKEN_FILE");
+        if (!string.IsNullOrWhiteSpace(tokenFile))
+        {
+            string trimmed = ReadBoundedText(tokenFile.Trim(), MaximumTokenFileBytes, "BOWER_INGEST_TOKEN_FILE").Trim();
+            return trimmed.Length > 0 ? trimmed : null;
+        }
+
+        string? token = readEnvironment("BOWER_INGEST_TOKEN");
+        return string.IsNullOrWhiteSpace(token) ? null : token.Trim();
     }
 }

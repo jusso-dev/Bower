@@ -94,7 +94,8 @@ static int ValidatePipeline(string[] args)
         return Fail("Provide an existing pipeline file with --file PATH.");
     }
 
-    TelemetryPipeline pipeline = PipelineDocument.ParseYaml(File.ReadAllText(path));
+    TelemetryPipeline pipeline = PipelineDocument.ParseYaml(
+        CliOptions.ReadBoundedText(path, CliOptions.MaximumPipelineBytes, "Pipeline document"));
     PipelineValidationResult validation = PipelineValidator.Validate(pipeline);
     PipelinePerformanceEstimate? estimate = PipelineValidator.TryEstimate(pipeline);
     Console.WriteLine(
@@ -155,8 +156,9 @@ static async Task<int> EmitCanaryAsync(string[] args)
         Labels = new Dictionary<string, string> { ["evidenceType"] = "test" }
     };
 
-    string? token = Environment.GetEnvironmentVariable("BOWER_INGEST_TOKEN");
-    using HttpClient client = new() { BaseAddress = new Uri(EnsureSlash(endpoint)) };
+    string? token = CliOptions.ReadIngestToken();
+    Uri endpointUri = CliOptions.ValidateEndpointUrl(endpoint, "--endpoint");
+    using HttpClient client = CliOptions.CreateHttpClient(endpointUri, TimeSpan.FromSeconds(30));
     using HttpRequestMessage request = new(HttpMethod.Post, "v1/events")
     {
         Content = JsonContent.Create(canary, BowerJson.Envelope)
@@ -167,8 +169,12 @@ static async Task<int> EmitCanaryAsync(string[] args)
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
     }
 
-    using HttpResponseMessage response = await client.SendAsync(request);
-    string result = await response.Content.ReadAsStringAsync();
+    using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+    byte[]? responseBytes = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+        response.Content, 256 * 1024, CancellationToken.None);
+    string result = responseBytes is null
+        ? "{\"error\":\"response-too-large\"}"
+        : System.Text.Encoding.UTF8.GetString(responseBytes);
     Console.WriteLine(result);
     return response.IsSuccessStatusCode ? 0 : 2;
 }
@@ -243,11 +249,6 @@ static string? GetOption(string[] args, string name)
 {
     int index = Array.IndexOf(args, name);
     return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
-}
-
-static string EnsureSlash(string value)
-{
-    return value.EndsWith('/') ? value : $"{value}/";
 }
 
 static int WriteHelp()

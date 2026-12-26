@@ -65,12 +65,15 @@ internal static class ArchiveCommands
         string? collectorId = CliOptions.Get(args, "--collector-id");
         bool dryRun = CliOptions.Has(args, "--dry-run");
         string collector = CliOptions.Required(args, "--collector-url");
-        using HttpClient client = new(handler ?? new HttpClientHandler(), disposeHandler: true)
+        Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector-url");
+        using HttpClient client = new(
+            handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+            disposeHandler: handler is null)
         {
-            BaseAddress = new Uri(collector.EndsWith('/') ? collector : collector + "/"),
+            BaseAddress = collectorUri,
             Timeout = TimeSpan.FromSeconds(30)
         };
-        if (Environment.GetEnvironmentVariable("BOWER_INGEST_TOKEN") is { Length: > 0 } token)
+        if (CliOptions.ReadIngestToken() is { Length: > 0 } token)
         {
             client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         }
@@ -120,10 +123,18 @@ internal static class ArchiveCommands
             {
                 using HttpResponseMessage response = await client.PostAsync("v1/events", content);
                 outcome = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
-                if (outcome == "400" && (await response.Content.ReadAsStringAsync()).Contains(
-                    "archive-replay-collector-mismatch", StringComparison.Ordinal))
+                if (outcome == "400")
                 {
-                    outcome = CollectorMismatch;
+                    byte[]? errorBytes = await HttpGuardHelpers.ReadBoundedAsync(response.Content, 64 * 1024, CancellationToken.None);
+                    if (errorBytes is not null
+                        && Encoding.UTF8.GetString(errorBytes).Contains("archive-replay-collector-mismatch", StringComparison.Ordinal))
+                    {
+                        outcome = CollectorMismatch;
+                    }
+                }
+                else
+                {
+                    await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, CancellationToken.None);
                 }
             }
             catch (HttpRequestException)

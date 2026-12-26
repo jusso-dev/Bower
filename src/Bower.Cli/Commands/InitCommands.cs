@@ -69,7 +69,7 @@ internal static partial class InitCommands
         string? generatedPrivateKeyPath = null;
         if (!string.IsNullOrWhiteSpace(existingSigningKeyPath))
         {
-            privateKeyPem = File.ReadAllText(existingSigningKeyPath);
+            privateKeyPem = CliOptions.ReadBoundedText(existingSigningKeyPath, CliOptions.MaximumPemKeyBytes, "Signing key");
             using ECDsa key = ECDsa.Create();
             key.ImportFromPem(privateKeyPem);
             publicKeyPem = key.ExportSubjectPublicKeyInfoPem();

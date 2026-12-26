@@ -56,7 +56,7 @@ internal static class PackCommands
     public static int Build(string[] args)
     {
         string source = CliOptions.Positional(args) ?? throw new ArgumentException("Provide the pack source directory.");
-        string key = File.ReadAllText(CliOptions.Required(args, "--key"));
+        string key = CliOptions.ReadBoundedText(CliOptions.Required(args, "--key"), CliOptions.MaximumPemKeyBytes, "Signing key");
         string output = PackArchive.Build(source, key, CliOptions.Get(args, "--out") ?? "artifacts/packs");
         Console.WriteLine($"Built and signed {output}");
         return 0;
@@ -178,7 +178,9 @@ internal static class PackCommands
 
     private static string[] TrustedKeys(string[] args)
     {
-        string[] keys = CliOptions.All(args, "--trusted-key").Select(File.ReadAllText).ToArray();
+        string[] keys = CliOptions.All(args, "--trusted-key")
+            .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
+            .ToArray();
         return keys.Length > 0 ? keys : throw new ArgumentException("Provide at least one --trusted-key PUBLIC.pem.");
     }
 }

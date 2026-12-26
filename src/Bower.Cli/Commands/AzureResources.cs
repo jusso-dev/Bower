@@ -14,7 +14,7 @@ internal static class AzureResources
     public static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(30);
 
     public static ArmReader CreateReader(string? credential) =>
-        new(new HttpClient { Timeout = HttpTimeout }, VerifierCredential.Create(credential));
+        new(CliOptions.CreateHttpClient(null, HttpTimeout), VerifierCredential.Create(credential));
 
     /// <summary>A <c>Microsoft.Insights/dataCollectionRules</c> resource.</summary>
     public static Task<JsonObject?> GetRuleAsync(IArmReader arm, string ruleId) =>

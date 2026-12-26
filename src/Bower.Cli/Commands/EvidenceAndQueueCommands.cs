@@ -26,7 +26,7 @@ internal static class EvidenceCommands
         }
 
         string? workspaceId = CliOptions.Get(args, "--workspace-id");
-        HttpClient http = new() { Timeout = TimeSpan.FromSeconds(30) };
+        using HttpClient http = CliOptions.CreateHttpClient(null, TimeSpan.FromSeconds(30));
         Azure.Core.TokenCredential? credential = workspaceId is null && CliOptions.Get(args, "--workspace-resource-id") is null
             ? null
             : VerifierCredential.Create(CliOptions.Get(args, "--credential"), CliOptions.Get(args, "--client-id"));
@@ -36,12 +36,12 @@ internal static class EvidenceCommands
             workspaceId is null || credential is null ? null : new LogAnalyticsQueryClient(http, credential),
             credential is null ? null : new ArmReader(http, credential),
             parserSender: sender);
-        string collector = CliOptions.Required(args, "--collector-url");
+        Uri collectorUri = CliOptions.ValidateEndpointUrl(CliOptions.Required(args, "--collector-url"), "--collector-url");
         EvidenceBundle bundle = await runner.RunAsync(
             new EvidenceOptions
             {
-                CollectorUrl = new Uri(collector.EndsWith('/') ? collector : collector + "/"),
-                IngestToken = Environment.GetEnvironmentVariable("BOWER_INGEST_TOKEN"),
+                CollectorUrl = collectorUri,
+                IngestToken = CliOptions.ReadIngestToken(),
                 WorkspaceId = workspaceId,
                 WorkspaceResourceId = CliOptions.Get(args, "--workspace-resource-id"),
                 Table = CliOptions.Get(args, "--table") ?? "BowerSecurity_CL",
@@ -50,7 +50,9 @@ internal static class EvidenceCommands
             },
             CancellationToken.None);
 
-        string? key = CliOptions.Get(args, "--signing-key") is { } keyPath ? File.ReadAllText(keyPath) : null;
+        string? key = CliOptions.Get(args, "--signing-key") is { } keyPath
+            ? CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Signing key")
+            : null;
         SignedEvidence signed = EvidenceRunner.Sign(bundle, key);
         string json = JsonSerializer.Serialize(signed, CliJsonContext.Default.SignedEvidence);
         string output = CliOptions.Get(args, "--out") ?? $"bower-evidence-{bundle.GeneratedAt:yyyyMMddTHHmmssZ}.json";
@@ -98,8 +100,10 @@ internal static class EvidenceCommands
     public static int Verify(string[] args)
     {
         string file = CliOptions.Positional(args) ?? throw new ArgumentException("Provide an evidence bundle file.");
-        SignedEvidence evidence = EvidenceRunner.Parse(File.ReadAllText(file));
-        string[] keys = CliOptions.All(args, "--trusted-key").Select(File.ReadAllText).ToArray();
+        SignedEvidence evidence = EvidenceRunner.Parse(CliOptions.ReadBoundedText(file, CliOptions.MaximumEvidenceBytes, "Evidence bundle"));
+        string[] keys = CliOptions.All(args, "--trusted-key")
+            .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
+            .ToArray();
         bool valid = EvidenceRunner.Verify(evidence, keys);
         string mode = EvidenceRunner.ModeOf(evidence);
         Console.WriteLine(valid
