@@ -183,13 +183,17 @@ public sealed class HttpOutputSettings
         {
             try
             {
-                FileInfo info = new(TokenFile);
-                if (!info.Exists || info.Length > 4096)
+                string? content = Bower.Abstractions.HttpGuardHelpers.ReadBoundedFileUtf8(TokenFile, 4096, clearBuffer: true);
+                if (content is null)
                 {
                     throw new InvalidOperationException("BOWER_HTTP_TOKEN_FILE must name a readable file of at most 4096 bytes.");
                 }
 
-                token = File.ReadAllText(TokenFile).Trim();
+                token = content.Trim();
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                throw new InvalidOperationException("BOWER_HTTP_TOKEN_FILE must name a readable file of at most 4096 bytes.");
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {

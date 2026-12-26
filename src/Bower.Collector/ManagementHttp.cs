@@ -15,10 +15,16 @@ namespace Bower.Collector;
 /// </summary>
 public static class ManagementHttp
 {
+    public const int MaximumProxyPasswordBytes = 4096;
+
     public static SocketsHttpHandler CreateHandler(CollectorSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        SocketsHttpHandler handler = new() { PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
+        SocketsHttpHandler handler = new()
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        };
         if (settings.ManagementProxy is not null)
         {
             WebProxy proxy = new(settings.ManagementProxy);
@@ -58,7 +64,14 @@ public static class ManagementHttp
         try
         {
             // A trailing newline from `echo` or a secret mount is not part of the password.
-            return File.ReadAllText(path).TrimEnd('\r', '\n');
+            string? text = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumProxyPasswordBytes, clearBuffer: true);
+            if (text is null)
+            {
+                throw new InvalidOperationException(
+                    $"BOWER_MANAGEMENT_PROXY_PASSWORD_FILE must be at most {MaximumProxyPasswordBytes} bytes.");
+            }
+
+            return text.TrimEnd('\r', '\n');
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

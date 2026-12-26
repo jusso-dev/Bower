@@ -1,5 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using Bower.Abstractions;
 using Bower.Forwarding;
 
 namespace Bower.Collector.Relay;
@@ -34,13 +35,8 @@ public sealed class RelayDownstreams
         byte[] content;
         try
         {
-            FileInfo file = new(path);
-            if (!file.Exists || file.Length > MaximumFileBytes)
-            {
-                throw new InvalidOperationException(Invalid);
-            }
-
-            content = File.ReadAllBytes(path);
+            content = HttpGuardHelpers.ReadBoundedFileBytes(path, (int)MaximumFileBytes)
+                ?? throw new InvalidOperationException(Invalid);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

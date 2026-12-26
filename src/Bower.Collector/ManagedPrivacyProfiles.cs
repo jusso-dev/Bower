@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Bower.Abstractions;
 using Bower.Integrity;
 using Bower.Redaction.Privacy;
 
@@ -73,7 +74,18 @@ public static class ManagedPrivacyProfileCache
     public static IReadOnlyList<string> ReadTrustedKeys(CollectorSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return [.. settings.ManagedPrivacyTrustedKeyFiles.Select(File.ReadAllText)];
+        if (settings.ManagedPrivacyTrustedKeyFiles.Count == 0)
+        {
+            return [];
+        }
+
+        List<string> keys = DetachedSigner.LoadTrustedPublicKeys(settings.ManagedPrivacyTrustedKeyFiles, out string? error);
+        if (error is not null)
+        {
+            throw new ManagedPrivacyProfileException(error);
+        }
+
+        return keys;
     }
 
     /// <summary>
@@ -90,7 +102,8 @@ public static class ManagedPrivacyProfileCache
 
         try
         {
-            byte[] document = File.ReadAllBytes(path);
+            byte[] document = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumDocumentBytes)
+                ?? throw new ManagedPrivacyProfileException("Managed privacy profile document is too large.");
             return Verify(document, settings.CollectorId, ReadTrustedKeys(settings), hmacKey, settings.PrivacyHmacKeyId);
         }
         catch (ManagedPrivacyProfileException exception)

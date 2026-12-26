@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Bower.Abstractions;
 
 namespace Bower.Collector;
 
@@ -14,6 +15,9 @@ namespace Bower.Collector;
 /// </summary>
 public sealed class IngestAuthentication
 {
+    public const int MaximumTokensFileBytes = 256 * 1024;
+    public const int MaximumTokenEntries = 4096;
+
     private static readonly TimeSpan ReloadInterval = TimeSpan.FromSeconds(2);
     private readonly (string Producer, byte[] Digest)? sharedToken;
     private readonly string? tokensFile;
@@ -31,7 +35,7 @@ public sealed class IngestAuthentication
         if (this.tokensFile is not null)
         {
             // Fail fast on a malformed file at start-up.
-            fileTokens = Parse(File.ReadAllLines(this.tokensFile));
+            fileTokens = ReadTokensFile(this.tokensFile);
             fileStamp = File.GetLastWriteTimeUtc(this.tokensFile);
         }
     }
@@ -48,7 +52,12 @@ public sealed class IngestAuthentication
             return "anonymous";
         }
 
-        string? header = request.Headers.Authorization;
+        if (request.Headers.Authorization.Count != 1)
+        {
+            return null;
+        }
+
+        string? header = request.Headers.Authorization[0];
         const string prefix = "Bearer ";
         if (header is null || !header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
         {
@@ -107,7 +116,7 @@ public sealed class IngestAuthentication
                 DateTime stamp = File.GetLastWriteTimeUtc(tokensFile);
                 if (stamp != fileStamp)
                 {
-                    fileTokens = Parse(File.ReadAllLines(tokensFile));
+                    fileTokens = ReadTokensFile(tokensFile);
                     fileStamp = stamp;
                 }
             }
@@ -122,6 +131,14 @@ public sealed class IngestAuthentication
         }
     }
 
+    private static IReadOnlyList<(string Producer, byte[] Digest)> ReadTokensFile(string path)
+    {
+        string text = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumTokensFileBytes)
+            ?? throw new FormatException(
+                string.Create(CultureInfo.InvariantCulture, $"Ingest tokens file exceeds the {MaximumTokensFileBytes}-byte limit."));
+        return Parse(text.Split('\n'));
+    }
+
     internal static IReadOnlyList<(string Producer, byte[] Digest)> Parse(IEnumerable<string> lines)
     {
         List<(string, byte[])> tokens = [];
@@ -133,6 +150,12 @@ public sealed class IngestAuthentication
             if (line.Length == 0 || line.StartsWith('#'))
             {
                 continue;
+            }
+
+            if (tokens.Count >= MaximumTokenEntries)
+            {
+                throw new FormatException(
+                    string.Create(CultureInfo.InvariantCulture, $"Ingest tokens file exceeds {MaximumTokenEntries} entries."));
             }
 
             string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);

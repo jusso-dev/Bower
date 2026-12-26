@@ -186,29 +186,67 @@ public static class HttpGuardHelpers
         return roots;
     }
 
-    private static string ReadBoundedText(string path, int maximumBytes)
+    /// <summary>
+    /// Synchronously reads at most <paramref name="maximumBytes"/> from a local file without
+    /// relying on a TOCTOU pre-check; returns null when the file exceeds the limit.
+    /// </summary>
+    public static byte[]? ReadBoundedFileBytes(string path, int maximumBytes)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        byte[] buffer = new byte[maximumBytes + 1];
-        int total = 0;
-        while (total < buffer.Length)
+        byte[] buffer = new byte[Math.Min(maximumBytes + 1, 8192)];
+        using MemoryStream copy = new();
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
         {
-            int read = stream.Read(buffer, total, buffer.Length - total);
-            if (read == 0)
+            if (copy.Length + read > maximumBytes)
             {
-                break;
+                Array.Clear(buffer);
+                return null;
             }
 
-            total += read;
+            copy.Write(buffer, 0, read);
         }
 
-        if (total > maximumBytes)
-        {
-            throw new InvalidDataException($"PEM file exceeds {maximumBytes} bytes.");
-        }
-
-        return System.Text.Encoding.UTF8.GetString(buffer, 0, total);
+        Array.Clear(buffer);
+        return copy.ToArray();
     }
+
+    /// <summary>
+    /// Synchronously reads at most <paramref name="maximumBytes"/> of UTF-8 text from a local file,
+    /// stripping a leading UTF-8 BOM if present; returns null when the file exceeds the limit.
+    /// </summary>
+    public static string? ReadBoundedFileUtf8(string path, int maximumBytes, bool clearBuffer = false)
+    {
+        byte[]? bytes = ReadBoundedFileBytes(path, maximumBytes);
+        if (bytes is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            ReadOnlySpan<byte> span = bytes;
+            if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+            {
+                span = span[3..];
+            }
+
+            return System.Text.Encoding.UTF8.GetString(span);
+        }
+        finally
+        {
+            if (clearBuffer)
+            {
+                Array.Clear(bytes);
+            }
+        }
+    }
+
+    private static string ReadBoundedText(string path, int maximumBytes) =>
+        ReadBoundedFileUtf8(path, maximumBytes)
+        ?? throw new InvalidDataException($"PEM file exceeds {maximumBytes} bytes.");
 
     private static void DisposeCollection(X509Certificate2Collection collection)
     {

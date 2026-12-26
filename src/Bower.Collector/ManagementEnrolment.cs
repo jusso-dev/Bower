@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Core;
+using Bower.Abstractions;
 using Bower.Collector.Jobs;
 using Bower.Integrity;
 using Bower.Packs;
@@ -80,6 +81,7 @@ public sealed record ManagementCredentialState(
 public sealed class ManagementCredentialStore(string directory)
 {
     public const string FileName = "credential.json";
+    public const int MaximumCredentialFileBytes = 64 * 1024;
 
     private readonly string path = Path.Combine(directory, FileName);
 
@@ -93,11 +95,24 @@ public sealed class ManagementCredentialStore(string directory)
                 return null;
             }
 
-            ManagementCredentialState? state = JsonSerializer.Deserialize(
-                File.ReadAllBytes(path), CollectorJsonContext.Default.ManagementCredentialState);
-            return state is { SchemaVersion: ManagementCredentialState.CurrentSchemaVersion, CollectorId: not null }
-                ? state
-                : null;
+            byte[]? bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumCredentialFileBytes);
+            if (bytes is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                ManagementCredentialState? state = JsonSerializer.Deserialize(
+                    bytes, CollectorJsonContext.Default.ManagementCredentialState);
+                return state is { SchemaVersion: ManagementCredentialState.CurrentSchemaVersion, CollectorId: not null }
+                    ? state
+                    : null;
+            }
+            finally
+            {
+                Array.Clear(bytes);
+            }
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -458,14 +473,14 @@ public sealed partial class ManagementEnrolment(
 
         try
         {
-            FileInfo info = new(file);
-            if (!info.Exists || info.Length is 0 or > MaximumTokenFileBytes)
+            if (!File.Exists(file))
             {
                 return null;
             }
 
-            string token = File.ReadAllText(file).Trim();
-            return token.Length == 0 ? null : token;
+            string? text = HttpGuardHelpers.ReadBoundedFileUtf8(file, MaximumTokenFileBytes, clearBuffer: true);
+            string? token = text?.Trim();
+            return string.IsNullOrEmpty(token) ? null : token;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

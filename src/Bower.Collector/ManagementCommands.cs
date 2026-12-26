@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Bower.Abstractions;
 using Bower.Integrity;
 
 namespace Bower.Collector;
@@ -303,6 +304,7 @@ public sealed class ManagementCommandLedger
 {
     public const string FileName = "ledger.json";
     public const int MaximumEntries = 128;
+    public const int MaximumLedgerBytes = 256 * 1024;
     public const int MaximumPendingRejections = 32;
     public const int MaximumReportedResults = 32;
 
@@ -335,8 +337,14 @@ public sealed class ManagementCommandLedger
 
         try
         {
+            byte[]? bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumLedgerBytes);
+            if (bytes is null)
+            {
+                return;
+            }
+
             CommandLedgerDocument? document = JsonSerializer.Deserialize(
-                File.ReadAllBytes(path), CollectorJsonContext.Default.CommandLedgerDocument);
+                bytes, CollectorJsonContext.Default.CommandLedgerDocument);
             if (document is not { SchemaVersion: 1, Entries: not null })
             {
                 return;

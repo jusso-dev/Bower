@@ -1,3 +1,5 @@
+using Bower.Abstractions;
+
 namespace Bower.Collector;
 
 public enum CollectorIdSource
@@ -53,11 +55,13 @@ public static class CollectorIdentityFile
         string path = Path.Combine(directory, FileName);
         if (File.Exists(path))
         {
-            if (new FileInfo(path).Length > MaximumLength + 2)
+            string? text = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumLength + 16);
+            if (text is null)
             {
                 throw new InvalidOperationException($"{path} is not a valid collector id.");
             }
-            string stored = File.ReadAllText(path).Trim();
+
+            string stored = text.Trim();
             // Fail closed: silently replacing a persisted id would fork destination identity.
             return IsValid(stored)
                 ? (stored, CollectorIdSource.Persisted)
