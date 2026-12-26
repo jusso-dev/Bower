@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Mail;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Bower.Abstractions;
 
 namespace Bower.Management.Api;
 
@@ -123,10 +125,10 @@ public sealed class AlertNotificationOptions
 
     private static string ReadBoundedSecretFile(string path, string settingName)
     {
+        byte[] buffer = new byte[MaximumSecretFileBytes + 1];
         try
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            byte[] buffer = new byte[MaximumSecretFileBytes + 1];
             int total = 0;
             while (total < buffer.Length)
             {
@@ -144,7 +146,8 @@ public sealed class AlertNotificationOptions
                 throw new InvalidOperationException($"{settingName} exceeds {MaximumSecretFileBytes} bytes.");
             }
 
-            string value = Encoding.UTF8.GetString(buffer, 0, total).Trim();
+            int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            string value = Encoding.UTF8.GetString(buffer, offset, total - offset).Trim();
             if (string.IsNullOrEmpty(value))
             {
                 throw new InvalidOperationException($"{settingName} file must not be empty.");
@@ -155,6 +158,10 @@ public sealed class AlertNotificationOptions
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             throw new InvalidOperationException($"{settingName} file could not be read.", exception);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
         }
     }
 
@@ -167,9 +174,11 @@ public sealed class AlertNotificationOptions
 
         string raw = ReadBoundedSecretFile(path.Trim(), settingName);
         if (!Uri.TryCreate(raw, UriKind.Absolute, out Uri? uri)
-            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Fragment))
         {
-            throw new InvalidOperationException($"{settingName} must contain an absolute https:// URL.");
+            throw new InvalidOperationException($"{settingName} must contain an absolute https:// URL without embedded credentials or fragments.");
         }
 
         return uri;
@@ -183,9 +192,12 @@ public sealed class AlertNotificationOptions
         }
 
         if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out Uri? uri)
-            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment))
         {
-            throw new InvalidOperationException($"{ConsoleUrlSetting} must be an absolute https:// URL.");
+            throw new InvalidOperationException($"{ConsoleUrlSetting} must be an absolute https:// URL without credentials, query strings or fragments.");
         }
 
         return uri;
@@ -234,7 +246,11 @@ public sealed class TeamsWebhookAlertChannel(
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        using HttpResponseMessage response = await client.SendAsync(request, cancellationToken);
+        using HttpResponseMessage response = await client.SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken);
+        await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
         response.EnsureSuccessStatusCode();
     }
 }
@@ -257,7 +273,7 @@ public sealed class SmtpEmailAlertChannel(AlertNotificationOptions options) : IA
         using MailMessage mail = new()
         {
             From = new MailAddress(options.EmailFrom!),
-            Subject = $"[Bower {message.Severity.ToUpperInvariant()}] {message.Summary}",
+            Subject = SanitizeHeaderValue($"[Bower {message.Severity.ToUpperInvariant()}] {message.Summary}"),
             Body = BuildBody(message),
             IsBodyHtml = false
         };
@@ -268,7 +284,8 @@ public sealed class SmtpEmailAlertChannel(AlertNotificationOptions options) : IA
 
         using SmtpClient smtp = new(options.EmailHost!, options.EmailPort)
         {
-            EnableSsl = options.EmailUseTls
+            EnableSsl = options.EmailUseTls,
+            Timeout = 15_000
         };
         if (options.EmailUsername is not null && options.EmailPassword is not null)
         {
@@ -276,6 +293,39 @@ public sealed class SmtpEmailAlertChannel(AlertNotificationOptions options) : IA
         }
 
         await smtp.SendMailAsync(mail, cancellationToken);
+    }
+
+    public static string SanitizeHeaderValue(string value)
+    {
+        const int maxLength = 200;
+        StringBuilder cleaned = new(Math.Min(value.Length, maxLength));
+        bool previousSpace = false;
+        foreach (char ch in value)
+        {
+            char normalized = char.IsControl(ch) ? ' ' : ch;
+            if (normalized == ' ')
+            {
+                if (cleaned.Length == 0 || previousSpace)
+                {
+                    continue;
+                }
+
+                previousSpace = true;
+            }
+            else
+            {
+                previousSpace = false;
+            }
+
+            if (cleaned.Length >= maxLength)
+            {
+                break;
+            }
+
+            cleaned.Append(normalized);
+        }
+
+        return cleaned.ToString().TrimEnd();
     }
 
     private static string BuildBody(AlertNotificationMessage message)

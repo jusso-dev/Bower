@@ -35,7 +35,20 @@ public static class CustomLogSampleReader
                 "Server path input is disabled. Configure BOWER_CUSTOM_LOG_ROOTS.");
         }
 
-        string fullPath = Path.GetFullPath(input.Path!);
+        if (input.Path!.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new CustomLogInputException("Server path is invalid.");
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(input.Path!);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new CustomLogInputException("Server path is invalid.");
+        }
         string? root = roots.FirstOrDefault(candidate => IsWithinRoot(fullPath, candidate));
         if (root is null)
         {

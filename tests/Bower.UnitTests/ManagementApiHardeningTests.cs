@@ -5,9 +5,11 @@ using System.Text;
 using System.Text.Encodings.Web;
 using Bower.Integrity;
 using Bower.Management.Api;
+using Bower.Pipeline;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -152,6 +154,108 @@ public sealed class ManagementApiHardeningTests
         {
             Assert.Contains(command, body, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task AlertNotificationOptions_AndChannels_HandleBomSecretsValidateUrlsAndDrainResponses()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory temp = new();
+        byte[] bom = [0xEF, 0xBB, 0xBF];
+
+        string webhookPath = Path.Combine(temp.Path, "teams.url");
+        File.WriteAllBytes(webhookPath, [.. bom, .. Encoding.UTF8.GetBytes("https://hooks.example.test/workflows?api-version=1&sig=test\n")]);
+        string passwordPath = Path.Combine(temp.Path, "smtp.pass");
+        File.WriteAllBytes(passwordPath, [.. bom, .. Encoding.UTF8.GetBytes("smtp-secret-value\r\n")]);
+
+        IConfiguration validConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.TeamsWebhookFileSetting] = webhookPath,
+                [AlertNotificationOptions.EmailHostSetting] = "smtp.example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test",
+                [AlertNotificationOptions.EmailUsernameSetting] = "mailer",
+                [AlertNotificationOptions.EmailPasswordFileSetting] = passwordPath,
+                [AlertNotificationOptions.ConsoleUrlSetting] = "https://console.example.test/bower"
+            })
+            .Build();
+        AlertNotificationOptions options = AlertNotificationOptions.FromConfiguration(validConfig);
+        Assert.Equal("https://hooks.example.test/workflows?api-version=1&sig=test", options.TeamsWebhookUri!.AbsoluteUri);
+        Assert.Equal("smtp-secret-value", options.EmailPassword);
+
+        // Reject embedded credentials or fragments on webhook URLs.
+        foreach (string badWebhook in new[] { "https://user:pass@hooks.example.test/hook", "https://hooks.example.test/hook#frag" })
+        {
+            string badPath = Path.Combine(temp.Path, $"bad-{Guid.NewGuid():N}.url");
+            File.WriteAllText(badPath, badWebhook);
+            IConfiguration badConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { [AlertNotificationOptions.TeamsWebhookFileSetting] = badPath })
+                .Build();
+            Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badConfig));
+        }
+
+        // Reject credentials, query strings, or fragments on ConsoleBaseUrl.
+        foreach (string badConsole in new[]
+        {
+            "https://user:pass@console.example.test",
+            "https://console.example.test/?q=1",
+            "https://console.example.test/#frag"
+        })
+        {
+            IConfiguration badConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { [AlertNotificationOptions.ConsoleUrlSetting] = badConsole })
+                .Build();
+            Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badConfig));
+        }
+
+        // Teams webhook channel uses ResponseHeadersRead and drains response bodies even on failures.
+        DrainingHandler handler = new();
+        TeamsWebhookAlertChannel channel = new(options, new SingleClientFactory(handler));
+        AlertNotificationMessage message = new(
+            "offline:red",
+            "offline",
+            "red",
+            "Collector offline",
+            "Restart service",
+            1,
+            "https://console.example.test/alerts",
+            TestEvents.Now);
+        await Assert.ThrowsAsync<HttpRequestException>(() => channel.SendAsync(message, ct));
+        Assert.True(handler.BodyDrained);
+
+        // SMTP header sanitisation strips CRLF/control chars and clamps length.
+        string cleaned = SmtpEmailAlertChannel.SanitizeHeaderValue("Alert\r\nBcc: evil@example.test\t\0  " + new string('x', 250));
+        Assert.DoesNotContain('\r', cleaned);
+        Assert.DoesNotContain('\n', cleaned);
+        Assert.DoesNotContain('\0', cleaned);
+        Assert.True(cleaned.Length <= 200);
+    }
+
+    [Fact]
+    public async Task EnrolmentHasAssertion_RejectsDuplicateAuthorizationHeaders_AndSampleReaderRejectsNulPaths()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DefaultHttpContext single = new();
+        single.Request.Headers.Authorization = "Bearer bwc1.payload.sig";
+        Assert.True(CollectorEnrolment.HasAssertion(single.Request));
+
+        DefaultHttpContext duplicate = new();
+        duplicate.Request.Headers.Append("Authorization", "Bearer bwc1.payload.sig");
+        duplicate.Request.Headers.Append("Authorization", "Bearer second-token");
+        Assert.False(CollectorEnrolment.HasAssertion(duplicate.Request));
+
+        using SqliteTemporaryDirectory temp = new();
+        await Assert.ThrowsAsync<CustomLogInputException>(() =>
+            CustomLogSampleReader.ReadAsync(
+                new CustomLogInput(null, Path.Combine(temp.Path, "bad\0path.log")),
+                temp.Path,
+                ct));
+    }
+
+    private sealed class SingleClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
     }
 
     private sealed class DrainingHandler : HttpMessageHandler

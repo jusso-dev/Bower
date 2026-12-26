@@ -29,7 +29,7 @@ public sealed partial class CollectorCredentialAuthenticationHandler(
         }
 
         DateTimeOffset now = clock.GetUtcNow();
-        string value = Request.Headers.Authorization.ToString()["Bearer ".Length..];
+        string value = Request.Headers.Authorization[0]!["Bearer ".Length..];
         string? refusal = CollectorEnrolment.TryReadAssertion(value, now, out CollectorAssertion? assertion)
             ?? await store.AuthenticateCredentialAsync(assertion!, now, Context.RequestAborted);
         if (refusal is not null)

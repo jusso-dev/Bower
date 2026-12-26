@@ -115,12 +115,11 @@ public static class CollectorEnrolment
         }
     }
 
-    /// <summary>True when the request carries a collector assertion rather than an Entra token.</summary>
+    /// <summary>True when the request carries a single collector assertion header rather than an Entra token.</summary>
     public static bool HasAssertion(HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        string? header = request.Headers.Authorization;
-        return header is not null
+        return request.Headers.Authorization is [string header]
             && header.StartsWith("Bearer " + AssertionPrefix, StringComparison.Ordinal);
     }
 

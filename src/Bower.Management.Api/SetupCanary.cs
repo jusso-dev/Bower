@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -413,19 +414,27 @@ internal sealed partial class SetupCanaryService(
         }
 
         byte[] buffer = new byte[maximumBytes + 1];
-        int read = 0;
-        int count;
-        while ((count = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken)) > 0)
+        try
         {
-            read += count;
-            if (read > maximumBytes)
+            int read = 0;
+            int count;
+            while ((count = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken)) > 0)
             {
-                throw new InvalidDataException("File is larger than allowed.");
+                read += count;
+                if (read > maximumBytes)
+                {
+                    throw new InvalidDataException("File is larger than allowed.");
+                }
             }
-        }
 
-        string text = Encoding.UTF8.GetString(buffer, 0, read).Trim();
-        return text.Length == 0 ? throw new InvalidDataException("File is empty.") : text;
+            int offset = read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            string text = Encoding.UTF8.GetString(buffer, offset, read - offset).Trim();
+            return text.Length == 0 ? throw new InvalidDataException("File is empty.") : text;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Setup canary run {RunId} failed with {ExceptionType}.")]
