@@ -17,7 +17,7 @@ Raw Event → Parser → Privacy & Secret Engine → Normalisation → Output
 
 | Principle | How |
 | --- | --- |
-| Deterministic | Compiled regex, checksums, structure, entropy — **no AI at runtime** |
+| Deterministic | Compiled regex, checksums, structure, entropy (**no AI at runtime**) |
 | Streaming / per-event | Events processed independently; safe under concurrent callers |
 | Extensible | `ISensitiveDetector` plugins; provider API keys via pattern registry |
 | Configurable | Global default action + per-detector overrides |
@@ -374,7 +374,7 @@ strings, environment variable assignments, PEM/PKCS8/SSH/PGP/X.509.
 
 ### Classification
 
-`class.security-marking` — OFFICIAL, PROTECTED, SECRET, TOP SECRET,
+`class.security-marking`: OFFICIAL, PROTECTED, SECRET, TOP SECRET,
 CABINET-IN-CONFIDENCE (opt-in).
 
 ## Configuration (code)
@@ -430,8 +430,8 @@ var engine = new PrivacyEngine(policy, customDetectors);
 
 ## Related
 
-- [Custom redaction rules](custom-redaction-rules.md) — custom detectors, secret field names, testing
-- [Managed privacy profiles](managed-privacy-profiles.md) — versioning, two-person review, signed deployment
-- `src/Bower.Redaction/AGENTS.md` — contributor invariants
-- `src/Bower.Core/SecurityEventProcessor.cs` — redaction before enqueue
+- [Custom redaction rules](custom-redaction-rules.md): custom detectors, secret field names, testing
+- [Managed privacy profiles](managed-privacy-profiles.md): versioning, two-person review, signed deployment
+- `src/Bower.Redaction/AGENTS.md`: contributor invariants
+- `src/Bower.Core/SecurityEventProcessor.cs`: redaction before enqueue
 }

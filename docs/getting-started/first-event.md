@@ -11,7 +11,7 @@ queries Sentinel to confirm it landed.
 If you do not have an Azure tenant, Sentinel workspace or management console deployed yet,
 start with [Send high-value security logs from your app](send-app-logs.md) (5-minute local
 collector + `bower tap`) or [Local development with Aspire](aspire.md). Local runs verify
-schema, policy and redaction only — they never claim Sentinel delivery.
+schema, policy and redaction only; they never claim Sentinel delivery.
 
 :::
 
@@ -33,7 +33,7 @@ and ask an administrator to make changes. See [Roles and identity](../security/m
 ## 1. Open Setup in the console
 
 Sign in to your organisation's console and choose **Setup**. In simple view, select
-**Show technical pages** first. The seven-step wizard saves progress on the server — you can
+**Show technical pages** first. The seven-step wizard saves progress on the server, so you can
 leave and come back at any time, or check progress under **Help → Setup checklist**.
 
 ![Bower setup wizard using synthetic preview data](../images/bower-management-setup.png)

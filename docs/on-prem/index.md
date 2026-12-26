@@ -2,7 +2,7 @@
 
 Complete reference architecture, hardened container and Kubernetes deployment manifests, editable architecture diagrams, and Day-2 operations guides for self-hosting Bower inside customer data centres, segmented DMZs, and sovereign on-premises environments.
 
-Bower's Native AOT Linux containers (`bower-collector`, `bower-management`, `bower-web`) run with zero external database servers, zero root daemon requirements, read-only root filesystems, and durable local SQLite WAL queues — delivering to Microsoft Sentinel over direct HTTPS, corporate egress proxy, ExpressRoute + AMPLS Private Link, or through a single-hop pinned mTLS DMZ relay.
+Bower's Native AOT Linux containers (`bower-collector`, `bower-management`, `bower-web`) run with zero external database servers, zero root daemon requirements, read-only root filesystems, and durable local SQLite WAL queues, delivering to Microsoft Sentinel over direct HTTPS, corporate egress proxy, ExpressRoute + AMPLS Private Link, or through a single-hop pinned mTLS DMZ relay.
 
 ## Choose Your On-Premises Target
 

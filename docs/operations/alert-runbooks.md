@@ -25,7 +25,7 @@ below. All examples use synthetic hosts (`collector-01.example.gov.au`).
   `bower queue verify --queue /var/lib/bower/queue.db`.
 - **How to fix:** Treat as a security incident until explained. Preserve a backup copy of
   the queue database (`bower queue backup`) before re-initialising.
-- **Safe to mute?** No — investigate immediately.
+- **Safe to mute?** No; investigate immediately.
 
 ### Collector not sending (`not-sending`)
 
@@ -69,7 +69,7 @@ below. All examples use synthetic hosts (`collector-01.example.gov.au`).
 - **What it means:** One or more events could not be delivered after retries or failed a
   permanent validation check and were moved to the dead-letter queue.
 - **How to check:** Run `bower queue dead-letter --queue /var/lib/bower/queue.db` (metadata
-  only — never raw payloads).
+  only, never raw payloads).
 - **How to fix:** Fix the underlying schema or destination issue, then replay with
   `bower queue replay`.
 

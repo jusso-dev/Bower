@@ -270,7 +270,7 @@ large enough for a retention purge's WAL burst and settlement growth: at least
 | `state` | `normal`, `warning`, `critical`, `unknown` | Page on `critical`; ticket on `warning` or `unknown` for 15 minutes |
 | `intakePaused` | True while the critical watermark refuses new events | Page |
 | `freeBytes`, `totalBytes`, `freePercent` | Queue volume as the service sees it | Trend; complements host disk alerts |
-| `warningFreeBytes`, `criticalFreeBytes` | Effective thresholds | — |
+| `warningFreeBytes`, `criticalFreeBytes` | Effective thresholds | - |
 | `stateChangedAt`, `warningTransitions`, `criticalTransitions` | Since start | Flapping: more than 3 transitions an hour |
 | `queueFileBytes`, `queueDatabaseBytes`, `queueWalBytes` | Physical queue files | WAL above 10% of the database for 30 minutes |
 | `queueMaximumBytes`, `queueUndeliveredBytes`, `queueUtilisationPercent` | Logical cap and use | Informational (the page limit binds first) |

@@ -1,4 +1,4 @@
-# Bower on Azure — Threat Model & Least-Privilege Analysis
+# Bower on Azure: Threat Model & Least-Privilege Analysis
 
 This document presents the STRIDE threat model, trust boundary analysis, least-privilege Azure RBAC matrix, network least-privilege matrix, and IRAP / Essential Eight / PROTECTED hardening checklist for self-hosting Bower on Microsoft Azure via `deploy/azure/main.bicep`.
 

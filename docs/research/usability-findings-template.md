@@ -24,7 +24,7 @@ Record outcome (`pass`, `hint`, `fail`) and elapsed time (`mm:ss`).
 | P4 | | | | | |
 | P5 | | | | | |
 | **Success rate** | `0/5 (0%)` | `0/5 (0%)` | `0/5 (0%)` | `0/5 (0%)` | `0/5 (0%)` |
-| **Median time** | `00:00` | `00:00` | `00:00` | `00:00` | — |
+| **Median time** | `00:00` | `00:00` | `00:00` | `00:00` | - |
 
 ## Findings and issue triage
 

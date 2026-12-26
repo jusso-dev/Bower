@@ -1,4 +1,4 @@
-# Bower on Azure — Microsoft Entra ID Authentication
+# Bower on Azure: Microsoft Entra ID Authentication
 
 Bower uses **Microsoft Entra ID** as its sole interactive identity provider in production. `Bower.Management.Api` validates Entra RS256 JWTs server-side and never maintains local operator passwords. `Bower.Management.Web` runs an unprivileged SPA configured at startup via `/config.js` using the OAuth 2.0 authorisation code flow with PKCE.
 

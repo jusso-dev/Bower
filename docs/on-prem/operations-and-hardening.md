@@ -1,4 +1,4 @@
-# Bower On-Premises — Security Hardening, STRIDE & Day-2 Operations
+# Bower On-Premises: Security Hardening, STRIDE & Day-2 Operations
 
 This runbook consolidates security hardening baselines, STRIDE threat controls, certificate and key rotation, offline signed pack updates, SQLite WAL backup/restore drills, and Day-2 monitoring for all on-premises Bower deployments (RHEL 9 Podman Quadlets, VMware Tanzu TKG, Docker Compose, and native Linux/Windows hosts).
 
@@ -71,7 +71,7 @@ On-premises hosts communicating directly with Microsoft Azure need outbound **TC
 | `https://api.loganalytics.io` | `bower-management-api`, `bower evidence` | Sentinel KQL delivery proof queries (optional if verification runs from Azure) |
 | Internal registry (`harbor.internal.example` / Quay) | RHEL Podman / Tanzu TKG nodes | Pinned `@sha256` container image pulls |
 
-> **Important:** Do **not** perform TLS man-in-the-middle inspection on mTLS relay hops (`4443`) or management tunnels — Bower explicitly ignores `HTTPS_PROXY` for relay hops and validates end-to-end TLS certificates.
+> **Important:** Do **not** perform TLS man-in-the-middle inspection on mTLS relay hops (`4443`) or management tunnels; Bower explicitly ignores `HTTPS_PROXY` for relay hops and validates end-to-end TLS certificates.
 
 ---
 

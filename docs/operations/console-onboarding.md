@@ -90,13 +90,13 @@ guide the interface). Every state change writes a `management_audit` row.
 
 | Method and path | Policy | Audit action |
 |---|---|---|
-| `GET /api/setup` | View | — |
+| `GET /api/setup` | View | - |
 | `POST /api/setup/destination` | Administer | `setup.destination-set` |
 | `POST /api/setup/destination/check` | Administer | `setup.destination-checked` |
-| `GET /api/setup/dcr-template` | View | — |
+| `GET /api/setup/dcr-template` | View | - |
 | `POST /api/setup/probe-profile` | Administer | `setup.probe-profile-set` |
 | `POST /api/setup/canary` | Administer | `setup.canary-requested` (the administrator), then `setup.canary-verified`, `setup.canary-failed`, `setup.canary-simulated` or `setup.canary-interrupted` with actor `bower.setup` and the requester in `initiatedByObjectId` / `initiatedByName` |
-| `GET /api/setup/canary/runs/{id}/bundle` | View | — |
+| `GET /api/setup/canary/runs/{id}/bundle` | View | - |
 
 The console polls every 5 seconds while a run is in progress. A failed poll keeps the last
 progress on screen with a polite warning and retries with backoff (10, 20, 40, at most 60

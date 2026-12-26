@@ -1,4 +1,4 @@
-# Bower on Azure — Architecture Diagrams
+# Bower on Azure: Architecture Diagrams
 
 This directory contains the deterministic generator, editable multi-page draw.io workbook, and exported SVG / 2x PNG architecture figures for Bower on Microsoft Azure.
 

@@ -1,4 +1,4 @@
-# Bower On-Premises & Hybrid — Architecture Diagrams
+# Bower On-Premises & Hybrid: Architecture Diagrams
 
 Editable multi-page draw.io workbook, deterministic Python generator, and exported SVG / 2x PNG diagrams for on-premises and hybrid Bower hosting.
 

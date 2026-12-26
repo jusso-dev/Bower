@@ -14,9 +14,9 @@ private key.
 
 Create two single-tenant app registrations:
 
-1. **Bower Management API** — exposes `Bower.Access` and the app roles in
+1. **Bower Management API**: exposes `Bower.Access` and the app roles in
    [`api-app-manifest.json`](../../deploy/entra/api-app-manifest.json).
-2. **Bower Management Web** — SPA redirect URI, delegated access to
+2. **Bower Management Web**: SPA redirect URI, delegated access to
    `Bower.Access`, using
    [`spa-app-manifest.json`](../../deploy/entra/spa-app-manifest.json).
 

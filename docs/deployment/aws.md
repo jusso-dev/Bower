@@ -48,8 +48,8 @@ enabled exists in the account (an organisation trail is fine).
 | `eventType` | `eventCategory` | `eventAction` | `eventResult` | Actor | Target |
 |---|---|---|---|---|---|
 | `aws_cloudtrail` | `administrative-activity`, or `authentication` for `ConsoleLogin` | CloudTrail `eventName` | `failure` with `errorCode`, `denied` for AccessDenied/Unauthorized, `failure` for a failed console sign-in, else `success` | `username` = IAM user, assumed role name or `root`; `userId` = principal ARN | Affected IAM user/group/role for mapped permission actions; otherwise `aws-api`, the service endpoint |
-| `aws_guardduty` | `application-security` | finding `type` | `failure` | — | `finding`, the finding type |
-| `aws_security_hub` | `application-security` | finding `Title` | `failure` when compliance FAILED | — | `finding`, the product ARN |
+| `aws_guardduty` | `application-security` | finding `type` | `failure` | - | `finding`, the finding type |
+| `aws_security_hub` | `application-security` | finding `Title` | `failure` when compliance FAILED | - | `finding`, the product ARN |
 
 Event ids are `aws-` plus a hash of source, kind, record id and time, so a message
 delivered twice becomes one queued event. Labels carry `aws.accountId`,
@@ -119,13 +119,13 @@ docker compose -f deploy/docker/compose.cloud.yaml up -d
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `BOWER_AWS_SQS_QUEUE_URL` | — | `QueueUrl` stack output. Region and account are read from it. |
+| `BOWER_AWS_SQS_QUEUE_URL` | - | `QueueUrl` stack output. Region and account are read from it. |
 | `BOWER_AWS_REGION` / `BOWER_AWS_ACCOUNT_ID` | from the URL | Needed for VPC endpoint URLs. |
-| `BOWER_AWS_S3_BUCKETS` | — | Comma-separated buckets whose notifications may be read. Others are ignored. |
+| `BOWER_AWS_S3_BUCKETS` | - | Comma-separated buckets whose notifications may be read. Others are ignored. |
 | `BOWER_AWS_S3_MAX_OBJECT_MB` | `32` | Larger objects are dead-lettered. Decompressed size is capped at 64 MiB. |
 | `BOWER_REQUIRE_AU_REGION` | `false` | `true` refuses a queue outside `ap-southeast-2` / `ap-southeast-4`. Otherwise a warning is logged. |
 | `BOWER_AWS_ALLOW_STATIC_KEYS` | `false` | Long-lived `AWS_ACCESS_KEY_ID` without a session token is refused unless this is set (labs only). |
-| `BOWER_COLLECTOR_URL`, `BOWER_INGEST_TOKEN(_FILE)` | — | As for the sidecar; HTTPS unless loopback or a single-label service name. |
+| `BOWER_COLLECTOR_URL`, `BOWER_INGEST_TOKEN(_FILE)` | - | As for the sidecar; HTTPS unless loopback or a single-label service name. |
 | `BOWER_BATCH_SIZE` | `10` | Messages per receive. |
 | `BOWER_RETRY_SECONDS` | `60` | How long a message stays hidden after backpressure. |
 | `BOWER_INCLUDE_RAW_RECORDS` | `false` | Copy original records into `attributes`. |

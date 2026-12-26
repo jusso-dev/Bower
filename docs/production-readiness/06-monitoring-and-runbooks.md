@@ -203,8 +203,8 @@ thresholds; production defaults are in the threshold column.
 | M4 | `dcr-request-errors` (metric) | `ApiCallReceived_Count` excluding `ResponseCode` 200/202/204 | > 0 in 15 min | 2 | Error responses to collectors | Expired or revoked credentials during rotation | Not triggered: the API returned 204 even for malformed bodies (validation is asynchronous) |
 | S1 | Sentinel: *Bower collector health record missing* | Same query as A1 | 15 min, look-back 1 day (5 min) | High incident | SOC queue, grouped per collector | As A1 | Incident 806 s after a collector stop |
 | S2 | Sentinel: *Bower source silent at the destination* | Same query as A6 | 60 min (10 min) | Medium incident | SOC queue per source | As A6 | Incidents created for both genuine and (before the fix) synthetic/replay rows |
-| H1 | Host check (Linux and Windows) | `/health`, `/v1/status` (incl. `queuePages`, `deliveryActivity`, syslog TLS dates), disk, WEC `wecutil gr` | exit 1/2 (3 only when nothing is CRITICAL) | — | Live state while Azure cannot see it | Restarts during deployments | Earlier version: `collector-unreachable` ≤ 65 s; `syslog-errors` 6 s; `capacity-refusals` 22 s. Revised host checks and queue page metrics require live verification. |
-| F1 | Fleet check | `/api/fleet` light per collector | amber → 1, red → 2 | — | Management view: not heard from, cannot deliver, quiet source, set aside | Collectors awaiting approval (ignore that state if needed) | Amber at 7 min, red at 15.4 min after a stop |
+| H1 | Host check (Linux and Windows) | `/health`, `/v1/status` (incl. `queuePages`, `deliveryActivity`, syslog TLS dates), disk, WEC `wecutil gr` | exit 1/2 (3 only when nothing is CRITICAL) | - | Live state while Azure cannot see it | Restarts during deployments | Earlier version: `collector-unreachable` ≤ 65 s; `syslog-errors` 6 s; `capacity-refusals` 22 s. Revised host checks and queue page metrics require live verification. |
+| F1 | Fleet check | `/api/fleet` light per collector | amber → 1, red → 2 | - | Management view: not heard from, cannot deliver, quiet source, set aside | Collectors awaiting approval (ignore that state if needed) | Amber at 7 min, red at 15.4 min after a stop |
 
 The current queue-storage query reports `StorageMetricsIncomplete` when either page
 or logical-capacity percentage is missing, invalid or negative, or the collector cannot
@@ -1103,14 +1103,14 @@ Host and fleet checks permit cleartext HTTP only for literal `127.0.0.1` or
 matching the hostname. URLs containing user info, a query or a fragment are
 rejected, and redirects are not followed.
 
-**Release blocker — table ingestion absence:** `table-no-ingestion` evaluates
+**Release blocker (table ingestion absence):** `table-no-ingestion` evaluates
 the scheduled event-time window. Older backlog arriving now can fall outside
 that window and trigger a false absence alert. Its result does not prove that
 no rows arrived. A design that scans a suitably wide event-time range and
 evaluates ingestion time, including late arrivals and service limits, needs
 live Azure validation before it can be used as an ingestion-absence signal.
 
-**Release blocker — health record authenticity:** The C# collector reserves
+**Release blocker (health record authenticity):** The C# collector reserves
 `collector_health` for its internal worker; ordinary producer and pack input is
 quarantined with `reserved-event-type`. Relay trusts the authenticated downstream
 collector and its key to enforce the same reservation. Adversarial cross-ingress and

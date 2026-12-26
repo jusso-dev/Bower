@@ -36,7 +36,7 @@ skipped.
 | `eventType` | `eventCategory` | `eventAction` | `eventResult` | Actor | Target |
 |---|---|---|---|---|---|
 | `gcp_cloud_audit` | `administrative-activity` | `protoPayload.methodName` | `success` for status 0, `denied` for 7 or 16, else `failure` | `principalEmail` (service accounts typed `service`) | `resource.type`, `resourceName` |
-| `gcp_scc_finding` | `application-security` | finding `category` | `failure` while ACTIVE, else `success` | — | resource type and name |
+| `gcp_scc_finding` | `application-security` | finding `category` | `failure` while ACTIVE, else `success` | - | resource type and name |
 
 `source.ipAddress` is set only when `callerIp` is an address; values such as
 `private` or `gce-internal-ip` go to the `gcp.callerIp` label. Labels carry
@@ -76,9 +76,9 @@ to use the Australian locational endpoint.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `BOWER_GCP_SUBSCRIPTION` | — | `subscription` Terraform output (`projects/…/subscriptions/…`). |
+| `BOWER_GCP_SUBSCRIPTION` | - | `subscription` Terraform output (`projects/…/subscriptions/…`). |
 | `BOWER_GCP_PUBSUB_ENDPOINT` | `https://pubsub.googleapis.com/` | HTTPS only. |
-| `GOOGLE_APPLICATION_CREDENTIALS` | — | Only for Workload Identity Federation: the `external_account` file from `aws_credential_config_command`. It holds no secret. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | - | Only for Workload Identity Federation: the `external_account` file from `aws_credential_config_command`. It holds no secret. |
 | `BOWER_GCP_ALLOW_KEY_FILE` | `false` | Service account key files and gcloud user credentials (`authorized_user`) are refused unless this is set (labs only). |
 
 Other variables (`BOWER_COLLECTOR_URL`, `BOWER_INGEST_TOKEN`, `BOWER_BATCH_SIZE`,

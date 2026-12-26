@@ -52,7 +52,7 @@ for img in bower-collector bower-management bower-web; do
 done
 ```
 
-Update the three `image:` fields in `deploy/on-prem/vmware-tanzu/base/` (or add a Kustomize `images:` digest transformer in your site overlay) with the exact `@sha256:...` digests. Never deploy `:latest` — `deploy-tanzu.sh` aborts if any rendered manifest references `:latest`.
+Update the three `image:` fields in `deploy/on-prem/vmware-tanzu/base/` (or add a Kustomize `images:` digest transformer in your site overlay) with the exact `@sha256:...` digests. Never deploy `:latest`; `deploy-tanzu.sh` aborts if any rendered manifest references `:latest`.
 
 ---
 
@@ -78,20 +78,20 @@ kubectl --context "$TKG_CONTEXT" -n bower-system create secret generic bower-ing
 Edit `base/configmaps.yaml` (or create a site overlay) with:
 - Your `BOWER_DCE_ENDPOINT` and `BOWER_DCR_ID` (from `deploy/bicep/main.bicep` or `deploy/azure/main.bicep`).
 - Your Microsoft Entra ID settings (`Bower__Entra__TenantId`, `Bower__Entra__Audience`, `Bower__Console__ClientId`, `Bower__Console__ApiScope`, `Bower__Console__RedirectUri`).
-- Exact reviewed producer identity tuples in `bower-producer-scopes` (`scopes.json` defaults to `[]` — deny all).
+- Exact reviewed producer identity tuples in `bower-producer-scopes` (`scopes.json` defaults to `[]`, deny all).
 - `BOWER_MANAGEMENT_TRUSTED_PROXIES` matching your Tanzu Pod/Service CIDR and Contour Envoy subnet.
 
 ---
 
 ## 5. Plan-First Deployment & Verification
 
-### Step 5.1 — Offline Kustomize Render & Digest Gate
+### Step 5.1: Offline Kustomize Render & Digest Gate
 
 ```bash
 ./deploy/on-prem/vmware-tanzu/deploy-tanzu.sh
 ```
 
-### Step 5.2 — Live Cluster Diff & Apply
+### Step 5.2: Live Cluster Diff & Apply
 
 ```bash
 # Preview exact Kubernetes resource diff (plan-only default)
@@ -101,7 +101,7 @@ Edit `base/configmaps.yaml` (or create a site overlay) with:
 ./deploy/on-prem/vmware-tanzu/deploy-tanzu.sh --context "$TKG_CONTEXT" --apply
 ```
 
-### Step 5.3 — Automated Tanzu Verification
+### Step 5.3: Automated Tanzu Verification
 
 ```bash
 ./deploy/on-prem/vmware-tanzu/verify-tanzu.sh --context "$TKG_CONTEXT"

@@ -3,7 +3,7 @@
 Use this guide when you have Linux machines producing syslog (or journald /
 `/var/log/auth.log` / `/var/log/secure`) and you want to **parse, transform, redact, and
 select** only high-value security signal into Microsoft Sentinel's `BowerSecurity_CL` table
-— with the **same zero-secret Azure Managed Identity (MSI) simplicity as AMA**, plus
+with the **same zero-secret Azure Managed Identity (MSI) simplicity as AMA**, plus
 host-side Australian privacy redaction, default-deny selection, and query-verified proof
 of arrival.
 
@@ -15,8 +15,8 @@ Sentinel controls, see [ACSC and Microsoft logging best practices](../security/l
 
 On an Azure Linux VM or an Azure Arc-enabled Linux server (on-premises, AWS, or GCP),
 Bower uses the host's **Managed Identity (MSI)** by default (`BOWER_AZURE_CREDENTIAL=managed-identity`).
-There are **no Entra app registrations, no client secrets, no stored tokens, and—in local
-mode—no TLS certificates to create or rotate**, because `rsyslog` talks to Bower over
+There are **no Entra app registrations, no client secrets, no stored tokens, and, in local
+mode, no TLS certificates to create or rotate**, because `rsyslog` talks to Bower over
 acknowledged loopback RELP (`127.0.0.1:20514`).
 
 ### Step 1: Deploy the Sentinel table, DCR, and single-DCR MSI role (1 command)
@@ -43,7 +43,7 @@ DCR=$(az deployment group show -g rg-sentinel -n bower-sentinel --query properti
 ```
 
 `deploy/bicep/main.bicep` grants **Monitoring Metrics Publisher** scoped strictly to the
-single Bower DCR—never the whole workspace—and supports a user-assigned Managed Identity
+single Bower DCR (never the whole workspace) and supports a user-assigned Managed Identity
 (`createIngestIdentity=true`) if you prefer one shared identity across a VM scale set.
 
 ### Step 2: Bootstrap the signed pack, HMAC key, syslog listener, and rsyslog (1 command)
@@ -64,7 +64,7 @@ sudo ./bower-setup/apply-linux.sh
 ```
 
 What that single command builds and verifies automatically:
-- Generates an ECDSA P-256 signing keypair (`keys/bower-signing.key.pem`, `0600` — kept
+- Generates an ECDSA P-256 signing keypair (`keys/bower-signing.key.pem`, `0600`, kept
   offline and **never copied** by `apply-linux.sh`).
 - Builds, runs all 16 positive/negative/privacy/spoofing tests on, signs, and verifies
   `linux-syslog-security-1.0.0.bowerpack`.
@@ -190,7 +190,7 @@ to `/etc/syslog-ng/conf.d/60-bower-linux-security.conf`, validate with
 
 Bower ships four signed-ready starter packs for Linux security telemetry. Every pack
 bundles its policies, privacy profile, bounded transform parsers, Sigma detections (where
-applicable), DCR template, and sample corpus—and cannot be signed if any sample fails.
+applicable), DCR template, and sample corpus, and cannot be signed if any sample fails.
 
 | Pack | Linux agent / input source | Security events transformed | Privacy & detections included | When to pick it |
 | --- | --- | --- | --- | --- |
@@ -222,9 +222,9 @@ Need to transform another Linux syslog source (such as `nftables`, `auditd`, `ha
 
 ## Related guides
 
-- [Syslog source reference](syslog-source.md) — protocol limits, CRL checking, RELP semantics, and residual risks.
-- [01 — Reliable firewall syslog delivery](../production-readiness/01-syslog-delivery-reliability.md) — measured RELP vs plain TLS recovery results on Linux.
-- [Logs Ingestion API & Managed Identity](logs-ingestion-api.md) — `BOWER_AZURE_CREDENTIAL=managed-identity`, adaptive concurrency, and circuit breakers.
-- [Syslog vendor guides](syslog-vendors.md) — rsyslog, syslog-ng, PAN-OS, FortiGate, and Cisco forwarding configs.
-- [Transform language reference](../developer-integration/transform-language.md) — full grammar, functions, limits, and error codes.
-- [Bower Packs](packs.md) — signing, verification, `expectFields`, and CI JUnit test reports.
+- [Syslog source reference](syslog-source.md): protocol limits, CRL checking, RELP semantics, and residual risks.
+- [01: Reliable firewall syslog delivery](../production-readiness/01-syslog-delivery-reliability.md): measured RELP vs plain TLS recovery results on Linux.
+- [Logs Ingestion API & Managed Identity](logs-ingestion-api.md): `BOWER_AZURE_CREDENTIAL=managed-identity`, adaptive concurrency, and circuit breakers.
+- [Syslog vendor guides](syslog-vendors.md): rsyslog, syslog-ng, PAN-OS, FortiGate, and Cisco forwarding configs.
+- [Transform language reference](../developer-integration/transform-language.md): full grammar, functions, limits, and error codes.
+- [Bower Packs](packs.md): signing, verification, `expectFields`, and CI JUnit test reports.

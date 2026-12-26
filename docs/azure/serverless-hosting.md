@@ -1,6 +1,6 @@
 # Simplified Serverless Hosting (Functions + APIM + Key Vault)
 
-`deploy/azure-serverless/` packages a **minimal, single-stack Azure deployment** for teams that only need Bower's serverless security telemetry intake — **Azure API Management**, **Azure Functions (`Bower.Functions.Collector`)**, **Azure Key Vault**, an optional **Azure Service Bus** durable queue, and the canonical **Microsoft Sentinel** DCE/DCR (`BowerSecurity_CL`) — without hosting the rest of the full platform.
+`deploy/azure-serverless/` packages a **minimal, single-stack Azure deployment** for teams that only need Bower's serverless security telemetry intake (**Azure API Management**, **Azure Functions (`Bower.Functions.Collector`)**, **Azure Key Vault**, an optional **Azure Service Bus** durable queue, and the canonical **Microsoft Sentinel** DCE/DCR (`BowerSecurity_CL`)) without hosting the rest of the full platform.
 
 Use this stack when you want the smallest operational footprint in Azure: one Bicep deployment, one `dotnet publish` ZIP upload, no containers, no ACR, no SQLite NFS share, and no Management Console/API to operate.
 
@@ -12,7 +12,7 @@ Use this stack when you want the smallest operational footprint in Azure: one Bi
 | **Container registry & builds** | **None** (no Docker, no ACR, no `@sha256` image pipeline) | Private ACR + ACR Tasks BuildKit `linux/amd64` builds |
 | **Management Console & API** | **Omitted** (inspect status & DLQ via `/v1/status` and `/v1/dead-letters`) | Included (`bower-web` SPA + `bower-management-api`) |
 | **Queue & storage** | **Azure Service Bus** (`Standard` by default, `Premium` for private endpoints) + identity-only host Storage + Table Storage conflict guard; or direct-to-DCR (`enableDurableQueue = false`) | Premium Azure Files NFSv3 over Private Endpoint (single-writer SQLite WAL) |
-| **Front door / gateway** | **Azure API Management** (`BasicV2` simple default, or `StandardV2` for private VNet) — Pattern A internal Entra + Pattern B external partner mTLS | Optional Application Gateway WAF v2 |
+| **Front door / gateway** | **Azure API Management** (`BasicV2` simple default, or `StandardV2` for private VNet): Pattern A internal Entra + Pattern B external partner mTLS | Optional Application Gateway WAF v2 |
 | **Secrets & certificates** | **Azure Key Vault** (RBAC-only, purge protection, `Key Vault Secrets User` for APIM & Functions) | Azure Key Vault (RBAC-only, purge protection, Private Endpoint) |
 | **Networking** | **No VNet required by default** (`enablePrivateNetworking = false`); single-flag opt-in (`enablePrivateNetworking = true`) provisions VNet, NSGs, Private DNS, and Private Endpoints | Full segmented VNet (`10.64.0.0/16`), NSGs, Private DNS, Private Endpoints |
 | **Sentinel ingestion** | Canonical `deploy/bicep/main.bicep` (`BowerSecurity_CL`, DCE, DCR) or attach to an existing DCR | Canonical `deploy/bicep/main.bicep` (`BowerSecurity_CL`, DCE, DCR) |
@@ -64,16 +64,16 @@ Internal / Multi-Cloud Producers               External 3rd-Party Partners
 
 Under the hood, `deploy/azure-serverless/main.bicep` reuses Bower's canonical templates directly so schemas and security controls never drift:
 
-- [`deploy/bicep/main.bicep`](../../deploy/bicep/main.bicep) — `BowerSecurity_CL` table, DCE, DCR, and optional AMPLS
-- [`deploy/azure-function/main.bicep`](../../deploy/azure-function/main.bicep) — Flex Consumption Function App, identity-only Storage, Service Bus durable queue, Application Insights, and DCR RBAC
-- [`deploy/azure-function/apim.bicep`](../../deploy/azure-function/apim.bicep) — APIM Pattern A and Pattern B APIs and policies
+- [`deploy/bicep/main.bicep`](../../deploy/bicep/main.bicep): `BowerSecurity_CL` table, DCE, DCR, and optional AMPLS
+- [`deploy/azure-function/main.bicep`](../../deploy/azure-function/main.bicep): Flex Consumption Function App, identity-only Storage, Service Bus durable queue, Application Insights, and DCR RBAC
+- [`deploy/azure-function/apim.bicep`](../../deploy/azure-function/apim.bicep): APIM Pattern A and Pattern B APIs and policies
 
 ## What Key Vault handles in this stack
 
 `deploy/azure-serverless/main.bicep` provisions an RBAC-only, soft-delete (90-day), purge-protected **Azure Key Vault** with audit diagnostics streamed to Log Analytics, and assigns least-privilege **`Key Vault Secrets User`** (read-only secret access on that vault only) to:
 
-- **APIM's system-assigned managed identity** — resolves Key Vault-backed APIM Named Values (`apimKeyVaultNamedValues` parameter, for example rotated partner mTLS certificate thumbprints) and optional custom gateway TLS certificates without embedding secret material in Bicep.
-- **The Function App's system-assigned managed identity** — supports Key Vault references for optional secret delivery (such as an HMAC privacy key when `hmac` privacy actions are used).
+- **APIM's system-assigned managed identity**: resolves Key Vault-backed APIM Named Values (`apimKeyVaultNamedValues` parameter, for example rotated partner mTLS certificate thumbprints) and optional custom gateway TLS certificates without embedding secret material in Bicep.
+- **The Function App's system-assigned managed identity**: supports Key Vault references for optional secret delivery (such as an HMAC privacy key when `hmac` privacy actions are used).
 
 Workloads never receive `Key Vault Secrets Officer` or `Key Vault Administrator`. Operators seed or rotate secrets out-of-band after deployment.
 
@@ -97,10 +97,10 @@ cp deploy/azure-serverless/parameters.example.bicepparam deploy/azure-serverless
 
 Edit `deploy/azure-serverless/parameters.bicepparam` and set:
 
-- `entraTenantId` — your Microsoft Entra tenant GUID
-- `entraAudience` — your Bower Ingest API client ID
-- `publisherEmail` — APIM notification contact email
-- `producerScopesJson` — approved producer scope tuples (defaults to `[]`, which denies all producers until configured)
+- `entraTenantId`: your Microsoft Entra tenant GUID
+- `entraAudience`: your Bower Ingest API client ID
+- `publisherEmail`: APIM notification contact email
+- `producerScopesJson`: approved producer scope tuples (defaults to `[]`, which denies all producers until configured)
 - Optional: set `existingWorkspaceName` to attach to an existing Log Analytics / Sentinel workspace in the same resource group, or set `existingDcrResourceId` + `existingLogsIngestionEndpoint` to reuse an existing DCR in another resource group or subscription.
 - Optional: set `enableDurableQueue = false` to omit Service Bus for direct-to-DCR mode (callers must retry `429`/`503`), or set `enableApim = false` if you only want the Function App + Service Bus + Key Vault + DCR.
 
@@ -157,7 +157,7 @@ in another field. See [UUIDs and dashless GUIDs](../privacy/privacy-secret-engin
 
 ## Private networking mode (VNet + Private Endpoints)
 
-When you want to disable `publicNetworkAccess` on the Function App, host Storage, Service Bus, and Key Vault — while still avoiding Container Apps, NFS, and Application Gateway — copy the private baseline instead:
+When you want to disable `publicNetworkAccess` on the Function App, host Storage, Service Bus, and Key Vault, while still avoiding Container Apps, NFS, and Application Gateway, copy the private baseline instead:
 
 ```bash
 cp deploy/azure-serverless/parameters.private.example.bicepparam deploy/azure-serverless/parameters.bicepparam
@@ -218,9 +218,9 @@ Verify private deployments with:
 
 Excluding Log Analytics / Sentinel per-GB ingestion charges:
 
-- **Simple durable default (`enableDurableQueue = true`, `serviceBusSku = 'Standard'`, `apimSku = 'BasicV2'`, `enablePrivateNetworking = false`):** Flex Consumption + Service Bus Standard + ZRS Storage + Key Vault + APIM Basic v2 — **~$200–$300/month** (or **~$25–$60/month** if `enableApim = false`).
-- **Minimal direct mode (`enableDurableQueue = false`, `apimSku = 'BasicV2'`, `enablePrivateNetworking = false`):** omits Service Bus — **~$180–$260/month**.
-- **Private VNet durable mode (`enablePrivateNetworking = true`, `enableDurableQueue = true`, `serviceBusSku = 'Premium'` 1 MU, `apimSku = 'StandardV2'`):** adds APIM Standard v2 + Service Bus Premium + Private Endpoints/DNS — **~$1,650–$2,100/month**.
+- **Simple durable default (`enableDurableQueue = true`, `serviceBusSku = 'Standard'`, `apimSku = 'BasicV2'`, `enablePrivateNetworking = false`):** Flex Consumption + Service Bus Standard + ZRS Storage + Key Vault + APIM Basic v2: **~$200-$300/month** (or **~$25–$60/month** if `enableApim = false`).
+- **Minimal direct mode (`enableDurableQueue = false`, `apimSku = 'BasicV2'`, `enablePrivateNetworking = false`):** omits Service Bus: **~$180-$260/month**.
+- **Private VNet durable mode (`enablePrivateNetworking = true`, `enableDurableQueue = true`, `serviceBusSku = 'Premium'` 1 MU, `apimSku = 'StandardV2'`):** adds APIM Standard v2 + Service Bus Premium + Private Endpoints/DNS: **~$1,650-$2,100/month**.
 
 ## Honest limits
 

@@ -442,7 +442,7 @@ still applies.
 | 6 | Health records on every collector; alert rules deployed and enabled; host checks; runbooks reviewed | [06 monitoring and runbooks](06-monitoring-and-runbooks.md) | [ws6-20261101-final](../evidence/ws6-20261101-final/README.md) |
 | 7 | Soak passes all six criteria for **every** collector type in the rollout | this guide | [resoak-20261106-092539](../evidence/resoak-20261106-092539/README.md) (72 h, `8f615b8`): **failed** (growth and alerts on both; WEC criterion 1 blocked by a missing native window). Earlier: [soak-20261102-015614](../evidence/soak-20261102-015614/README.md) (24 h, `1a4c4c2`): **failed** (WEC latency, alerts, growth) |
 | 8 | Pilot envelope (10/s, 100/s bursts, one-hour outage) reconciles | [pilot](https://github.com/jusso-dev/Bower/blob/main/lab/aws/PILOT.md) | [pilot-native-20261030](../evidence/pilot-native-20261030/README.md) |
-| 9 | Known limits of each guide reviewed and accepted by the owner | each guide | — |
+| 9 | Known limits of each guide reviewed and accepted by the owner | each guide | - |
 
 **Record the exact version.** Every check above is evidence for one build, so write its
 identity into the release record before ticking anything. The version comes from the CI
@@ -459,7 +459,7 @@ identity into the release record before ticking anything. The version comes from
 | MSI ProductVersion | `DisplayVersion` in Programs and Features (`MAJOR.MINOR.BUILD`) | `0.2.412` |
 | Release version on Windows | `HKLM\SOFTWARE\Bower\Collector\Version` | `0.2.0-rc.1` |
 | Image tag and label | `ghcr.io/<owner>/bower-collector:<version>`; `org.opencontainers.image.version` | `0.2.0-rc.1` |
-| SHA-256 of each package and image digest | `sha256sum`, `Get-FileHash`, `docker buildx imagetools inspect` | — |
+| SHA-256 of each package and image digest | `sha256sum`, `Get-FileHash`, `docker buildx imagetools inspect` | - |
 | Signature status | `UNSIGNED.txt` in the bundles | unsigned (deferred) |
 
 Then check on every collector in the rollout that the reported version is the recorded one:

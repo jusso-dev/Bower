@@ -1,4 +1,4 @@
-# Bower on Microsoft Azure — Deployment Guide
+# Bower on Microsoft Azure: Deployment Guide
 
 This guide walks platform and security administrators through deploying, hardening, verifying, and upgrading self-hosted Bower on **Microsoft Azure** using the Bicep templates and operational automation scripts under `deploy/azure/`.
 
@@ -44,7 +44,7 @@ See [Reference Architecture](reference-architecture.md) and [Threat Model & Leas
 ### Azure subscription & region
 
 - An active Azure subscription (Pay-As-You-Go, Enterprise Agreement, or CSP) in your Microsoft Entra ID tenant.
-- Recommended Australian regions: **`australiaeast`** (Sydney — 3 Availability Zones; required for `enableZoneRedundancy = true`) or **`australiacentral`** (Canberra — Australian Government workloads). `australiasoutheast` (Melbourne) is supported with `enableZoneRedundancy = false`.
+- Recommended Australian regions: **`australiaeast`** (Sydney: 3 Availability Zones; required for `enableZoneRedundancy = true`) or **`australiacentral`** (Canberra: Australian Government workloads). `australiasoutheast` (Melbourne) is supported with `enableZoneRedundancy = false`.
 - `deploy/azure/main.bicep` and `preflight.sh` reject non-Australian regions by default unless `allowNonAustralianRegion = true` is explicitly approved.
 - Required Azure resource providers: `Microsoft.App`, `Microsoft.ContainerRegistry`, `Microsoft.Insights`, `Microsoft.KeyVault`, `Microsoft.ManagedIdentity`, `Microsoft.Network`, `Microsoft.OperationalInsights`, `Microsoft.Storage`.
 
@@ -74,7 +74,7 @@ az account show --query "{name:name, id:id, tenantId:tenantId, user:user.name}" 
 | **Recommended (Zero-Trust Managed Identities)** | **Contributor** + **Role Based Access Control Administrator** (or **Owner**) on the target resource group (plus ACR resource group if separate) | Required once at deploy time to create the scoped `AcrPull`, `Key Vault Secrets User`, `Monitoring Metrics Publisher`, and `Log Analytics Reader` role assignments. Runtime workloads hold zero control-plane roles. |
 | **Initial Key Vault Secret Seeding** | **Key Vault Secrets Officer** (temporary via Entra PIM) on `kv-<prefix>-<hash>` | Used once to seed `bower-collector-ingest-token`, ECDSA signing keys, and the TLS PFX certificate. Revoke after bootstrap. |
 
-Full runtime Managed Identity scoping is documented in [Threat Model & Least Privilege — Section 3](threat-model.md#3-least-privilege-azure-rbac-matrix).
+Full runtime Managed Identity scoping is documented in [Threat Model & Least Privilege: Section 3](threat-model.md#3-least-privilege-azure-rbac-matrix).
 
 ---
 
@@ -82,7 +82,7 @@ Full runtime Managed Identity scoping is documented in [Threat Model & Least Pri
 
 ![Bower on Microsoft Azure build, Bicep IaC and safe upgrade pipeline](diagrams/export/05-deployment-pipeline.png)
 
-Bower's Dockerfiles (`deploy/docker/Dockerfile`, `Dockerfile.management`, `Dockerfile.web`) compile Native AOT Linux executables using BuildKit multi-arch syntax (`FROM --platform=$BUILDPLATFORM`). Build natively on `linux/amd64` inside your private Azure Container Registry using `az acr run` and `deploy/azure/acr-build.yaml` — no local Docker daemon or QEMU emulation is required:
+Bower's Dockerfiles (`deploy/docker/Dockerfile`, `Dockerfile.management`, `Dockerfile.web`) compile Native AOT Linux executables using BuildKit multi-arch syntax (`FROM --platform=$BUILDPLATFORM`). Build natively on `linux/amd64` inside your private Azure Container Registry using `az acr run` and `deploy/azure/acr-build.yaml`; no local Docker daemon or QEMU emulation is required:
 
 ```bash
 # 1. Create the resource group (if not already present)
@@ -124,7 +124,7 @@ done
 
 ## 5. First-time deployment (plan-first)
 
-### Step 5.1 — Prepare Entra ID App Registrations
+### Step 5.1: Prepare Entra ID App Registrations
 
 Create the Microsoft Entra ID API and SPA app registrations before running Bicep (see [Microsoft Entra ID Authentication](entra-authentication.md) and `deploy/entra/`). Record:
 
@@ -133,7 +133,7 @@ Create the Microsoft Entra ID API and SPA app registrations before running Bicep
 - `entraSpaClientId`
 - `entraApiScope` (for example `api://<api-app-id>/access_as_user`)
 
-### Step 5.2 — Configure `parameters.bicepparam`
+### Step 5.2: Configure `parameters.bicepparam`
 
 Copy the baseline parameter file (`parameters.bicepparam` is git-ignored):
 
@@ -146,7 +146,7 @@ Populate the three pinned `@sha256` image digests, `acrResourceId`, your Entra I
 > **Two-stage bootstrap when enabling Application Gateway WAF v2 or `bower-collector`:**
 > On a brand-new resource group, `kv-<prefix>-<hash>` does not yet contain `bower-collector-ingest-token` or `bower-tls-cert`. Run Stage 1 with `enableCollectorApp = false`, `enableApplicationGateway = false`, `keyVaultPublicNetworkAccess = 'Enabled'`, and `keyVaultAllowedIpCidr = '<your-ip>/32'`. Seed the secrets directly into Key Vault (never into Git or stdout), then run Stage 2 with `keyVaultPublicNetworkAccess = 'Disabled'`, `enableCollectorApp = true`, and `enableApplicationGateway = true`.
 
-### Step 5.3 — Preview (`what-if`) and Apply
+### Step 5.3: Preview (`what-if`) and Apply
 
 **macOS / Linux / WSL:**
 
@@ -182,7 +182,7 @@ Populate the three pinned `@sha256` image digests, `acrResourceId`, your Entra I
   -Apply
 ```
 
-### Step 5.4 — Seed Key Vault Secrets Out-of-Band
+### Step 5.4: Seed Key Vault Secrets Out-of-Band
 
 Never print secrets to stdout or store them in `.bicepparam`:
 
@@ -210,15 +210,15 @@ Immediately restore `keyVaultPublicNetworkAccess = 'Disabled'` and clear `keyVau
 
 ## 6. Optional enterprise & sovereign features
 
-### 6.1 — Azure Monitor Private Link Scope (AMPLS)
+### 6.1: Azure Monitor Private Link Scope (AMPLS)
 
 Set `enablePrivateLinkScope = true` in `parameters.bicepparam`. `deploy/azure/main.bicep` passes `privateLinkScopeName` and `snet-pe` into `../bicep/main.bicep`, binding the DCE and Log Analytics Workspace to a `PrivateOnly` AMPLS with a Private Endpoint inside `snet-pe`. Coordinate with your network owner to link `privatelink.monitor.azure.com`, `privatelink.oms.opinsights.azure.com`, `privatelink.ods.opinsights.azure.com`, and `privatelink.agentsvc.azure-automation.net` Private DNS Zones to the spoke VNet.
 
-### 6.2 — Serverless Durable Intake (Azure Functions + Service Bus + APIM)
+### 6.2: Serverless Durable Intake (Azure Functions + Service Bus + APIM)
 
 When cloud-native workloads or external partners need secretless Entra-authenticated serverless intake with horizontal autoscale and dead-letter replay, deploy the companion `deploy/azure-function/main.bicep` template (see [Azure Functions deployment](../deployment/azure-function.md) and [Durable Azure ingest decision](../architecture/durable-azure-ingest-decision.md)). Use `serviceBusSku = 'Premium'` with `enablePrivateEndpoints = true` for PROTECTED workloads.
 
-### 6.3 — Attaching an Existing Microsoft Sentinel Workspace
+### 6.3: Attaching an Existing Microsoft Sentinel Workspace
 
 Pass `existingWorkspaceName = '<your-sentinel-workspace>'` (in the same resource group) to skip creating a new workspace and wire `BowerSecurity_CL`, DCE, DCR, and diagnostic settings directly into your existing Sentinel workspace.
 

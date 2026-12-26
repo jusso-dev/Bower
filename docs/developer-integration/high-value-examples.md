@@ -20,7 +20,7 @@ Use this rule of thumb when instrumenting your codebase:
 | `INFO GET /api/reports/export 200 (14,200 rows)` | [`sensitive_data_exported`](#4-bulk-or-sensitive-data-export) | Alerts on mass data exfiltration with classification, export ID and record count. |
 | `WARN 403 Forbidden on /api/invoices/inv-88412` | [`authorisation_failure`](#6-access-denied-or-idor-attempt) (`authz.object`) | Spots IDOR/BOLA probing by grouping on route template (`/api/invoices/{id}`) and actor. |
 | `ERROR NullReferenceException at Charge() ... sk_live_...` | [`application_error`](#10-unhandled-application-error) with error type and `correlationId` | Tracks unhandled failures and tampering probes without shipping stack traces or secrets. |
-| `INFO GET /healthz 200` or routine `GET /static/app.js 200` | **Nothing** — keep in your app/APM logs | Health checks and static traffic drown real alerts and inflate SIEM ingestion cost. |
+| `INFO GET /healthz 200` or routine `GET /static/app.js 200` | **Nothing** (keep in your app/APM logs) | Health checks and static traffic drown real alerts and inflate SIEM ingestion cost. |
 
 ## Which policy accepts each example?
 
@@ -429,7 +429,7 @@ await asvs.AuthorisationFailedAsync(new AuthorisationFailedEvent
 
 - **When to emit:** When an authorised user views (`sensitive_data_accessed`, `data.read`) or
   creates/updates/deletes (`sensitive_record_changed`, `data.create`/`data.update`/`data.delete`)
-  a classified record. Record the target ID and classification — never the record's field values.
+  a classified record. Record the target ID and classification, never the record's field values.
 - **Policy:** `BWR-PACK-ASVS-SENSITIVE-DATA`.
 
 ```json
@@ -530,7 +530,7 @@ await asvs.AuthorisationFailedAsync(new AuthorisationFailedEvent
 
 ### 9. Rate-limit or anti-automation trigger
 
-**I'm trying to log when an attacker hits a login rate limit, CAPTCHA or anti-scraping control — without flooding Sentinel.**
+**I'm trying to log when an attacker hits a login rate limit, CAPTCHA or anti-scraping control without flooding Sentinel.**
 
 - **When to emit:** When your rate limiter or abuse control rejects a request.
 - **Policy:** `BWR-PACK-ASVS-CONTROL-BYPASS` (plus `BWR-PACK-ASVS-SUPPRESSION-SUMMARY`).
@@ -651,7 +651,7 @@ known secrets and Australian identifiers as a safety net):
 
 Bower's Privacy & Secret Protection Engine runs **before persistence**. If a TFN, Medicare
 number, payment card, cloud key, JWT or secret-named field accidentally enters an event,
-Bower redacts or removes it before writing to SQLite — and for high-risk findings, enqueues a
+Bower redacts or removes it before writing to SQLite, and for high-risk findings, enqueues a
 separate `sensitive_data_detected` alert (containing metadata only, never the original value)
 so your security team knows a producer is leaking sensitive data.
 

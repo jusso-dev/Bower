@@ -19,10 +19,10 @@ Use the database's native audit facility first. Then pick one of two paths into 
 Bower ships four signed parsers in `packs/owasp-asvs-app-logging/parsers/` for self-managed
 database audit streams:
 
-- `pgaudit-jsonlog.json` — PostgreSQL 15+ `jsonlog` `AUDIT:` and password-failure records
-- `mysql-audit-json.json` — MySQL Enterprise Audit and Percona `audit_log_filter` JSON records
-- `mongodb-audit-json.json` — MongoDB Enterprise / Atlas JSON audit records
-- `sqlserver-audit-33205.json` — SQL Server Audit Windows Event ID `33205` via the Windows Event Log source
+- `pgaudit-jsonlog.json`: PostgreSQL 15+ `jsonlog` `AUDIT:` and password-failure records
+- `mysql-audit-json.json`: MySQL Enterprise Audit and Percona `audit_log_filter` JSON records
+- `mongodb-audit-json.json`: MongoDB Enterprise / Atlas JSON audit records
+- `sqlserver-audit-33205.json`: SQL Server Audit Windows Event ID `33205` via the Windows Event Log source
 
 Pair them with the [file tail](file-tail-source.md), [syslog](syslog-source.md) or
 [Windows Event Log](windows-event-log-source.md) source. Every parser maps only allow-listed

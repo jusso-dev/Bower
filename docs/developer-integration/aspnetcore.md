@@ -4,7 +4,7 @@
 
 Add `Bower.Sdk`, call `services.AddBower(...)`, then inject `IBowerTelemetry` (for default
 policy events) and `IAsvsTelemetry` (for OWASP ASVS 5.0 pack events). Emit once after an
-authoritative decision or transaction finishes — never emit duplicate copies from controller,
+authoritative decision or transaction finishes; never emit duplicate copies from controller,
 service and repository layers.
 
 `Bower.Sdk` and `Bower.Contracts` target **.NET 10 (LTS)** and **.NET 11**, so applications
@@ -22,7 +22,7 @@ builder.Services.AddBower(options =>
     options.Application.Version = "2.4.1";
     options.LocalCollector.Endpoint = builder.Configuration["Bower:CollectorUrl"]
         ?? "http://127.0.0.1:4319";
-    // Load from a secret store or environment variable — never commit tokens to source control.
+    // Load from a secret store or environment variable; never commit tokens to source control.
     options.LocalCollector.IngestToken = builder.Configuration["Bower:IngestToken"];
     options.FailApplicationOnTelemetryFailure = false;
 });
@@ -30,13 +30,13 @@ builder.Services.AddBower(options =>
 
 `AddBower` registers three services backed by one bounded background sender:
 
-- `IBowerTelemetry` — typed methods for the three default application policies
+- `IBowerTelemetry`: typed methods for the three default application policies
   (`AuthenticationFailedAsync`, `RoleMembershipChangedAsync`, `SensitiveDataExportedAsync`).
-- `IAsvsTelemetry` — typed methods for all eleven
+- `IAsvsTelemetry`: typed methods for all eleven
   [OWASP ASVS 5.0 pack](../security/asvs-logging-pack.md) families (sign-in success, MFA,
   factor/password lifecycle, account status, sessions, authorisation failures, sensitive data
   access, admin/config changes, control bypass/anti-automation, security errors, database audit).
-- `IBowerTelemetryDiagnostics` — payload-free delivery counters (`Accepted`, `Delivered`,
+- `IBowerTelemetryDiagnostics`: payload-free delivery counters (`Accepted`, `Delivered`,
   `Failed`, `Pending`, `Rejected`, `Retries`, `SenderState`, `LastFailureCode`).
 
 SDK acceptance (`EmitResult.AcceptedForDelivery == true`) means bounded in-memory handoff.

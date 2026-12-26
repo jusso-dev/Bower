@@ -1,4 +1,4 @@
-# Bower on Azure — Day-2 Operations Runbook
+# Bower on Azure: Day-2 Operations Runbook
 
 This runbook covers routine monitoring, KQL diagnostics, credential and key rotation, online SQLite WAL backups and restore drills, DCR health checks, signed evidence verification, and safe teardown for Bower hosted via `deploy/azure/main.bicep`.
 
@@ -73,7 +73,7 @@ AzureDiagnostics
 
 ## 2. Online SQLite WAL Backup & Restore Drill
 
-Both `management.db` (`bower-management-data` NFSv3 share) and `queue.db` (`bower-collector-queue` NFSv3 share) run in SQLite WAL mode. **Never back up a live SQLite WAL file by copying `.db` alone** — always use SQLite's online backup API (`.backup` or `VACUUM INTO`) so the WAL journal is checkpointed consistently.
+Both `management.db` (`bower-management-data` NFSv3 share) and `queue.db` (`bower-collector-queue` NFSv3 share) run in SQLite WAL mode. **Never back up a live SQLite WAL file by copying `.db` alone**; always use SQLite's online backup API (`.backup` or `VACUUM INTO`) so the WAL journal is checkpointed consistently.
 
 ### 2.1 Taking a consistent backup of `management.db`
 

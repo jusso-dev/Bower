@@ -47,7 +47,7 @@ machine) and inspect every accepted, redacted and rejected event live.
 :::info[Local test vs Sentinel proof]
 
 This local loop verifies your envelope schema, policy selection and redaction. It proves
-local collector receipt only — **not** arrival in Microsoft Sentinel. When you are ready to
+local collector receipt only, **not** arrival in Microsoft Sentinel. When you are ready to
 prove delivery in Sentinel, follow [Your first verified event](first-event.md).
 
 :::
@@ -79,7 +79,7 @@ dotnet run --project src/Bower.Cli -- \
 ### 3. Send your first high-value event
 
 In a third terminal (with the same two environment variables exported), send a failed sign-in
-event — accepted by the shipped default policy (`BWR-POL-AUTH-FAILURE`):
+event, accepted by the shipped default policy (`BWR-POL-AUTH-FAILURE`):
 
 ```bash
 curl -i -X POST "$BOWER_COLLECTOR_URL/v1/events" \
@@ -120,24 +120,24 @@ curl -i -X POST "$BOWER_COLLECTOR_URL/v1/events" \
 ```
 
 You should get **HTTP `202 Accepted`**, and in your `bower tap` terminal you will see the
-stored event — notice that `actor.username` has already been pseudonymised with the host's
+stored event: notice that `actor.username` has already been pseudonymised with the host's
 HMAC key before touching disk.
 
 ### 4. See default-deny and idempotency in action
 
 Try two quick experiments so you know how Bower behaves before you ship code:
 
-1. **Send the exact same `curl` command again.** You get **HTTP `200 OK`** — Bower deduplicates
+1. **Send the exact same `curl` command again.** You get **HTTP `200 OK`**: Bower deduplicates
    retries safely when `eventId` and content match. (If you reuse the same `eventId` with
    *different* content, Bower returns **HTTP `409 Conflict`**.)
 2. **Change `"eventType"` to `"debug_http_request"` and give it a new `"eventId"`.** You get
-   **HTTP `422 Unprocessable Entity`** — default-deny rejects event types not named by an
+   **HTTP `422 Unprocessable Entity`**: default-deny rejects event types not named by an
    approved policy, keeping noise out of Sentinel.
 
 ## The 5 rules for high-value app events
 
 1. **Emit once at the authoritative decision point.** Emit after the authentication check,
-   permission check or database transaction has finished — never from controller, service and
+   permission check or database transaction has finished, never from controller, service and
    repository layers for the same action.
 2. **Use a unique `eventId`, kept identical across retries.** Generate one UUID (v7 or v4) per
    security event. Reusing an `eventId` for a different payload causes HTTP `409`
@@ -157,13 +157,13 @@ Try two quick experiments so you know how Bower behaves before you ship code:
 ## Reading collector HTTP responses
 
 Your application should send security events asynchronously with a short timeout (for example
-2 seconds) and **fail open** for business requests — a slow or unreachable collector should
+2 seconds) and **fail open** for business requests; a slow or unreachable collector should
 never break sign-in or checkout.
 
 | HTTP status | What it means | What your app should do |
 | --- | --- | --- |
 | `202 Accepted` | Collector validated, redacted and durably queued the event. | Done. (Note: `202` means collector-queued, not yet verified in Sentinel.) |
-| `200 OK` | Exact duplicate of an already-stored `eventId`. | Done — safe retry outcome. |
+| `200 OK` | Exact duplicate of an already-stored `eventId`. | Done (safe retry outcome). |
 | `400 Bad Request` | Schema invalid or quarantined because a required policy field is missing. | Do **not** retry. Fix your payload; check `bower tap` or collector diagnostics for the missing field. |
 | `401` / `403` | Missing/invalid ingest token, or your token's [producer scope](../security/producer-scopes.md) does not allow this `application.name` or `eventType`. | Do **not** retry. Check `BOWER_INGEST_TOKEN` and ask Security Operations to verify your producer scope. |
 | `409 Conflict` | Same `eventId` sent with different event content. | Do **not** retry with the same ID. Fix ID generation so each distinct event gets a fresh UUID. See [event identity conflicts](../operations/event-identity-conflicts.md). |
@@ -177,8 +177,8 @@ Ask your security or platform team for four things:
 1. **Collector URL** (`BOWER_COLLECTOR_URL`, typically local loopback `http://127.0.0.1:4319` on
    the same host, or an internal HTTPS endpoint).
 2. **A dedicated ingest token** (`BOWER_INGEST_TOKEN`) with a [producer scope](../security/producer-scopes.md)
-   pinned to your `application.name` — stored in your secret manager, never in source control.
-3. **Which policies/packs are active** — `policies/default` alone covers `authentication_failure`,
+   pinned to your `application.name`, stored in your secret manager, never in source control.
+3. **Which policies/packs are active**: `policies/default` alone covers `authentication_failure`,
    `account_lockout`, `role_membership_changed` and `sensitive_data_exported`. Adding the signed
    [`owasp-asvs-app-logging`](../security/asvs-logging-pack.md) pack adds sign-in success, MFA,
    authorisation failures, session lifecycle, sensitive data access, admin/config changes,

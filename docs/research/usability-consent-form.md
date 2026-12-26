@@ -8,7 +8,7 @@
 
 You will be asked to complete four everyday operational tasks using a test instance of the
 Bower Management Console and its documentation. The test environment contains **synthetic
-data only** — no real customer logs, personal identifiers or production credentials are
+data only**: no real customer logs, personal identifiers or production credentials are
 used.
 
 ## Recording and privacy

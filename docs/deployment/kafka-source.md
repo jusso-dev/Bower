@@ -43,9 +43,9 @@ Any bridge feeding `/v1/events` from Kafka must hold these five properties:
    (`security.auth.events,security.admin.events`). Never configure `topics.regex`
    or wildcard subscriptions.
 2. **Deterministic event IDs with topic incarnation:** compute `eventId`
-   deterministically from `(topic, topic_id, partition, offset)` — for example
+   deterministically from `(topic, topic_id, partition, offset)` (for example
    `kafka-<first-32-hex-chars-of-SHA256(topic + NUL + topic_id + NUL + partition + NUL + offset)>`
-   where `topic_id` distinguishes recreated topics — and record the coordinates
+   where `topic_id` distinguishes recreated topics) and record the coordinates
    in `labels.kafka.topic`, `labels.kafka.topicId`, `labels.kafka.partition`
    and `labels.kafka.offset`.
 3. **In-order offset commit only after collector acceptance:** disable Kafka
@@ -106,7 +106,7 @@ dotnet test --project tests/Bower.UnitTests --configuration Release \
   Kafka topic is redacted or removed before the collector writes to SQLite.
   Quarantine or operational error responses never echo raw record payloads.
 - **No write-back to Kafka:** the bridge consumer principal should hold `READ`
-  on the allow-listed topics and `READ` on its consumer group only — never
+  on the allow-listed topics and `READ` on its consumer group only, never
   `WRITE` or topic-creation rights.
 - **Trust boundary:** see the Kafka-to-HTTP bridge entry in the
   [threat model](../security/threat-model.md).

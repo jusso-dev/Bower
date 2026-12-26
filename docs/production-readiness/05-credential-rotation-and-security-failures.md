@@ -1,4 +1,4 @@
-# 05 — Credential rotation and security failure handling
+# 05: Credential rotation and security failure handling
 
 **Status: tested live for the scoped rollout (WEF/WEC and firewall syslog over mutual
 TLS → Bower → Microsoft Sentinel). Release packages remain unsigned; this is not a
@@ -292,7 +292,7 @@ az vm identity remove --name <vm> --resource-group <rg> --identities <uami-resou
 Events queue as `destination-azure-http-403` (or `credential-failed`) and are delivered
 once access is restored; no restart is needed for a role change.
 
-#### 6.1.2 Client certificate (`AZURE_CLIENT_CERTIFICATE_PATH`) — scheduled rotation with overlap
+#### 6.1.2 Client certificate (`AZURE_CLIENT_CERTIFICATE_PATH`): scheduled rotation with overlap
 
 1. Create the new certificate (Key Vault, your PKI or, for a lab, OpenSSL) and keep its
    private key on the collector host only:
@@ -351,7 +351,7 @@ bower-ingest-cert --from-file=ingest.pem`), mount it as a directory, set
 `AZURE_CLIENT_CERTIFICATE_PATH`, update the Secret, then `kubectl rollout restart
 deployment/bower-collector` (Docker: `docker compose up -d --force-recreate`).
 
-#### 6.1.3 Client secret — scheduled rotation with overlap
+#### 6.1.3 Client secret: scheduled rotation with overlap
 
 1. Create a new secret with an end date and write it to the protected environment file
    without echoing it, without passing it in any command's arguments (`printf` is a shell

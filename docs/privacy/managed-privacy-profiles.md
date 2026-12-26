@@ -91,7 +91,7 @@ BOWER_PRIVACY_HMAC_KEY_ID=k1
 | Variable | Default | Purpose |
 |---|---|---|
 | `BOWER_PRIVACY_PROFILE_SOURCE` | `local` | `management` takes the privacy profile from management. Cannot be combined with `BOWER_PRIVACY_PROFILE` or a pack privacy profile |
-| `BOWER_MANAGED_PRIVACY_TRUSTED_KEYS` | — | Required in management mode. Public keys trusted to sign deployments |
+| `BOWER_MANAGED_PRIVACY_TRUSTED_KEYS` | - | Required in management mode. Public keys trusted to sign deployments |
 | `BOWER_MANAGED_PRIVACY_DIRECTORY` | `managed-privacy` next to the queue database | Verified cache (`profile.json`). Keep it on persistent storage |
 
 ### What the collector does

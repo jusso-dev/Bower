@@ -856,12 +856,12 @@ back and Bower read past its bookmark. Mitigations, in order of preference:
 | --- | --- | --- | --- | --- | --- |
 | Any v5 release → newer v5 release (dev.264 → dev.270 → dev.277) | Unchanged | v2 → v2 | Linux `bower.env` kept. Windows: registry settings lost before `BOWER_SETTINGS_FILE`; kept with it. | Yes | Measured |
 | Pre-#157 (v1 bookmark) → current | Unchanged | v1 → v2: one full channel re-read with deduplication | As above | Yes | Re-read volume is the whole channel; replays older than retention are re-delivered |
-| v1–v4 queue → v5 | Automatic migration | — | — | Yes, after a backup | [Queue durability](../operations/queue-v5-durability.md) |
+| v1–v4 queue → v5 | Automatic migration | - | - | Yes, after a backup | [Queue durability](../operations/queue-v5-durability.md) |
 | Newer v5 → older v5 (downgrade) | Same | v2 → v2 | The older build may not read `bower.env` | **Refused by default**; explicit rollback with `BOWER_ALLOW_DOWNGRADE=1` (deb/rpm) or `BOWERALLOWDOWNGRADE=1` (MSI); test first | RPM 277 → 264 measured before the guard. Refusal, rollback and same-version reinstall run in CI (`install-linux`, `install-windows`). |
-| Settlement ceiling (#161) → earlier C# build, or Rust before #161 | Same schema, but the file can be up to 1.75 × (M + 4 MiB) | v2 → v2 | — | Only after [compaction](#rollback-after-settlement-growth) | Earlier builds refuse to open a database larger than `M + 4 MiB` (`QueueCapacityExceededException` at start). Unit-tested, not run live |
-| Current → pre-#157 | Same | v2 refused (`winevt-bookmark-invalid`) | — | **No** | WEC cannot read `ForwardedEvents` at all on pre-#157 |
-| Future schema (6+) → this release | Refused, unchanged | — | — | **No** (fails closed) | Older dev builds could write into a future database |
-| Queue backup → older or newer release | Restore requires schema 5 | — | — | Same schema only | `bower queue restore` refuses a newer manifest |
+| Settlement ceiling (#161) → earlier C# build, or Rust before #161 | Same schema, but the file can be up to 1.75 × (M + 4 MiB) | v2 → v2 | - | Only after [compaction](#rollback-after-settlement-growth) | Earlier builds refuse to open a database larger than `M + 4 MiB` (`QueueCapacityExceededException` at start). Unit-tested, not run live |
+| Current → pre-#157 | Same | v2 refused (`winevt-bookmark-invalid`) | - | **No** | WEC cannot read `ForwardedEvents` at all on pre-#157 |
+| Future schema (6+) → this release | Refused, unchanged | - | - | **No** (fails closed) | Older dev builds could write into a future database |
+| Queue backup → older or newer release | Restore requires schema 5 | - | - | Same schema only | `bower queue restore` refuses a newer manifest |
 
 ### Rollback after settlement growth
 

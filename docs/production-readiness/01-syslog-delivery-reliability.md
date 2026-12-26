@@ -1,4 +1,4 @@
-# 01 — Reliable firewall syslog delivery
+# 01: Reliable firewall syslog delivery
 
 **Current verdict (2 November 2026): firewall syslog over RELP is qualified for the
 tested scope; plain TCP/TLS syslog is not.** Run
@@ -38,7 +38,7 @@ deferred).
 
 ## Contents
 
-**Part 1 — RELP (recommended)**
+**Part 1: RELP (recommended)**
 
 - [R1. RELP: why it closes the gap](#rel-relp)
 - [R2. Collector listener for RELP](#r2-collector-listener-for-relp)
@@ -52,7 +52,7 @@ deferred).
 - [R10. How we tested RELP](#r10-how-we-tested-relp)
 - [R11. Known limits of the RELP path](#r11-known-limits-of-the-relp-path)
 
-**Part 2 — plain TCP/TLS syslog (fallback for senders that cannot use RELP; history)**
+**Part 2: plain TCP/TLS syslog (fallback for senders that cannot use RELP; history)**
 
 1. [Summary of results](#1-summary-of-results)
 2. [What syslog delivery can and cannot guarantee](#2-what-syslog-delivery-can-and-cannot-guarantee)
@@ -69,7 +69,7 @@ deferred).
 
 ---
 
-# Part 1 — RELP (recommended)
+# Part 1: RELP (recommended)
 
 ## R1. RELP: why it closes the gap {#rel-relp}
 
@@ -662,7 +662,7 @@ collectors (3 SIGKILLs, a 12-second refusal, 3 graceful stops: 0 missing, 0 dupl
 
 ---
 
-# Part 2 — plain TCP/TLS syslog (fallback and history)
+# Part 2: plain TCP/TLS syslog (fallback and history)
 
 Use this part for senders that cannot speak RELP (and for the first hop of the R6 relay
 topology). Its measurements are history: they explain why RELP is the recommendation.
@@ -753,7 +753,7 @@ appliance log buffer ─▶ sender queue (memory/disk) ─▶ sender socket buff
 | Sender socket buffer when the collector closes the connection and the sender does not notice | Sender | Not established | Qualify the sender's reconnect and replay behaviour with the selected collector and TLS settings. |
 | Collector socket and frame buffer when the Bower process is **killed** (crash, OOM, `SIGKILL`, power loss) | Both | **No** | Plain syslog does not acknowledge durable acceptance. Measure the loss window for the actual sender and failure. |
 | Bytes in flight when a TCP connection is **reset** by a middlebox | Both | **No** | Plain syslog does not acknowledge durable acceptance. Measure the loss window for the actual network and sender. |
-| Network outage shorter than the sender's TCP retransmission limit (about 15 minutes on Linux) | — | Yes | TCP retransmits; Bower keeps the connection open (keepalive gives up after about 17 minutes). Measured: no loss over a 120-second blackhole. |
+| Network outage shorter than the sender's TCP retransmission limit (about 15 minutes on Linux) | - | Yes | TCP retransmits; Bower keeps the connection open (keepalive gives up after about 17 minutes). Measured: no loss over a 120-second blackhole. |
 | Network outage longer than that | Sender | Partly | The sender's kernel discards its socket buffer when it gives up. Keep the sender's queue on disk; the socket buffer is lost. |
 
 Plain syslog is **at most once** for whatever sits in socket buffers when a
@@ -819,11 +819,11 @@ changed the same way unless noted.
 |---|---|---|---|
 | `idleTimeoutSeconds` default | 60 (range 1–3600) | **0** = never close a healthy idle connection (range 0–3600) | A sender that cannot see the close loses what it writes next. |
 | Idle timeout semantics | Whole next frame within the timeout, then the socket was closed | Time **between** frames only. At expiry Bower half-closes (TCP FIN, no TLS `close_notify`) and keeps reading what the sender already sent until it closes or is quiet for 5 s | Attempts to drain in-flight frames; delivery is not guaranteed. |
-| `handshakeStartTimeoutSeconds` | — | 1–3600, default 60: TLS must send its first handshake byte in time | Bounds pre-handshake idle; test lazy TLS senders. |
-| `frameTimeoutSeconds` (new) | — | 1–3600, default 60: a started TLS handshake or frame must complete in time | Keeps the slow-loris bound independent of established-session idle. |
+| `handshakeStartTimeoutSeconds` | - | 1–3600, default 60: TLS must send its first handshake byte in time | Bounds pre-handshake idle; test lazy TLS senders. |
+| `frameTimeoutSeconds` (new) | - | 1–3600, default 60: a started TLS handshake or frame must complete in time | Keeps the slow-loris bound independent of established-session idle. |
 | Stop (service restart, upgrade, reboot) | Every connection cancelled at once | Stop accepting, half-close and attempt to drain before cancellation | In-flight delivery is not guaranteed; final shutdown requires cooperative cancellation. |
 | TCP keepalive on accepted connections | Operating-system default (off) | On: first probe after 120 s idle, every 30 s, 30 probes (about 17 minutes) | Detects dead peers and keeps load balancer flow state alive (AWS NLB 350 s, Azure Load Balancer 4 minutes by default) without giving up before a Linux sender's own ~15-minute retransmission limit. |
-| New counters in `GET /v1/status` → `syslog[]` | — | `halfCloses`, `drainedFrames`, `peerResets` | Make closes, rescued frames and sender resets visible. |
+| New counters in `GET /v1/status` → `syslog[]` | - | `halfCloses`, `drainedFrames`, `peerResets` | Make closes, rescued frames and sender resets visible. |
 | TLS 1.3 session tickets (Rust only) | Two tickets per handshake | **None** (`send_tls13_tickets = 0`, no session storage) | Removes the unread bytes that defeat rsyslog's close detection. C# cannot do this in-process; see section 5.3. |
 
 **Compatibility.** Configuration files that set `idleTimeoutSeconds` keep working.
@@ -1418,7 +1418,7 @@ available in this test.
 | **Cisco FTD (FMC)** | Platform settings → Syslog → syslog server over TCP with secure syslog; RFC 5424 timestamps. | As ASA (LINA). | `show logging` on the device CLI; access-control rule hit counts in FMC. | "Allow user traffic to pass when TCP syslog server is down" is the FTD equivalent of `permit-hostdown`. |
 | **pfSense** | Built-in remote logging is UDP only. | None for remote syslog. | Firewall rule states/hits; `clog` local logs. | Relay through a local rsyslog/syslog-ng host (section 7.6) to get TLS, a disk queue and counters. |
 | **OPNsense** | System → Settings → Logging → Remote: transport TLS (TCP), RFC 5424, certificate. Uses syslog-ng. | syslog-ng memory buffer by default; add a disk buffer only through custom configuration. | `syslog-ng-ctl stats` on the console; rule counters. | Check the generated syslog-ng destination for `so-keepalive` and the disk buffer. |
-| **Check Point** | Log Exporter: `cp_log_export add name bower target-server <ip> target-port 6514 protocol tcp format syslog` with TLS (`--security`/certificate options as documented for your release). | Log Exporter reads the gateway's log files and tracks its position, so it can resume after an outage — stronger than streaming-only senders. | `cp_log_export status`; log server counts in SmartConsole. | Read mode (semi-unified/raw) changes event counts; qualify with the mode you deploy. |
+| **Check Point** | Log Exporter: `cp_log_export add name bower target-server <ip> target-port 6514 protocol tcp format syslog` with TLS (`--security`/certificate options as documented for your release). | Log Exporter reads the gateway's log files and tracks its position, so it can resume after an outage, which is stronger than streaming-only senders. | `cp_log_export status`; log server counts in SmartConsole. | Read mode (semi-unified/raw) changes event counts; qualify with the mode you deploy. |
 
 ## 10. Troubleshooting
 

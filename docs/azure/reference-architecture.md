@@ -1,6 +1,6 @@
 # Bower Azure Reference Architecture
 
-Bower runs as a customer-owned, single-subscription zero-trust security telemetry bridge on **Azure Container Apps (Workload Profiles)** deployed via `deploy/azure/main.bicep`, with optional serverless durable intake on **Azure Functions + Azure Service Bus** (`deploy/azure-function/main.bicep`). Every component—Management Console, Management API, durable collector/relay, SQLite WAL storage, Key Vault, private registry, Data Collection Endpoint, Data Collection Rule, and Microsoft Sentinel workspace—stays inside the customer's own Azure subscription and chosen Australian region (`australiaeast`, `australiasoutheast`, or `australiacentral`).
+Bower runs as a customer-owned, single-subscription zero-trust security telemetry bridge on **Azure Container Apps (Workload Profiles)** deployed via `deploy/azure/main.bicep`, with optional serverless durable intake on **Azure Functions + Azure Service Bus** (`deploy/azure-function/main.bicep`). Every component (Management Console, Management API, durable collector/relay, SQLite WAL storage, Key Vault, private registry, Data Collection Endpoint, Data Collection Rule, and Microsoft Sentinel workspace) stays inside the customer's own Azure subscription and chosen Australian region (`australiaeast`, `australiasoutheast`, or `australiacentral`).
 
 All architecture figures below are generated deterministically from `docs/azure/diagrams/build_drawio.py` into an editable multi-page draw.io workbook (`docs/azure/diagrams/bower-azure.drawio`) using official Microsoft Azure icons.
 
@@ -98,7 +98,7 @@ For Australian Government **PROTECTED** or regulated enterprise deployments (ISM
 
 ![Bower on Microsoft Azure build, Bicep IaC and safe upgrade pipeline](diagrams/export/05-deployment-pipeline.png)
 
-- **Native AOT container builds:** `deploy/azure/acr-build.yaml` builds `bower-collector`, `bower-management`, and `bower-web` natively on `linux/amd64` inside ACR Tasks with `DOCKER_BUILDKIT=1` — no local Docker daemon or Apple Silicon QEMU emulation is required.
+- **Native AOT container builds:** `deploy/azure/acr-build.yaml` builds `bower-collector`, `bower-management`, and `bower-web` natively on `linux/amd64` inside ACR Tasks with `DOCKER_BUILDKIT=1`; no local Docker daemon or Apple Silicon QEMU emulation is required.
 - **Immutable digest pinning:** `preflight.sh`, `deploy.sh`, and `Deploy-BowerAzure.ps1` reject `:latest` fail-closed. Every production deployment references immutable `@sha256:<64-hex>` image digests.
 - **Canonical DCR schema parity:** `deploy/azure/main.bicep` calls `../bicep/main.bicep` directly so `SentinelSchema.Default`, the Bicep template, and `bower dcr generate` remain identical under CI verification.
 - **Plan-first mutations:** `deploy.sh` and `Deploy-BowerAzure.ps1` run `preflight.sh` and `az deployment group what-if` by default and refuse to mutate Azure resources unless `--apply` / `-Apply` is explicitly supplied.

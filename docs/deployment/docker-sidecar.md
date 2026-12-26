@@ -29,7 +29,7 @@ offset, so replays after a restart are deduplicated by the collector.
 
 For anything not in the table, have the application print Bower events as JSON on
 stdout (see [ASP.NET Core integration](../developer-integration/aspnetcore.md) for the
-event shape) — they pass straight through.
+event shape): they pass straight through.
 
 ## Install into an existing stack
 
@@ -78,7 +78,7 @@ docker compose -f deploy/docker/compose.sidecar-demo.yaml up --build
 | Variable | Default | Purpose |
 |---|---|---|
 | `BOWER_COLLECTOR_URL` | `http://bower-collector:4319` | Collector base URL. With a token, plain HTTP is allowed only for loopback or a single-label Compose service name. |
-| `BOWER_INGEST_TOKEN` / `BOWER_INGEST_TOKEN_FILE` | — | Collector ingest token. |
+| `BOWER_INGEST_TOKEN` / `BOWER_INGEST_TOKEN_FILE` | - | Collector ingest token. |
 | `BOWER_DOCKER_LABEL` | `bower.collect` | Opt-in label (value must be `true`). |
 | `BOWER_DOCKER_READ_EXISTING` | `false` | `true` replays existing log history the first time a container is seen. |
 | `BOWER_POLL_SECONDS` | `5` | Poll interval (1–600). Backs off up to 2 minutes under backpressure. |

@@ -2,13 +2,13 @@
 
 Complete reference architecture, plan-first Bicep Infrastructure as Code, operational deployment scripts, editable official-Azure-icon architecture diagrams, STRIDE threat model, Microsoft Entra ID authentication guide, and Day-2 operations runbook for self-hosting Bower in a customer-owned Microsoft Azure subscription.
 
-Every component—Management Console, Management API, durable collector/relay, SQLite WAL storage, Key Vault, private container registry, Data Collection Endpoint, Data Collection Rule, and Microsoft Sentinel signal—remains inside your Azure subscription and Australian region (`australiaeast` or `australiacentral`).
+Every component (Management Console, Management API, durable collector/relay, SQLite WAL storage, Key Vault, private container registry, Data Collection Endpoint, Data Collection Rule, and Microsoft Sentinel signal) remains inside your Azure subscription and Australian region (`australiaeast` or `australiacentral`).
 
 ## Documentation Index
 
 | Document | Purpose |
 | --- | --- |
-| [Simplified Serverless Hosting](serverless-hosting.md) | **Easiest Azure path:** single-stack `deploy/azure-serverless/` deployment for just Azure Functions Collector + APIM + Key Vault + optional Service Bus + Sentinel DCR — no Container Apps, ACR, NFS, Management Console/API, or WAF |
+| [Simplified Serverless Hosting](serverless-hosting.md) | **Easiest Azure path:** single-stack `deploy/azure-serverless/` deployment for just Azure Functions Collector + APIM + Key Vault + optional Service Bus + Sentinel DCR, with no Container Apps, ACR, NFS, Management Console/API, or WAF |
 | [Reference Architecture](reference-architecture.md) | Logical, VNet/NSG, identity, PROTECTED/ISM target-state, build pipeline, and 6-layer security control architectures with official Microsoft Azure icon diagrams, Australia East sizing tiers, and monthly AUD estimates |
 | [Deployment Guide](deployment-guide.md) | End-to-end administrator guide: Azure prerequisites, RBAC roles, ACR Tasks BuildKit `linux/amd64` Native AOT builds, `@sha256` digest pinning, plan-first Bicep rollout (Bash and PowerShell 7), Key Vault secret seeding, 12-point verification, safe upgrades, full parameter reference, and troubleshooting |
 | [Threat Model & Least Privilege](threat-model.md) | STRIDE threat register (`T1`–`T12`), trust boundaries (`TB-1`–`TB-8`), threat model diagram, least-privilege Azure RBAC matrix for all four Managed Identities, network matrix, and IRAP / Essential Eight / PROTECTED hardening checklist |

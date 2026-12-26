@@ -21,7 +21,7 @@ non-technical getting-started guide (`docs/getting-started/index.md`).
 ## Opening brief (5 minutes)
 
 > "Thank you for helping us test Bower today. We are testing the product and documentation,
-> not you — there are no wrong answers. Everything you see uses fake example data. Please
+> not you; there are no wrong answers. Everything you see uses fake example data. Please
 > think aloud as you work: tell me what you expect to happen before you click, and tell me
 > whenever a term or button feels unclear."
 

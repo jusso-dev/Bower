@@ -34,16 +34,16 @@ about this output is Sentinel delivery: status, acknowledgements and evidence sa
 | `BOWER_OUTPUT` | `none` | `http` selects this output. |
 | `BOWER_HTTP_URL` | required | Full request URL, for example `https://splunk.example.com:8088/services/collector/event`. HTTPS, a host, no credentials, query or fragment (a query could carry a token). |
 | `BOWER_HTTP_FORMAT` | `splunk-hec` | `splunk-hec` or `ndjson`. |
-| `BOWER_HTTP_TOKEN_FILE` | — | File holding the token (preferred). A trailing newline is ignored. Read at start-up. |
-| `BOWER_HTTP_TOKEN` | — | The token itself, when a file is not possible. Exactly one of the two is required. |
+| `BOWER_HTTP_TOKEN_FILE` | - | File holding the token (preferred). A trailing newline is ignored. Read at start-up. |
+| `BOWER_HTTP_TOKEN` | - | The token itself, when a file is not possible. Exactly one of the two is required. |
 | `BOWER_HTTP_AUTH_HEADER` | `Authorization` | `ndjson` only. `Authorization` sends `Authorization: Bearer <token>`; any other header name (for example `X-Api-Key`) carries the token as is. Refused: hop-by-hop and framing headers (`Host`, `Connection`, `Transfer-Encoding`, `TE`, `Upgrade`, ...), proxy credentials, content headers (`Content-Type`, `Content-Length`, `Content-Disposition`, `Content-Range`, `Content-Language`, `Allow`, `Expires`, ...) and response-only headers (`Server`, `Location`, `Retry-After`, ...). The full list is in `tests/fixtures/http-output/vectors.json`; the collector also refuses to start if the header cannot be added to a request. |
-| `BOWER_HTTP_CA_BUNDLE` | — | PEM **self-signed root** CA certificates added to the system roots, for a private CA. Certificate and host name verification are never disabled. Put only roots in the bundle: the collector anchors trust at self-signed roots only, so an intermediate is not trusted. Start-up refuses a bundle holding a certificate whose subject differs from its issuer. Servers must send their intermediates. |
+| `BOWER_HTTP_CA_BUNDLE` | - | PEM **self-signed root** CA certificates added to the system roots, for a private CA. Certificate and host name verification are never disabled. Put only roots in the bundle: the collector anchors trust at self-signed roots only, so an intermediate is not trusted. Start-up refuses a bundle holding a certificate whose subject differs from its issuer. Servers must send their intermediates. |
 | `BOWER_HTTP_ALLOW_INSECURE_LOOPBACK` | `false` | Allows `http://` only to a loopback IP literal (`127.0.0.0/8` or `::1`), for a local test endpoint. Host names, `localhost` included, and every other address are refused. Plain HTTP never goes through a proxy. |
 | `BOWER_HTTP_HEC_INDEX` | token default | HEC `index` (lowercase letters, digits, `_`, `-`). Omitted when unset, so the token's default index applies. |
 | `BOWER_HTTP_HEC_SOURCETYPE` | `bower:security` | HEC `sourcetype`. |
 | `BOWER_HTTP_HEC_SOURCE` | `bower` | HEC `source`. |
 | `BOWER_HTTP_HEC_HOST` | collector id | HEC `host`. |
-| `BOWER_HTTP_HEC_CHANNEL` | — | A GUID sent as `X-Splunk-Request-Channel`. |
+| `BOWER_HTTP_HEC_CHANNEL` | - | A GUID sent as `X-Splunk-Request-Channel`. |
 | `BOWER_HTTP_MAX_BATCH_BYTES` | `1000000` | Uncompressed request body cap (1024–16777216), newlines included. HEC's default `max_content_length` is about 1 MB on many deployments; raise both together. |
 | `BOWER_HTTP_MAX_BATCH_EVENTS` | `500` | Events per request (1–10000). The delivery worker leases at most 500 at a time. |
 | `BOWER_HTTP_TIMEOUT_SECONDS` | `30` | One request, from connect to the end of the response read (1–300). |
@@ -127,8 +127,8 @@ siblings are good.
 
 | Response | Outcome | Failure code |
 |---|---|---|
-| 2xx (HEC: JSON body with `code` 0) | Delivered (`http:<format>:endpoint-accepted`). | — |
-| 2xx from HEC with `code` 24 or 25 (near capacity) | Delivered and never resent; the acknowledgement records the code (see below). | — |
+| 2xx (HEC: JSON body with `code` 0) | Delivered (`http:<format>:endpoint-accepted`). | - |
+| 2xx from HEC with `code` 24 or 25 (near capacity) | Delivered and never resent; the acknowledgement records the code (see below). | - |
 | 2xx from HEC with any other `code`, or without one (a proxy page, a captive portal, malformed or over 64 KiB) | Held and retried, indefinitely. | `destination-http-response-invalid` |
 | 401, 403 | Held; raises the `destination-credential` health problem. | `destination-http-401`, `destination-http-403` |
 | 400 with a HEC configuration code (see below) | Held: a destination or token setting is wrong, not the events. | `destination-http-400:hec-<n>` |

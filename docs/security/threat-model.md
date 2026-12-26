@@ -89,7 +89,7 @@ evidence.
   DCR-scoped Monitoring Metrics Publisher only (compromise of the delivery identity
   cannot write outside the one granted DCR). The Table Storage identity record stores
   SHA-256 hashes only (`eventId` hash, canonical `EventIdentity`, normalised redacted
-  content hash — never raw `eventId` or payloads) over OAuth (`allowSharedKeyAccess: false`),
+  content hash, never raw `eventId` or payloads) over OAuth (`allowSharedKeyAccess: false`),
   and fails closed with 503 if unavailable. Operator DLQ endpoints (`/v1/dead-letters`,
   `/v1/dead-letters/replay`) reject `Bower.Producer` tokens, return metadata only (never
   payloads), and require `Bower.Operator` or `Bower.Administrator` with an audit log entry
@@ -311,7 +311,7 @@ evidence.
   (`BOWER_ALERT_EMAIL_PASSWORD_FILE`) are loaded strictly from server-side files and are
   never persisted in the management database or returned over HTTP. Notification bodies
   carry fixed plain-language condition wording, affected counts, suggested fixes and a
-  console link requiring Entra sign-in — never raw event payloads or collector secrets.
+  console link requiring Entra sign-in, never raw event payloads or collector secrets.
   Alert mutes require the `Operate` role with a mandatory reason and bounded expiry, and
   every mute, unmute and dispatched notification writes an audit row.
 - Management API abuse: Entra-only endpoints (except token enrolment and the

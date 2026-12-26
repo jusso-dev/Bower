@@ -13,7 +13,7 @@ All manifests and scripts live under `deploy/on-prem/rhel-podman/`.
 - **Zero root container daemon:** Unlike traditional Docker Engine, rootless Podman runs every Bower container inside an unprivileged user namespace owned by a dedicated `bower` system user.
 - **Native `systemd` lifecycle:** Quadlet files (`*.container`, `*.network`) in `~/.config/containers/systemd/` automatically generate native systemd units on `daemon-reload` with `Restart=always`, cgroup v2 `MemoryMax`/`CPUQuota`, and journald logging.
 - **SELinux MCS confinement:** Mounting data volumes with `:Z` (private MCS label `container_file_t`) ensures `bower-collector`, `bower-management-api`, and `bower-web` cannot read sibling container volumes or host files even if a process were compromised.
-- **Podman secret store:** Ingest bearer tokens and ECDSA signing keys stay encrypted in Podman's secret store and mount into tmpfs at `/var/run/secrets/*` with mode `0440` — never stored in plaintext unit files or process arguments.
+- **Podman secret store:** Ingest bearer tokens and ECDSA signing keys stay encrypted in Podman's secret store and mount into tmpfs at `/var/run/secrets/*` with mode `0440`, never stored in plaintext unit files or process arguments.
 
 ---
 
@@ -73,7 +73,7 @@ skopeo copy "oci-archive:bower-collector-1.0.1.tar" \
 
 ## 4. Plan-First Installation of Quadlet Units
 
-### Step 4.1 — Preview Host Changes (Dry-Run)
+### Step 4.1: Preview Host Changes (Dry-Run)
 
 ```bash
 ./deploy/on-prem/rhel-podman/install-rhel-quadlets.sh
@@ -81,7 +81,7 @@ skopeo copy "oci-archive:bower-collector-1.0.1.tar" \
 
 The installer rejects any `:latest` tag in `*.container`, then prints the exact service user, directory paths, SELinux `fcontext`, Quadlet files, and `firewalld` ports it will configure.
 
-### Step 4.2 — Apply Host Layout & SELinux Contexts
+### Step 4.2: Apply Host Layout & SELinux Contexts
 
 ```bash
 sudo ./deploy/on-prem/rhel-podman/install-rhel-quadlets.sh --apply
@@ -98,7 +98,7 @@ This creates:
   - `bower-management-web.container`
 - `firewalld` rule permitting TCP `4319` (add `4443/tcp` only when running in DMZ relay mode).
 
-### Step 4.3 — Provision Podman Secrets & Corporate PKI Certificates
+### Step 4.3: Provision Podman Secrets & Corporate PKI Certificates
 
 ```bash
 # 1. Authenticate rootless user `bower` to your internal registry
@@ -116,7 +116,7 @@ sudo restorecon -Rv /etc/bower/tls
 #    and edit /etc/bower/bower-collector.env, bower-management.env, bower-web.env
 ```
 
-### Step 4.4 — Start Services Under `systemd --user`
+### Step 4.4: Start Services Under `systemd --user`
 
 ```bash
 BOWER_UID=$(id -u bower)

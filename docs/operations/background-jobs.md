@@ -78,7 +78,7 @@ duplicate runs write no extra audit rows.
   consistent snapshot.
 
 There is no scheduler dashboard: the management API uses bearer tokens only, and a
-dashboard would add a cookie-authenticated surface. Job status is metadata only — no
+dashboard would add a cookie-authenticated surface. Job status is metadata only, with no
 arguments, payloads or exception text. A failed attempt logs the job id, attempt and
 exception type only.
 
