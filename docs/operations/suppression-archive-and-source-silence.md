@@ -322,6 +322,9 @@ example for a records-authority period such as AFDA Express v2.
   Use a ledger head witnessed by the management console as the anchor. Without one,
   verification proves the archive is internally consistent from its first segment;
   only an anchor proves nothing was cut from the start or rewritten wholesale.
+  Each segment must be one complete gzip stream whose length trailer matches the
+  decompressed data; a truncated or non-gzip segment fails with `segment-corrupt`
+  even when its manifest digest was updated to match.
 - While an archive is configured, retention purges acknowledged events only up to
   verified archive coverage of this queue. Before each run it checks that every
   segment exists and matches its manifest digest and ledger chain, that the archive
