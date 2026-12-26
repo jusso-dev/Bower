@@ -208,6 +208,7 @@ public sealed partial class ManagementEnrolment(
     private readonly SemaphoreSlim gate = new(1, 1);
     private ManagementCredentialState? state;
     private bool loaded;
+    private int disposed;
 
     /// <summary>The persisted state (loaded on first use).</summary>
     public ManagementCredentialState? State
@@ -296,7 +297,7 @@ public sealed partial class ManagementEnrolment(
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (IsDefinitiveRefusal(response.StatusCode))
             {
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken);
+                await TryDrainBoundedAsync(response.Content, cancellationToken);
                 Save(prepared with { PendingPrivateKeyPem = null, RefusedTokenSha256 = tokenHash });
                 LogEnrolmentRefused(logger, (int)response.StatusCode);
                 RemoveTokenAfterUse(tokenHash);
@@ -305,7 +306,7 @@ public sealed partial class ManagementEnrolment(
 
             if (!response.IsSuccessStatusCode)
             {
-                await HttpGuardHelpers.DrainBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken);
+                await TryDrainBoundedAsync(response.Content, cancellationToken);
                 response.EnsureSuccessStatusCode();
             }
             IssuedCollectorCredential issued = await ReadIssuedAsync(response, pending, cancellationToken);
@@ -395,7 +396,7 @@ public sealed partial class ManagementEnrolment(
             {
                 if (IsDefinitiveRefusal(response.StatusCode))
                 {
-                    await HttpGuardHelpers.DrainBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken);
+                    await TryDrainBoundedAsync(response.Content, cancellationToken);
                     // Start again with a fresh key next time; the current credential still works.
                     Save(prepared with { PendingPrivateKeyPem = null });
                     return (ManagementCommandResults.Failed, RotationRefused);
@@ -403,7 +404,7 @@ public sealed partial class ManagementEnrolment(
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    await HttpGuardHelpers.DrainBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken);
+                    await TryDrainBoundedAsync(response.Content, cancellationToken);
                     return (ManagementCommandResults.Failed, RotationFailed);
                 }
 
@@ -412,7 +413,8 @@ public sealed partial class ManagementEnrolment(
                 {
                     issued = await ReadIssuedAsync(response, pending, cancellationToken);
                 }
-                catch (InvalidDataException)
+                catch (Exception exception) when (exception is InvalidDataException or HttpRequestException or IOException
+                    || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                 {
                     return (ManagementCommandResults.Failed, RotationFailed);
                 }
@@ -434,7 +436,28 @@ public sealed partial class ManagementEnrolment(
         }
     }
 
-    public void Dispose() => gate.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            gate.Dispose();
+        }
+    }
+
+    private static async Task TryDrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource drainTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        drainTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            await HttpGuardHelpers.DrainBoundedAsync(content, MaximumResponseBytes, drainTimeout.Token);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException
+            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            // Best-effort drain on error responses; preserve HTTP status handling.
+        }
+    }
 
     private static bool IsDefinitiveRefusal(HttpStatusCode status) =>
         status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
@@ -571,7 +594,13 @@ public sealed partial class ManagementEnrolment(
         IssuedCollectorCredential? issued;
         try
         {
-            issued = JsonSerializer.Deserialize(body, CollectorJsonContext.Default.IssuedCollectorCredential);
+            ReadOnlySpan<byte> span = body;
+            if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+            {
+                span = span[3..];
+            }
+
+            issued = JsonSerializer.Deserialize(span, CollectorJsonContext.Default.IssuedCollectorCredential);
         }
         catch (JsonException)
         {

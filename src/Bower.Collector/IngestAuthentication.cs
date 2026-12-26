@@ -64,7 +64,13 @@ public sealed class IngestAuthentication
             return null;
         }
 
-        byte[] presented = Digest(header[prefix.Length..].Trim());
+        string presentedToken = header[prefix.Length..].Trim();
+        if (presentedToken.Length == 0 || presentedToken.Any(char.IsControl))
+        {
+            return null;
+        }
+
+        byte[] presented = Digest(presentedToken);
         string? match = null;
         foreach ((string producer, byte[] digest) in Candidates())
         {
@@ -161,6 +167,7 @@ public sealed class IngestAuthentication
             string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length != 2
                 || parts[0].Length is < 1 or > 64
+                || parts[0].Any(char.IsControl)
                 || !parts[1].StartsWith("sha256:", StringComparison.Ordinal)
                 || parts[1].Length != 7 + 64)
             {
@@ -174,7 +181,18 @@ public sealed class IngestAuthentication
         return tokens;
     }
 
-    private static byte[] Digest(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
+    private static byte[] Digest(string token)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(token);
+        try
+        {
+            return SHA256.HashData(bytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
 }
 
 internal sealed class IngestAuthenticationFilter(IngestAuthentication authentication) : IEndpointFilter

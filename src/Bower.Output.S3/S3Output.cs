@@ -22,6 +22,7 @@ public sealed class S3Output : IOutputAdapter, IDisposable
     private readonly S3OutputOptions options;
     private readonly IAmazonS3 client;
     private readonly bool ownsClient;
+    private int disposed;
 
     /// <summary>Production client: the AWS default credential chain, never static keys.</summary>
     public S3Output(S3OutputOptions options)
@@ -102,7 +103,7 @@ public sealed class S3Output : IOutputAdapter, IDisposable
 
     public void Dispose()
     {
-        if (ownsClient)
+        if (Interlocked.Exchange(ref disposed, 1) == 0 && ownsClient)
         {
             client.Dispose();
         }

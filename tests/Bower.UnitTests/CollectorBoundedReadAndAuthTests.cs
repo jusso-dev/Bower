@@ -1,9 +1,19 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json.Nodes;
 using Bower.Abstractions;
 using Bower.Collector;
 using Bower.Collector.Relay;
+using Bower.Integrity;
+using Bower.Output.AzureLogsIngestion;
+using Bower.Output.Http;
+using Bower.Output.S3;
+using Bower.Packs;
+using Bower.Redaction.Privacy;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 
@@ -46,6 +56,12 @@ public sealed class CollectorBoundedReadAndAuthTests
 
         using SocketsHttpHandler handler = ManagementHttp.CreateHandler(settings);
         Assert.False(handler.AllowAutoRedirect);
+        Assert.Equal(SslProtocols.Tls12 | SslProtocols.Tls13, handler.SslOptions.EnabledSslProtocols);
+
+        string controlCharPassword = Path.Combine(directory.Path, "control.pw");
+        File.WriteAllText(controlCharPassword, "synthetic-\0-pass\n");
+        Assert.Throws<InvalidOperationException>(
+            () => ManagementHttp.CreateHandler(settings with { ManagementProxyPasswordFile = controlCharPassword }));
 
         string oversizedPassword = Path.Combine(directory.Path, "oversized.pw");
         string secretCanary = "proxy-secret-canary-" + new string('X', ManagementHttp.MaximumProxyPasswordBytes + 10);
@@ -83,6 +99,13 @@ public sealed class CollectorBoundedReadAndAuthTests
         IEnumerable<string> tooManyLines = Enumerable.Range(0, IngestAuthentication.MaximumTokenEntries + 1)
             .Select(index => IngestAuthentication.TokensFileLine($"p{index}", validToken));
         Assert.Throws<FormatException>(() => IngestAuthentication.Parse(tooManyLines));
+
+        DefaultHttpContext controlCharRequest = new();
+        controlCharRequest.Request.Headers.Authorization = "Bearer " + validToken + "\u0007";
+        Assert.Null(auth.Authenticate(controlCharRequest.Request));
+
+        Assert.Throws<FormatException>(() => IngestAuthentication.Parse(
+            [IngestAuthentication.TokensFileLine("bad\tproducer", validToken)]));
     }
 
     [Fact]
@@ -189,5 +212,197 @@ public sealed class CollectorBoundedReadAndAuthTests
         Assert.NotNull(reloaded);
         Assert.Equal("edge-bom-cred", reloaded.CollectorId);
         Assert.Equal("0123456789abcdef", reloaded.CredentialId);
+    }
+
+    [Fact]
+    public void ManagedEndpointControlVerifier_BoundsSizeDepthAndHandlesUtf8Bom()
+    {
+        using ECDsa signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string publicPem = signingKey.ExportSubjectPublicKeyInfoPem();
+        DateTimeOffset now = new(2026, 12, 27, 0, 0, 0, TimeSpan.Zero);
+
+        byte[] oversized = new byte[ManagedEndpointControlVerifier.MaximumDocumentBytes + 1];
+        Assert.Null(ManagedEndpointControlVerifier.VerifyProducerScopes(oversized, "edge-01", [publicPem], now));
+        Assert.Null(ManagedEndpointControlVerifier.VerifyEndpointConfig(oversized, "edge-01", [publicPem], now));
+
+        string deepJson = new string('[', 70) + new string(']', 70);
+        byte[] deepBytes = Encoding.UTF8.GetBytes(deepJson);
+        Assert.Null(ManagedEndpointControlVerifier.VerifyProducerScopes(deepBytes, "edge-01", [publicPem], now));
+        Assert.Null(ManagedEndpointControlVerifier.VerifyEndpointConfig(deepBytes, "edge-01", [publicPem], now));
+
+        JsonObject payload = new()
+        {
+            ["kind"] = ManagedEndpointControlVerifier.EndpointConfigKind,
+            ["collectorId"] = "edge-01",
+            ["environment"] = "prod",
+            ["configId"] = "cfg-1",
+            ["configHash"] = "sha256:abc",
+            ["outputMode"] = "ama-spool",
+            ["amaSyslogFacility"] = null,
+            ["amaSyslogMaxBytes"] = null,
+            ["amaSpoolPath"] = null,
+            ["ingestRatePerMinute"] = null,
+            ["intakePaused"] = false,
+            ["heartbeatIntervalSeconds"] = null,
+            ["issuedAt"] = now.AddMinutes(-1).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+            ["expiresAt"] = now.AddMinutes(30).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", System.Globalization.CultureInfo.InvariantCulture)
+        };
+        DetachedSignature signature = DetachedSigner.Sign(CanonicalJson.Bytes(payload), signingKey.ExportPkcs8PrivateKeyPem());
+        payload["signature"] = new JsonObject
+        {
+            ["algorithm"] = signature.Algorithm,
+            ["keyId"] = signature.KeyId,
+            ["value"] = signature.Value
+        };
+        byte[] bomSigned = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(payload.ToJsonString())];
+        VerifiedEndpointConfig? verified = ManagedEndpointControlVerifier.VerifyEndpointConfig(
+            bomSigned, "edge-01", [publicPem], now);
+        Assert.NotNull(verified);
+        Assert.Equal("cfg-1", verified.ConfigId);
+    }
+
+    [Fact]
+    public void CollectorAndOutputSettings_RejectControlCharsAndTrailingNewlineRegexBypass()
+    {
+        using TemporaryDirectory directory = new();
+        CollectorSettings valid = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "queue.db"),
+            PolicyDirectory = "policies",
+            CollectorId = "edge-01"
+        };
+
+        Assert.Throws<InvalidOperationException>(() => (valid with { TapProducers = ["prod\t1"] }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { OriginProducers = ["prod\n1"] }).Validate());
+
+        Assert.Throws<InvalidOperationException>(() => CollectorSettingsFile.Parse(
+            """{"BOWER_COLLECTOR_ID\n":"edge-01"}"""));
+
+        string badTokenFile = Path.Combine(directory.Path, "http.token");
+        File.WriteAllText(badTokenFile, "synthetic\u0007token\n");
+        HttpOutputSettings httpSettings = new()
+        {
+            Endpoint = new Uri("https://hec.example.test/services/collector/event"),
+            TokenFile = badTokenFile
+        };
+        Assert.Throws<InvalidOperationException>(() => httpSettings.ReadToken());
+
+        // S3OutputOptions regex anchors use \z (not $), rejecting trailing newlines.
+        S3OutputOptions validS3 = new()
+        {
+            Bucket = "bower-telemetry-bucket",
+            Region = "ap-southeast-2",
+            ExpectedBucketOwner = "123456789012",
+            Prefix = "bower/prod",
+            CollectorId = "edge-01"
+        };
+        validS3.Validate();
+        Assert.Throws<InvalidOperationException>(() => (validS3 with { Bucket = "bower-telemetry-bucket\n" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validS3 with { Region = "ap-southeast-2\n" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validS3 with { Region = null! }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validS3 with { ExpectedBucketOwner = "123456789012\n" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validS3 with { Prefix = "bower/prod\n" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validS3 with { CollectorId = "edge-01\n" }).Validate());
+
+        // AzureLogsIngestionOptions rejects control characters in identifiers and enforces TLS 1.2/1.3.
+        AzureLogsIngestionOptions validAzure = new()
+        {
+            Id = "azure-logs-ingestion",
+            Endpoint = new Uri("https://example.ingest.monitor.azure.com"),
+            DcrImmutableId = "dcr-0123456789abcdef0123456789abcdef",
+            StreamName = "Custom-BowerSecurityEvents_CL"
+        };
+        validAzure.Validate();
+        Assert.Throws<ArgumentException>(() => (validAzure with { Id = "azure\n" }).Validate());
+        Assert.Throws<ArgumentException>(() => (validAzure with { DcrImmutableId = "dcr-123\r" }).Validate());
+        Assert.Throws<ArgumentException>(() => (validAzure with { StreamName = "Custom-Events\t" }).Validate());
+
+        using SocketsHttpHandler azureHandler = AzureLogsIngestionOutput.CreateHttpHandler();
+        Assert.Equal(SslProtocols.Tls12 | SslProtocols.Tls13, azureHandler.SslOptions.EnabledSslProtocols);
+
+        using SocketsHttpHandler httpHandler = HttpOutput.CreateHandler(new HttpOutputOptions
+        {
+            Endpoint = new Uri("https://hec.example.test/services/collector/event"),
+            HecHost = "edge-01"
+        });
+        Assert.Equal(SslProtocols.Tls12 | SslProtocols.Tls13, httpHandler.SslOptions.EnabledSslProtocols);
+
+        // PackRecordIntake.Parser handles negative parser indices without throwing even when the pack is loaded.
+        PackManifest manifest = new(
+            "bower/v1",
+            PackManifest.CurrentKind,
+            "test-pack",
+            "1.0.0",
+            "Test pack",
+            null,
+            "security-team",
+            DateTimeOffset.UnixEpoch,
+            [],
+            [],
+            "sha256:empty");
+        LoadedPack loadedPack = new(manifest, "key-1", [], null, [], [], [], null);
+        PolicyBundle bundleWithPack = new([], [manifest], PrivacyPolicy.CreateDefault(), null, "sha256:empty")
+        {
+            LoadedPacks = [loadedPack]
+        };
+        Assert.Null(PackRecordIntake.Parser(bundleWithPack, "test-pack", -1));
+    }
+
+    [Fact]
+    public async Task HttpOutput_Ndjson_Preserves429AndRetryAfterWhenErrorBodyStalls()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 12, 27, 0, 0, 0, TimeSpan.Zero);
+        using HttpOutput output = new(
+            new HttpOutputOptions
+            {
+                Endpoint = new Uri("https://ndjson.example.test/events"),
+                Format = HttpOutputFormat.Ndjson,
+                HecHost = "edge-01",
+                Timeout = TimeSpan.FromSeconds(5)
+            },
+            "synthetic-http-token-1234567890",
+            handler: new Stalling429BodyHandler(),
+            clock: new FakeClock(now));
+
+        DeliveryResult result = await output.DeliverAsync(
+            [new QueuedEvent("evt-1", "sha256:1", """{"eventId":"evt-1","timeGenerated":"2026-12-27T00:00:00Z"}""", now)],
+            cancellationToken);
+
+        DeliveryFailure failure = Assert.Single(result.Failures);
+        Assert.Equal("evt-1", failure.EventId);
+        Assert.Equal("destination-http-429", failure.Code);
+        Assert.True(failure.IsRetryable);
+        Assert.Equal(now.AddSeconds(12), failure.RetryAfter);
+    }
+
+    private sealed class Stalling429BodyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response = new(HttpStatusCode.TooManyRequests)
+            {
+                Content = new StreamContent(new ThrowingReadStream())
+            };
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(12));
+            return Task.FromResult(response);
+        }
+
+        private sealed class ThrowingReadStream : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new IOException("simulated stalled body");
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+                ValueTask.FromException<int>(new IOException("simulated stalled body"));
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
     }
 }

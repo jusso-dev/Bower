@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 using Bower.Abstractions;
 using Bower.Packs;
@@ -42,6 +43,7 @@ public sealed partial class PolicyBundleHolder : IPolicyRuntimeProvider, IDispos
 
     private Snapshot current;
     private ConfigReloadStatus? lastReload;
+    private int disposed;
 
     public PolicyBundleHolder(
         PolicyBundle initialBundle,
@@ -106,6 +108,12 @@ public sealed partial class PolicyBundleHolder : IPolicyRuntimeProvider, IDispos
                 && string.Equals(candidate.PrivacyProfileHash, active.Bundle.PrivacyProfileHash, StringComparison.Ordinal)
                 && string.Equals(candidate.PrivacyHmacKeyFingerprint, active.Bundle.PrivacyHmacKeyFingerprint, StringComparison.Ordinal))
             {
+                if (candidate.Privacy.HmacKey is { } unusedKey
+                    && !ReferenceEquals(unusedKey, active.Bundle.Privacy.HmacKey))
+                {
+                    CryptographicOperations.ZeroMemory(unusedKey);
+                }
+
                 ConfigReloadStatus unchanged = new(
                     "unchanged",
                     trigger,
@@ -148,7 +156,13 @@ public sealed partial class PolicyBundleHolder : IPolicyRuntimeProvider, IDispos
         }
     }
 
-    public void Dispose() => reloadGate.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            reloadGate.Dispose();
+        }
+    }
 
     private static Snapshot CreateSnapshot(PolicyBundle bundle)
     {

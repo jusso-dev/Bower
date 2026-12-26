@@ -720,12 +720,13 @@ public sealed record CollectorSettings
         Range(TapMaximumDurationSeconds, 1, 3_600, "BOWER_TAP_MAX_DURATION_SECONDS");
         Range(TapMaximumEvents, 1, 10_000, "BOWER_TAP_MAX_EVENTS");
         Range(TapMaximumEventBytes, 1_024, 1_048_576, "BOWER_TAP_MAX_EVENT_BYTES");
-        if (TapProducers.Any(producer => producer.Length is < 1 or > 64 || producer.Contains(' ', StringComparison.Ordinal)))
+        if (TapProducers.Any(producer => producer.Length is < 1 or > 64 || producer.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))))
         {
             throw new InvalidOperationException("BOWER_TAP_PRODUCERS must list producer ids of 1 to 64 characters.");
         }
 
-        if (OriginProducers.Any(producer => producer.Length is < 1 or > 64 || producer.Contains(' ', StringComparison.Ordinal)
+        if (OriginProducers.Any(producer => producer.Length is < 1 or > 64
+            || producer.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
             || producer is "anonymous"))
         {
             throw new InvalidOperationException(

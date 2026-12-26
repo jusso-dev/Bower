@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using Azure.Core;
 using Bower.Packs;
 using Bower.Redaction.Privacy;
@@ -100,9 +101,10 @@ public sealed partial class ManagedPrivacyProfileJob(
     {
         VerifiedManagedPrivacyProfile? cached;
         VerifiedManagedPrivacyProfile verified;
+        byte[]? key = null;
         try
         {
-            byte[]? key = settings.PrivacyHmacKeyFile is null
+            key = settings.PrivacyHmacKeyFile is null
                 ? null
                 : PrivacyProfileLoader.ReadKeyFile(settings.PrivacyHmacKeyFile);
             cached = ManagedPrivacyProfileCache.LoadVerified(settings, key);
@@ -121,6 +123,13 @@ public sealed partial class ManagedPrivacyProfileJob(
         {
             LogRejected(logger, exception.Message);
             throw;
+        }
+        finally
+        {
+            if (key is not null)
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
         }
 
         if (cached is not null && verified.AssignmentRevision == cached.AssignmentRevision)

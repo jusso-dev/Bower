@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Security;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -480,9 +481,21 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             {
                 response = await ReadBoundedAsync(message.Content, deadline.Token);
             }
-            else
+            else if (status is >= 200 and < 300)
             {
                 await HttpGuardHelpers.DrainBoundedAsync(message.Content, MaximumResponseBytes, deadline.Token);
+            }
+            else
+            {
+                try
+                {
+                    await HttpGuardHelpers.DrainBoundedAsync(message.Content, MaximumResponseBytes, deadline.Token);
+                }
+                catch (Exception exception) when (exception is HttpRequestException or IOException
+                    || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    // Preserve HTTP status and Retry-After even if the error body stalls.
+                }
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -623,15 +636,24 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             ConnectTimeout = options.Timeout < TimeSpan.FromSeconds(10) ? options.Timeout : TimeSpan.FromSeconds(10)
         };
-        if (options.CaBundlePath is not null)
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        try
         {
-            X509Certificate2Collection loaded = ReadCaBundle(options.CaBundlePath);
-            roots = loaded;
-            handler.SslOptions.RemoteCertificateValidationCallback =
-                (_, certificate, chain, errors) => Validate(certificate, chain, errors, loaded);
-        }
+            if (options.CaBundlePath is not null)
+            {
+                X509Certificate2Collection loaded = ReadCaBundle(options.CaBundlePath);
+                roots = loaded;
+                handler.SslOptions.RemoteCertificateValidationCallback =
+                    (_, certificate, chain, errors) => Validate(certificate, chain, errors, loaded);
+            }
 
-        return handler;
+            return handler;
+        }
+        catch
+        {
+            handler.Dispose();
+            throw;
+        }
     }
 
     private static bool Validate(

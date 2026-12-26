@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Security;
+using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using Bower.Abstractions;
 
@@ -28,28 +29,37 @@ public static class ManagementHttp
             UseCookies = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5)
         };
-        if (settings.ManagementProxy is not null)
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        try
         {
-            WebProxy proxy = new(settings.ManagementProxy);
-            if (settings.ManagementProxyUsername is not null)
+            if (settings.ManagementProxy is not null)
             {
-                proxy.Credentials = new NetworkCredential(
-                    settings.ManagementProxyUsername,
-                    ReadPassword(settings.ManagementProxyPasswordFile!));
+                WebProxy proxy = new(settings.ManagementProxy);
+                if (settings.ManagementProxyUsername is not null)
+                {
+                    proxy.Credentials = new NetworkCredential(
+                        settings.ManagementProxyUsername,
+                        ReadPassword(settings.ManagementProxyPasswordFile!));
+                }
+
+                handler.Proxy = proxy;
+                handler.UseProxy = true;
             }
 
-            handler.Proxy = proxy;
-            handler.UseProxy = true;
-        }
+            if (settings.ManagementCaBundle is not null)
+            {
+                X509Certificate2Collection roots = ReadCaBundle(settings.ManagementCaBundle);
+                handler.SslOptions.RemoteCertificateValidationCallback =
+                    (_, certificate, chain, errors) => Validate(certificate, chain, errors, roots);
+            }
 
-        if (settings.ManagementCaBundle is not null)
+            return handler;
+        }
+        catch
         {
-            X509Certificate2Collection roots = ReadCaBundle(settings.ManagementCaBundle);
-            handler.SslOptions.RemoteCertificateValidationCallback =
-                (_, certificate, chain, errors) => Validate(certificate, chain, errors, roots);
+            handler.Dispose();
+            throw;
         }
-
-        return handler;
     }
 
     internal static bool Validate(
@@ -74,7 +84,14 @@ public static class ManagementHttp
                     $"BOWER_MANAGEMENT_PROXY_PASSWORD_FILE must be at most {MaximumProxyPasswordBytes} bytes.");
             }
 
-            return text.TrimEnd('\r', '\n');
+            string password = text.TrimEnd('\r', '\n');
+            if (password.Any(char.IsControl))
+            {
+                throw new InvalidOperationException(
+                    "BOWER_MANAGEMENT_PROXY_PASSWORD_FILE must not contain control characters.");
+            }
+
+            return password;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
