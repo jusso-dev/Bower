@@ -104,7 +104,8 @@ public static partial class WecRuntimeStatusParser
             currentError = null;
         }
 
-        foreach (string rawLine in output.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
+        string cleaned = output.StartsWith('\uFEFF') ? output[1..] : output;
+        foreach (string rawLine in cleaned.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
         {
             if (string.IsNullOrWhiteSpace(rawLine))
             {

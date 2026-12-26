@@ -82,6 +82,7 @@ internal static class AlertEndpoints
                         cancellationToken);
                     return updated is null ? Results.NotFound() : Results.Ok(updated);
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Operate");
     }
 }

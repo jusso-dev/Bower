@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -453,6 +455,39 @@ public sealed class ManagementApiHardeningTests
                 ManagementJsonContext.Default.SourceSetupPlanResult, ct);
             Assert.NotNull(plan);
             Assert.False(plan.Valid);
+        }
+    }
+
+    [Fact]
+    public async Task AllPostEndpoints_CarryExplicitBoundedRequestSizeLimitMetadata()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory temp = new();
+        await using WebApplication app = ManagementApplication.Build(
+            [
+                "--BOWER_AUTH_MODE=development",
+                $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(temp.Path, "mgmt.db")}"
+            ],
+            builder => builder.WebHost.UseTestServer(),
+            environmentName: "Development");
+
+        await ManagementApplication.InitializeAsync(app, ct);
+        await app.StartAsync(ct);
+
+        EndpointDataSource dataSource = app.Services.GetRequiredService<EndpointDataSource>();
+        List<RouteEndpoint> postEndpoints = dataSource.Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods
+                .Contains(HttpMethods.Post, StringComparer.OrdinalIgnoreCase) == true)
+            .ToList();
+
+        Assert.NotEmpty(postEndpoints);
+        foreach (RouteEndpoint endpoint in postEndpoints)
+        {
+            IRequestSizeLimitMetadata? limit = endpoint.Metadata.GetMetadata<IRequestSizeLimitMetadata>();
+            Assert.True(
+                limit is { MaxRequestBodySize: > 0 and <= 1_048_576 },
+                $"POST endpoint '{endpoint.RoutePattern.RawText}' must declare an explicit bounded RequestSizeLimitAttribute (<= 1 MiB).");
         }
     }
 

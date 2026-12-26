@@ -90,6 +90,7 @@ public static class EnrolmentEndpoints
                         return Results.Conflict(new ErrorResponse("Enrolment token is already used or revoked."));
                     }
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(MaximumBodyBytes))
             .RequireAuthorization("Administer");
 
         api.MapPost(
@@ -226,6 +227,7 @@ public static class EnrolmentEndpoints
                         return Results.Conflict(new ErrorResponse("Credential is not active."));
                     }
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(MaximumBodyBytes))
             .RequireAuthorization("Administer");
     }
 }

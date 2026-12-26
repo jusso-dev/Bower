@@ -403,6 +403,9 @@ public static class ManagementApplication
             AlertNotificationJob.RetryAttempts);
     }
 
+    private const long SmallPostBodyLimit = 16 * 1024;
+    private const long CollectorPostBodyLimit = 256 * 1024;
+
     private static void MapApi(RouteGroupBuilder api, bool developmentAuthentication)
     {
         api.MapGet(
@@ -505,6 +508,7 @@ public static class ManagementApplication
         api.MapPost(
                 "/collectors/{id}/commands",
                 IssueCommandAsync)
+            .WithMetadata(new RequestSizeLimitAttribute(SmallPostBodyLimit))
             .RequireAuthorization("Operate");
 
         api.MapPost(
@@ -548,6 +552,7 @@ public static class ManagementApplication
                             });
                     }
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(CollectorPostBodyLimit))
             .RequireAuthorization("Collector");
 
         api.MapPost(
@@ -602,6 +607,7 @@ public static class ManagementApplication
                             });
                     }
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(CollectorPostBodyLimit))
             .RequireAuthorization("Collector");
 
         api.MapGet(
@@ -627,6 +633,7 @@ public static class ManagementApplication
                             validation.TopologicalOrder,
                             estimate));
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(CollectorPostBodyLimit))
             .RequireAuthorization("Operate");
 
         api.MapPost(
@@ -682,6 +689,7 @@ public static class ManagementApplication
                     DecideAsync(
                         collectorId, CollectorStatus.Approved, "approved", request, user, store,
                         clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(SmallPostBodyLimit))
             .RequireAuthorization("Approve");
 
         api.MapPost(
@@ -691,6 +699,7 @@ public static class ManagementApplication
                     DecideAsync(
                         collectorId, CollectorStatus.Revoked, "rejected", request, user, store,
                         clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(SmallPostBodyLimit))
             .RequireAuthorization("Approve");
 
         api.MapPost(
@@ -700,6 +709,7 @@ public static class ManagementApplication
                     DecideAsync(
                         collectorId, CollectorStatus.Suspended, "suspended", request, user, store,
                         clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(SmallPostBodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapPost(
@@ -709,6 +719,7 @@ public static class ManagementApplication
                     DecideAsync(
                         collectorId, CollectorStatus.Revoked, "revoked", request, user, store,
                         clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(SmallPostBodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapPost(
@@ -718,6 +729,7 @@ public static class ManagementApplication
                     DecideAsync(
                         collectorId, CollectorStatus.Approved, "reinstated", request, user, store,
                         clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(SmallPostBodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapPost(
@@ -751,6 +763,7 @@ public static class ManagementApplication
                             });
                     }
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(SmallPostBodyLimit))
             .RequireAuthorization("Administer");
 
         PrivacyProfileEndpoints.Map(api);
@@ -794,6 +807,7 @@ public static class ManagementApplication
                         cancellationToken);
                     return Results.Accepted();
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(SmallPostBodyLimit))
             .RequireAuthorization("Administer");
     }
 

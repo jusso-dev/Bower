@@ -1,10 +1,12 @@
 using System.Security.Claims;
 using System.Text;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Bower.Management.Api;
 
 internal static class PipelineLiveEndpoints
 {
+    private const long BodyLimit = 16 * 1024;
     public static void Map(RouteGroupBuilder api)
     {
         api.MapGet(
@@ -49,6 +51,7 @@ internal static class PipelineLiveEndpoints
                         [],
                         now));
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Operate");
     }
 
@@ -68,13 +71,18 @@ internal static class PipelineLiveEndpoints
         StringBuilder safe = new(trimmed.Length);
         foreach (char ch in trimmed)
         {
-            if (char.IsLetterOrDigit(ch) || ch is '.' or '_' or '-' or '/' or ':')
+            if (char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-' or '/' or ':')
             {
                 safe.Append(ch);
             }
         }
 
-        return safe.Length > 0 ? safe.ToString() : null;
+        if (safe.Length == 0 || safe[0] == '-')
+        {
+            return null;
+        }
+
+        return safe.ToString();
     }
 
     private static string BuildCliCommand(PipelineTapRequest request)

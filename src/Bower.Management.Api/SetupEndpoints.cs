@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Bower.Dcr;
 using Bower.Evidence;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Bower.Management.Api;
 
@@ -19,6 +20,7 @@ public sealed record SetupEnvironment(bool DevelopmentAuthentication, string? Te
 internal static partial class SetupEndpoints
 {
     private const int ListedCollectors = 5;
+    private const long BodyLimit = 16 * 1024;
 
     public static void Map(RouteGroupBuilder api)
     {
@@ -70,6 +72,7 @@ internal static partial class SetupEndpoints
                         clock.GetUtcNow(), cancellationToken);
                     return Results.Ok((await store.GetSetupStateAsync(cancellationToken)).Destination);
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapPost(
@@ -77,6 +80,7 @@ internal static partial class SetupEndpoints
                 (ClaimsPrincipal user, ManagementStore store, SetupCanaryOptions options, ISetupEvidenceClientFactory factory,
                     TimeProvider clock, ILoggerFactory loggers, CancellationToken cancellationToken) =>
                     CheckDestinationAsync(user, store, options, factory, clock, loggers, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapGet(
@@ -104,6 +108,7 @@ internal static partial class SetupEndpoints
                         clock.GetUtcNow(), cancellationToken);
                     return Results.Ok((await store.GetSetupStateAsync(cancellationToken)).Probe);
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapPost(
@@ -155,6 +160,7 @@ internal static partial class SetupEndpoints
                         return Results.Conflict(new ErrorResponse("A test event is already in progress. Wait for it to finish."));
                     }
                 })
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapGet(

@@ -56,6 +56,7 @@ internal static class PackGalleryEndpoints
                 (string id, ApprovalRequest request, ClaimsPrincipal user, PackGalleryService gallery,
                     ManagementStore store, TimeProvider clock, CancellationToken cancellationToken) =>
                     ReviewInstallAsync(id, true, request, user, gallery, store, clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Approve");
 
         api.MapPost(
@@ -63,6 +64,7 @@ internal static class PackGalleryEndpoints
                 (string id, ApprovalRequest request, ClaimsPrincipal user, PackGalleryService gallery,
                     ManagementStore store, TimeProvider clock, CancellationToken cancellationToken) =>
                     ReviewInstallAsync(id, false, request, user, gallery, store, clock, cancellationToken))
+            .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Approve");
     }
 
