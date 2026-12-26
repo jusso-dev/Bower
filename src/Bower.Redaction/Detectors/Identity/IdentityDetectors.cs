@@ -11,7 +11,7 @@ public sealed partial class EmailDetector : RegexDetectorBase
 
     [GeneratedRegex(
         @"[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex EmailRegex();
 }
 
@@ -166,7 +166,7 @@ public sealed partial class HostnameDetector : RegexDetectorBase
 
     [GeneratedRegex(
         @"\b(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|au|local|internal|corp)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex HostRegex();
 }
 

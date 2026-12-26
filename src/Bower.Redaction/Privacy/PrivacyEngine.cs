@@ -138,10 +138,10 @@ public sealed partial class PrivacyEngine : IEventRedactor
             GcpSecretDetector => (DetectorGate.None, 6, 0, 0),
             JwtDetector => (DetectorGate.NeedsDot, 26, 0, 0),
             OAuthTokenDetector => (DetectorGate.None, 9, 0, 0),
-            ApiKeyDetector => (DetectorGate.None, 16, 0, 0),
-            KubernetesSecretDetector => (DetectorGate.None, 10, 0, 0),
-            DockerCredentialDetector => (DetectorGate.None, 10, 0, 0),
-            DatabaseCredentialDetector => (DetectorGate.None, 12, 0, 0),
+            ApiKeyDetector => (DetectorGate.None, 12, 0, 0),
+            KubernetesSecretDetector => (DetectorGate.None, 7, 0, 0),
+            DockerCredentialDetector => (DetectorGate.None, 6, 0, 0),
+            DatabaseCredentialDetector => (DetectorGate.None, 9, 0, 0),
             EnvironmentVariableSecretDetector => (DetectorGate.None, 7, 0, 0),
             CryptographicMaterialDetector => (DetectorGate.None, 18, 0, 0),
             SecurityMarkingDetector => (DetectorGate.None, 6, 0, 0),
@@ -226,7 +226,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
             }
             else
             {
-                if (c is not (' ' or '-' or '\t' or '\r' or '\n'))
+                if (c != '-' && !char.IsWhiteSpace(c))
                 {
                     runDigits = 0;
                     switch (c)
@@ -1335,6 +1335,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
             List<DetectionMatch> probe = new(4);
             Stack<HashSet<string>> seenKeys = new(8);
             seenKeys.Push(new HashSet<string>(StringComparer.Ordinal));
+            Stack<string> propStack = new(8);
             string currentProp = string.Empty;
             int arrayDepth = 0;
             int consecutiveSplitElements = 0;
@@ -1381,12 +1382,15 @@ public sealed partial class PrivacyEngine : IEventRedactor
                     case JsonTokenType.StartObject:
                         consecutiveSplitElements = 0;
                         seenKeys.Push(new HashSet<string>(StringComparer.Ordinal));
+                        propStack.Push(currentProp);
+                        currentProp = string.Empty;
                         writer.WriteStartObject();
                         break;
 
                     case JsonTokenType.EndObject:
                         consecutiveSplitElements = 0;
                         seenKeys.Pop();
+                        currentProp = propStack.Count > 0 ? propStack.Pop() : string.Empty;
                         writer.WriteEndObject();
                         break;
 

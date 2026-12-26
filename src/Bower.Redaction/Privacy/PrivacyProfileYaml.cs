@@ -28,7 +28,20 @@ internal static class PrivacyProfileYamlReader
     public static Model.PrivacyProfileDocument? Read(string yaml)
     {
         RequireBoundedAliases(yaml);
-        return Deserializer.Deserialize<PrivacyProfileDocument?>(yaml)?.ToModel();
+        try
+        {
+            return Deserializer.Deserialize<PrivacyProfileDocument?>(yaml)?.ToModel();
+        }
+        catch (InvalidCastException exception)
+        {
+            Parser parser = new(new StringReader(yaml));
+            while (parser.MoveNext() && parser.Current is not Scalar)
+            {
+            }
+
+            Mark start = parser.Current?.Start ?? Mark.Empty;
+            throw new YamlException(start, start, "Exception during deserialization", exception);
+        }
     }
 
     private static void RequireBoundedAliases(string yaml) =>

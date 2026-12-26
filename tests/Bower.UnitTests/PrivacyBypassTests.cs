@@ -433,6 +433,116 @@ public sealed class PrivacyBypassTests
         Assert.Equal(state, licence.SubKind);
     }
 
+    [Theory]
+    [InlineData("""{"url":[{"x":"ok"},"/reset?code=secret123"]}""", "secret123")]
+    [InlineData("""{"url":[[{"a":{"b":"ok"}}],"/reset?token=topsecret"]}""", "topsecret")]
+    [InlineData("""{"redirectUrl":[{"nested":"safe"},"/callback#access_token=abc999"]}""", "abc999")]
+    public void FastPath_RestoresEnclosingPropertyNameAfterNestedObjectsInArrays(string json, string leakedQuery)
+    {
+        PrivacyEngine fastEligible = new();
+        PrivacyEngine slowPath = new(new PrivacyPolicy
+        {
+            DefaultAction = PrivacyPolicy.CreateDefault().DefaultAction,
+            DetectorActions = PrivacyPolicy.CreateDefault().DetectorActions,
+            FieldRules = [new PrivacyFieldRule("unrelated.sentinel", PrivacyAction.Allow)]
+        });
+
+        PrivacyScanResult fastResult = fastEligible.RedactJson(json);
+        PrivacyScanResult slowResult = slowPath.RedactJson(json);
+
+        Assert.True(fastResult.Succeeded);
+        Assert.DoesNotContain(leakedQuery, fastResult.RedactedJson!, StringComparison.Ordinal);
+        Assert.Equal(slowResult.RedactedJson, fastResult.RedactedJson);
+    }
+
+    [Theory]
+    [InlineData("0412\u00A0345\u00A0678", DetectorIds.PhoneAu)]
+    [InlineData("(02)\u00A05550\u00A00101", DetectorIds.PhoneAu)]
+    [InlineData("ddog_api_key", DetectorIds.ApiKey)]
+    [InlineData("auths{", DetectorIds.Docker)]
+    [InlineData("mysql://db", DetectorIds.Database)]
+    [InlineData("eyJa.b.c", DetectorIds.Kubernetes)]
+    public void PreconditionGates_DoNotSkipShortOrUnicodeSpacedDetections(string value, string expectedDetectorId)
+    {
+        string json = JsonSerializer.Serialize(new Dictionary<string, string> { ["detail"] = value });
+        PrivacyEngine engine = new();
+
+        PrivacyScanResult result = engine.RedactJson(json);
+
+        Assert.True(result.Succeeded);
+        Assert.Contains(result.Findings, finding => finding.DetectorId == expectedDetectorId);
+        Assert.DoesNotContain(value, result.RedactedJson!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuiltInNonBacktrackingDetectors_HandleLongAdversarialDottedInputsInLinearTime()
+    {
+        PrivacyPolicy policy = new()
+        {
+            DefaultAction = PrivacyPolicy.CreateDefault().DefaultAction,
+            DetectorActions = PrivacyPolicy.CreateDefault().DetectorActions,
+            EnabledOptInDetectors = new HashSet<string>(StringComparer.Ordinal) { DetectorIds.Hostname }
+        };
+        PrivacyEngine engine = new(policy);
+
+        string longDottedHost = string.Concat(Enumerable.Repeat("a.", 5_000)) + "nope";
+        string longDottedEmail = "user@" + string.Concat(Enumerable.Repeat("a.", 5_000)) + "1";
+
+        PrivacyTextResult hostResult = engine.RedactText(longDottedHost);
+        PrivacyTextResult emailResult = engine.RedactText(longDottedEmail);
+
+        Assert.True(hostResult.Succeeded);
+        Assert.True(emailResult.Succeeded);
+        Assert.Empty(hostResult.Findings);
+        Assert.Empty(emailResult.Findings);
+    }
+
+    [Fact]
+    public void EncryptAction_FailsClosedWithout32ByteKeyAndEncryptsWithValidKey()
+    {
+        PrivacyPolicy missingKey = new()
+        {
+            DetectorActions = new Dictionary<string, PrivacyAction>(StringComparer.Ordinal)
+            {
+                [DetectorIds.Email] = PrivacyAction.Encrypt
+            }
+        };
+        Assert.Throws<InvalidOperationException>(() => new PrivacyEngine(missingKey));
+
+        PrivacyPolicy shortKey = new()
+        {
+            DetectorActions = missingKey.DetectorActions,
+            EncryptionKey = new byte[16]
+        };
+        Assert.Throws<InvalidOperationException>(() => new PrivacyEngine(shortKey));
+
+        byte[] key = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        PrivacyPolicy validPolicy = new()
+        {
+            DetectorActions = missingKey.DetectorActions,
+            EncryptionKey = key
+        };
+        PrivacyEngine engine = new(validPolicy);
+
+        PrivacyScanResult result = engine.RedactJson("""{"contact":"alice@example.test"}""");
+
+        Assert.True(result.Succeeded);
+        Assert.DoesNotContain("alice@example.test", result.RedactedJson!, StringComparison.Ordinal);
+        using JsonDocument doc = JsonDocument.Parse(result.RedactedJson!);
+        string encrypted = doc.RootElement.GetProperty("contact").GetString()!;
+        Assert.StartsWith("enc:aesgcm:", encrypted, StringComparison.Ordinal);
+        string[] parts = encrypted.Split(':');
+        Assert.Equal(5, parts.Length);
+
+        byte[] nonce = Convert.FromBase64String(parts[2]);
+        byte[] tag = Convert.FromBase64String(parts[3]);
+        byte[] ciphertext = Convert.FromBase64String(parts[4]);
+        byte[] plaintext = new byte[ciphertext.Length];
+        using System.Security.Cryptography.AesGcm aes = new(key, tag.Length);
+        aes.Decrypt(nonce, ciphertext, tag, plaintext);
+        Assert.Equal("alice@example.test", System.Text.Encoding.UTF8.GetString(plaintext));
+    }
+
     private static void AssertUniqueKeys(string json)
     {
         using JsonDocument document = JsonDocument.Parse(json);

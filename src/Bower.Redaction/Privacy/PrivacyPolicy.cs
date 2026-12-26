@@ -68,7 +68,10 @@ public sealed class PrivacyPolicy
     /// </summary>
     public int MaximumFieldLength { get; init; } = 32_768;
 
-    /// <summary>AES-256 key for Encrypt action (32 bytes). Null disables Encrypt (falls back to Remove).</summary>
+    /// <summary>
+    /// AES-256 key for the Encrypt action (exact 32 bytes). Required when any action resolves to
+    /// Encrypt; the engine refuses to start without it rather than silently removing values.
+    /// </summary>
     public byte[]? EncryptionKey { get; init; }
 
     /// <summary>When true, injects privacy metadata object into JSON root.</summary>

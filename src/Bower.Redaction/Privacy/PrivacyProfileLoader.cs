@@ -92,6 +92,9 @@ public sealed record LoadedPrivacyProfile(PrivacyPolicy Policy, string Id, strin
 public static class PrivacyProfileLoader
 {
     private const int MaximumProfileBytes = 262_144;
+    private const int MaximumKeyFileBytes = 4_096;
+    private const int MaximumFieldRules = 256;
+    private const int MaximumFieldPathSegments = 16;
     private const int MaximumCustomDetectors = 32;
     private const int MaximumSamples = 16;
     private const int MaximumSampleLength = 1024;
@@ -166,16 +169,23 @@ public static class PrivacyProfileLoader
             RequireKnown(known, detector);
         }
 
+        List<PrivacyFieldRuleDocument> fieldRuleDocuments = RequireCollection(document.Fields, "fields");
+        if (fieldRuleDocuments.Count > MaximumFieldRules)
+        {
+            throw new InvalidDataException($"Privacy profile may define at most {MaximumFieldRules} field rules.");
+        }
+
         List<PrivacyFieldRule> rules = [];
-        foreach (PrivacyFieldRuleDocument? rule in RequireCollection(document.Fields, "fields"))
+        foreach (PrivacyFieldRuleDocument? rule in fieldRuleDocuments)
         {
             if (rule is null)
             {
                 throw new InvalidDataException("Privacy profile field rule must not be null.");
             }
 
-            if (string.IsNullOrWhiteSpace(rule.Path)
-                || rule.Path.Split('.').Any(segment => segment.Length == 0 || segment.Length > 64))
+            string[] segments = string.IsNullOrWhiteSpace(rule.Path) ? [] : rule.Path.Split('.');
+            if (segments.Length is 0 or > MaximumFieldPathSegments
+                || segments.Any(segment => segment.Length == 0 || segment.Length > 64))
             {
                 throw new InvalidDataException($"Field rule path '{rule.Path}' is invalid.");
             }
@@ -217,6 +227,16 @@ public static class PrivacyProfileLoader
         _ = new PolicyApplicator(policy);
         PrivacyProfileMetadata metadata = document.Metadata
             ?? throw new InvalidDataException("Privacy profile metadata is required.");
+        if (string.IsNullOrWhiteSpace(metadata.Id))
+        {
+            throw new InvalidDataException("Privacy profile metadata.id is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(metadata.Version))
+        {
+            throw new InvalidDataException("Privacy profile metadata.version is required.");
+        }
+
         string hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(yaml.ReplaceLineEndings("\n"))));
         return new LoadedPrivacyProfile(policy, metadata.Id, metadata.Version, hash)
         {
@@ -378,7 +398,8 @@ public static class PrivacyProfileLoader
     /// <summary>Reads a key file holding base64 (preferred) or at least 32 raw bytes.</summary>
     public static byte[] ReadKeyFile(string path)
     {
-        byte[] raw = File.ReadAllBytes(path);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        byte[] raw = ReadBoundedKeyFile(path);
         string text = Encoding.UTF8.GetString(raw).Trim();
         byte[] key;
         try
@@ -393,6 +414,30 @@ public static class PrivacyProfileLoader
         return key.Length >= 32
             ? key
             : throw new InvalidDataException("HMAC key must be at least 32 bytes.");
+    }
+
+    private static byte[] ReadBoundedKeyFile(string path)
+    {
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] buffer = new byte[MaximumKeyFileBytes + 1];
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int read = stream.Read(buffer, total, buffer.Length - total);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        if (total > MaximumKeyFileBytes)
+        {
+            throw new InvalidDataException($"HMAC key file exceeds {MaximumKeyFileBytes} bytes.");
+        }
+
+        return buffer[..total];
     }
 
     private static PrivacyAction ParseAction(string value)

@@ -43,7 +43,7 @@ public sealed partial class AwsSecretDetector : RegexDetectorBase
 
     [GeneratedRegex(
         @"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|(?:aws)?_?secret_?(?:access)?_?key\s*[:=]\s*\S+|aws_session_token\s*[:=]\s*\S+",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex AwsRegex();
 }
 
@@ -95,7 +95,7 @@ public sealed partial class EntraTokenDetector : RegexDetectorBase
 
     [GeneratedRegex(
         @"\b(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|device_code\s*[:=]\s*[A-Za-z0-9\-_]{10,}",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex EntraRegex();
 }
 
@@ -121,7 +121,7 @@ public sealed partial class GcpSecretDetector : RegexDetectorBase
 
     [GeneratedRegex(
         @"""type""\s*:\s*""service_account""|""private_key""\s*:\s*""-----BEGIN|AIza[0-9A-Za-z\-_]{35}|ya29\.[0-9A-Za-z\-_]+",
-        RegexOptions.CultureInvariant)]
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex GcpRegex();
 }
 
@@ -409,7 +409,7 @@ public sealed partial class KubernetesSecretDetector : RegexDetectorBase
 
     [GeneratedRegex(
         @"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b|kubeconfig|kind:\s*Config[\s\S]{0,80}users:|Bearer\s+eyJ[A-Za-z0-9_-]+\.",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex K8sRegex();
 }
 
@@ -435,7 +435,7 @@ public sealed partial class DockerCredentialDetector : RegexDetectorBase
 
     [GeneratedRegex(
         @"(?:\bdocker\s+login\b|\bauths\s*\{|""auth""\s*:\s*""[A-Za-z0-9+/=]{20,}"")|registry[^\n]{0,40}password\s*[:=]\s*\S+",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex DockerRegex();
 }
 

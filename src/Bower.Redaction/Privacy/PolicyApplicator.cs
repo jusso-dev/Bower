@@ -23,6 +23,13 @@ public sealed class PolicyApplicator
             throw new InvalidOperationException(
                 "Privacy policy uses the Hmac action but no HMAC key of at least 32 bytes is configured.");
         }
+
+        if (policy.EncryptionKey is not { Length: 32 } && policy.UsesAction(PrivacyAction.Encrypt))
+        {
+            // Fail closed: an unkeyed Encrypt policy must not silently remove values while reporting Encrypted.
+            throw new InvalidOperationException(
+                "Privacy policy uses the Encrypt action but no 32-byte AES-256 encryption key is configured.");
+        }
     }
 
     /// <summary>Zero-allocation hot-path splice directly into <paramref name="builder"/>.</summary>

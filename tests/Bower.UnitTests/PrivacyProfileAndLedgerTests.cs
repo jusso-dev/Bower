@@ -73,6 +73,9 @@ public sealed class PrivacyProfileAndLedgerTests
     [InlineData("apiVersion: bower.security/v1\nkind: PrivacyProfile\n", "Privacy profile metadata is required.")]
     [InlineData("apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata: ~\n", "Privacy profile metadata is required.")]
     [InlineData("apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n", "Privacy profile metadata is required.")]
+    [InlineData("apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata: {}\n", "Privacy profile metadata.id is required.")]
+    [InlineData("apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: \"  \"\n  version: 1.0.0\n", "Privacy profile metadata.id is required.")]
+    [InlineData("apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: t\n  version: \"  \"\n", "Privacy profile metadata.version is required.")]
     [InlineData("detectors: ~", "Privacy profile 'detectors' must not be null.")]
     [InlineData("detectors:\n  au.tfn: ~", "Privacy profile action for 'au.tfn' must not be null.")]
     [InlineData("disabled: ~", "Privacy profile 'disabled' must not be null.")]
@@ -89,6 +92,25 @@ public sealed class PrivacyProfileAndLedgerTests
 
         InvalidDataException error = Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(yaml));
         Assert.Equal(message, error.Message);
+    }
+
+    [Fact]
+    public void Profile_RejectsScalarRootExcessFieldRulesAndOversizedKeyFile()
+    {
+        Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load("just-a-scalar"));
+
+        string tooDeep = "apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: t\n  version: 1.0.0\nfields:\n  - path: "
+            + string.Join('.', Enumerable.Repeat("a", 17)) + "\n    action: mask\n";
+        Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(tooDeep));
+
+        string tooMany = "apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: t\n  version: 1.0.0\nfields:\n"
+            + string.Concat(Enumerable.Range(0, 257).Select(i => $"  - path: f{i}\n    action: mask\n"));
+        Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(tooMany));
+
+        using TemporaryDirectory directory = new();
+        string bigKey = Path.Combine(directory.Path, "oversized.key");
+        File.WriteAllBytes(bigKey, new byte[4_097]);
+        Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.ReadKeyFile(bigKey));
     }
 
     [Fact]
