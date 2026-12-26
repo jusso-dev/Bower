@@ -131,4 +131,30 @@ describe("Plain-language fleet", () => {
     expect((await screen.findAllByText("Collector not found.")).length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: "Back to collectors" })).toBeTruthy();
   });
+
+  it("refreshes collector detail and warns without losing snapshot when refresh fails", async () => {
+    let failRefresh = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") return respond({ objectId: "viewer", roles: ["Bower.Viewer"], displayName: "Viewer", developmentAuthentication: false });
+        if (path === "/api/fleet/edge-2") return failRefresh ? respond({ error: "Upstream unavailable." }, 503) : respond(relay);
+        if (path === "/api/collectors/edge-2") return respond({
+          id: relay.id, machineName: relay.machineName, environment: relay.site,
+          status: "Active", version: "0.1.0", queueDepth: 3, deadLettered: 0,
+          deliveryStatus: "healthy", policyHash: "default", lastSeenAt: relay.lastSeenAt,
+          sources: [], outputs: []
+        });
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    show("/collectors/edge-2");
+    expect(await screen.findByRole("region", { name: "Branch collector" })).toBeTruthy();
+    failRefresh = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Collector snapshot may be out of date.")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Branch collector" })).toBeTruthy();
+  });
 });

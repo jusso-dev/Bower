@@ -140,6 +140,40 @@ describe("Background jobs page", () => {
     expect(describeSchedule("0 * * * *")).toBe("Hourly");
     expect(describeSchedule("15 4 * * 1")).toBe("15 4 * * 1");
   });
+
+  it("retries failed collector job reports and announces refresh failures without losing data", async () => {
+    let collectorCalls = 0;
+    let failRefresh = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.includes("/api/jobs")) {
+          return failRefresh
+            ? new Response(JSON.stringify({ title: "Timeout" }), { status: 503 })
+            : json([managementJob]);
+        }
+        if (path.includes("/api/collectors")) {
+          collectorCalls += 1;
+          return collectorCalls === 1
+            ? new Response(JSON.stringify({ title: "Collector query unavailable" }), { status: 503 })
+            : json([collector]);
+        }
+        return json(access(["Bower.Viewer"]));
+      })
+    );
+
+    renderApp("/jobs");
+
+    expect(await screen.findByText("Collector query unavailable")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("queue-retention")).toBeTruthy();
+
+    failRefresh = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Job status may be out of date.")).toBeTruthy();
+    expect(screen.getByText("collector-staleness")).toBeTruthy();
+  });
 });
 
 function stubApi({

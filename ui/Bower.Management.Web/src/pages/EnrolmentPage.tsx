@@ -22,9 +22,19 @@ export function EnrolmentPage() {
   const [issued, setIssued] = useState<IssuedEnrolmentToken | null>(null);
   const [revoking, setRevoking] = useState<Revocation | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
+
+  async function refreshAll() {
+    setRefreshing(true);
+    try {
+      await Promise.all([tokens.revalidate(), credentials.revalidate()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -36,6 +46,10 @@ export function EnrolmentPage() {
     const hours = Number(form.get("expiresInHours") ?? 24);
     if (!environment || !reason) {
       setMessage({ tone: "danger", text: "Enter an environment and a reason." });
+      return;
+    }
+    if (!Number.isInteger(hours) || hours < 1 || hours > 168) {
+      setMessage({ tone: "danger", text: "Enter a whole number of hours between 1 and 168." });
       return;
     }
     setBusy(true);
@@ -105,6 +119,28 @@ export function EnrolmentPage() {
       title="Token enrolment"
       description="For collectors without an Azure identity. A one-time token lets a collector register its own key; it still waits in Approvals for a reasoned decision."
     >
+      <div className="fleet-updated">
+        <p>Enrolment tokens and key-bound collector credentials</p>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || (tokens.loading && credentials.loading)}
+          onClick={() => void refreshAll()}
+        >
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+
+      {(tokens.refreshError || credentials.refreshError) && (
+        <div className="alert" role="status">
+          <strong>Enrolment records may be out of date.</strong>{" "}
+          <span>
+            Could not refresh ({tokens.refreshError ?? credentials.refreshError}). Showing the last
+            loaded snapshot.
+          </span>
+        </div>
+      )}
+
       {message && (
         <div
           className={`alert alert--${message.tone}`}
@@ -192,7 +228,7 @@ export function EnrolmentPage() {
               <span className="mono">{revoking.id}</span>
             </h2>
             <label htmlFor="revoke-reason">Revocation reason</label>
-            <textarea id="revoke-reason" name="reason" maxLength={500} required />
+            <textarea id="revoke-reason" name="reason" maxLength={500} required autoFocus />
             <div className="button-row">
               <button className="button button--danger" type="submit" disabled={busy}>
                 {busy ? "Revoking…" : "Revoke"}

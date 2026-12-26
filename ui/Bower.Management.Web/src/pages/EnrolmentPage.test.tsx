@@ -127,6 +127,38 @@ describe("Token enrolment page", () => {
     expect(await screen.findByText("No enrolment tokens")).toBeTruthy();
     expect(await screen.findByText("No collector credentials")).toBeTruthy();
   });
+
+  it("keeps loaded enrolment records visible and shows a warning when refresh fails", async () => {
+    let failRefresh = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.includes("/api/enrolment-tokens")) {
+          return failRefresh
+            ? new Response(JSON.stringify({ title: "Gateway timeout" }), { status: 504 })
+            : json([token]);
+        }
+        if (path.includes("/api/collector-credentials")) {
+          return json([credential]);
+        }
+        return json({
+          objectId: "object-1",
+          displayName: "Morgan Lee",
+          roles: ["Bower.Viewer"],
+          developmentAuthentication: false
+        });
+      })
+    );
+
+    renderApp("/enrolment");
+    expect(await screen.findByText("0123456789abcdef")).toBeTruthy();
+
+    failRefresh = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Enrolment records may be out of date.")).toBeTruthy();
+    expect(screen.getByText("0123456789abcdef")).toBeTruthy();
+  });
 });
 
 function stubApi({

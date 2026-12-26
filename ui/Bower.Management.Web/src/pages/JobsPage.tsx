@@ -37,9 +37,19 @@ export function JobsPage() {
   const collectors = useResource<Collector[]>("/api/collectors", refresh);
   const { canAdminister: canRun } = useAccess();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
+
+  async function refreshAll() {
+    setRefreshing(true);
+    try {
+      await Promise.all([jobs.revalidate(), collectors.revalidate()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function runNow(id: string) {
     setBusyId(id);
@@ -63,6 +73,28 @@ export function JobsPage() {
       title="Background jobs"
       description="Scheduled maintenance and health reporting. Event delivery never runs here; it stays in each collector's durable queue."
     >
+      <div className="fleet-updated">
+        <p>Management and collector job reports</p>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={refreshing || (jobs.loading && collectors.loading)}
+          onClick={() => void refreshAll()}
+        >
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+
+      {(jobs.refreshError || collectors.refreshError) && (
+        <div className="alert" role="status">
+          <strong>Job status may be out of date.</strong>{" "}
+          <span>
+            Could not refresh ({jobs.refreshError ?? collectors.refreshError}). Showing the last
+            loaded snapshot.
+          </span>
+        </div>
+      )}
+
       {message && (
         <div
           className={`alert alert--${message.tone}`}
@@ -158,6 +190,7 @@ export function JobsPage() {
           loading={collectors.loading}
           error={collectors.error}
           data={collectors.data}
+          onRetry={() => void collectors.reload()}
         >
           {(records) => {
             const rows = records.flatMap((collector) =>

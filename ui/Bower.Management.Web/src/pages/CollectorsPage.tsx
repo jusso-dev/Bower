@@ -13,7 +13,7 @@ const fixPages: Record<string, string> = {
 };
 
 export function CollectorsPage() {
-  const { data, loading, error, refreshError, revalidate } = useResource<Fleet>("/api/fleet");
+  const { data, loading, error, refreshError, reload, revalidate } = useResource<Fleet>("/api/fleet");
   const [params, setParams] = useSearchParams();
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
@@ -64,7 +64,7 @@ export function CollectorsPage() {
 
   return (
     <Page title="Collectors" description="See which machines need attention, what happened, and what to do next.">
-      <ResourceState loading={loading} error={error} data={data} onRetry={() => void refresh()}>
+      <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
         {(fleet) => {
           const query = search.trim().toLocaleLowerCase();
           const shown = fleet.collectors.filter((item) =>
@@ -143,8 +143,35 @@ export function CollectorDetailPage() {
 function CollectorDetail({ id }: { id: string }) {
   const summary = useResource<FleetCollector>(`/api/fleet/${encodeURIComponent(id)}`);
   const detail = useResource<Collector>(`/api/collectors/${encodeURIComponent(id)}`);
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function refreshDetail() {
+    setRefreshing(true);
+    try {
+      await Promise.all([summary.revalidate(), detail.revalidate()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   return <Page title="Collector details" description="Reported machine health and the next step to take.">
-    <Link className="fleet-return" to="/collectors">Back to collectors</Link>
+    <div className="fleet-updated">
+      <Link className="fleet-return" to="/collectors">Back to collectors</Link>
+      <button
+        className="button button--secondary"
+        type="button"
+        disabled={refreshing || (summary.loading && detail.loading)}
+        onClick={() => void refreshDetail()}
+      >
+        {refreshing ? "Refreshing…" : "Refresh"}
+      </button>
+    </div>
+    {(summary.refreshError || detail.refreshError) && (
+      <div className="alert" role="status">
+        <strong>Collector snapshot may be out of date.</strong>{" "}
+        <span>Could not refresh ({summary.refreshError ?? detail.refreshError}). Showing the last loaded snapshot.</span>
+      </div>
+    )}
     <ResourceState loading={summary.loading} error={summary.error} data={summary.data} onRetry={() => void summary.reload()}>
       {(item) => <section className="sheet fleet-card section-gap" aria-label={item.machineName}>
         <div className="fleet-card__heading"><h2>{item.machineName}</h2><FleetBadge collector={item} /></div>

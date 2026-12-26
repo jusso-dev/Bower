@@ -74,6 +74,11 @@ function formatJsonSafely(raw: string): string {
   }
 }
 
+function parseNumberOr(raw: string, fallback: number): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 export function PoliciesPage() {
   const api = useApi();
   const templates = useResource<PolicyTemplateItem[]>("/api/policies/templates");
@@ -83,6 +88,7 @@ export function PoliciesPage() {
   const [result, setResult] = useState<PolicyFormResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
     const first = templates.data?.[0];
@@ -97,6 +103,7 @@ export function PoliciesPage() {
     let active = true;
     setBusy(true);
     setError(null);
+    setStatusMessage(null);
     api<PolicyFormResult>("/api/policies/form", {
       method: "POST",
       body: JSON.stringify({ content: baselineContent, form: null })
@@ -122,6 +129,7 @@ export function PoliciesPage() {
     if (!form || !baselineContent) return;
     setBusy(true);
     setError(null);
+    setStatusMessage(null);
     try {
       const next = await api<PolicyFormResult>("/api/policies/form", {
         method: "POST",
@@ -130,6 +138,12 @@ export function PoliciesPage() {
       setResult(next);
       if (next.valid) {
         setForm(next.form);
+        const changeCount = next.diff?.changes.length ?? 0;
+        setStatusMessage(
+          changeCount === 0
+            ? "Policy preview updated. No semantic changes yet."
+            : `Policy preview updated with ${changeCount} semantic ${changeCount === 1 ? "change" : "changes"}.`
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Policy check failed.");
@@ -166,6 +180,11 @@ export function PoliciesPage() {
       {error && (
         <div className="alert alert--danger" role="alert">
           {error}
+        </div>
+      )}
+      {statusMessage && (
+        <div className="alert alert--positive" role="status">
+          {statusMessage}
         </div>
       )}
 
@@ -262,7 +281,10 @@ export function PoliciesPage() {
                     max={100}
                     value={form.minimumValueScore}
                     onChange={(event) =>
-                      setForm({ ...form, minimumValueScore: Number(event.target.value) })
+                      setForm({
+                        ...form,
+                        minimumValueScore: parseNumberOr(event.target.value, form.minimumValueScore)
+                      })
                     }
                   />
 
@@ -323,7 +345,10 @@ export function PoliciesPage() {
                             ...form,
                             suppression: {
                               ...form.suppression!,
-                              windowSeconds: Number(event.target.value)
+                              windowSeconds: parseNumberOr(
+                                event.target.value,
+                                form.suppression!.windowSeconds
+                              )
                             }
                           })
                         }
@@ -342,7 +367,10 @@ export function PoliciesPage() {
                             ...form,
                             suppression: {
                               ...form.suppression!,
-                              allowPerWindow: Number(event.target.value)
+                              allowPerWindow: parseNumberOr(
+                                event.target.value,
+                                form.suppression!.allowPerWindow
+                              )
                             }
                           })
                         }

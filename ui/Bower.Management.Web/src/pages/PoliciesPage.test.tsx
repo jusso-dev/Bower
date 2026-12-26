@@ -118,6 +118,9 @@ describe("PoliciesPage", () => {
     await waitFor(() => {
       expect(screen.getByText(/Decision action changes from accept to aggregate/i)).toBeTruthy();
       expect(screen.getByLabelText("Redacted sample event")).toBeTruthy();
+      expect(
+        screen.getByText("Policy preview updated with 1 semantic change.").getAttribute("role")
+      ).toBe("status");
     });
   });
 });
