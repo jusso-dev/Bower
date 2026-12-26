@@ -34,7 +34,17 @@ function Read-BowerEntraManifest {
         [string] $Path
     )
 
-    $manifest = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    $fileInfo = [System.IO.FileInfo]::new($Path)
+    if (-not $fileInfo.Exists) {
+        throw [System.IO.FileNotFoundException]::new("Manifest '$Path' was not found.")
+    }
+    if ($fileInfo.Length -gt 1048576) {
+        throw [System.ArgumentException]::new("Manifest '$Path' exceeds the 1 MiB limit.")
+    }
+    $manifest = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -Depth 32 -ErrorAction Stop
+    if ($manifest -isnot [System.Collections.IDictionary]) {
+        throw [System.InvalidOperationException]::new("Manifest '$Path' must contain a JSON object.")
+    }
     foreach ($forbidden in 'passwordCredentials', 'keyCredentials') {
         if ($manifest.ContainsKey($forbidden) -and @($manifest[$forbidden]).Count -gt 0) {
             throw [System.InvalidOperationException]::new("Manifest '$Path' contains $forbidden; Bower app registrations never carry client secrets or certificates.")

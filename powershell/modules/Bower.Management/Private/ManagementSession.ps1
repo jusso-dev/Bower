@@ -92,7 +92,7 @@ function Invoke-BowerManagementApi {
             [System.InvalidOperationException]::new('Not connected to Bower management. Run Connect-BowerManagement first.'),
             'BowerManagementNotConnected', 'ConnectionError', $null)
     }
-    if ($Path -match '(^|/)\.\.?(/|$)') {
+    if ($Path -match '(^|/)\.\.?(/|$)' -or ([uri]::UnescapeDataString($Path) -match '(^|[\\/])\.\.?([\\/]|$)')) {
         throw [System.ArgumentException]::new('Path must not contain dot segments.')
     }
 
@@ -185,6 +185,9 @@ function Read-BowerProfileContent {
     }
     if ($Path) {
         $resolved = Resolve-Path -LiteralPath $Path -ErrorAction Stop
+        if (-not (Test-Path -LiteralPath $resolved.ProviderPath -PathType Leaf)) {
+            throw [System.IO.FileNotFoundException]::new("Privacy profile '$Path' was not found.")
+        }
         $fileInfo = [System.IO.FileInfo]::new($resolved.ProviderPath)
         if ($fileInfo.Length -gt 262144) {
             throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
@@ -193,6 +196,9 @@ function Read-BowerProfileContent {
     }
     if ([string]::IsNullOrWhiteSpace($Content)) {
         throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')
+    }
+    if ([System.Text.Encoding]::UTF8.GetByteCount($Content) -gt 262144) {
+        throw [System.ArgumentException]::new('Privacy profile content exceeds the 256 KiB limit.')
     }
     $Content
 }

@@ -57,7 +57,7 @@ function Resolve-BowerToken {
         $expiresOn = $Result.ExpiresOn
     }
 
-    if ($token -is [string] -and $token.Length -gt 0) {
+    if ($token -is [string] -and -not [string]::IsNullOrWhiteSpace($token)) {
         $token = ConvertTo-BowerSecureString -Value $token
     }
 

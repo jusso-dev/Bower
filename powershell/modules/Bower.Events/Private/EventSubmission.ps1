@@ -140,9 +140,9 @@ function Send-BowerEventItem {
     }
 
     $content = $null
-    if ($response.Body) {
+    if ($response.Body -and $response.Body.Length -le 65536) {
         try {
-            $content = $response.Body | ConvertFrom-Json -ErrorAction Stop
+            $content = $response.Body | ConvertFrom-Json -Depth 16 -ErrorAction Stop
         }
         catch {
             $content = $null

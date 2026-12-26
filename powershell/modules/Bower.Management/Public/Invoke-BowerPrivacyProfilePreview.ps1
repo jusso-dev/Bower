@@ -63,7 +63,14 @@ function Invoke-BowerPrivacyProfilePreview {
     try {
         $profileText = Read-BowerProfileContent -Path $Path -Content $Content
         $sampleText = if ($SamplePath) {
-            [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $SamplePath -ErrorAction Stop).ProviderPath, [System.Text.Encoding]::UTF8)
+            $resolvedSample = (Resolve-Path -LiteralPath $SamplePath -ErrorAction Stop).ProviderPath
+            if (-not (Test-Path -LiteralPath $resolvedSample -PathType Leaf)) {
+                throw [System.IO.FileNotFoundException]::new("Sample file '$SamplePath' was not found.")
+            }
+            if ([System.IO.FileInfo]::new($resolvedSample).Length -gt 65536) {
+                throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
+            }
+            [System.IO.File]::ReadAllText($resolvedSample, [System.Text.Encoding]::UTF8)
         }
         elseif ($Sample -is [string]) {
             $Sample
@@ -72,14 +79,14 @@ function Invoke-BowerPrivacyProfilePreview {
             $Sample | ConvertTo-Json -Depth 32 -Compress
         }
 
+        if ([System.Text.Encoding]::UTF8.GetByteCount($sampleText) -gt 65536) {
+            throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
+        }
         try {
-            $null = $sampleText | ConvertFrom-Json -ErrorAction Stop
+            $null = $sampleText | ConvertFrom-Json -Depth 32 -ErrorAction Stop
         }
         catch {
             throw [System.ArgumentException]::new('Sample must be valid JSON.')
-        }
-        if ([System.Text.Encoding]::UTF8.GetByteCount($sampleText) -gt 65536) {
-            throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
         }
 
         Invoke-BowerManagementApi -Method POST -Path '/privacy-profiles/preview' -Body @{ content = $profileText; sample = $sampleText } |

@@ -329,6 +329,9 @@ Describe 'Privacy profile cmdlets' {
     It 'rejects preview samples that are not JSON or exceed 64 KiB' {
         { Invoke-BowerPrivacyProfilePreview -Content $script:ProfileYaml -Sample 'not json' } | Should -Throw '*Sample must be valid JSON*'
         { Invoke-BowerPrivacyProfilePreview -Content $script:ProfileYaml -Sample (@{ a = 'x' * 65536 } | ConvertTo-Json) } | Should -Throw '*at most 64 KiB*'
+        $oversizedSample = Join-Path $TestDrive 'oversized-sample.json'
+        [System.IO.File]::WriteAllText($oversizedSample, ('x' * 70000))
+        { Invoke-BowerPrivacyProfilePreview -Content $script:ProfileYaml -SamplePath $oversizedSample } | Should -Throw '*at most 64 KiB*'
         Should -Invoke -ModuleName Bower.Management Invoke-RestMethod -Times 0 -ParameterFilter { $Method -eq 'POST' }
     }
 
@@ -453,9 +456,10 @@ Describe 'Invoke-BowerManagementRequest' {
         { Invoke-BowerManagementRequest -Path 'https://evil.example/x' } | Should -Throw
         { Invoke-BowerManagementRequest -Path '/collectors?status=Pending' } | Should -Throw
         { Invoke-BowerManagementRequest -Path '/collectors/../audit' } | Should -Throw '*dot segments*'
+        { Invoke-BowerManagementRequest -Path '/collectors/%2e%2e/audit' } | Should -Throw '*dot segments*'
     }
 
-    It 'disables HTTP redirects and rejects oversized privacy profile files' {
+    It 'disables HTTP redirects and rejects oversized privacy profile files and content' {
         Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ valid = $true } } -ParameterFilter { $Uri.AbsolutePath -eq '/api/privacy-profiles/validate' }
         Invoke-BowerManagementRequest -Method POST -Path /privacy-profiles/validate -Body @{ content = 'x' } | Out-Null
         Should -Invoke -ModuleName Bower.Management Invoke-RestMethod -Times 1 -ParameterFilter { $MaximumRedirection -eq 0 }
@@ -463,6 +467,7 @@ Describe 'Invoke-BowerManagementRequest' {
         $oversized = Join-Path $TestDrive 'oversized-profile.yaml'
         [System.IO.File]::WriteAllText($oversized, ('a' * 270000))
         { Submit-BowerPrivacyProfile -Path $oversized -ChangeSummary 'Oversized test' -Confirm:$false -ErrorAction Stop } | Should -Throw '*256 KiB*'
+        { Submit-BowerPrivacyProfile -Content ('a' * 270000) -ChangeSummary 'Oversized content' -Confirm:$false -ErrorAction Stop } | Should -Throw '*256 KiB*'
     }
 }
 

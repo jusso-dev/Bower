@@ -213,10 +213,11 @@ Describe 'ConvertTo-BowerSecretFieldName' {
         { 1..65 | ForEach-Object { "field$_" } | ConvertTo-BowerSecretFieldName -AsYaml } | Should -Throw '*at most 64 secretFieldNames*'
     }
 
-    It 'rejects oversized privacy profile files for remote validation' {
+    It 'rejects oversized privacy profile files and content for remote validation' {
         Mock -ModuleName Bower.Privacy Get-Command { { param($Method, $Path, $Body) [pscustomobject]@{ valid = $true } } } -ParameterFilter { $Name -eq 'Invoke-BowerManagementRequest' }
         $oversized = Join-Path $TestDrive 'remote-oversized.yaml'
         [System.IO.File]::WriteAllText($oversized, ('a' * 270000))
         { Test-BowerPrivacyProfile -Remote -Path $oversized } | Should -Throw '*256 KiB*'
+        { Test-BowerPrivacyProfile -Remote -Content ('a' * 270000) } | Should -Throw '*256 KiB*'
     }
 }

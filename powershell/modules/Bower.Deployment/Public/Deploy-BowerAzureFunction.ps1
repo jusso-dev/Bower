@@ -103,7 +103,7 @@ function Deploy-BowerAzureFunction {
         [string] $DcrResourceId,
 
         [Parameter(Mandatory)]
-        [ValidateScript({ ([uri]$_).IsAbsoluteUri -and ([uri]$_).Scheme -eq 'https' -and -not ([uri]$_).UserInfo }, ErrorMessage = 'Logs ingestion endpoint must be an https URI.')]
+        [ValidateScript({ ([uri]$_).IsAbsoluteUri -and ([uri]$_).Scheme -eq 'https' -and -not ([uri]$_).UserInfo -and -not ([uri]$_).Query -and -not ([uri]$_).Fragment }, ErrorMessage = 'Logs ingestion endpoint must be an https URI without query or fragment.')]
         [string] $LogsIngestionEndpoint,
 
         [ValidatePattern('^Custom-[A-Za-z0-9_]{1,100}$')]
@@ -144,10 +144,14 @@ function Deploy-BowerAzureFunction {
 
     try {
         $template = Resolve-BowerTemplatePath -Path $TemplatePath -Default 'deploy/azure-function/main.bicep'
+        $resolvedScopesPath = (Resolve-Path -LiteralPath $ProducerScopesPath -ErrorAction Stop).ProviderPath
+        if ([System.IO.FileInfo]::new($resolvedScopesPath).Length -gt 262144) {
+            throw [System.ArgumentException]::new('Producer scopes file exceeds the 256 KiB limit.')
+        }
         try {
             # Syntax-check and compact before it becomes an app setting; -NoEnumerate keeps
             # a one-entry array an array.
-            $scopes = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $ProducerScopesPath -Raw) -Depth 16 -NoEnumerate -ErrorAction Stop
+            $scopes = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $resolvedScopesPath -Raw) -Depth 16 -NoEnumerate -ErrorAction Stop
         }
         catch {
             throw [System.ArgumentException]::new('Producer scopes file is not valid JSON.')

@@ -4,6 +4,7 @@
 
 $script:EnvelopeSchemaVersion = '1.0.0'
 $script:MaximumEventBytes = 1048576
+$script:MaximumEventDepth = 32
 
 $script:EnvelopeProperties = @(
     'schemaVersion', 'eventId', 'eventOriginalId', 'timeGenerated', 'timeObserved',
@@ -46,23 +47,28 @@ function ConvertTo-BowerEnvelopeData {
     [OutputType([object])]
     param(
         [AllowNull()]
-        [object] $InputObject
+        [object] $InputObject,
+
+        [int] $Depth = 0
     )
 
+    if ($Depth -gt $script:MaximumEventDepth) {
+        throw [System.ArgumentException]::new("Security event exceeds the maximum nesting depth of $($script:MaximumEventDepth).")
+    }
     if ($null -eq $InputObject) {
         return $null
     }
     if ($InputObject -is [System.Collections.IDictionary]) {
         $result = [ordered]@{}
         foreach ($key in $InputObject.Keys) {
-            $result[[string]$key] = ConvertTo-BowerEnvelopeData -InputObject $InputObject[$key]
+            $result[[string]$key] = ConvertTo-BowerEnvelopeData -InputObject $InputObject[$key] -Depth ($Depth + 1)
         }
         return $result
     }
     if ($InputObject -is [System.Management.Automation.PSCustomObject]) {
         $result = [ordered]@{}
         foreach ($property in $InputObject.PSObject.Properties) {
-            $result[$property.Name] = ConvertTo-BowerEnvelopeData -InputObject $property.Value
+            $result[$property.Name] = ConvertTo-BowerEnvelopeData -InputObject $property.Value -Depth ($Depth + 1)
         }
         return $result
     }
@@ -76,7 +82,7 @@ function ConvertTo-BowerEnvelopeData {
         return $InputObject
     }
     if ($InputObject -is [System.Collections.IEnumerable]) {
-        return , @(foreach ($item in $InputObject) { ConvertTo-BowerEnvelopeData -InputObject $item })
+        return , @(foreach ($item in $InputObject) { ConvertTo-BowerEnvelopeData -InputObject $item -Depth ($Depth + 1) })
     }
     $InputObject
 }
@@ -346,12 +352,16 @@ function ConvertTo-BowerEventJson {
     )
 
     $envelope = if ($InputObject -is [string]) {
+        if ([System.Text.Encoding]::UTF8.GetByteCount($InputObject) -gt ($script:MaximumEventBytes * 4)) {
+            throw [System.ArgumentException]::new("The security event JSON string exceeds the maximum supported input size ($($script:MaximumEventBytes * 4) bytes).")
+        }
         try {
-            ConvertTo-BowerEnvelopeData -InputObject ($InputObject | ConvertFrom-Json -AsHashtable -ErrorAction Stop)
+            $parsed = $InputObject | ConvertFrom-Json -AsHashtable -Depth $script:MaximumEventDepth -ErrorAction Stop
         }
         catch {
             throw [System.ArgumentException]::new('The security event string is not valid JSON.')
         }
+        ConvertTo-BowerEnvelopeData -InputObject $parsed
     }
     else {
         ConvertTo-BowerEnvelopeData -InputObject $InputObject

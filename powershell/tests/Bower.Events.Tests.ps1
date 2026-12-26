@@ -112,6 +112,23 @@ Describe 'Test-BowerSecurityEvent' {
         $event.attributes = @{ blob = 'x' * 1048576 }
         ($event | Test-BowerSecurityEvent -Detailed).Errors[0] | Should -BeLike '*the collector accepts at most 1048576 bytes*'
     }
+
+    It 'rejects circular or deeply nested objects without stack overflow' {
+        $event = New-TestEvent
+        $loop = @{}
+        $loop.self = $loop
+        $event.attributes = $loop
+        $result = $event | Test-BowerSecurityEvent -Detailed
+        $result.Valid | Should -BeFalse
+        $result.Errors[0] | Should -BeLike '*maximum nesting depth*'
+    }
+
+    It 'rejects oversized raw JSON strings before parsing' {
+        $oversizedJson = ' ' * (4 * 1048576 + 16)
+        $result = $oversizedJson | Test-BowerSecurityEvent -Detailed
+        $result.Valid | Should -BeFalse
+        $result.Errors[0] | Should -BeLike '*maximum supported input size*'
+    }
 }
 
 Describe 'Send-BowerSecurityEvent to a collector' {
@@ -259,6 +276,25 @@ Describe 'Send-BowerSecurityEvent to a collector' {
     It 'rethrows transport failures that have no HTTP response' {
         Mock -ModuleName Bower.Events Invoke-RestMethod { throw [System.Net.Http.HttpRequestException]::new('Connection refused (127.0.0.1:4319)') }
         { New-TestEvent | Send-BowerSecurityEvent } | Should -Throw '*Connection refused*'
+    }
+
+    It 'bounds long API error messages and skips parsing oversized error bodies' {
+        $longError = 'e' * 600
+        Mock -ModuleName Bower.Events Invoke-RestMethod { throw (New-HttpErrorRecord -StatusCode 400 -Body (@{ error = $longError } | ConvertTo-Json -Compress)) }
+        $result = New-TestEvent | Send-BowerSecurityEvent -WarningAction SilentlyContinue
+        $result.Message | Should -BeLike 'HTTP 400 (BadRequest): *...'
+        $result.Message.Length | Should -BeLessOrEqual 530
+
+        $hugeBody = '{"error":"' + ('x' * 70000) + '"}'
+        Mock -ModuleName Bower.Events Invoke-RestMethod { throw (New-HttpErrorRecord -StatusCode 400 -Body $hugeBody) }
+        $hugeResult = New-TestEvent | Send-BowerSecurityEvent -WarningAction SilentlyContinue
+        $hugeResult.Message | Should -Be 'HTTP 400 (BadRequest).'
+    }
+
+    It 'rejects whitespace-only string tokens from a token provider' {
+        { New-TestEvent | Send-BowerSecurityEvent -Uri https://collector.example.test -TokenProvider { '   ' } } |
+            Should -Throw '*did not return a token*'
+        Should -Invoke -ModuleName Bower.Events Invoke-RestMethod -Times 0
     }
 }
 
