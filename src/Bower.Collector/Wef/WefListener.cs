@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -146,6 +147,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         }
 
         certificate.Dispose();
+        requestSlots.Dispose();
     }
 
     private async Task HandleRequestAsync(HttpContext context)
@@ -192,6 +194,15 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
 
         try
         {
+            if (!IsAcceptedSoapContentType(context.Request.ContentType))
+            {
+                await WriteSoapAsync(
+                    context,
+                    StatusCodes.Status415UnsupportedMediaType,
+                    WefSoapResponses.Fault(null, WefSoapFailures.SoapInvalid, "WEF request requires application/soap+xml or XML content type."));
+                return;
+            }
+
             if (context.Request.ContentLength > WefSoapLimits.MaximumEnvelopeBytes)
             {
                 await WriteSoapAsync(
@@ -251,6 +262,23 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         {
             requestSlots.Release();
         }
+    }
+
+    private static bool IsAcceptedSoapContentType(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType))
+        {
+            return true;
+        }
+
+        if (!MediaTypeHeaderValue.TryParse(contentType, out MediaTypeHeaderValue? parsed))
+        {
+            return false;
+        }
+
+        return string.Equals(parsed.MediaType, "application/soap+xml", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(parsed.MediaType, "text/xml", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(parsed.MediaType, "application/xml", StringComparison.OrdinalIgnoreCase);
     }
 
     private static Task WriteSoapAsync(

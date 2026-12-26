@@ -128,12 +128,23 @@ public sealed class WefCollectorEndpointTests
             ekuOid: "1.3.6.1.5.5.7.3.1");
         Assert.Null(auth.ValidateAndIdentify(wrongEkuClient, now));
 
-        // Wildcard DNS SAN must fail closed and never fall back to a benign Subject CN.
+        // Wildcard DNS SAN must fail closed and never fall back to a benign Subject CN or sibling DNS SAN.
         using X509Certificate2 wildcardSanClient = pki.CreateClientCertificate(
             "win-benign.corp.test",
             addDnsSan: true,
             dnsSanOverride: "*.corp.test");
         Assert.Null(auth.ValidateAndIdentify(wildcardSanClient, now));
+
+        using X509Certificate2 dualWildcardSanClient = pki.CreateClientCertificate(
+            "win-benign.corp.test",
+            addDnsSan: true,
+            dnsSanOverride: "*.corp.test",
+            extraDnsSan: "win-benign.corp.test");
+        Assert.Null(auth.ValidateAndIdentify(dualWildcardSanClient, now));
+
+        // Consecutive dots in hostname fail closed.
+        using X509Certificate2 doubleDotClient = pki.CreateClientCertificate("win..corp.test", addDnsSan: false);
+        Assert.Null(auth.ValidateAndIdentify(doubleDotClient, now));
 
         // Delimiter or whitespace in CN is rejected so cursor keys cannot collide.
         using X509Certificate2 colonCnClient = pki.CreateClientCertificate("win:bad", addDnsSan: false);
@@ -310,6 +321,111 @@ public sealed class WefCollectorEndpointTests
             Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
             string faultXml = await tooLarge.Content.ReadAsStringAsync(cancellation);
             Assert.Contains(WefSoapFailures.EnvelopeTooLarge, faultXml, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task NativeWefMtlsListener_HandlesConcurrentMultiClientPushesEnumerateAndInvalidContentType()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory directory = new();
+        using WefTestPki pki = new(directory.Path);
+        await using WebApplication app = await StartWefCollectorAsync(directory.Path, pki, cancellation);
+
+        WefListener listener = app.Services.GetRequiredService<WefListener>();
+        Uri baseAddress = listener.Addresses[0];
+
+        // Non-XML content type is rejected with 415 Unsupported Media Type.
+        using (X509Certificate2 probeCert = pki.CreateClientCertificate("win-probe01.corp.test", addDnsSan: true))
+        using (HttpClient probeClient = CreateMtlsClient(baseAddress, pki.CaCertificate, probeCert))
+        using (StringContent jsonContent = new("""{"not":"soap"}""", Encoding.UTF8, "application/json"))
+        using (HttpResponseMessage unsupported = await probeClient.PostAsync(WefListener.WsmanPath, jsonContent, cancellation))
+        {
+            Assert.Equal(HttpStatusCode.UnsupportedMediaType, unsupported.StatusCode);
+            string faultXml = await unsupported.Content.ReadAsStringAsync(cancellation);
+            Assert.Contains(WefSoapFailures.SoapInvalid, faultXml, StringComparison.Ordinal);
+        }
+
+        // 6 distinct mTLS clients push concurrent batches + heartbeats + enumerations.
+        const int clientCount = 6;
+        const int roundsPerClient = 2;
+        Task[] workers = Enumerable.Range(1, clientCount).Select(index => Task.Run(async () =>
+        {
+            string host = $"win-node{index:D2}.corp.test";
+            using X509Certificate2 cert = pki.CreateClientCertificate(host, addDnsSan: true);
+            using HttpClient mtls = CreateMtlsClient(baseAddress, pki.CaCertificate, cert);
+
+            for (int round = 1; round <= roundsPerClient; round++)
+            {
+                long recordId = (index * 100L) + round;
+                string valid4625 = WindowsEventFixtures.Event(
+                    recordId,
+                    4625,
+                    provider: "Microsoft-Windows-Security-Auditing",
+                    channel: "Security",
+                    computer: host,
+                    data:
+                    [
+                        ("TargetUserName", $"user-{index}-{round}"),
+                        ("LogonType", "3"),
+                        ("IpAddress", "198.51.100.25"),
+                        ("Status", "0xc000006d"),
+                        ("SubStatus", "0xc000006a")
+                    ]);
+                string forgedChannel4625 = WindowsEventFixtures.Event(
+                    recordId + 10_000,
+                    4625,
+                    provider: "Microsoft-Windows-Security-Auditing",
+                    channel: "Application",
+                    computer: host,
+                    data: [("TargetUserName", "spoofed"), ("LogonType", "3"), ("IpAddress", "198.51.100.25")]);
+                string bookmark = $"<BookmarkList><Bookmark Channel=\"Security\" RecordId=\"{recordId}\" IsCurrent=\"true\"/></BookmarkList>";
+
+                using HttpResponseMessage push = await mtls.PostAsync(
+                    WefListener.WsmanPath,
+                    SoapContent(EventsEnvelope(host, "bower-security-logon", $"uuid:{host}-{round}", bookmark, valid4625, forgedChannel4625)),
+                    cancellation);
+                Assert.Equal(HttpStatusCode.OK, push.StatusCode);
+            }
+
+            using HttpResponseMessage hb = await mtls.PostAsync(
+                WefListener.WsmanPath,
+                SoapContent(HeartbeatEnvelope(host, "bower-security-logon", $"uuid:{host}-hb")),
+                cancellation);
+            Assert.Equal(HttpStatusCode.OK, hb.StatusCode);
+
+            using HttpResponseMessage enumerate = await mtls.PostAsync(
+                WefListener.SubscriptionManagerPath,
+                SoapContent(EnumerateEnvelope(host, $"uuid:{host}-enum")),
+                cancellation);
+            Assert.Equal(HttpStatusCode.OK, enumerate.StatusCode);
+            string xml = await enumerate.Content.ReadAsStringAsync(cancellation);
+            long expectedRecord = (index * 100L) + roundsPerClient;
+            Assert.Contains($"RecordId=\"{expectedRecord}\"", xml, StringComparison.Ordinal);
+        }, cancellation)).ToArray();
+
+        await Task.WhenAll(workers);
+
+        IDurableEventStore queue = app.Services.GetRequiredService<IDurableEventStore>();
+        IReadOnlyList<QueuedEvent> queued = await queue.LeaseAsync(50, TimeSpan.FromMinutes(1), cancellation);
+        Assert.Equal(clientCount * roundsPerClient, queued.Count);
+
+        using HttpClient statusClient = app.GetTestClient();
+        using HttpRequestMessage statusRequest = new(HttpMethod.Get, "/v1/status");
+        statusRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", IngestToken);
+        using HttpResponseMessage statusResponse = await statusClient.SendAsync(statusRequest, cancellation);
+        Assert.Equal(HttpStatusCode.OK, statusResponse.StatusCode);
+        string statusJson = await statusResponse.Content.ReadAsStringAsync(cancellation);
+        Assert.DoesNotContain("BookmarkList", statusJson, StringComparison.Ordinal);
+        using JsonDocument statusDoc = JsonDocument.Parse(statusJson);
+        JsonElement wef = statusDoc.RootElement.GetProperty("wefEndpoint");
+        Assert.Equal(clientCount, wef.GetArrayLength());
+        foreach (JsonElement item in wef.EnumerateArray())
+        {
+            Assert.Equal(roundsPerClient, item.GetProperty("eventsQueued").GetInt64());
+            Assert.Equal(roundsPerClient, item.GetProperty("eventsFilteredOut").GetInt64());
+            Assert.Equal(1, item.GetProperty("heartbeats").GetInt64());
+            Assert.True(item.GetProperty("hasBookmark").GetBoolean());
         }
     }
 
@@ -521,7 +637,8 @@ public sealed class WefCollectorEndpointTests
             bool addDnsSan,
             string? dnsSanOverride = null,
             DateTimeOffset? notAfter = null,
-            string ekuOid = "1.3.6.1.5.5.7.3.2")
+            string ekuOid = "1.3.6.1.5.5.7.3.2",
+            string? extraDnsSan = null)
         {
             using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             CertificateRequest req = new($"CN={commonName}", key, HashAlgorithmName.SHA256);
@@ -529,6 +646,11 @@ public sealed class WefCollectorEndpointTests
             {
                 SubjectAlternativeNameBuilder san = new();
                 san.AddDnsName(dnsSanOverride ?? commonName);
+                if (extraDnsSan is not null)
+                {
+                    san.AddDnsName(extraDnsSan);
+                }
+
                 req.CertificateExtensions.Add(san.Build());
             }
 

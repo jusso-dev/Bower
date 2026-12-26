@@ -53,6 +53,7 @@ public sealed class WefSubscriptionEndpointHandler
 {
     public const string SoapMediaType = "application/soap+xml; charset=utf-8";
     public const int MaximumTrackedClients = 1_024;
+    private const int ClientLockStripes = 256;
     private const string EnumerationNamespace = "http://schemas.xmlsoap.org/ws/2004/09/enumeration";
     private const string ActionEnumerateResponse = "http://schemas.xmlsoap.org/ws/2004/09/enumeration/EnumerateResponse";
     private const string AnonymousRole = "http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous";
@@ -63,7 +64,8 @@ public sealed class WefSubscriptionEndpointHandler
     private readonly ISourceCursorStore cursors;
     private readonly TimeProvider clock;
     private readonly ConcurrentDictionary<string, ClientTracker> trackers = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> clientLocks = new(StringComparer.Ordinal);
+    private readonly Lock trackerGate = new();
+    private readonly SemaphoreSlim[] clientLocks = Enumerable.Range(0, ClientLockStripes).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly bool requireMatchingMachineId;
 
     public WefSubscriptionEndpointHandler(
@@ -177,7 +179,7 @@ public sealed class WefSubscriptionEndpointHandler
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        SemaphoreSlim gate = clientLocks.GetOrAdd(clientKey, static _ => new SemaphoreSlim(1, 1));
+        SemaphoreSlim gate = clientLocks[ClientLockStripeIndex(clientKey)];
         await gate.WaitAsync(cancellationToken);
         try
         {
@@ -415,12 +417,34 @@ public sealed class WefSubscriptionEndpointHandler
             return existing;
         }
 
-        if (trackers.Count >= MaximumTrackedClients)
+        lock (trackerGate)
         {
-            return null;
+            if (trackers.TryGetValue(key, out existing))
+            {
+                return existing;
+            }
+
+            if (trackers.Count >= MaximumTrackedClients)
+            {
+                return null;
+            }
+
+            ClientTracker created = new(subscriptionId, machineId, now.UtcTicks);
+            trackers[key] = created;
+            return created;
+        }
+    }
+
+    private static int ClientLockStripeIndex(string clientKey)
+    {
+        uint hash = 2166136261u;
+        foreach (char character in clientKey)
+        {
+            hash ^= character;
+            hash *= 16777619u;
         }
 
-        return trackers.GetOrAdd(key, _ => new ClientTracker(subscriptionId, machineId, now.UtcTicks));
+        return (int)(hash % ClientLockStripes);
     }
 
     private static WefEndpointResponse Fault(int statusCode, string? relatesTo, string code, string reason) =>

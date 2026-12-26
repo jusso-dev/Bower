@@ -96,6 +96,7 @@ public sealed class WefClientCertificateAuthenticator : IDisposable
 
     internal static string? ExtractMachineId(X509Certificate2 certificate)
     {
+        string? firstSafeDnsSan = null;
         bool sawDnsSan = false;
         foreach (X509Extension extension in certificate.Extensions)
         {
@@ -105,18 +106,22 @@ public sealed class WefClientCertificateAuthenticator : IDisposable
                 {
                     sawDnsSan = true;
                     string candidate = dnsName.Trim();
-                    if (IsSafeMachineId(candidate))
+                    if (!IsSafeMachineId(candidate))
                     {
-                        return candidate;
+                        // Fail closed: a wildcard or malformed DNS SAN disqualifies the
+                        // certificate even when another DNS SAN on the same cert is valid.
+                        return null;
                     }
+
+                    firstSafeDnsSan ??= candidate;
                 }
             }
         }
 
-        // If DNS SANs are present on the certificate, never bypass a wildcard/invalid SAN via CN.
+        // If DNS SANs are present on the certificate, never bypass them via CN.
         if (sawDnsSan)
         {
-            return null;
+            return firstSafeDnsSan;
         }
 
         string simpleName = certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: false).Trim();
@@ -128,7 +133,8 @@ public sealed class WefClientCertificateAuthenticator : IDisposable
         if (string.IsNullOrWhiteSpace(value)
             || value.Length > WefSoapLimits.MaximumMachineNameLength
             || value[0] is '.' or '-'
-            || value[^1] is '.' or '-')
+            || value[^1] is '.' or '-'
+            || value.Contains("..", StringComparison.Ordinal))
         {
             return false;
         }

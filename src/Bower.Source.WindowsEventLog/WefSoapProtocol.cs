@@ -103,6 +103,15 @@ public static class WefSoapEnvelopeParser
             throw new WefSoapException(WefSoapFailures.EnvelopeTooLarge);
         }
 
+        if (utf8SoapXml.Length >= 3 && utf8SoapXml[0] == 0xEF && utf8SoapXml[1] == 0xBB && utf8SoapXml[2] == 0xBF)
+        {
+            utf8SoapXml = utf8SoapXml[3..];
+            if (utf8SoapXml.IsEmpty)
+            {
+                throw new WefSoapException(WefSoapFailures.XmlInvalid);
+            }
+        }
+
         string text;
         try
         {
@@ -274,7 +283,9 @@ public static class WefSoapEnvelopeParser
                 continue;
             }
 
-            if (!allowList.Matches(parsed.EventId, parsed.Provider, parsed.RecordId))
+            bool channelMatches = string.Equals(subscription.Channel, "ForwardedEvents", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parsed.Channel, subscription.Channel, StringComparison.OrdinalIgnoreCase);
+            if (!channelMatches || !allowList.Matches(parsed.EventId, parsed.Provider, parsed.RecordId))
             {
                 filteredOut++;
                 continue;

@@ -157,4 +157,32 @@ public sealed class WefSoapProtocolTests
         Assert.NotNull(faultDoc.Root!.Element(soap + "Body")!.Element(soap + "Fault"));
         Assert.Contains("Subscription rejected.", faultXml, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Parse_AcceptsUtf8BomPrefixedSoapAndEnforcesChannelAllowList()
+    {
+        string securityEvent = SampleEventXml(4625, 201, computer: "dc03.corp.example", username: "carol");
+        string forgedApplicationEvent = securityEvent.Replace("<Channel>Security</Channel>", "<Channel>Application</Channel>", StringComparison.Ordinal);
+        string soap = BuildEventsEnvelope(
+        [
+            $"<wl:Event>{System.Security.SecurityElement.Escape(securityEvent)}</wl:Event>",
+            $"<wl:Event>{System.Security.SecurityElement.Escape(forgedApplicationEvent)}</wl:Event>"
+        ]);
+
+        byte[] bomPrefixed = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(soap)];
+        WefSoapEnvelope parsed = WefSoapEnvelopeParser.Parse(bomPrefixed);
+        Assert.Equal(2, parsed.RawEvents.Count);
+        Assert.Equal(WefSoapFailures.XmlInvalid, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse([0xEF, 0xBB, 0xBF])).Code);
+
+        // Security-only subscription accepts Security channel and drops Application channel spoofing.
+        WindowsEventSubscriptionOptions securityOnly = SecurityLogonSubscription with { Channel = "Security" };
+        WefBatchEvaluation strictResult = WefSoapEnvelopeParser.EvaluateBatch(parsed, securityOnly);
+        Assert.Single(strictResult.Accepted);
+        Assert.Equal(1, strictResult.FilteredOutCount);
+
+        // ForwardedEvents subscription still accepts forwarded events regardless of originating channel.
+        WefBatchEvaluation forwardedResult = WefSoapEnvelopeParser.EvaluateBatch(parsed, SecurityLogonSubscription);
+        Assert.Equal(2, forwardedResult.Accepted.Count);
+        Assert.Equal(0, forwardedResult.FilteredOutCount);
+    }
 }
