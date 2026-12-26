@@ -32,6 +32,9 @@ function Assert-BowerTransportUri {
     if ($Uri.UserInfo) {
         throw [System.ArgumentException]::new("$Name must not contain credentials.")
     }
+    if ($Uri.Query -or $Uri.Fragment) {
+        throw [System.ArgumentException]::new("$Name must not contain a query string or fragment.")
+    }
     if ($Uri.Scheme -eq 'https') {
         return
     }
@@ -202,12 +205,13 @@ function Invoke-BowerHttpRequest {
     $attempt = 0
     while ($true) {
         $request = @{
-            Method      = $Method
-            Uri         = $Uri
-            TimeoutSec  = $TimeoutSec
-            ErrorAction = 'Stop'
-            Verbose     = $false
-            Debug       = $false
+            Method             = $Method
+            Uri                = $Uri
+            MaximumRedirection = 0
+            TimeoutSec         = $TimeoutSec
+            ErrorAction        = 'Stop'
+            Verbose            = $false
+            Debug              = $false
         }
         if ($null -ne $Body) {
             $request.Body = $Body

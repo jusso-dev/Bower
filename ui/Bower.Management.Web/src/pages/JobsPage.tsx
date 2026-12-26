@@ -102,13 +102,13 @@ export function JobsPage() {
                         </td>
                         <td data-label="Schedule">{describeSchedule(job.schedule)}</td>
                         <td data-label="Last run">
-                          {job.lastRunAt ? formatDate(job.lastRunAt) : "—"}
+                          {job.lastRunAt ? formatDate(job.lastRunAt) : "-"}
                         </td>
                         <td data-label="State">
                           <JobStateLabel value={job.lastState} />
                         </td>
                         <td data-label="Next run">
-                          {job.nextRunAt ? formatDate(job.nextRunAt) : "—"}
+                          {job.nextRunAt ? formatDate(job.nextRunAt) : "-"}
                         </td>
                         <td data-label="Actions">
                           {canRun ? (
@@ -179,7 +179,7 @@ export function JobsPage() {
                         </td>
                         <td data-label="Schedule">{describeSchedule(job.schedule)}</td>
                         <td data-label="Last run">
-                          {job.lastRunAt ? formatDate(job.lastRunAt) : "—"}
+                          {job.lastRunAt ? formatDate(job.lastRunAt) : "-"}
                         </td>
                         <td data-label="State">
                           <JobStateLabel value={job.lastState} />

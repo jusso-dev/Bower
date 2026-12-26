@@ -253,7 +253,7 @@ export function PrivacyProfileEditor({
 function ValidationResult({ validation }: { validation: PrivacyProfileValidation }) {
   if (!validation.valid) {
     return (
-      <div className="alert alert--danger" role="status">
+      <div className="alert alert--danger" role="alert">
         <strong>Privacy profile is not valid.</strong>
         <ul className="result-list">
           {validation.errors.map((message, index) => (
@@ -270,12 +270,12 @@ function ValidationResult({ validation }: { validation: PrivacyProfileValidation
         <div>
           <dt>Privacy profile</dt>
           <dd className="mono">
-            {validation.profileId ?? "—"}@{validation.version ?? "—"}
+            {validation.profileId ?? "-"}@{validation.version ?? "-"}
           </dd>
         </div>
         <div>
           <dt>Content hash</dt>
-          <dd className="mono">{validation.contentHash ?? "—"}</dd>
+          <dd className="mono">{validation.contentHash ?? "-"}</dd>
         </div>
         <div>
           <dt>Detector overrides</dt>
@@ -317,7 +317,7 @@ function ValidationResult({ validation }: { validation: PrivacyProfileValidation
 function PreviewResult({ preview }: { preview: PrivacyProfilePreview }) {
   if (!preview.valid) {
     return (
-      <div className="alert alert--danger" role="status">
+      <div className="alert alert--danger" role="alert">
         <strong>Preview could not run.</strong>
         <ul className="result-list">
           {preview.errors.map((message, index) => (

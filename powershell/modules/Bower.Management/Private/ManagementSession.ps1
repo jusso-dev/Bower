@@ -185,6 +185,10 @@ function Read-BowerProfileContent {
     }
     if ($Path) {
         $resolved = Resolve-Path -LiteralPath $Path -ErrorAction Stop
+        $fileInfo = [System.IO.FileInfo]::new($resolved.ProviderPath)
+        if ($fileInfo.Length -gt 262144) {
+            throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
+        }
         return [System.IO.File]::ReadAllText($resolved.ProviderPath, [System.Text.Encoding]::UTF8)
     }
     if ([string]::IsNullOrWhiteSpace($Content)) {

@@ -150,7 +150,7 @@ export function PacksPage() {
                               </div>
                               <div>
                                 <dt>Owner</dt>
-                                <dd>{pack.owner ?? "—"}</dd>
+                                <dd>{pack.owner ?? "-"}</dd>
                               </div>
                               <div>
                                 <dt>Event types ({pack.eventTypes.length})</dt>

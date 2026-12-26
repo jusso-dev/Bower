@@ -239,7 +239,7 @@ export function EnrolmentPage() {
                         </td>
                         <td data-label="Status">{token.status}</td>
                         <td data-label="Expires">{formatDate(token.expiresAt)}</td>
-                        <td data-label="Used by">{token.usedByCollectorId ?? "—"}</td>
+                        <td data-label="Used by">{token.usedByCollectorId ?? "-"}</td>
                         <td data-label="Actions">
                           {canAdminister && token.status === "active" ? (
                             <button
@@ -306,7 +306,7 @@ export function EnrolmentPage() {
                         <td data-label="Status">{credential.status}</td>
                         <td data-label="Expires">{formatDate(credential.expiresAt)}</td>
                         <td data-label="Last used">
-                          {credential.lastUsedAt ? formatDate(credential.lastUsedAt) : "—"}
+                          {credential.lastUsedAt ? formatDate(credential.lastUsedAt) : "-"}
                         </td>
                         <td data-label="Actions">
                           {canAdminister && credential.status === "active" ? (

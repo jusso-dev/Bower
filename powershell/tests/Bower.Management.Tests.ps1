@@ -454,6 +454,16 @@ Describe 'Invoke-BowerManagementRequest' {
         { Invoke-BowerManagementRequest -Path '/collectors?status=Pending' } | Should -Throw
         { Invoke-BowerManagementRequest -Path '/collectors/../audit' } | Should -Throw '*dot segments*'
     }
+
+    It 'disables HTTP redirects and rejects oversized privacy profile files' {
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ valid = $true } } -ParameterFilter { $Uri.AbsolutePath -eq '/api/privacy-profiles/validate' }
+        Invoke-BowerManagementRequest -Method POST -Path /privacy-profiles/validate -Body @{ content = 'x' } | Out-Null
+        Should -Invoke -ModuleName Bower.Management Invoke-RestMethod -Times 1 -ParameterFilter { $MaximumRedirection -eq 0 }
+
+        $oversized = Join-Path $TestDrive 'oversized-profile.yaml'
+        [System.IO.File]::WriteAllText($oversized, ('a' * 270000))
+        { Submit-BowerPrivacyProfile -Path $oversized -ChangeSummary 'Oversized test' -Confirm:$false -ErrorAction Stop } | Should -Throw '*256 KiB*'
+    }
 }
 
 Describe 'Disconnect-BowerManagement' {

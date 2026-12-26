@@ -272,8 +272,8 @@ export function PrivacyProfilesPage() {
                   formatDate(item.occurredAt),
                   item.collectorId,
                   item.action === "assigned" ? "Assigned" : "Cleared",
-                  item.profileId && item.version ? `${item.profileId}@${item.version}` : "—",
-                  item.actorName ?? "—",
+                  item.profileId && item.version ? `${item.profileId}@${item.version}` : "-",
+                  item.actorName ?? "-",
                   item.reason
                 ])}
               />
@@ -422,10 +422,10 @@ function VersionTable({
               <td data-label="Status">
                 <VersionStatusBadge status={item.status} />
               </td>
-              <td data-label="Author">{item.authorName ?? "—"}</td>
+              <td data-label="Author">{item.authorName ?? "-"}</td>
               <td data-label="Created">{formatDate(item.createdAt)}</td>
               <td data-label="Reviewer">
-                {item.reviewerName ?? "—"}
+                {item.reviewerName ?? "-"}
                 {item.reviewedAt && <small>{formatDate(item.reviewedAt)}</small>}
               </td>
               <td data-label="Assigned collectors">{item.assignedCollectors.toLocaleString()}</td>

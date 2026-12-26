@@ -111,12 +111,12 @@ function VersionMetadata({ version }: { version: PrivacyProfileVersionDetail }) 
     ["Version ID", version.id],
     ["Content hash", version.contentHash],
     ["Change summary", version.changeSummary],
-    ["Description", version.description ?? "—"],
+    ["Description", version.description ?? "-"],
     ["Author", version.authorName ?? version.authorObjectId],
     ["Created", formatDate(version.createdAt)],
-    ["Reviewer", version.reviewerName ?? "—"],
-    ["Reviewed", version.reviewedAt ? formatDate(version.reviewedAt) : "—"],
-    ["Review reason", version.reviewReason ?? "—"],
+    ["Reviewer", version.reviewerName ?? "-"],
+    ["Reviewed", version.reviewedAt ? formatDate(version.reviewedAt) : "-"],
+    ["Review reason", version.reviewReason ?? "-"],
     ["Assigned collectors", version.assignedCollectors.toLocaleString()]
   ];
   return (

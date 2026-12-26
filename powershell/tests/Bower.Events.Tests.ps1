@@ -144,6 +144,7 @@ Describe 'Send-BowerSecurityEvent to a collector' {
             $Authentication -eq 'Bearer' -and $Token -is [securestring] -and
             (ConvertFrom-TestSecureString $Token) -eq $script:PlainToken -and
             $null -eq $Headers -and -not $AllowUnencryptedAuthentication -and
+            $MaximumRedirection -eq 0 -and
             $Uri.AbsoluteUri -eq 'https://collector.example.test/v1/events'
         }
     }
