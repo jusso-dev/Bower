@@ -101,8 +101,10 @@ public static class DetachedSigner
 
     public static string KeyIdFromPublicKeyPem(string publicKeyPem)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(publicKeyPem);
         using ECDsa key = ECDsa.Create();
         key.ImportFromPem(publicKeyPem);
+        RequireP256(key);
         return KeyId(key);
     }
 

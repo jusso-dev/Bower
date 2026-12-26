@@ -100,6 +100,7 @@ public sealed class PipelineLiveAndSqlSetupTests
         PipelineTapResponse tapBody = (await opTap.Content.ReadFromJsonAsync<PipelineTapResponse>(ManagementApiTests.ApiJson, cancellation))!;
         Assert.Equal("cli", tapBody.Mode);
         Assert.Empty(tapBody.Frames);
+        Assert.StartsWith("bower tap --collector ", tapBody.Command, StringComparison.Ordinal);
         Assert.Contains("--source portal", tapBody.Command, StringComparison.Ordinal);
 
         // Leading hyphens in tap filters are dropped so they cannot inject extra CLI flags.

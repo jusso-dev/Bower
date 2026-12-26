@@ -87,7 +87,7 @@ internal static class PipelineLiveEndpoints
 
     private static string BuildCliCommand(PipelineTapRequest request)
     {
-        StringBuilder sb = new("bower tap --url http://127.0.0.1:4319 --limit ");
+        StringBuilder sb = new("bower tap --collector http://127.0.0.1:4319 --limit ");
         sb.Append(request.Limit ?? 10);
         sb.Append(" --duration 15");
         if (!string.IsNullOrWhiteSpace(request.Source))

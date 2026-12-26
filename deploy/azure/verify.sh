@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 12-point post-deployment posture & readiness verification for Bower on Azure.
-# Outputs metadata only — never echoes secrets or tokens.
+# Outputs metadata only; never echoes secrets or tokens.
 #
 # Usage:
 #   ./deploy/azure/verify.sh --resource-group rg-bower-prod [--name-prefix bower-prod]
@@ -12,8 +12,16 @@ failures=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --resource-group|-g) rg="$2"; shift 2 ;;
-    --name-prefix) prefix="$2"; shift 2 ;;
+    --resource-group|-g)
+      [[ $# -ge 2 ]] || { echo "ERROR: --resource-group requires a value." >&2; exit 2; }
+      rg="$2"
+      shift 2
+      ;;
+    --name-prefix)
+      [[ $# -ge 2 ]] || { echo "ERROR: --name-prefix requires a value." >&2; exit 2; }
+      prefix="$2"
+      shift 2
+      ;;
     -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac

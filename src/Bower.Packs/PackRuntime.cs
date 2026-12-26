@@ -35,6 +35,11 @@ public static class PackRuntime
     {
         ArgumentNullException.ThrowIfNull(parser);
         ArgumentNullException.ThrowIfNull(raw);
+        if (raw.StartsWith('\uFEFF'))
+        {
+            raw = raw[1..];
+        }
+
         if (Encoding.UTF8.GetByteCount(raw) > MaximumRecordBytes)
         {
             throw new InvalidDataException("pack-record-too-large");

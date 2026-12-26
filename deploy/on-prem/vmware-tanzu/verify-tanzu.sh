@@ -8,8 +8,17 @@ failures=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --context) context="$2"; shift 2 ;;
-    --namespace|-n) namespace="$2"; shift 2 ;;
+    --context)
+      [[ $# -ge 2 ]] || { echo "ERROR: --context requires a value." >&2; exit 2; }
+      context="$2"
+      shift 2
+      ;;
+    --namespace|-n)
+      [[ $# -ge 2 ]] || { echo "ERROR: --namespace requires a value." >&2; exit 2; }
+      namespace="$2"
+      shift 2
+      ;;
+    -h|--help) sed -n '2,3p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done

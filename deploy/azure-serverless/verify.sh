@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Post-deployment security posture & readiness verification for Bower simplified serverless hosting.
-# Outputs metadata only — never echoes secrets, keys, or tokens.
+# Outputs metadata only; never echoes secrets, keys, or tokens.
 #
 # Usage:
 #   ./deploy/azure-serverless/verify.sh --resource-group rg-bower-serverless [--subscription <id-or-name>] [--private]
@@ -13,8 +13,16 @@ failures=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --resource-group|-g) rg="$2"; shift 2 ;;
-    --subscription|-s) subscription="$2"; shift 2 ;;
+    --resource-group|-g)
+      [[ $# -ge 2 ]] || { echo "ERROR: --resource-group requires a value." >&2; exit 2; }
+      rg="$2"
+      shift 2
+      ;;
+    --subscription|-s)
+      [[ $# -ge 2 ]] || { echo "ERROR: --subscription requires a value." >&2; exit 2; }
+      subscription="$2"
+      shift 2
+      ;;
     --private) expect_private=1; shift ;;
     -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;

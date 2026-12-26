@@ -14,13 +14,26 @@ apply=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --context) context="$2"; shift 2 ;;
-    --overlay) overlay="$2"; shift 2 ;;
+    --context)
+      [[ $# -ge 2 ]] || { echo "ERROR: --context requires a value." >&2; exit 2; }
+      context="$2"
+      shift 2
+      ;;
+    --overlay)
+      [[ $# -ge 2 ]] || { echo "ERROR: --overlay requires a value." >&2; exit 2; }
+      overlay="$2"
+      shift 2
+      ;;
     --apply) apply=1; shift ;;
     -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+if [[ -z "$overlay" || "$overlay" == /* || "$overlay" == *".."* || ! -d "$here/$overlay" ]]; then
+  echo "ERROR: --overlay must name an existing relative overlay directory under deploy/on-prem/vmware-tanzu." >&2
+  exit 2
+fi
 
 command -v kubectl >/dev/null || { echo "ERROR: kubectl is required." >&2; exit 1; }
 
@@ -43,7 +56,12 @@ if [[ -z "$context" ]]; then
 fi
 
 echo "[3/3] Previewing diff against Tanzu context '$context'..."
-kubectl --context "$context" diff -f "$rendered" || true
+diff_rc=0
+kubectl --context "$context" diff -f "$rendered" || diff_rc=$?
+if [[ "$diff_rc" -gt 1 ]]; then
+  echo "ERROR: kubectl diff failed (exit $diff_rc); refusing to continue." >&2
+  exit "$diff_rc"
+fi
 
 if [[ "$apply" -eq 0 ]]; then
   echo ""

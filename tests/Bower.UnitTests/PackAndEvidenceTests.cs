@@ -1,6 +1,8 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Bower.Contracts;
 using Bower.Evidence;
 using Bower.Integrity;
 using Bower.Packs;
@@ -301,6 +303,68 @@ public sealed class PackAndEvidenceTests
         Assert.Equal(EvidenceModes.Verified, bundle.Mode);
         Assert.True(bundle.Arrival.Found);
         Assert.Null(bundle.Arrival.RowPolicyHash);
+    }
+
+    [Fact]
+    public void DetachedSigner_KeyIdFromPublicKeyPem_RejectsBlankAndNonP256Keys()
+    {
+        Assert.ThrowsAny<ArgumentException>(() => DetachedSigner.KeyIdFromPublicKeyPem(" "));
+
+        using ECDsa p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        string p384PublicPem = p384.ExportSubjectPublicKeyInfoPem();
+        Assert.Throws<CryptographicException>(() => DetachedSigner.KeyIdFromPublicKeyPem(p384PublicPem));
+    }
+
+    [Fact]
+    public void PackArchive_AndPackRuntime_PreserveContentErrorsAndStripUtf8Bom()
+    {
+        using TemporaryDirectory output = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+
+        Assert.ThrowsAny<ArgumentException>(() => PackArchive.Load(" ", [publicPem]));
+
+        // A validly signed archive with zero policies fails with a content error, not a corrupt-ZIP error.
+        string emptyPackPath = Path.Combine(output.Path, "empty-content.bowerpack");
+        PackManifest manifest = new(
+            "bower.security/v1",
+            PackManifest.CurrentKind,
+            "empty-content",
+            "1.0.0",
+            "Empty Content",
+            "Synthetic signed archive with no policy entries",
+            "Security Engineering",
+            TestEvents.Now,
+            [],
+            [],
+            "sha256:" + Sha256Hex.Of(string.Empty));
+        byte[] manifestBytes = CanonicalJson.Bytes(JsonSerializer.SerializeToNode(manifest));
+        DetachedSignature signature = DetachedSigner.Sign(manifestBytes, privatePem);
+        using (FileStream fs = new(emptyPackPath, FileMode.Create, FileAccess.Write))
+        using (ZipArchive zip = new(fs, ZipArchiveMode.Create))
+        {
+            using (Stream s = zip.CreateEntry(PackArchive.ManifestEntry).Open())
+            {
+                s.Write(manifestBytes);
+            }
+
+            using (Stream s = zip.CreateEntry(PackArchive.SignatureEntry).Open())
+            {
+                s.Write(JsonSerializer.SerializeToUtf8Bytes(signature));
+            }
+        }
+
+        PackVerificationException contentError = Assert.Throws<PackVerificationException>(() =>
+            PackArchive.Load(emptyPackPath, [publicPem]));
+        Assert.Contains("Pack content is invalid", contentError.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("valid ZIP", contentError.Message, StringComparison.OrdinalIgnoreCase);
+
+        // PackRuntime.Parse strips an optional leading UTF-8 BOM on raw JSON records.
+        string sshPackArchive = PackArchive.Build(ExamplePack, privatePem, output.Path);
+        LoadedPack sshPack = PackArchive.Load(sshPackArchive, [publicPem]);
+        const string raw = """{"id":"evt-bom-1","timestamp":"2026-12-20T01:02:03Z","user":"alice","source_ip":"198.51.100.10","result":"failure"}""";
+        SecurityEventEnvelope? parsed = PackRuntime.Parse(sshPack.Parsers[0], "\uFEFF" + raw, TestEvents.Now);
+        Assert.NotNull(parsed);
+        Assert.Equal("evt-bom-1", parsed.EventId);
     }
 
     private static EvidenceOptions Options(string? workspace) =>

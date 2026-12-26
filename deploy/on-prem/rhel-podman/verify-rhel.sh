@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Post-deployment verification for Bower on RHEL 9 rootless Podman Quadlets.
-# Outputs metadata only — never reads or prints secret values.
+# Outputs metadata only; never reads or prints secret values.
 set -euo pipefail
 
 svc_user="${1:-bower}"
+ca_cert="${BOWER_CA_CERT:-/etc/bower/tls/ca.crt}"
 failures=0
+
+if [[ ! "$svc_user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+  echo "ERROR: Service user must be a valid Linux account name (lowercase letters, digits, '_' or '-')." >&2
+  exit 2
+fi
 
 pass() { printf '[PASS] %s\n' "$1"; }
 fail() { printf '[FAIL] %s\n' "$1" >&2; failures=$((failures + 1)); }
@@ -30,10 +36,16 @@ else
   fail "bower-web /healthz unreachable on 127.0.0.1:8080"
 fi
 
-if curl -kfsS https://127.0.0.1:4319/health/live >/dev/null 2>&1; then
-  pass "bower-collector /health/live responds HTTP 200"
+if [[ -f "$ca_cert" ]]; then
+  if curl -fsS --cacert "$ca_cert" https://127.0.0.1:4319/health/live >/dev/null 2>&1; then
+    pass "bower-collector /health/live responds HTTP 200 (TLS verified via $ca_cert)"
+  else
+    fail "bower-collector /health/live unreachable or TLS verification failed on 127.0.0.1:4319 (CA: $ca_cert)"
+  fi
+elif curl -fsS https://127.0.0.1:4319/health/live >/dev/null 2>&1; then
+  pass "bower-collector /health/live responds HTTP 200 (TLS verified via system trust store)"
 else
-  fail "bower-collector /health/live unreachable on 127.0.0.1:4319"
+  fail "bower-collector /health/live unreachable or TLS verification failed on 127.0.0.1:4319 (set BOWER_CA_CERT if using a private CA)"
 fi
 
 [[ -f /var/lib/bower/collector/queue.db ]] && pass "Durable collector SQLite queue exists on local disk" || fail "Collector queue.db not found under /var/lib/bower/collector"

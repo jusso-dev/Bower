@@ -169,6 +169,7 @@ public static partial class PackArchive
     /// <summary>Verifies signature and hashes, then parses the content. Throws on any failure.</summary>
     public static LoadedPack Load(string archivePath, IReadOnlyCollection<string> trustedPublicKeyPems)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(archivePath);
         ArgumentNullException.ThrowIfNull(trustedPublicKeyPems);
         if (trustedPublicKeyPems.Count == 0)
         {
@@ -312,7 +313,16 @@ public static partial class PackArchive
             files.Add((file.Path, file.Role, content));
         }
 
-        ParsedContent parsed = ParseContent(files);
+        ParsedContent parsed;
+        try
+        {
+            parsed = ParseContent(files);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new PackVerificationException($"Pack content is invalid: {exception.Message}");
+        }
+
         return new LoadedPack(
             manifest,
             signature.KeyId,

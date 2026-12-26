@@ -13,12 +13,21 @@ apply=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --service-user) svc_user="$2"; shift 2 ;;
+    --service-user)
+      [[ $# -ge 2 ]] || { echo "ERROR: --service-user requires a value." >&2; exit 2; }
+      svc_user="$2"
+      shift 2
+      ;;
     --apply) apply=1; shift ;;
     -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+if [[ ! "$svc_user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+  echo "ERROR: --service-user must be a valid Linux account name (lowercase letters, digits, '_' or '-')." >&2
+  exit 2
+fi
 
 echo "Checking Quadlet unit files for forbidden :latest tags..."
 if grep -v '^[[:space:]]*#' "$here"/*.container | grep -E ':latest' >/dev/null 2>&1; then
