@@ -4,7 +4,7 @@ set -euo pipefail
 export LABEL='{{LABEL}}' QUEUE='{{QUEUE}}' TOKEN_FILE='{{TOKEN_FILE}}' B='{{Artifacts}}' R='{{REGION}}'
 mkdir -p /var/lib/bower-lab/snap && chmod 700 /var/lib/bower-lab
 python3 - <<'PY'
-import hashlib, json, os, pathlib, sqlite3, subprocess, urllib.request, datetime as dt, stat
+import contextlib, hashlib, json, os, pathlib, sqlite3, subprocess, urllib.request, datetime as dt, stat
 label, queue = os.environ['LABEL'], os.environ['QUEUE']
 out = pathlib.Path('/var/lib/bower-lab/snap')
 def sha(p):
@@ -16,15 +16,14 @@ def mode(p):
     try:
         s = os.stat(p); return {'owner': run('stat', '-c', '%U:%G', p), 'mode': oct(stat.S_IMODE(s.st_mode))}
     except OSError: return None
-db = sqlite3.connect(f'file:{queue}?mode=ro', uri=True)
-ids, states, attempts = [], [0]*5, 0
-for event_id, state, tries in db.execute('select event_id,state,delivery_attempts from queue_events_v5 order by event_id'):
-    ids.append((event_id, state)); states[state] += 1; attempts += tries > 1
-cursors = [dict(zip(['sourceId','value','version','updatedAt'], r)) for r in db.execute('select "SourceId","Value","Version","UpdatedAt" from source_cursors')] if db.execute("select count(*) from sqlite_master where name='source_cursors'").fetchone()[0] else []
-integrity = db.execute('pragma quick_check').fetchone()[0]
-schema = db.execute('select max(version) from schema_history').fetchone()[0]
-head = db.execute('select sequence, chain_hash from (select sequence, chain_hash from queue_ledger union all select end_sequence, chain_hash from queue_ledger_segments) order by sequence desc limit 1').fetchone()
-db.close()
+with contextlib.closing(sqlite3.connect(f'file:{queue}?mode=ro', uri=True)) as db:
+    ids, states, attempts = [], [0]*5, 0
+    for event_id, state, tries in db.execute('select event_id,state,delivery_attempts from queue_events_v5 order by event_id'):
+        ids.append((event_id, state)); states[state] += 1; attempts += tries > 1
+    cursors = [dict(zip(['sourceId','value','version','updatedAt'], r)) for r in db.execute('select "SourceId","Value","Version","UpdatedAt" from source_cursors')] if db.execute("select count(*) from sqlite_master where name='source_cursors'").fetchone()[0] else []
+    integrity = db.execute('pragma quick_check').fetchone()[0]
+    schema = db.execute('select max(version) from schema_history').fetchone()[0]
+    head = db.execute('select sequence, chain_hash from (select sequence, chain_hash from queue_ledger union all select end_sequence, chain_hash from queue_ledger_segments) order by sequence desc limit 1').fetchone()
 (out / f'{label}-queue.ids').write_text(''.join(f'{i}\t{s}\n' for i, s in ids))
 secrets = {p.name: sha(p) for p in sorted(pathlib.Path('/etc/bower/secrets').glob('*'))} if pathlib.Path('/etc/bower/secrets').exists() else {}
 base = pathlib.Path('/var/lib/bower-lab/secret-baseline.json')
@@ -35,7 +34,8 @@ status = None
 try:
     token = pathlib.Path(os.environ['TOKEN_FILE']).read_text().strip()
     req = urllib.request.Request('http://127.0.0.1:4319/v1/status', headers={'Authorization': 'Bearer ' + token})
-    s = json.load(urllib.request.urlopen(req, timeout=10))
+    with urllib.request.urlopen(req, timeout=10) as response:
+        s = json.load(response)
     status = {k: s.get(k) for k in ['status', 'packs', 'policyHash', 'queue', 'delivery', 'syslog', 'ledgerHead']}
 except Exception as e:
     status = {'unavailable': type(e).__name__}

@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 python3 - <<'PY'
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -45,7 +46,7 @@ def export(database, run, scenario, plan_hash, blocks, start, end, pack, helper)
             raise ValueError('Repeated or excessive blocks')
         expected |= ids
     rows, malformed = [], 0
-    with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=30) as connection:
+    with contextlib.closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=30)) as connection:
         connection.execute('PRAGMA query_only=ON')
         # Metadata projection only. Fetch historical expected IDs too, so reused
         # IDs cannot let a stale queue row mask loss in this attempt.

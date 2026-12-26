@@ -290,8 +290,9 @@ class DrillCredentialTests(unittest.TestCase):
         try:
             request = urllib.request.Request(f"http://127.0.0.1:{source.server_port}/events",
                                              data=b"{}", headers={"Authorization": "Bearer synthetic-marker"})
-            with self.assertRaises(urllib.error.HTTPError):
+            with self.assertRaises(urllib.error.HTTPError) as raised:
                 urllib.request.build_opener(handler).open(request, timeout=5)
+            raised.exception.close()
             self.assertEqual(0, Sink.requests)
             self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "http://other.example/"))
             # Execute the actual embedded drill with a synthetic token and local

@@ -42,7 +42,8 @@ JWT = re.compile(rb'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.')
 class Lab:
     def __init__(self, work):
         self.work = os.path.abspath(work)
-        self.config = json.load(open(os.path.join(self.work, 'lab.json')))
+        with open(os.path.join(self.work, 'lab.json')) as handle:
+            self.config = json.load(handle)
         self.run_id = self.config['runId']
         if not self.run_id.startswith('bower-'):
             raise SystemExit('runId must start with bower-')
@@ -59,7 +60,8 @@ class Lab:
         return 4400 + int(hashlib.sha256(case.encode()).hexdigest(), 16) % 300
 
     def secret(self, name):
-        return open(os.path.join(self.work, 'secrets', name)).read().strip()
+        with open(os.path.join(self.work, 'secrets', name)) as handle:
+            return handle.read().strip()
 
     def record(self, case, entry):
         entry['at'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -76,7 +78,9 @@ class Lab:
             with urllib.request.urlopen(request, timeout=20) as response:
                 return response.status, json.load(response)
         except urllib.error.HTTPError as error:
-            return error.code, {}
+            code = error.code
+            error.close()
+            return code, {}
 
 
 def start(lab, arguments):
@@ -109,19 +113,24 @@ def start(lab, arguments):
         environment['BOWER_PRIVACY_HMAC_KEY_FILE'] = os.path.join(lab.work, 'secrets', arguments.hmac_key)
         environment['BOWER_PRIVACY_HMAC_KEY_ID'] = arguments.hmac_key_id
     os.makedirs(os.path.join(directory, 'queue'), mode=0o700, exist_ok=True)
-    log = open(os.path.join(directory, 'collector.log'), 'ab')
-    process = subprocess.Popen([arguments.collector], cwd=directory, env=environment, stdout=log,
-                               stderr=subprocess.STDOUT, start_new_session=True)
+    with open(os.path.join(directory, 'collector.log'), 'ab') as log:
+        process = subprocess.Popen([arguments.collector], cwd=directory, env=environment, stdout=log,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
     with open(os.path.join(directory, 'pid'), 'w') as handle:
         handle.write(str(process.pid))
     binary = os.path.join(os.path.dirname(arguments.collector), 'Bower.Collector.dll')
+    collector_sha256 = None
+    if os.path.exists(binary):
+        with open(binary, 'rb') as handle:
+            collector_sha256 = hashlib.sha256(handle.read()).hexdigest()
     lab.record(arguments.case, {
         'action': 'start', 'app': arguments.app, 'tenant': 'override' if arguments.tenant else 'configured',
         'credential': f'secret:{arguments.secret}' if arguments.secret else f'certificate:{arguments.certificate}',
-        'collectorSha256': hashlib.sha256(open(binary, 'rb').read()).hexdigest() if os.path.exists(binary) else None})
+        'collectorSha256': collector_sha256})
     for _ in range(60):
         try:
-            urllib.request.urlopen(f'http://127.0.0.1:{lab.port(arguments.case)}/health', timeout=2)
+            with urllib.request.urlopen(f'http://127.0.0.1:{lab.port(arguments.case)}/health', timeout=2):
+                pass
             print(json.dumps({'started': arguments.case, 'pid': process.pid}))
             return
         except OSError:
@@ -133,7 +142,8 @@ def start(lab, arguments):
 
 def stop(lab, arguments):
     path = os.path.join(lab.case_dir(arguments.case), 'pid')
-    pid = int(open(path).read())
+    with open(path) as handle:
+        pid = int(handle.read())
     try:
         os.kill(pid, signal.SIGTERM)
         for _ in range(60):
@@ -193,7 +203,8 @@ def outcome(lab, arguments):
     for _, state, code, _, _ in rows:
         key = f'{STATES[state] if state < len(STATES) else state}:{code or "-"}'
         states[key] = states.get(key, 0) + 1
-    log = open(os.path.join(lab.case_dir(arguments.case), 'collector.log'), errors='replace').read().splitlines()
+    with open(os.path.join(lab.case_dir(arguments.case), 'collector.log'), errors='replace') as handle:
+        log = handle.read().splitlines()
     warnings = [line for line in log if 'did not deliver' in line]
     status = lab.request(arguments.case, '/v1/status')[1].get('queue') if arguments.live else None
     result = {'case': arguments.case, 'queue': states, 'status': status,
@@ -202,14 +213,19 @@ def outcome(lab, arguments):
     print(json.dumps(result))
 
 
+def _read_bytes(path):
+    with open(path, 'rb') as handle:
+        return handle.read()
+
+
 def scan(lab, arguments):
     """Counts any configured secret value or JWT-shaped string in the queue files, log and status."""
     directory = lab.case_dir(arguments.case)
-    secrets = {os.path.basename(path): open(path, 'rb').read().strip()
+    secrets = {os.path.basename(path): _read_bytes(path).strip()
                for path in glob.glob(os.path.join(lab.work, 'secrets', '*'))}
-    targets = {os.path.basename(path): open(path, 'rb').read()
+    targets = {os.path.basename(path): _read_bytes(path)
                for path in glob.glob(os.path.join(directory, 'queue', 'bower.db*'))}
-    targets['collector.log'] = open(os.path.join(directory, 'collector.log'), 'rb').read()
+    targets['collector.log'] = _read_bytes(os.path.join(directory, 'collector.log'))
     targets['status'] = json.dumps(lab.request(arguments.case, '/v1/status')[1]).encode() if arguments.live else b''
     result = {name: {'bytes': len(data), 'jwtShaped': len(JWT.findall(data)),
                      'secretMatches': {key: data.count(value) for key, value in secrets.items() if value and data.count(value)}}

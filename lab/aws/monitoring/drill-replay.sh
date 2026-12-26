@@ -38,7 +38,9 @@ for index in range(int(3)):
     except urllib.error.HTTPError as error:
         # A refusal or redirect is not an accepted drill event. Do not print the
         # response body or mark the phase complete.
-        raise SystemExit(f"Synthetic drill ingestion failed with HTTP {error.code}") from None
+        code = error.code
+        error.close()
+        raise SystemExit(f"Synthetic drill ingestion failed with HTTP {code}") from None
 PY
     echo "fault $(now) poison events posted" ;;
   list)

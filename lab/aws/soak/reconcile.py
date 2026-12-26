@@ -209,7 +209,11 @@ def accepted(results, host):
     receivedAt in column 3 from probe revisions after this soak."""
     if host == 'linux':
         path = results / 'hosts' / 'linux' / 'accepted.tsv.gz'
-        lines = gzip.open(path, 'rt').read().splitlines() if path.exists() else []
+        if path.exists():
+            with gzip.open(path, 'rt') as stream:
+                lines = stream.read().splitlines()
+        else:
+            lines = []
     else:
         path = results / 'hosts' / 'wec' / 'accepted.tsv'
         lines = path.read_text(encoding='utf-8-sig').splitlines() if path.exists() else []

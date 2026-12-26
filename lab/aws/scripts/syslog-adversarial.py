@@ -53,7 +53,8 @@ def command(*args, check=False, timeout=300):
 
 
 def status():
-    token = open(f'{BASE}/ingest-token').read().strip()
+    with open(f'{BASE}/ingest-token') as handle:
+        token = handle.read().strip()
     request = urllib.request.Request('http://127.0.0.1:4318/v1/status', headers={'Authorization': 'Bearer ' + token})
     with urllib.request.urlopen(request, timeout=10) as response:
         body = json.load(response)
@@ -206,7 +207,11 @@ def scan():
     targets = {}
     for name in ('bower.db', 'bower.db-wal', 'bower.db-shm'):
         path = f'{STATE}/queue/{name}'
-        targets[name] = open(path, 'rb').read() if os.path.exists(path) else b''
+        if os.path.exists(path):
+            with open(path, 'rb') as handle:
+                targets[name] = handle.read()
+        else:
+            targets[name] = b''
     targets['collector-journal'] = command(
         'journalctl', '-u', 'bower-ws5-collector', '--no-pager', '-o', 'cat').stdout.encode()
     _, body = status()
@@ -219,7 +224,8 @@ def scan():
 
 
 def configure():
-    config = json.load(open(f'{BASE}/syslog.json'))
+    with open(f'{BASE}/syslog.json') as handle:
+        config = json.load(handle)
     if not any(item['id'] == 'fuzz' for item in config['listeners']):
         fuzz = json.loads(json.dumps(config['listeners'][0]))
         fuzz.update({'id': 'fuzz', 'port': 6515, 'idleTimeoutSeconds': 5, 'maximumConnections': 8,
@@ -240,7 +246,8 @@ def configure():
 
 def resources():
     pid = command('systemctl', 'show', '-p', 'MainPID', '--value', 'bower-ws5-collector').stdout.strip()
-    rss = next((line.split()[1] for line in open(f'/proc/{pid}/status') if line.startswith('VmRSS:')), None)
+    with open(f'/proc/{pid}/status') as handle:
+        rss = next((line.split()[1] for line in handle if line.startswith('VmRSS:')), None)
     return {'collectorRssKiB': int(rss) if rss else None,
             'active': command('systemctl', 'is-active', 'bower-ws5-collector').stdout.strip()}
 

@@ -1,4 +1,5 @@
 """Real SQLite queue-union integration, enabled with BOWER_WECFIX_PROBE_DLL."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ class WecfixProbeTests(unittest.TestCase):
         self.database = self.root / 'queue.db'
         self.union = self.root / 'union.tsv'
         self.summary = self.root / 'summary.json'
-        with sqlite3.connect(self.database) as connection:
+        with contextlib.closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute('CREATE TABLE queue_events_v5 (event_id TEXT, state INTEGER, received_at TEXT, payload TEXT)')
             rows = [
                 ('winevt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '2026-01-01T11:15:30.1234567+11:00', 'sensitive-marker-1'),
@@ -123,18 +124,18 @@ class WecfixProbeTests(unittest.TestCase):
                     'other\nwinevt-' + 'b' * 32, 'other\u2028winevt-' + 'b' * 32,
                     'other\u2029winevt-' + 'b' * 32):
             with self.subTest(bad=bad):
-                with sqlite3.connect(self.database) as connection:
+                with contextlib.closing(sqlite3.connect(self.database)) as connection, connection:
                     connection.execute('INSERT INTO queue_events_v5 VALUES (?, 0, ?, ?)',
                                        (bad, '2026-01-01T01:00:00Z', '{}'))
                 result = self.run_probe()
                 self.assertNotEqual(0, result.returncode)
                 self.assertEqual(original, self.union.read_text())
-                with sqlite3.connect(self.database) as connection:
+                with contextlib.closing(sqlite3.connect(self.database)) as connection, connection:
                     connection.execute('DELETE FROM queue_events_v5 WHERE event_id = ?', (bad,))
 
     def test_invalid_receipt_time_cannot_inject_tsv_rows(self):
         original = self.union.read_text()
-        with sqlite3.connect(self.database) as connection:
+        with contextlib.closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute('UPDATE queue_events_v5 SET received_at = ? WHERE event_id = ?',
                                ('2026-01-01T01:00:00Z\ninjected', 'winevt-' + 'a' * 32))
         result = self.run_probe()

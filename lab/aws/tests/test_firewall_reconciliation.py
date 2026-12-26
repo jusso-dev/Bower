@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import hashlib
 import importlib.util
@@ -171,7 +172,7 @@ class FirewallReconciliationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             database = directory / 'queue.db'
-            with sqlite3.connect(database) as connection:
+            with contextlib.closing(sqlite3.connect(database)) as connection, connection:
                 connection.execute('CREATE TABLE queue_events (event_id TEXT, payload TEXT, received_at TEXT)')
                 for identity, generated in [(self.ids[0], self.start - 600), (self.ids[1], self.start), ('a13-n4400x39998', self.start - 600), ('a13-n4400x39999', self.start)]:
                     payload = {'timeGenerated': query.iso(generated), 'collector': {'id': self.plan['collectorId']},
