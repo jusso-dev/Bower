@@ -246,5 +246,30 @@ public sealed class PrivacyProfileAndLedgerTests
         Assert.Equal(1, again.DeliveryAttempts);
     }
 
+    [Fact]
+    public void ReadKeyFile_AndSourceExpectations_HandleUtf8BomAndPreserveRawBinaryKeys()
+    {
+        using TemporaryDirectory directory = new();
+        byte[] expected = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+
+        // BOM-prefixed base64 HMAC key file decodes cleanly.
+        string bomBase64Path = Path.Combine(directory.Path, "bom.key");
+        File.WriteAllBytes(bomBase64Path, [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes(Convert.ToBase64String(expected) + "\r\n")]);
+        Assert.Equal(expected, PrivacyProfileLoader.ReadKeyFile(bomBase64Path));
+
+        // Raw 32-byte binary key starting with 0xEF 0xBB 0xBF is preserved unmodified when not valid base64.
+        byte[] rawStartingWithBom = [0xEF, 0xBB, 0xBF, .. Enumerable.Range(10, 29).Select(i => (byte)i)];
+        string rawPath = Path.Combine(directory.Path, "raw.key");
+        File.WriteAllBytes(rawPath, rawStartingWithBom);
+        Assert.Equal(rawStartingWithBom, PrivacyProfileLoader.ReadKeyFile(rawPath));
+
+        // BOM-prefixed SourceExpectations JSON loads cleanly.
+        string expPath = Path.Combine(directory.Path, "expectations.json");
+        const string json = """{"apiVersion":"bower.security/v1","kind":"SourceExpectations","sources":[{"application":"billing","environment":"prod","maximumSilenceMinutes":15}]}""";
+        File.WriteAllBytes(expPath, [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes(json)]);
+        Bower.Core.SourceExpectations loaded = Bower.Core.SourceExpectationsLoader.LoadFile(expPath);
+        Assert.Single(loaded.Sources);
+    }
+
     private static byte[] Key(byte seed) => Enumerable.Repeat(seed, 32).ToArray();
 }

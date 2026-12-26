@@ -400,44 +400,63 @@ public static class PrivacyProfileLoader
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         byte[] raw = ReadBoundedKeyFile(path);
-        string text = Encoding.UTF8.GetString(raw).Trim();
+        int textOffset = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF ? 3 : 0;
+        string text = Encoding.UTF8.GetString(raw, textOffset, raw.Length - textOffset).Trim();
         byte[] key;
+        bool decodedFromBase64 = false;
         try
         {
             key = Convert.FromBase64String(text);
+            decodedFromBase64 = true;
         }
         catch (FormatException)
         {
             key = raw;
         }
 
-        return key.Length >= 32
-            ? key
-            : throw new InvalidDataException("HMAC key must be at least 32 bytes.");
+        if (decodedFromBase64)
+        {
+            CryptographicOperations.ZeroMemory(raw);
+        }
+
+        if (key.Length < 32)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw new InvalidDataException("HMAC key must be at least 32 bytes.");
+        }
+
+        return key;
     }
 
     private static byte[] ReadBoundedKeyFile(string path)
     {
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         byte[] buffer = new byte[MaximumKeyFileBytes + 1];
-        int total = 0;
-        while (total < buffer.Length)
+        try
         {
-            int read = stream.Read(buffer, total, buffer.Length - total);
-            if (read == 0)
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            int total = 0;
+            while (total < buffer.Length)
             {
-                break;
+                int read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
             }
 
-            total += read;
-        }
+            if (total > MaximumKeyFileBytes)
+            {
+                throw new InvalidDataException($"HMAC key file exceeds {MaximumKeyFileBytes} bytes.");
+            }
 
-        if (total > MaximumKeyFileBytes)
+            return buffer[..total];
+        }
+        finally
         {
-            throw new InvalidDataException($"HMAC key file exceeds {MaximumKeyFileBytes} bytes.");
+            CryptographicOperations.ZeroMemory(buffer);
         }
-
-        return buffer[..total];
     }
 
     private static PrivacyAction ParseAction(string value)

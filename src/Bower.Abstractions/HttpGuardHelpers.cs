@@ -190,27 +190,39 @@ public static class HttpGuardHelpers
     /// Synchronously reads at most <paramref name="maximumBytes"/> from a local file without
     /// relying on a TOCTOU pre-check; returns null when the file exceeds the limit.
     /// </summary>
-    public static byte[]? ReadBoundedFileBytes(string path, int maximumBytes)
+    public static byte[]? ReadBoundedFileBytes(string path, int maximumBytes) =>
+        ReadBoundedFileBytesCore(path, maximumBytes, clearIntermediate: false);
+
+    private static byte[]? ReadBoundedFileBytesCore(string path, int maximumBytes, bool clearIntermediate)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         byte[] buffer = new byte[Math.Min(maximumBytes + 1, 8192)];
         using MemoryStream copy = new();
-        int read;
-        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        try
         {
-            if (copy.Length + read > maximumBytes)
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
             {
-                Array.Clear(buffer);
-                return null;
+                if (copy.Length + read > maximumBytes)
+                {
+                    return null;
+                }
+
+                copy.Write(buffer, 0, read);
             }
 
-            copy.Write(buffer, 0, read);
+            return copy.ToArray();
         }
-
-        Array.Clear(buffer);
-        return copy.ToArray();
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+            if (clearIntermediate && copy.TryGetBuffer(out ArraySegment<byte> segment) && segment.Array is not null)
+            {
+                CryptographicOperations.ZeroMemory(segment.Array);
+            }
+        }
     }
 
     /// <summary>
@@ -219,7 +231,7 @@ public static class HttpGuardHelpers
     /// </summary>
     public static string? ReadBoundedFileUtf8(string path, int maximumBytes, bool clearBuffer = false)
     {
-        byte[]? bytes = ReadBoundedFileBytes(path, maximumBytes);
+        byte[]? bytes = ReadBoundedFileBytesCore(path, maximumBytes, clearBuffer);
         if (bytes is null)
         {
             return null;
@@ -239,7 +251,7 @@ public static class HttpGuardHelpers
         {
             if (clearBuffer)
             {
-                Array.Clear(bytes);
+                CryptographicOperations.ZeroMemory(bytes);
             }
         }
     }

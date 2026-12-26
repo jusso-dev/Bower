@@ -185,13 +185,20 @@ public sealed class QueueArchive
             return ArchiveVerification.Broken(0, 0, null, "archive-empty");
         }
 
-        return await VerifyFromAsync(
-            manifests,
-            0,
-            manifests[0].PreviousChainHash,
-            manifests[0].FirstSequence,
-            anchor,
-            cancellationToken);
+        try
+        {
+            return await VerifyFromAsync(
+                manifests,
+                0,
+                manifests[0].PreviousChainHash,
+                manifests[0].FirstSequence,
+                anchor,
+                cancellationToken);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException)
+        {
+            return ArchiveVerification.Broken(0, manifests.Count, null, "segment-corrupt");
+        }
     }
 
     /// <summary>
@@ -699,8 +706,7 @@ public sealed class QueueArchive
                     ArchiveJsonContext.Default.ArchiveManifest)
                 ?? throw new InvalidDataException($"Archive manifest empty: {Path.GetFileName(path)}");
             if (!string.Equals(manifest.Kind, ManifestKind, StringComparison.Ordinal)
-                || string.IsNullOrEmpty(manifest.SegmentFile)
-                || !string.Equals(Path.GetFileName(manifest.SegmentFile), manifest.SegmentFile, StringComparison.Ordinal)
+                || !IsSafeSegmentFileName(manifest.SegmentFile)
                 || manifest.FirstSequence < 1
                 || manifest.LastSequence < manifest.FirstSequence
                 || manifest.EventCount != manifest.LastSequence - manifest.FirstSequence + 1)
@@ -724,6 +730,14 @@ public sealed class QueueArchive
         return manifests;
     }
 
+    private static bool IsSafeSegmentFileName(string? name) =>
+        !string.IsNullOrEmpty(name)
+        && name is not ("." or "..")
+        && !name.Contains('/', StringComparison.Ordinal)
+        && !name.Contains('\\', StringComparison.Ordinal)
+        && name.EndsWith(SegmentSuffix, StringComparison.Ordinal)
+        && string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal);
+
     private static async IAsyncEnumerable<ArchivedEvent> ReadSegmentAsync(
         string path,
         [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -731,17 +745,51 @@ public sealed class QueueArchive
         await using FileStream file = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         await using GZipStream gzip = new(file, CompressionMode.Decompress);
         using StreamReader reader = new(gzip, Encoding.UTF8);
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        StringBuilder line = new();
+        char[] buffer = new char[8192];
+        bool pendingCr = false;
+        int read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
         {
-            if (line.Length > MaximumLineBytes)
+            for (int index = 0; index < read; index++)
             {
-                throw new InvalidDataException("Archived line exceeds maximum size.");
-            }
+                char ch = buffer[index];
+                if (pendingCr)
+                {
+                    pendingCr = false;
+                    if (ch == '\n')
+                    {
+                        continue;
+                    }
+                }
 
-            yield return JsonSerializer.Deserialize(line, ArchiveJsonContext.Default.ArchivedEvent)
-                ?? throw new InvalidDataException("Archived line is empty.");
+                if (ch is '\r' or '\n')
+                {
+                    pendingCr = ch == '\r';
+                    string text = line.ToString();
+                    line.Clear();
+                    yield return DeserializeArchivedEvent(text);
+                    continue;
+                }
+
+                if (line.Length >= MaximumLineBytes)
+                {
+                    throw new InvalidDataException("Archived line exceeds maximum size.");
+                }
+
+                line.Append(ch);
+            }
+        }
+
+        if (line.Length > 0)
+        {
+            yield return DeserializeArchivedEvent(line.ToString());
         }
     }
+
+    private static ArchivedEvent DeserializeArchivedEvent(string line) =>
+        JsonSerializer.Deserialize(line, ArchiveJsonContext.Default.ArchivedEvent)
+        ?? throw new InvalidDataException("Archived line is empty.");
 
     private static async Task<string> DigestAsync(string path, CancellationToken cancellationToken)
     {

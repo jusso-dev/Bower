@@ -469,6 +469,27 @@ public sealed class QueueBackupTests
         Assert.False(File.Exists(target));
     }
 
+    [Fact]
+    public async Task ReadManifestAsync_AcceptsBomPrefixedJsonAndRejectsInvalidSchemaOrBlankDatabaseFile()
+    {
+        using TemporaryDirectory directory = new();
+        string backup = await CreateBackupAsync(directory);
+        string manifestPath = backup + QueueBackup.ManifestSuffix;
+        byte[] raw = File.ReadAllBytes(manifestPath);
+        File.WriteAllBytes(manifestPath, [0xEF, 0xBB, 0xBF, .. raw]);
+
+        QueueBackupManifest loaded = await QueueBackup.ReadManifestAsync(manifestPath, Cancellation);
+        Assert.Equal(SqliteEventStore.SchemaVersion, loaded.SchemaVersion);
+
+        string badSchema = Path.Combine(directory.Path, "zero-schema.manifest.json");
+        File.WriteAllText(badSchema, QueueBackup.ToJson(loaded with { SchemaVersion = 0 }));
+        await Assert.ThrowsAsync<InvalidDataException>(() => QueueBackup.ReadManifestAsync(badSchema, Cancellation));
+
+        string blankDb = Path.Combine(directory.Path, "blank-db.manifest.json");
+        File.WriteAllText(blankDb, QueueBackup.ToJson(loaded with { DatabaseFile = "   " }));
+        await Assert.ThrowsAsync<InvalidDataException>(() => QueueBackup.ReadManifestAsync(blankDb, Cancellation));
+    }
+
     /// <summary>
     /// Holds an EXCLUSIVE write lock. WAL readers are never blocked by writers, so the queue is
     /// switched to a rollback journal first: then every other reader gets SQLITE_BUSY until

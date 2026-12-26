@@ -27,34 +27,19 @@ public static class SourceExpectationsLoader
     public static SourceExpectations LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        FileInfo info = new(path);
-        if (!info.Exists)
+        string? json;
+        try
         {
-            throw new FileNotFoundException("Source expectations file does not exist.", path);
+            json = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumBytes);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new FileNotFoundException("Source expectations file does not exist.", path, exception);
         }
 
-        string json;
-        using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        if (json is null)
         {
-            byte[] buffer = new byte[MaximumBytes + 1];
-            int total = 0;
-            while (total < buffer.Length)
-            {
-                int read = stream.Read(buffer, total, buffer.Length - total);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                total += read;
-            }
-
-            if (total > MaximumBytes)
-            {
-                throw new InvalidDataException("Source expectations file exceeds 256 KiB.");
-            }
-
-            json = System.Text.Encoding.UTF8.GetString(buffer, 0, total);
+            throw new InvalidDataException("Source expectations file exceeds 256 KiB.");
         }
 
         return Parse(json);

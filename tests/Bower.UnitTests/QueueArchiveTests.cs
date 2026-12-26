@@ -291,4 +291,65 @@ public sealed class QueueArchiveParityTests
         Assert.Equal(2, report.Segments);
         Assert.Equal(4, report.VerifiedEvents);
     }
+
+    [Fact]
+    public async Task VerifyAsync_FailsClosedOnCorruptGzipOversizedLineAndUnsafeSegmentFile()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // 1. Corrupt gzip payload with matching manifest SHA-256 returns Broken("segment-corrupt") instead of throwing.
+        using (TemporaryDirectory dir = new())
+        {
+            string segmentPath = Path.Combine(dir.Path, "segment-000000000001.jsonl.gz");
+            byte[] badGzip = [0x1F, 0x8B, 0x08, 0x00, 0xFF, 0xFF, 0xFF, 0xFF];
+            File.WriteAllBytes(segmentPath, badGzip);
+            string sha = $"sha256:{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(badGzip))}";
+            File.WriteAllText(Path.Combine(dir.Path, "segment-000000000001.manifest.json"),
+                $$"""{"apiVersion":"bower.security/v1","kind":"BowerArchiveSegment","collectorId":"c1","segmentFile":"segment-000000000001.jsonl.gz","segmentSha256":"{{sha}}","firstSequence":1,"lastSequence":1,"eventCount":1,"previousChainHash":"genesis","lastChainHash":"abc","createdAt":"2026-12-01T00:00:00Z"}""");
+
+            QueueArchive archive = new(dir.Path, "c1");
+            ArchiveVerification verification = await archive.VerifyAsync(cancellationToken: ct);
+            Assert.False(verification.Intact);
+            Assert.Equal("segment-corrupt", verification.BreakReason);
+        }
+
+        // 2. Compressed line exceeding 4 MiB without newline stops early without buffering the rest of the stream.
+        using (TemporaryDirectory dir = new())
+        {
+            string segmentPath = Path.Combine(dir.Path, "segment-000000000001.jsonl.gz");
+            using (FileStream fs = File.Create(segmentPath))
+            using (System.IO.Compression.GZipStream gz = new(fs, System.IO.Compression.CompressionLevel.Fastest))
+            {
+                byte[] chunk = new byte[65_536];
+                Array.Fill(chunk, (byte)'A');
+                for (int i = 0; i < 80; i++) // 5 MiB without a newline
+                {
+                    gz.Write(chunk);
+                }
+            }
+
+            string sha = $"sha256:{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(segmentPath)))}";
+            File.WriteAllText(Path.Combine(dir.Path, "segment-000000000001.manifest.json"),
+                $$"""{"apiVersion":"bower.security/v1","kind":"BowerArchiveSegment","collectorId":"c1","segmentFile":"segment-000000000001.jsonl.gz","segmentSha256":"{{sha}}","firstSequence":1,"lastSequence":1,"eventCount":1,"previousChainHash":"genesis","lastChainHash":"abc","createdAt":"2026-12-01T00:00:00Z"}""");
+
+            QueueArchive archive = new(dir.Path, "c1");
+            ArchiveVerification verification = await archive.VerifyAsync(cancellationToken: ct);
+            Assert.False(verification.Intact);
+            Assert.Equal("segment-corrupt", verification.BreakReason);
+        }
+
+        // 3. Manifest with unsafe SegmentFile (.., backslash, or wrong extension) fails with manifest-invalid.
+        foreach (string unsafeName in new[] { "..", "..\\other.jsonl.gz", "segment-1.txt" })
+        {
+            using TemporaryDirectory dir = new();
+            string escaped = System.Text.Json.JsonSerializer.Serialize(unsafeName);
+            File.WriteAllText(Path.Combine(dir.Path, "segment-000000000001.manifest.json"),
+                $$"""{"apiVersion":"bower.security/v1","kind":"BowerArchiveSegment","collectorId":"c1","segmentFile":{{escaped}},"segmentSha256":"sha256:00","firstSequence":1,"lastSequence":1,"eventCount":1,"previousChainHash":"genesis","lastChainHash":"abc","createdAt":"2026-12-01T00:00:00Z"}""");
+
+            QueueArchive archive = new(dir.Path, "c1");
+            ArchiveVerification verification = await archive.VerifyAsync(cancellationToken: ct);
+            Assert.False(verification.Intact);
+            Assert.Equal("manifest-invalid", verification.BreakReason);
+        }
+    }
 }

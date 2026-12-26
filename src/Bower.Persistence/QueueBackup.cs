@@ -244,33 +244,49 @@ public static class QueueBackup
         }
     }
 
-    public static async Task<QueueBackupManifest> ReadManifestAsync(string path, CancellationToken cancellationToken = default)
+    public static Task<QueueBackupManifest> ReadManifestAsync(string path, CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(path) || new FileInfo(path).Length > 65_536)
+        cancellationToken.ThrowIfCancellationRequested();
+        string? json;
+        try
+        {
+            json = HttpGuardHelpers.ReadBoundedFileUtf8(path, 65_536);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new InvalidDataException("Queue backup manifest is missing or too large.", exception);
+        }
+
+        if (json is null)
         {
             throw new InvalidDataException("Queue backup manifest is missing or too large.");
         }
+
         QueueBackupManifest? manifest;
         try
         {
-            await using FileStream stream = File.OpenRead(path);
-            manifest = await JsonSerializer.DeserializeAsync(stream, QueueBackupJsonContext.Default.QueueBackupManifest, cancellationToken);
+            manifest = JsonSerializer.Deserialize(json, QueueBackupJsonContext.Default.QueueBackupManifest);
         }
         catch (JsonException exception)
         {
             throw new InvalidDataException("Queue backup manifest is invalid.", exception);
         }
+
         if (manifest is null || manifest.ApiVersion != ApiVersion || manifest.Kind != Kind
+            || manifest.SchemaVersion <= 0
+            || string.IsNullOrWhiteSpace(manifest.DatabaseFile)
             || manifest.DatabaseBytes <= 0 || string.IsNullOrEmpty(manifest.DatabaseSha256)
             || (!manifest.Damaged && (manifest.Counts is null || string.IsNullOrEmpty(manifest.LedgerHash))))
         {
             throw new InvalidDataException("Queue backup manifest is invalid.");
         }
+
         if (manifest.SchemaVersion > SqliteEventStore.SchemaVersion)
         {
             throw new UnsupportedQueueSchemaException(manifest.SchemaVersion, SqliteEventStore.SchemaVersion);
         }
-        return manifest;
+
+        return Task.FromResult(manifest);
     }
 
     public static string ToJson(QueueBackupManifest manifest) =>
