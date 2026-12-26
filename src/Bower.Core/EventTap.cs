@@ -12,7 +12,7 @@ namespace Bower.Core;
 /// persisted. <see cref="Publish"/> never blocks: a session whose buffer is full or whose
 /// rate allowance is spent drops the frame and counts it.
 /// </summary>
-public sealed class EventTap(EventTapOptions options, TimeProvider clock)
+public sealed class EventTap
 {
     public const string SchemaVersion = "bower.tap/v1";
 
@@ -22,6 +22,8 @@ public sealed class EventTap(EventTapOptions options, TimeProvider clock)
     /// <summary>Longest event type, application or environment shown in a frame.</summary>
     public const int MaximumMetadataLength = 128;
 
+    private readonly EventTapOptions options;
+    private readonly TimeProvider clock;
     private readonly Lock gate = new();
     private EventTapSession[] sessions = [];
     private long sessionsOpened;
@@ -29,6 +31,23 @@ public sealed class EventTap(EventTapOptions options, TimeProvider clock)
     private long framesSent;
     private long framesDropped;
     private long framesRateLimited;
+
+    public EventTap(EventTapOptions options, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaximumSessions, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaximumEventsPerSecond, 1, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaximumEvents, 1, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaximumEventBytes, nameof(options));
+        if (options.MaximumDuration <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "MaximumDuration must be greater than zero.");
+        }
+
+        this.options = options;
+        this.clock = clock;
+    }
 
     public EventTapOptions Options => options;
 

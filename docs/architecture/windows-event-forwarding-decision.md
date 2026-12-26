@@ -42,5 +42,6 @@ need for a Linux-only collector in a Windows estate.
   per-forwarder WinRM state. The collector now polls `wecutil gr` on a 1-minute schedule,
   exposes `wecRuntime` in `/v1/status` and management heartbeats, and `bower doctor` checks
   Wecsvc, subscriptions, channel fill and WinRM HTTPS certificate expiry. A platform-neutral
-  SOAP 1.2 protocol core (`WefSoapProtocol.cs`) has been started for #213 while the native
-  network/auth listener remains follow-on work.
+  SOAP 1.2 protocol core (`WefSoapProtocol.cs`) and subscription/bookmark push handler
+  (`WefEndpointHandler.cs`) have been implemented for #213 while the native network/auth
+  listener remains follow-on work.

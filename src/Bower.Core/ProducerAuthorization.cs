@@ -31,12 +31,7 @@ public sealed class ProducerAuthorization
 
         try
         {
-            if (new FileInfo(path).Length > MaximumScopesBytes)
-            {
-                throw new FormatException();
-            }
-
-            Load(File.ReadAllText(path));
+            Load(ReadBoundedScopesText(path));
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
         {
@@ -155,12 +150,42 @@ public sealed class ProducerAuthorization
             CheckObject(source, configuration ? ["hostname", "ipAddress", "port"] : null);
         }
 
+        int? parsedPort = source.ValueKind == JsonValueKind.Object && source.TryGetProperty("port", out JsonElement port)
+            && port.ValueKind != JsonValueKind.Null ? port.GetInt32() : null;
+        if (configuration && parsedPort is < 1 or > 65535)
+        {
+            throw new FormatException();
+        }
+
         return new Identity(
             RequiredString(application, "name"), RequiredString(application, "environment"),
             OptionalString(application, "tenantId"), OptionalString(application, "instance"),
             OptionalString(source, "hostname"), OptionalString(source, "ipAddress"),
-            source.ValueKind == JsonValueKind.Object && source.TryGetProperty("port", out JsonElement port)
-                && port.ValueKind != JsonValueKind.Null ? port.GetInt32() : null);
+            parsedPort);
+    }
+
+    private static string ReadBoundedScopesText(string path)
+    {
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] buffer = new byte[MaximumScopesBytes + 1];
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int read = stream.Read(buffer, total, buffer.Length - total);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        if (total > MaximumScopesBytes)
+        {
+            throw new FormatException();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, total);
     }
 
     private static void CheckObject(JsonElement value, string[]? allowed = null)

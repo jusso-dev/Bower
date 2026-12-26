@@ -13,6 +13,7 @@ namespace Bower.Abstractions;
 public static class HttpGuardHelpers
 {
     private const string ServerAuthenticationOid = "1.3.6.1.5.5.7.3.1";
+    private const int MaximumCaBundleBytes = 1_048_576;
 
     /// <summary>Reads at most <paramref name="maximumBytes"/> from <paramref name="content"/>; returns null when exceeded.</summary>
     public static async Task<byte[]?> ReadBoundedAsync(
@@ -78,6 +79,8 @@ public static class HttpGuardHelpers
         int bufferSize = 16 * 1024)
     {
         ArgumentNullException.ThrowIfNull(stream);
+        ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(bufferSize, 0);
         byte[] buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
         try
         {
@@ -110,13 +113,40 @@ public static class HttpGuardHelpers
         DateTimeOffset now,
         TimeSpan maximumDelay)
     {
-        DateTimeOffset? at = header?.Delta is { } delta ? now.Add(delta) : header?.Date;
-        return at is null || at <= now ? null : at > now.Add(maximumDelay) ? now.Add(maximumDelay) : at;
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximumDelay, TimeSpan.Zero);
+        if (header is null)
+        {
+            return null;
+        }
+
+        if (header.Delta is { } delta)
+        {
+            if (delta <= TimeSpan.Zero)
+            {
+                return null;
+            }
+
+            TimeSpan bounded = delta > maximumDelay ? maximumDelay : delta;
+            return now.Add(bounded);
+        }
+
+        if (header.Date is { } date)
+        {
+            if (date <= now)
+            {
+                return null;
+            }
+
+            DateTimeOffset cap = now.Add(maximumDelay);
+            return date > cap ? cap : date;
+        }
+
+        return null;
     }
 
     /// <summary>
     /// Loads a PEM CA bundle from <paramref name="path"/>; fails closed with a clear message naming
-    /// <paramref name="settingName"/> if unreadable, empty, or containing non-root intermediates when
+    /// <paramref name="settingName"/> if unreadable, oversized, empty, or containing non-root intermediates when
     /// <paramref name="requireSelfSignedRoots"/> is set.
     /// </summary>
     public static X509Certificate2Collection ReadCaBundle(
@@ -127,13 +157,16 @@ public static class HttpGuardHelpers
         X509Certificate2Collection roots = [];
         try
         {
-            roots.ImportFromPemFile(path);
+            string pem = ReadBoundedText(path, MaximumCaBundleBytes);
+            roots.ImportFromPem(pem);
         }
         catch (Exception exception) when (exception is IOException
+            or InvalidDataException
             or UnauthorizedAccessException
+            or ArgumentException
             or CryptographicException)
         {
-            roots.Clear();
+            DisposeCollection(roots);
         }
 
         if (roots.Count == 0)
@@ -145,11 +178,46 @@ public static class HttpGuardHelpers
         if (requireSelfSignedRoots
             && roots.Any(root => !root.SubjectName.RawData.AsSpan().SequenceEqual(root.IssuerName.RawData)))
         {
+            DisposeCollection(roots);
             throw new InvalidOperationException(
                 $"{settingName} must hold only self-signed root CA certificates, not intermediates.");
         }
 
         return roots;
+    }
+
+    private static string ReadBoundedText(string path, int maximumBytes)
+    {
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] buffer = new byte[maximumBytes + 1];
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int read = stream.Read(buffer, total, buffer.Length - total);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        if (total > maximumBytes)
+        {
+            throw new InvalidDataException($"PEM file exceeds {maximumBytes} bytes.");
+        }
+
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, total);
+    }
+
+    private static void DisposeCollection(X509Certificate2Collection collection)
+    {
+        foreach (X509Certificate2 certificate in collection)
+        {
+            certificate.Dispose();
+        }
+
+        collection.Clear();
     }
 
     /// <summary>
