@@ -322,9 +322,13 @@ example for a records-authority period such as AFDA Express v2.
   Use a ledger head witnessed by the management console as the anchor. Without one,
   verification proves the archive is internally consistent from its first segment;
   only an anchor proves nothing was cut from the start or rewritten wholesale.
-  Each segment must be one complete gzip stream whose length trailer matches the
-  decompressed data; a truncated or non-gzip segment fails with `segment-corrupt`
-  even when its manifest digest was updated to match.
+  Reading a segment also checks gzip framing: the file must start with a gzip
+  header, and the length in its final 4 bytes (ISIZE) must match the decompressed
+  data. A segment without a gzip header, or truncated so these no longer match,
+  fails with `segment-corrupt` even when its manifest digest was updated to match.
+  This is a truncation check, not a full gzip validation (it does not check the
+  CRC-32 or that the file holds a single gzip member); integrity rests on the
+  manifest digest, the ledger chain and the anchor.
 - While an archive is configured, retention purges acknowledged events only up to
   verified archive coverage of this queue. Before each run it checks that every
   segment exists and matches its manifest digest and ledger chain, that the archive

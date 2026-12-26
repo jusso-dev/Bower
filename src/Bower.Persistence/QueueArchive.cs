@@ -812,8 +812,9 @@ public sealed class QueueArchive
         }
 
         // GZipStream can report a clean end of stream for truncated input instead of
-        // throwing, so check that a complete member was read. Writers emit exactly one
-        // member, whose ISIZE trailer is the uncompressed length modulo 2^32.
+        // throwing. Writers emit exactly one member, whose ISIZE trailer is the
+        // uncompressed length modulo 2^32, so compare it with the bytes decoded. This
+        // catches truncation; it does not validate the CRC-32 or member count.
         byte[] trailer = new byte[GzipTrailerBytes];
         if (await RandomAccess.ReadAsync(file.SafeFileHandle, trailer, fileLength - GzipTrailerBytes, cancellationToken) != trailer.Length
             || BinaryPrimitives.ReadUInt32LittleEndian(trailer.AsSpan(4)) != unchecked((uint)gzip.BytesRead))
