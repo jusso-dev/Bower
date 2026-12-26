@@ -427,6 +427,128 @@ public sealed class QueueDeliveryWorkerTests
         Assert.Equal("relay-rejected:unknown", await command.ExecuteScalarAsync(token));
     }
 
+    [Theory]
+    [InlineData("relay-rejected:payload-invalid")]
+    [InlineData("relay-rejected:event-identity-conflict")]
+    [InlineData("relay-rejected:policy-decision-missing")]
+    public async Task RelayRejection_PreservesAllowListedRelayRejectCodesInMetadataLogsAndStatus(string rejectCode)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (SqliteEventStore store, FakeClock clock) = await CreateStoreAsync(directory, token);
+        await EnqueueAsync(store, clock, ["event"], token);
+        FakeOutput output = new(events => new DeliveryResult([], events.Select(item =>
+            new DeliveryFailure(item.EventId, rejectCode, false, null)).ToArray(), null));
+        DeliveryActivity activity = new();
+        RecordingLogger logger = new();
+        QueueDeliveryWorker worker = new(store, output, clock, new QueueDeliveryOptions(), logger, activity);
+
+        await worker.DeliverOnceAsync(token);
+
+        DeadLetterRecord row = Assert.Single(await store.ListDeadLetteredAsync(10, token));
+        Assert.Equal(rejectCode, row.FailureCode);
+        Assert.Equal(rejectCode, activity.LastFailure?.Code);
+        Assert.Contains(logger.Messages, line => line.Contains(rejectCode, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DeliveryTelemetry_PreservesMaxAttemptsExceededAndRelayCredentialCodes()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (SqliteEventStore store, FakeClock clock) = await CreateStoreAsync(directory, token);
+        await EnqueueAsync(store, clock, ["poison", "auth"], token);
+        FakeOutput output = new(events => new DeliveryResult([], [.. events.Select(item =>
+            item.EventId == "poison"
+                ? new DeliveryFailure(item.EventId, "azure-http-500", true, null)
+                : new DeliveryFailure(item.EventId, "destination-relay-http-401", true, null))], null));
+        DeliveryActivity activity = new();
+        RecordingLogger logger = new();
+        QueueDeliveryWorker worker = new(store, output, clock, new QueueDeliveryOptions { MaximumDeliveryAttempts = 1 }, logger, activity);
+
+        await worker.DeliverOnceAsync(token);
+
+        Assert.Equal("destination-relay-http-401", activity.LastFailure?.Code);
+        Assert.Contains(logger.Messages, line => line.Contains("max-attempts-exceeded:azure-http-500", StringComparison.Ordinal));
+        Assert.Contains(logger.Messages, line => line.Contains("destination-relay-http-401", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DeliverOnce_PersistsPartialBatchAcknowledgementsWhenHostShutdownCancelsMidDelivery()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (SqliteEventStore store, FakeClock clock) = await CreateStoreAsync(directory, token);
+        await EnqueueAsync(store, clock, ["delivered-before-stop", "not-yet-sent"], token);
+        using CancellationTokenSource shutdown = CancellationTokenSource.CreateLinkedTokenSource(token);
+        FakeOutput output = new(events =>
+        {
+            shutdown.Cancel();
+            return new DeliveryResult(
+                ["delivered-before-stop"],
+                [new DeliveryFailure("not-yet-sent", "destination-azure-cancelled", true, null)],
+                "azure-logs-ingestion:accepted:owned-batches");
+        });
+        QueueDeliveryWorker worker = CreateWorker(store, output, clock);
+
+        int leased = await worker.DeliverOnceAsync(shutdown.Token);
+        QueueSnapshot snapshot = await store.GetSnapshotAsync(token);
+
+        Assert.Equal(2, leased);
+        Assert.Equal(1, snapshot.Delivered);
+        Assert.Equal(1, snapshot.Retrying);
+        Assert.Equal(0, snapshot.Uploading);
+        Assert.True((await store.VerifyLedgerAsync(token)).Intact);
+    }
+
+    [Fact]
+    public async Task ToSettlement_HonoursShortExplicitRetryAfterAndAvoidsDuplicateCappedSuffix()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (SqliteEventStore store, FakeClock clock) = await CreateStoreAsync(directory, token);
+        await EnqueueAsync(store, clock, ["short", "capped"], token);
+
+        FakeOutput shortRetryOutput = new(events => new DeliveryResult(
+            [],
+            [new DeliveryFailure(events[0].EventId, "destination-azure-http-429", true, clock.UtcNow.AddSeconds(3))],
+            null));
+        QueueDeliveryWorker shortWorker = CreateWorker(store, shortRetryOutput, clock);
+        await shortWorker.DeliverOnceAsync(token);
+
+        // 2s later: still held by the 3s Retry-After.
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Empty(await store.LeaseAsync(10, TimeSpan.FromMinutes(1), token));
+
+        // 1s later (total 3s, well below the 30s default outage floor): eligible again.
+        clock.Advance(TimeSpan.FromSeconds(1));
+        FakeOutput doubleCapOutput = new(events => new DeliveryResult(
+            [],
+            events.Select(item => new DeliveryFailure(
+                item.EventId,
+                "destination-azure-http-429:retry-after-capped",
+                true,
+                clock.UtcNow.AddHours(2))).ToArray(),
+            null));
+        await CreateWorker(store, doubleCapOutput, clock).DeliverOnceAsync(token);
+
+        await using SqliteConnection connection = new($"Data Source={Path.Combine(directory.Path, "queue.db")}");
+        await connection.OpenAsync(token);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT last_failure_code FROM queue_events_v5 WHERE event_id = 'short'";
+        Assert.Equal("destination-azure-http-429:retry-after-capped", await command.ExecuteScalarAsync(token));
+    }
+
+    [Fact]
+    public void QueueDeliveryOptions_RejectsInvalidBatchSizeAttemptsAndNegativeDelays()
+    {
+        Assert.Throws<InvalidOperationException>(() => new QueueDeliveryOptions { BatchSize = 0 }.Validate());
+        Assert.Throws<InvalidOperationException>(() => new QueueDeliveryOptions { BatchSize = 10_001 }.Validate());
+        Assert.Throws<InvalidOperationException>(() => new QueueDeliveryOptions { MaximumDeliveryAttempts = 0 }.Validate());
+        Assert.Throws<InvalidOperationException>(() => new QueueDeliveryOptions { SettlementAttempts = 0 }.Validate());
+        Assert.Throws<InvalidOperationException>(() => new QueueDeliveryOptions { IdleDelay = TimeSpan.FromSeconds(-1) }.Validate());
+    }
+
     [Fact]
     public async Task CredentialFailure_KeepsEventsQueuedAndLogsOnlyMetadata()
     {

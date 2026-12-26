@@ -400,6 +400,131 @@ public sealed class AzureLogsIngestionOutputTests
         Assert.InRange(handler.Requests.Count, 1, 17);
     }
 
+    [Fact]
+    public async Task Deliver_BisectsHttp413BatchAndDeliversSmallerHalves()
+    {
+        RecordingHandler handler = new(ids => ids.Count > 2 ? HttpStatusCode.RequestEntityTooLarge : HttpStatusCode.NoContent);
+        using AzureLogsIngestionOutput output = CreateOutput(handler);
+
+        DeliveryResult result = await output.DeliverAsync(
+            [Event("a"), Event("b"), Event("c"), Event("d")],
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(["a", "b", "c", "d"], result.AcknowledgedEventIds.Order());
+        Assert.Empty(result.Failures);
+        Assert.Equal(3, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Deliver_IsolatesOversizedSingletonOnHttp413WithoutLivelockingQueue()
+    {
+        RecordingHandler handler = new(_ => HttpStatusCode.RequestEntityTooLarge);
+        using AzureLogsIngestionOutput output = CreateOutput(handler);
+        string largePadding = new('x', 300 * 1024);
+
+        DeliveryResult result = await output.DeliverAsync(
+            [Event("huge", largePadding)],
+            TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.AcknowledgedEventIds);
+        DeliveryFailure failure = Assert.Single(result.Failures);
+        Assert.Equal("huge", failure.EventId);
+        Assert.Equal("azure-http-413-isolated", failure.Code);
+        Assert.False(failure.IsRetryable);
+        Assert.False(failure.IsDestinationFailure);
+    }
+
+    [Fact]
+    public async Task Deliver_IsolatesPoisonRecordInDefault500EventBatch()
+    {
+        RecordingHandler handler = new(ids => ids.Contains("event-387") ? HttpStatusCode.BadRequest : HttpStatusCode.NoContent);
+        using AzureLogsIngestionOutput output = CreateOutput(handler);
+        QueuedEvent[] events = Enumerable.Range(0, 500).Select(index => Event($"event-{index}")).ToArray();
+
+        DeliveryResult result = await output.DeliverAsync(events, TestContext.Current.CancellationToken);
+
+        Assert.Equal(499, result.AcknowledgedEventIds.Count);
+        DeliveryFailure poison = Assert.Single(result.Failures);
+        Assert.Equal("event-387", poison.EventId);
+        Assert.Equal("azure-http-400-isolated", poison.Code);
+        Assert.False(poison.IsRetryable);
+    }
+
+    [Fact]
+    public async Task Deliver_CredentialFailureStopsRemainingBatchesAndIsNotCountedAsTimeout()
+    {
+        string padding = new('x', 600 * 1024);
+        RecordingHandler handler = new(_ => HttpStatusCode.NoContent);
+        CountingThrowingCredential credential = new(new Azure.Identity.AuthenticationFailedException("AADSTS7000222 expired"));
+        LogsIngestionClientOptions clientOptions = new()
+        {
+            Transport = new HttpClientTransport(new HttpClient(handler)),
+            Retry = { MaxRetries = 0 }
+        };
+        using AzureLogsIngestionOutput output = new(
+            new AzureLogsIngestionOptions
+            {
+                Id = "azure-logs-ingestion",
+                Endpoint = new Uri("https://example.ingest.monitor.azure.com"),
+                DcrImmutableId = "dcr-00000000000000000000000000000000",
+                StreamName = "Custom-BowerSecurity",
+                MaximumConcurrency = 1
+            },
+            credential,
+            clientOptions);
+
+        DeliveryResult result = await output.DeliverAsync(
+            [Event("a", padding), Event("b", padding), Event("c", padding)],
+            TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.AcknowledgedEventIds);
+        Assert.Equal(3, result.Failures.Count);
+        Assert.All(result.Failures, failure => Assert.Equal(AzureLogsIngestionOutput.CredentialFailedCode, failure.Code));
+        Assert.Equal(1, credential.Calls);
+        Assert.Equal(0, output.GetConcurrencySnapshot()!.Timeouts);
+    }
+
+    [Theory]
+    [InlineData("https://user:pass@example.ingest.monitor.azure.com")]
+    [InlineData("https://example.ingest.monitor.azure.com/?sig=secret")]
+    [InlineData("https://example.ingest.monitor.azure.com/#frag")]
+    public void Options_RejectEndpointWithCredentialsQueryOrFragment(string endpoint)
+    {
+        Assert.Throws<ArgumentException>(() => CreateOutput(
+            new RecordingHandler(_ => HttpStatusCode.NoContent),
+            new Uri(endpoint)));
+    }
+
+    [Fact]
+    public async Task Deliver_IgnoresPastHttpDateRetryAfter()
+    {
+        HeaderHandler handler = new(429, "Wed, 21 Oct 2015 07:28:00 GMT");
+        using AzureLogsIngestionOutput output = CreateOutput(handler);
+
+        DeliveryResult result = await output.DeliverAsync([Event("a")], TestContext.Current.CancellationToken);
+
+        DeliveryFailure failure = Assert.Single(result.Failures);
+        Assert.Equal("destination-azure-http-429", failure.Code);
+        Assert.Null(failure.RetryAfter);
+    }
+
+    private sealed class CountingThrowingCredential(Exception failure) : TokenCredential
+    {
+        private int calls;
+        public int Calls => Volatile.Read(ref calls);
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref calls);
+            throw failure;
+        }
+
+        public override ValueTask<AccessToken> GetTokenAsync(
+            TokenRequestContext requestContext,
+            CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
     private sealed class CancellationHandler : HttpMessageHandler
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

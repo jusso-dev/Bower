@@ -86,6 +86,11 @@ public sealed record QueueDeliveryOptions
 
     public QueueDeliveryOptions Validate()
     {
+        if (BatchSize is < 1 or > 10_000)
+        {
+            throw new InvalidOperationException("Queue delivery BatchSize must be between 1 and 10000.");
+        }
+
         if (LeaseDuration < TimeSpan.FromSeconds(31) || LeaseDuration > TimeSpan.FromHours(1))
         {
             throw new InvalidOperationException("BOWER_DELIVERY_LEASE_SECONDS must be between 31 and 3600.");
@@ -96,6 +101,22 @@ public sealed record QueueDeliveryOptions
         {
             throw new InvalidOperationException(
                 "BOWER_DELIVERY_TIMEOUT_SECONDS must be at least 1 and leave at least 30 seconds before lease expiry.");
+        }
+
+        if (IdleDelay < TimeSpan.Zero || ErrorDelay < TimeSpan.Zero
+            || BusyDelay < TimeSpan.Zero || BusyWarningAfter < TimeSpan.Zero)
+        {
+            throw new InvalidOperationException("Queue delivery delays must not be negative.");
+        }
+
+        if (SettlementAttempts < 1)
+        {
+            throw new InvalidOperationException("Queue delivery SettlementAttempts must be at least 1.");
+        }
+
+        if (MaximumDeliveryAttempts < 1)
+        {
+            throw new InvalidOperationException("Queue delivery MaximumDeliveryAttempts must be at least 1.");
         }
 
         return this;
@@ -251,6 +272,14 @@ public sealed partial class QueueDeliveryWorker(
             delivered.Add(eventId);
         }
 
+        // If the host began shutting down while the adapter returned partial acknowledgements,
+        // give local SQLite a brief uncancelled grace window to persist those acknowledgements
+        // so already-delivered events are not replayed as duplicates on restart.
+        using CancellationTokenSource? shutdownSettleGrace = cancellationToken.IsCancellationRequested
+            ? new CancellationTokenSource(TimeSpan.FromSeconds(5))
+            : null;
+        CancellationToken settleToken = shutdownSettleGrace?.Token ?? cancellationToken;
+
         if (delivered.Count > 0)
         {
             // One queue transaction for every acknowledged event in the batch, also when the
@@ -265,7 +294,7 @@ public sealed partial class QueueDeliveryWorker(
                         [.. delivered.Select(eventId => new DeliverySettlement(eventId, perEvent.GetValueOrDefault(eventId) ?? acknowledgement))],
                         tokens,
                         token),
-                cancellationToken);
+                settleToken);
             for (int index = 0; index < reclaimed.Count; index++)
             {
                 // The lease expired and the event was reclaimed; the newer lease owns it now.
@@ -319,7 +348,7 @@ public sealed partial class QueueDeliveryWorker(
             // On error nothing is settled and the events are redelivered after lease expiry.
             IReadOnlyList<string> reclaimed = await SettleAsync(
                 token => queue.MarkFailedBatchAsync(failed, token),
-                cancellationToken);
+                settleToken);
             for (int index = 0; index < reclaimed.Count; index++)
             {
                 // The lease expired and the event was reclaimed; the newer lease owns it now.
@@ -353,23 +382,43 @@ public sealed partial class QueueDeliveryWorker(
 
     private static bool IsCredentialFailure(string code) => code is
         "destination-azure-credential-failed" or "destination-azure-http-401" or "destination-azure-http-403"
+        or "destination-relay-http-401" or "destination-relay-http-403"
         or "destination-s3-credential-failed" or "destination-s3-access-denied" or "destination-s3-kms-denied"
         || code.StartsWith("destination-http-401", StringComparison.Ordinal)
         || code.StartsWith("destination-http-403", StringComparison.Ordinal);
 
-    private static string SafeFailureCode(string code) => Uncapped(code) switch
+    private static string SafeFailureCode(string code)
+    {
+        const string exhaustedPrefix = "max-attempts-exceeded:";
+        string uncapped = Uncapped(code);
+        if (uncapped.StartsWith(exhaustedPrefix, StringComparison.Ordinal))
+        {
+            string inner = SafeBaseFailureCode(uncapped[exhaustedPrefix.Length..]);
+            return inner == "delivery-failure" ? "delivery-failure" : exhaustedPrefix + inner;
+        }
+
+        return SafeBaseFailureCode(uncapped);
+    }
+
+    private static string SafeBaseFailureCode(string uncapped) => uncapped switch
     {
         "destination-azure-credential-failed" or "destination-azure-paused" or "destination-azure-unavailable"
-            or "destination-azure-cancelled" or "azure-http-400-isolated"
+            or "destination-azure-cancelled" or "azure-http-400-isolated" or "azure-http-413-isolated"
+            or "destination-ama-cancelled" or "record-exceeds-ama-file-limit"
+            or "destination-relay-unavailable" or "destination-relay-response-invalid" or "destination-relay-result-missing"
             or "payload-invalid-json" or "payload-event-id-mismatch" or "payload-too-large"
             or "preflight-record-too-large" or "preflight-field-too-large" or "preflight-type-mismatch"
             or "preflight-time-generated-missing"
             or "destination-output-timeout" or "output-adapter-failure" or "output-result-missing"
             or "destination-ama-syslog-unavailable" or "destination-ama-syslog-busy" or "destination-ama-syslog-access-denied"
-            or "destination-ama-syslog-cancelled" => Uncapped(code),
-        string uncapped when IsHttpStatusCode(uncapped, "destination-azure-http-") => uncapped,
-        _ when IsS3Code(code) => code,
-        string uncapped when IsHttpOutputCode(uncapped) => uncapped,
+            or "destination-ama-syslog-cancelled" => uncapped,
+        _ when IsKnownRelayRejectCode(uncapped) => uncapped,
+        _ when IsHttpStatusCode(uncapped, "destination-azure-http-")
+            || IsHttpStatusCode(uncapped, "destination-relay-http-")
+            || IsHttpStatusCode(uncapped, "relay-http-")
+            || IsHttpStatusCode(uncapped, "azure-http-") => uncapped,
+        _ when IsS3Code(uncapped) => uncapped,
+        _ when IsHttpOutputCode(uncapped) => uncapped,
         _ => "delivery-failure"
     };
 
@@ -393,16 +442,22 @@ public sealed partial class QueueDeliveryWorker(
             return new FailureSettlement(item.EventId, $"max-attempts-exceeded:{safeCode}", null, item.LeaseToken);
         }
 
-        DateTimeOffset retryAt = clock.GetUtcNow().Add(failure.IsDestinationFailure
-            ? DestinationRetryDelay(safeCode)
-            : CalculateRetryDelay(item.DeliveryAttempts));
-        if (failure.RetryAfter > retryAt) retryAt = failure.RetryAfter.Value;
-        DateTimeOffset maximum = clock.GetUtcNow().AddHours(1);
+        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset retryAt = failure.RetryAfter is { } explicitRetryAfter && explicitRetryAfter > now
+            ? explicitRetryAfter
+            : now.Add(failure.IsDestinationFailure
+                ? DestinationRetryDelay(safeCode)
+                : CalculateRetryDelay(item.DeliveryAttempts));
+        DateTimeOffset maximum = now.AddHours(1);
         string code = safeCode;
         if (retryAt > maximum)
         {
             retryAt = maximum;
-            code += ":retry-after-capped";
+            if (!code.EndsWith(":retry-after-capped", StringComparison.Ordinal))
+            {
+                code += ":retry-after-capped";
+            }
+
             LogRetryAfterCapped(logger, output.Id);
         }
         return new FailureSettlement(item.EventId, code, retryAt, item.LeaseToken);
@@ -430,8 +485,9 @@ public sealed partial class QueueDeliveryWorker(
                 or "payload-invalid-json" or "payload-event-id-mismatch" or "payload-too-large"
                 or "preflight-record-too-large" or "preflight-field-too-large" or "preflight-type-mismatch"
                 or "preflight-time-generated-missing"
-                or "output-adapter-failure" or "output-result-missing" or "azure-http-400-isolated"
+                or "output-adapter-failure" or "output-result-missing" or "azure-http-400-isolated" or "azure-http-413-isolated"
                 or "record-exceeds-ama-file-limit" => baseCode,
+            _ when IsKnownRelayRejectCode(baseCode) => baseCode,
             _ when IsS3Code(baseCode) => baseCode,
             _ when IsHttpOutputCode(baseCode) => baseCode,
             _ when IsHttpStatusCode(baseCode, "destination-azure-http-")
@@ -443,6 +499,15 @@ public sealed partial class QueueDeliveryWorker(
         };
         return hasCap ? safe + capped : safe;
     }
+
+    private static bool IsKnownRelayRejectCode(string code) => code is
+        "relay-rejected:payload-invalid"
+        or "relay-rejected:payload-too-large"
+        or "relay-rejected:event-id-mismatch"
+        or "relay-rejected:collector-mismatch"
+        or "relay-rejected:fingerprint-mismatch"
+        or "relay-rejected:policy-decision-missing"
+        or "relay-rejected:event-identity-conflict";
 
     /// <summary>Bounded S3 output codes (<c>Bower.Output.S3.S3Output</c>).</summary>
     private static bool IsS3Code(string code) => code is

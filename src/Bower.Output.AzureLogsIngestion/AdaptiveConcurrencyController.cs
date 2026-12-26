@@ -264,8 +264,13 @@ internal sealed class DeliveryScope(AdaptiveConcurrencyController controller)
     public static readonly AsyncLocal<DeliveryScope?> Current = new();
 
     private long pausedUntilTicks;
+    private int credentialFailed;
 
     public AdaptiveConcurrencyController Controller { get; } = controller;
+
+    public bool HasCredentialFailed => Volatile.Read(ref credentialFailed) != 0;
+
+    public void MarkCredentialFailed() => Interlocked.Exchange(ref credentialFailed, 1);
 
     public void Pause(DateTimeOffset until, DateTimeOffset now)
     {
@@ -321,9 +326,12 @@ internal sealed class ConcurrencyObserverPolicy(TimeProvider clock) : HttpPipeli
                 ProcessNext(message, pipeline);
             }
         }
-        catch (Exception) when (!message.CancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!message.CancellationToken.IsCancellationRequested)
         {
-            controller.Complete(attempt, ConcurrencySignal.Timeout, clock.GetElapsedTime(started));
+            ConcurrencySignal signal = AzureLogsIngestionOutput.IsCredentialFailure(exception)
+                ? ConcurrencySignal.Neutral
+                : ConcurrencySignal.Timeout;
+            controller.Complete(attempt, signal, clock.GetElapsedTime(started));
             throw;
         }
 

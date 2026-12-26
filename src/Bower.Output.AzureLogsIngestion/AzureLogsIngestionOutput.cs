@@ -14,10 +14,13 @@ using Bower.Dcr;
 
 namespace Bower.Output.AzureLogsIngestion;
 
-public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrencyStatus
+public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrencyStatus, IDisposable
 {
+    private const int TargetBatchBytes = 1_000_000;
+    private const int LargeSingletonPayloadBytes = 256 * 1024;
     private readonly AzureLogsIngestionOptions options;
     private readonly LogsIngestionClient client;
+    private readonly HttpClient? ownedHttpClient;
     private readonly TimeProvider clock;
     private readonly AdaptiveConcurrencyController concurrency;
 
@@ -37,19 +40,22 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         {
             // Bound HTTP connection pool lifetime so long-running collectors recycle sockets cleanly
             // and follow DNS/VIP changes without accumulating stale handles.
+            ownedHttpClient = new HttpClient(new SocketsHttpHandler
+            {
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+            });
             clientOptions = new LogsIngestionClientOptions
             {
-                Transport = new HttpClientTransport(new HttpClient(new SocketsHttpHandler
-                {
-                    PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-                }))
+                Transport = new HttpClientTransport(ownedHttpClient)
             };
         }
         // Long server delays belong in the durable queue, never an in-memory SDK sleep.
-        clientOptions.RetryPolicy = new DurableRetryPolicy(clientOptions.Retry);
+        clientOptions.RetryPolicy = new DurableRetryPolicy(clientOptions.Retry, clock);
         clientOptions.AddPolicy(new ConcurrencyObserverPolicy(clock), HttpPipelinePosition.PerRetry);
         client = new LogsIngestionClient(options.Endpoint, credential, clientOptions);
     }
+
+    public void Dispose() => ownedHttpClient?.Dispose();
 
     public string Id => options.Id;
 
@@ -105,12 +111,14 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
 
         // Own every request and its IDs. Never use SDK UploadFailed attribution: the
         // enumerable upload overload may attach another concurrent batch's records.
+        // Pack multi-record requests to TargetBatchBytes (1,000,000 B) so gzip framing
+        // on incompressible payloads stays inside Azure's 1 MiB request ceiling.
         List<List<PreparedRecord>> batches = [];
         List<PreparedRecord> current = [];
         int bytes = 2;
         foreach (PreparedRecord record in records)
         {
-            if (current.Count > 0 && bytes + record.Utf8Json.Length + 1 > MaximumBatchBytes)
+            if (current.Count > 0 && bytes + record.Utf8Json.Length + 1 > TargetBatchBytes)
             {
                 batches.Add(current);
                 current = [];
@@ -125,7 +133,13 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         ConcurrentBag<string> acknowledged = [];
         ConcurrentBag<DeliveryFailure> uploadFailures = [];
         ConcurrentBag<string> isolatedBadRequests = [];
-        int isolationBudget = 16;
+        ConcurrentBag<string> isolatedPayloadTooLarge = [];
+        // Keep configuration-wide 400 amplification bounded to 8 splits (at most 17 requests)
+        // when nothing has succeeded; once a sibling batch succeeds, allow deeper bisection
+        // so default 500-event batches can isolate poison records completely.
+        int unconfirmedSplitsRemaining = 8;
+        int confirmedSplitsRemaining = 16;
+        int sizeSplitsRemaining = 32;
         // The observer policy reports every attempt of this delivery's uploads here.
         DeliveryScope scope = new(options.ConcurrencyScope == ConcurrencyScope.Output
             ? concurrency
@@ -142,6 +156,17 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
                     {
                         // Back-pressure: wait for a slot under the adaptive limit, in batch order.
                         await scope.Controller.AcquireAsync(cancellationToken);
+                        if (scope.HasCredentialFailed)
+                        {
+                            scope.Controller.Release();
+                            foreach (PreparedRecord record in batches.Skip(index).SelectMany(batch => batch))
+                            {
+                                uploadFailures.Add(new DeliveryFailure(record.EventId, CredentialFailedCode, true, null));
+                            }
+
+                            break;
+                        }
+
                         if (scope.PausedUntil(clock.GetUtcNow()) is { } until)
                         {
                             scope.Controller.Release();
@@ -183,13 +208,31 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
 
         HashSet<string> accepted = new(acknowledged, StringComparer.Ordinal);
         HashSet<string> isolated = new(isolatedBadRequests, StringComparer.Ordinal);
-        failures.AddRange(uploadFailures.Select(failure => accepted.Count > 0 && isolated.Contains(failure.EventId)
-            ? failure with { Code = "azure-http-400-isolated", IsRetryable = false, RetryAfter = null }
-            : failure));
+        HashSet<string> isolatedTooLarge = new(isolatedPayloadTooLarge, StringComparer.Ordinal);
+        Dictionary<string, int> recordSizes = records.ToDictionary(record => record.EventId, record => record.Utf8Json.Length, StringComparer.Ordinal);
+        failures.AddRange(uploadFailures.Select(failure =>
+        {
+            if (accepted.Count > 0 && isolated.Contains(failure.EventId))
+            {
+                return failure with { Code = "azure-http-400-isolated", IsRetryable = false, RetryAfter = null };
+            }
+
+            if (isolatedTooLarge.Contains(failure.EventId)
+                && (accepted.Count > 0 || recordSizes.GetValueOrDefault(failure.EventId) >= LargeSingletonPayloadBytes))
+            {
+                return failure with { Code = "azure-http-413-isolated", IsRetryable = false, RetryAfter = null };
+            }
+
+            return failure;
+        }));
         return new DeliveryResult(
             records.Where(record => accepted.Contains(record.EventId)).Select(record => record.EventId).ToArray(),
             failures,
             accepted.Count == 0 ? null : "azure-logs-ingestion:accepted:owned-batches");
+
+        bool TryTakeBadRequestSplit() => acknowledged.IsEmpty
+            ? Interlocked.Decrement(ref unconfirmedSplitsRemaining) >= 0
+            : Interlocked.Decrement(ref confirmedSplitsRemaining) >= 0;
 
         async Task UploadSlotAsync(List<PreparedRecord> batch, CancellationToken token)
         {
@@ -205,6 +248,26 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
 
         async Task UploadBatchAsync(List<PreparedRecord> batch, CancellationToken token)
         {
+            if (scope.HasCredentialFailed)
+            {
+                foreach (PreparedRecord record in batch)
+                {
+                    uploadFailures.Add(new DeliveryFailure(record.EventId, CredentialFailedCode, true, null));
+                }
+
+                return;
+            }
+
+            if (scope.PausedUntil(clock.GetUtcNow()) is { } activePause)
+            {
+                foreach (PreparedRecord record in batch)
+                {
+                    uploadFailures.Add(new DeliveryFailure(record.EventId, "destination-azure-paused", true, activePause));
+                }
+
+                return;
+            }
+
             using MemoryStream body = new();
             body.WriteByte((byte)'[');
             for (int index = 0; index < batch.Count; index++)
@@ -241,6 +304,10 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
                 // credential, wrong tenant): operators must tell that from a network outage.
                 status = 0;
                 credentialFailed = IsCredentialFailure(exception);
+                if (credentialFailed)
+                {
+                    scope.MarkCredentialFailed();
+                }
             }
 
             if (status is >= 200 and < 300)
@@ -249,10 +316,13 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
                 return;
             }
 
-            // An ambiguous 400 is not proof of record poison. Bounded bisection lets
-            // valid siblings progress. Singletons are held unless another record succeeds.
-            if (status == 400 && batch.Count > 1 && (retryAfter is null || retryAfter <= clock.GetUtcNow())
-                && Interlocked.Add(ref isolationBudget, -2) >= 0)
+            bool noActiveRetryAfter = retryAfter is null || retryAfter <= clock.GetUtcNow();
+            // An ambiguous 400 is not proof of record poison, and a 413 can come from
+            // gzip expansion or gateway body limits. Bounded bisection lets valid
+            // siblings progress without tripping the queue-wide circuit breaker.
+            if (batch.Count > 1 && noActiveRetryAfter
+                && ((status == 400 && TryTakeBadRequestSplit())
+                    || (status == 413 && Interlocked.Decrement(ref sizeSplitsRemaining) >= 0)))
             {
                 int middle = batch.Count / 2;
                 await UploadBatchAsync(batch.GetRange(0, middle), token);
@@ -260,8 +330,15 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
                 return;
             }
 
-            if (status == 400 && batch.Count == 1 && (retryAfter is null || retryAfter <= clock.GetUtcNow()))
+            if (status == 400 && batch.Count == 1 && noActiveRetryAfter)
+            {
                 isolatedBadRequests.Add(batch[0].EventId);
+            }
+            else if (status == 413 && batch.Count == 1 && noActiveRetryAfter)
+            {
+                isolatedPayloadTooLarge.Add(batch[0].EventId);
+            }
+
             foreach (PreparedRecord record in batch)
             {
                 uploadFailures.Add(new DeliveryFailure(record.EventId,
@@ -333,13 +410,21 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
     public const string CredentialFailedCode = "destination-azure-credential-failed";
     public static readonly TimeSpan MaximumDurableRetryDelay = TimeSpan.FromHours(1);
 
-    private sealed class DurableRetryPolicy(RetryOptions retry) : RetryPolicy(retry.MaxRetries,
+    private sealed class DurableRetryPolicy(RetryOptions retry, TimeProvider clock) : RetryPolicy(retry.MaxRetries,
         retry.Mode == RetryMode.Fixed
             ? DelayStrategy.CreateFixedDelayStrategy(retry.Delay)
             : DelayStrategy.CreateExponentialDelayStrategy(retry.Delay, retry.MaxDelay))
     {
-        private static bool HasLongDelay(HttpMessage message) => message.HasResponse &&
-            ReadRetryAfter(message.Response, DateTimeOffset.UtcNow) > DateTimeOffset.UtcNow.AddSeconds(60);
+        private bool HasLongDelay(HttpMessage message)
+        {
+            if (!message.HasResponse)
+            {
+                return false;
+            }
+
+            DateTimeOffset now = clock.GetUtcNow();
+            return ReadRetryAfter(message.Response, now) > now.AddSeconds(60);
+        }
 
         protected override bool ShouldRetry(HttpMessage message, Exception? exception) =>
             !HasLongDelay(message) && base.ShouldRetry(message, exception);
@@ -360,7 +445,10 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
                 return now.AddSeconds(Math.Min(seconds, (DateTimeOffset.MaxValue - now).TotalSeconds - 1));
             }
             if (name == "Retry-After" && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal, out DateTimeOffset date)) return date;
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset date))
+            {
+                return date > now ? date : null;
+            }
         }
         return null;
     }
@@ -393,6 +481,13 @@ public sealed record AzureLogsIngestionOptions
         if (!string.Equals(Endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
         {
             throw new ArgumentException("Azure ingestion endpoint must use HTTPS.");
+        }
+
+        if (!string.IsNullOrEmpty(Endpoint.UserInfo)
+            || !string.IsNullOrEmpty(Endpoint.Query)
+            || !string.IsNullOrEmpty(Endpoint.Fragment))
+        {
+            throw new ArgumentException("Azure ingestion endpoint must not include credentials, query strings or fragments.");
         }
 
         if (MaximumConcurrency is < 1 or > 32)
