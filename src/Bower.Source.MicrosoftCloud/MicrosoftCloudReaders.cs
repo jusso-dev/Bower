@@ -90,10 +90,13 @@ internal abstract class MicrosoftCloudReader
         string? next = null;
         if (root.TryGetProperty("@odata.nextLink", out JsonElement link))
         {
-            next = link.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(link.GetString())
-                ? link.GetString()
+            string? linkText = link.ValueKind == JsonValueKind.String ? MicrosoftCloudRecord.SafeGetString(link) : null;
+            next = !string.IsNullOrWhiteSpace(linkText)
+                ? linkText
                 : throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseInvalid);
-            if (!Uri.TryCreate(next, UriKind.Absolute, out _))
+            if (next.Length > MicrosoftCloudHttp.MaximumUriLength
+                || next.Any(char.IsControl)
+                || !Uri.TryCreate(next, UriKind.Absolute, out _))
             {
                 throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseInvalid);
             }

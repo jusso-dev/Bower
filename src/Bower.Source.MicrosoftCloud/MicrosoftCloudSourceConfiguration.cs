@@ -134,7 +134,7 @@ public static class MicrosoftCloudSourceConfigurationLoader
         byte[]? bytes;
         try
         {
-            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes + 3);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -150,6 +150,11 @@ public static class MicrosoftCloudSourceConfigurationLoader
         if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
         {
             span = span[3..];
+        }
+
+        if (span.Length > MaximumBytes)
+        {
+            throw new InvalidDataException("Microsoft cloud source configuration file exceeds 256 KiB.");
         }
 
         string json;
@@ -183,7 +188,7 @@ public static class MicrosoftCloudSourceConfigurationLoader
         {
             configuration = JsonSerializer.Deserialize(json, MicrosoftCloudJsonContext.Default.MicrosoftCloudSourceConfiguration);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException($"Microsoft cloud source configuration is invalid: {exception.Message}", exception);
         }
@@ -386,6 +391,7 @@ public static class MicrosoftCloudSourceConfigurationLoader
         host = string.Empty;
         if (string.IsNullOrWhiteSpace(environmentUrl)
             || environmentUrl.Length > 256
+            || environmentUrl.Any(char.IsControl)
             || !Uri.TryCreate(environmentUrl, UriKind.Absolute, out Uri? uri)
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
             || !uri.IsDefaultPort

@@ -218,7 +218,7 @@ public static class FirehoseLogObjectReader
                 }
             }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             return false;
         }

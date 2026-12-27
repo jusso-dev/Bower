@@ -371,6 +371,8 @@ internal sealed class SyslogTlsMaterial
         }
     }
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private static string DecodeUtf8(byte[] bytes)
     {
         ReadOnlySpan<byte> span = bytes;
@@ -379,7 +381,7 @@ internal sealed class SyslogTlsMaterial
             span = span[3..];
         }
 
-        return Encoding.UTF8.GetString(span);
+        return StrictUtf8.GetString(span);
     }
 
     /// <summary>

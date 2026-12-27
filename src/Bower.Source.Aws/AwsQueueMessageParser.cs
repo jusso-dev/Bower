@@ -303,17 +303,43 @@ public sealed class AwsQueueMessageParser
             },
             clock);
 
-    private static string? ReadString(JsonElement element, string name) =>
-        element.ValueKind == JsonValueKind.Object
-        && element.TryGetProperty(name, out JsonElement value)
-        && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
+    private static string? ReadString(JsonElement element, string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object
+            || !element.TryGetProperty(name, out JsonElement value)
+            || value.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     private static string? ReadNested(JsonElement element, string parent, string child) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(parent, out JsonElement inner)
             ? ReadString(inner, child)
             : null;
 
-    private static string Clip(string value, int max) => value.Length <= max ? value : value[..max];
+    private static string Clip(string value, int max)
+    {
+        if (value.Length <= max)
+        {
+            return value;
+        }
+
+        int cut = max;
+        if (cut > 0 && char.IsHighSurrogate(value[cut - 1]))
+        {
+            cut--;
+        }
+
+        return value[..cut];
+    }
 }

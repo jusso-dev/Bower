@@ -50,7 +50,7 @@ public sealed record DockerLogCursor(
             DockerLogCursor? cursor = JsonSerializer.Deserialize(value, DockerCursorJsonContext.Default.DockerLogCursor);
             return cursor is { SchemaVersion: CurrentSchemaVersion, Offset: >= 0, Fingerprint: not null } ? cursor : null;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
@@ -427,7 +427,7 @@ public static class DockerJsonLogReader
 
             return true;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             return false;
         }

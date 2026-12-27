@@ -520,12 +520,24 @@ public sealed partial class AwsSecurityEventMapper
 
         return property.ValueKind switch
         {
-            JsonValueKind.String => property.GetString(),
+            JsonValueKind.String => SafeGetString(property),
             JsonValueKind.Number => property.GetRawText(),
             JsonValueKind.True => "true",
             JsonValueKind.False => "false",
             _ => null
         };
+    }
+
+    private static string? SafeGetString(JsonElement element)
+    {
+        try
+        {
+            return element.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static string? ReadNestedString(JsonElement element, string parent, string child)

@@ -89,8 +89,8 @@ public sealed partial class AwsSecurityEventMapper
                 throw PermissionContextError();
             }
 
-            string text = policy.GetString()!;
-            if (text.Length > 131_072)
+            string? text = SafeGetString(policy);
+            if (text is null || text.Length > 131_072)
             {
                 throw PermissionContextError();
             }
@@ -102,7 +102,7 @@ public sealed partial class AwsSecurityEventMapper
                 ReadTrustPolicy(parsed.RootElement, entries, allowString: false);
                 return;
             }
-            catch (Exception exception) when (exception is JsonException or UriFormatException)
+            catch (Exception exception) when (exception is JsonException or UriFormatException or ArgumentException)
             {
                 throw PermissionContextError();
             }
@@ -123,7 +123,7 @@ public sealed partial class AwsSecurityEventMapper
                 throw PermissionContextError();
             }
 
-            if (principals.ValueKind == JsonValueKind.String && principals.GetString() == "*")
+            if (principals.ValueKind == JsonValueKind.String && SafeGetString(principals) == "*")
             {
                 AddTrustEntries("*", "wildcard", actions, effect, statement.TryGetProperty("Condition", out _), entries);
             }
@@ -203,7 +203,7 @@ public sealed partial class AwsSecurityEventMapper
 
     private string PermissionIdentifier(JsonElement value)
     {
-        string? text = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        string? text = value.ValueKind == JsonValueKind.String ? SafeGetString(value) : null;
         return !string.IsNullOrWhiteSpace(text) && text.Length <= 2048 && !text.Any(char.IsControl)
             ? text : throw PermissionContextError();
     }

@@ -133,7 +133,7 @@ public sealed partial class GcpSecurityEventMapper
     }
 
     private string PermissionIdentifier(JsonElement value) =>
-        PermissionIdentifier(value.ValueKind == JsonValueKind.String ? value.GetString() : null);
+        PermissionIdentifier(value.ValueKind == JsonValueKind.String ? SafeGetString(value) : null);
 
     private string PermissionIdentifier(string? text) =>
         !string.IsNullOrWhiteSpace(text) && text.Length <= 2048 && !text.Any(char.IsControl)

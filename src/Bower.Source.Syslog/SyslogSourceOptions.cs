@@ -199,7 +199,7 @@ public static class SyslogSourceConfigurationLoader
         int read;
         while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
         {
-            if (copy.Length + read > maximumBytes)
+            if (copy.Length + read > maximumBytes + 3)
             {
                 throw new InvalidDataException("Syslog source configuration file exceeds 256 KiB.");
             }
@@ -211,6 +211,11 @@ public static class SyslogSourceConfigurationLoader
         if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
         {
             span = span[3..];
+        }
+
+        if (span.Length > maximumBytes)
+        {
+            throw new InvalidDataException("Syslog source configuration file exceeds 256 KiB.");
         }
 
         try
@@ -241,7 +246,7 @@ public static class SyslogSourceConfigurationLoader
         {
             configuration = JsonSerializer.Deserialize(json, SyslogJsonContext.Default.SyslogSourceConfiguration);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException($"Syslog source configuration is invalid: {exception.Message}", exception);
         }

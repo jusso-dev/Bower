@@ -118,7 +118,10 @@ public static class DockerContainerCatalog
             {
                 if (label.Value.ValueKind == JsonValueKind.String && labels.Count < 256)
                 {
-                    labels[label.Name] = label.Value.GetString() ?? string.Empty;
+                    if (SafeGetString(label.Value) is { } labelValue)
+                    {
+                        labels[label.Name] = labelValue;
+                    }
                 }
             }
         }
@@ -136,7 +139,7 @@ public static class DockerContainerCatalog
             && logConfig.ValueKind == JsonValueKind.Object
             && logConfig.TryGetProperty("Type", out JsonElement type)
             && type.ValueKind == JsonValueKind.String
-                ? type.GetString()
+                ? SafeGetString(type)
                 : null;
         if (driver is not null && !string.Equals(driver, "json-file", StringComparison.Ordinal))
         {
@@ -211,8 +214,20 @@ public static class DockerContainerCatalog
 
     private static string? ReadString(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
+            ? SafeGetString(value)
             : null;
+
+    private static string? SafeGetString(JsonElement element)
+    {
+        try
+        {
+            return element.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     private static string Bound(string value, int length)
     {
