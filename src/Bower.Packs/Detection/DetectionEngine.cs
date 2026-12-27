@@ -136,6 +136,17 @@ public sealed class DetectionEngine
         }
 
         if (System.Text.Encoding.UTF8.GetByteCount(eventJson) > 1024 * 1024) { throw DetectionSemantics.Invalid(); }
+        try
+        {
+            using JsonDocument _ = JsonDocument.Parse(
+                eventJson,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
+        }
+        catch (ArgumentException exception)
+        {
+            throw new InvalidDataException("Event JSON contains invalid Unicode characters.", exception);
+        }
+
         SecurityEventEnvelope? envelope = JsonSerializer.Deserialize(eventJson, BowerJson.Envelope);
         if (envelope is null)
         {

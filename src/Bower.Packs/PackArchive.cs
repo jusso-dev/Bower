@@ -152,15 +152,37 @@ public static partial class PackArchive
 
         Directory.CreateDirectory(outputDirectory);
         string output = Path.Combine(outputDirectory, $"{source.Metadata.Id}-{source.Metadata.Version}.bowerpack");
-        using (FileStream stream = new(output, FileMode.Create, FileAccess.Write))
-        using (ZipArchive zip = new(stream, ZipArchiveMode.Create))
+        string tempOutput = Path.Combine(outputDirectory, $".{source.Metadata.Id}-{source.Metadata.Version}.{Guid.NewGuid():N}.tmp");
+        try
         {
-            WriteEntry(zip, ManifestEntry, manifestBytes);
-            WriteEntry(zip, SignatureEntry, JsonSerializer.SerializeToUtf8Bytes(signature, PackJsonContext.Default.DetachedSignature));
-            foreach ((string path, _, byte[] content) in files.OrderBy(item => item.Path, StringComparer.Ordinal))
+            using (FileStream stream = new(tempOutput, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (ZipArchive zip = new(stream, ZipArchiveMode.Create))
             {
-                WriteEntry(zip, ContentPrefix + path, content);
+                WriteEntry(zip, ManifestEntry, manifestBytes);
+                WriteEntry(zip, SignatureEntry, JsonSerializer.SerializeToUtf8Bytes(signature, PackJsonContext.Default.DetachedSignature));
+                foreach ((string path, _, byte[] content) in files.OrderBy(item => item.Path, StringComparer.Ordinal))
+                {
+                    WriteEntry(zip, ContentPrefix + path, content);
+                }
             }
+
+            File.Move(tempOutput, output, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempOutput))
+                {
+                    File.Delete(tempOutput);
+                }
+            }
+            catch (IOException)
+            {
+                // Best-effort cleanup of incomplete temporary archive.
+            }
+
+            throw;
         }
 
         return output;
@@ -250,6 +272,25 @@ public static partial class PackArchive
         PackManifest manifest;
         try
         {
+            using (JsonDocument signatureDoc = JsonDocument.Parse(
+                signatureBytes,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 }))
+            {
+                if (signatureDoc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new PackVerificationException("Pack signature is unreadable.");
+                }
+
+                HashSet<string> sigKeys = new(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty property in signatureDoc.RootElement.EnumerateObject())
+                {
+                    if (!sigKeys.Add(property.Name))
+                    {
+                        throw new PackVerificationException("Pack manifest or signature is not valid JSON.");
+                    }
+                }
+            }
+
             signature = JsonSerializer.Deserialize(signatureBytes, PackJsonContext.Default.DetachedSignature)
                 ?? throw new PackVerificationException("Pack signature is unreadable.");
             manifest = JsonSerializer.Deserialize(manifestBytes, PackJsonContext.Default.PackManifest)
@@ -413,11 +454,17 @@ public static partial class PackArchive
                     CustomLogParserConfiguration configuration;
                     try
                     {
+                        using (JsonDocument _ = JsonDocument.Parse(
+                            text,
+                            new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 }))
+                        {
+                        }
+
                         configuration =
                             JsonSerializer.Deserialize(text, PackJsonContext.Default.CustomLogParserConfiguration)
                             ?? throw new InvalidDataException($"Parser '{path}' is empty.");
                     }
-                    catch (JsonException exception)
+                    catch (Exception exception) when (exception is JsonException or ArgumentException)
                     {
                         throw new InvalidDataException($"Parser '{path}' is not valid JSON.", exception);
                     }

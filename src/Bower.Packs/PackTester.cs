@@ -61,7 +61,7 @@ public static class PackTester
             {
                 document = JsonDocument.Parse(line, parseOptions);
             }
-            catch (JsonException exception)
+            catch (Exception exception) when (exception is JsonException or ArgumentException)
             {
                 throw new InvalidDataException($"Sample {index} is not valid JSON.", exception);
             }

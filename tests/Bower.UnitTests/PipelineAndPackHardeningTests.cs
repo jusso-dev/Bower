@@ -584,4 +584,212 @@ public sealed class PipelineAndPackHardeningTests
         string eventJson = JsonSerializer.Serialize(TestEvents.AuthenticationFailure(TestEvents.Now), Bower.Contracts.BowerJson.Envelope);
         Assert.Single(engine.EvaluateJson("\uFEFF" + eventJson).Alerts);
     }
+
+    [Fact]
+    public void CustomLogParser_RejectsDuplicateJsonKeysAndUnpairedSurrogates()
+    {
+        const string duplicateJson = """{"severity":"INFO","severity":"ERROR","action":"login"}""";
+        Assert.Throws<InvalidDataException>(() => CustomLogParser.Generate(duplicateJson));
+
+        CustomLogParserConfiguration jsonConfig = new(
+            "1.0",
+            CustomLogFormat.Json,
+            [new CustomLogField("severity", CustomLogValueType.Text, null, null, false)]);
+        CustomLogPreviewResult duplicatePreview = CustomLogParser.Preview(jsonConfig, duplicateJson);
+        Assert.False(duplicatePreview.IsValid);
+
+        string surrogateJson = "{\"severity\":\"INFO\",\"note\":\"\uD800\"}";
+        Assert.Throws<InvalidDataException>(() => CustomLogParser.Generate(surrogateJson));
+        CustomLogPreviewResult surrogatePreview = CustomLogParser.Preview(jsonConfig, surrogateJson);
+        Assert.False(surrogatePreview.IsValid);
+    }
+
+    [Fact]
+    public void PackArchive_RejectsDuplicateParserKeysDuplicateSignatureKeysAndLeavesNoTempFiles()
+    {
+        using TemporaryDirectory directory = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+
+        // Duplicate keys in a pack parser file fail validation during Build.
+        string dupParserSource = Path.Combine(directory.Path, "dup-parser-pack");
+        Directory.CreateDirectory(Path.Combine(dupParserSource, "policies"));
+        Directory.CreateDirectory(Path.Combine(dupParserSource, "parsers"));
+        File.WriteAllText(Path.Combine(dupParserSource, "pack.yaml"), """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: dup-parser-pack
+              version: 1.0.0
+              name: Dup Parser Pack
+              owner: Security
+            policies:
+              - policies/p.yaml
+            parsers:
+              - parsers/p.json
+            """);
+        File.WriteAllText(Path.Combine(dupParserSource, "policies", "p.yaml"), """
+            apiVersion: bower.security/v1
+            kind: TelemetryPolicy
+            metadata:
+              id: BWR-POL-PARS-1
+              name: Parser policy
+              version: 1.0.0
+              owner: Security
+            match:
+              eventTypes: [authentication_failure]
+            requirements:
+              requiredFields: [eventType]
+            decision:
+              action: accept
+              minimumValueScore: 1
+            """);
+        File.WriteAllText(
+            Path.Combine(dupParserSource, "parsers", "p.json"),
+            """{"version":"1.0","version":"1.0","format":"Json","fields":[{"sourceName":"id","type":"Text","sensitive":false}]}""");
+        Assert.Throws<InvalidDataException>(() => PackArchive.Build(dupParserSource, privatePem, directory.Path));
+
+        // Valid build moves atomically and leaves no leftover .tmp files in outputDirectory.
+        File.WriteAllText(
+            Path.Combine(dupParserSource, "parsers", "p.json"),
+            """{"version":"1.0","format":"Json","fields":[{"sourceName":"id","type":"Text","sensitive":false}]}""");
+        string outDir = Path.Combine(directory.Path, "out");
+        string built = PackArchive.Build(dupParserSource, privatePem, outDir);
+        Assert.True(File.Exists(built));
+        Assert.Empty(Directory.EnumerateFiles(outDir, "*.tmp"));
+
+        // Duplicate keys in manifest.sig are rejected on Load.
+        string tampered = Path.Combine(directory.Path, "dup-sig.bowerpack");
+        using (System.IO.Compression.ZipArchive sourceZip = System.IO.Compression.ZipFile.OpenRead(built))
+        using (System.IO.Compression.ZipArchive targetZip = System.IO.Compression.ZipFile.Open(tampered, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            foreach (System.IO.Compression.ZipArchiveEntry entry in sourceZip.Entries)
+            {
+                System.IO.Compression.ZipArchiveEntry copy = targetZip.CreateEntry(entry.FullName);
+                using Stream target = copy.Open();
+                if (entry.FullName == PackArchive.SignatureEntry)
+                {
+                    using StreamReader reader = new(entry.Open());
+                    string sigJson = reader.ReadToEnd();
+                    string duplicatedSig = sigJson.Insert(1, "\"algorithm\":\"ECDSA-P256-SHA256\",");
+                    byte[] bytes = Encoding.UTF8.GetBytes(duplicatedSig);
+                    target.Write(bytes);
+                }
+                else
+                {
+                    using Stream source = entry.Open();
+                    source.CopyTo(target);
+                }
+            }
+        }
+
+        Assert.Throws<PackVerificationException>(() => PackArchive.Load(tampered, [publicPem]));
+    }
+
+    [Fact]
+    public void DetectionEngine_SigmaRuleLoader_PackDetectionRedactor_PackTester_AndPackRuntime_HardenDuplicatesSurrogatesAndMetadata()
+    {
+        // SigmaRuleLoader rejects control characters, NUL description, and over-length metadata.
+        string[] badSigmaRules =
+        [
+            "id: \"bad\\nid\"\ntitle: OK\ndetection:\n  selection:\n    EventType: authentication_failure\n  condition: selection\n",
+            "id: ok-1\ntitle: \"bad\\rtitle\"\ndetection:\n  selection:\n    EventType: authentication_failure\n  condition: selection\n",
+            "id: ok-2\ntitle: OK\nversion: \"1.0\\t0\"\ndetection:\n  selection:\n    EventType: authentication_failure\n  condition: selection\n",
+            "id: ok-3\ntitle: OK\nlevel: \"high\\n\"\ndetection:\n  selection:\n    EventType: authentication_failure\n  condition: selection\n",
+            "id: ok-4\ntitle: OK\nstatus: \"stable\\r\"\ndetection:\n  selection:\n    EventType: authentication_failure\n  condition: selection\n",
+            "id: ok-5\ntitle: OK\ndescription: \"bad\\0desc\"\ndetection:\n  selection:\n    EventType: authentication_failure\n  condition: selection\n",
+            $"id: {new string('a', 129)}\ntitle: OK\ndetection:\n  selection:\n    EventType: authentication_failure\n  condition: selection\n",
+            $"id: ok-6\ntitle: {new string('t', 257)}\ndetection:\n  selection:\n    EventType: authentication_failure\n  condition: selection\n",
+            $"id: ok-7\ntitle: OK\nversion: {new string('1', 65)}\ndetection:\n  selection:\n    EventType: authentication_failure\n  condition: selection\n"
+        ];
+        foreach (string badRule in badSigmaRules)
+        {
+            Assert.Throws<InvalidDataException>(() => SigmaRuleLoader.LoadYaml(badRule));
+        }
+
+        // DetectionEngine.EvaluateJson rejects duplicate JSON properties and unpaired UTF-16 surrogates.
+        DetectionRule rule = SigmaRuleLoader.LoadYaml("""
+            id: bwr-dup-check-1
+            title: Duplicate Check
+            level: high
+            detection:
+              selection:
+                EventType: authentication_failure
+              condition: selection
+            """);
+        DetectionEngine engine = new([rule]);
+        string validEventJson = JsonSerializer.Serialize(TestEvents.AuthenticationFailure(TestEvents.Now), Bower.Contracts.BowerJson.Envelope);
+        string dupEventJson = validEventJson.Insert(1, "\"eventType\":\"unrelated\",");
+        Assert.Throws<JsonException>(() => engine.EvaluateJson(dupEventJson));
+        Assert.Throws<InvalidDataException>(() => engine.EvaluateJson("{\"eventType\":\"\uD800\"}"));
+
+        // RedactedEventIdentity and PackDetectionRedactor fail closed (never throw unhandled ArgumentException)
+        // when given unpaired UTF-16 surrogates.
+        Assert.Equal(
+            Bower.Abstractions.RedactedEventIdentity.Comparison.Changed,
+            Bower.Abstractions.RedactedEventIdentity.Compare(validEventJson, "{\"eventId\":\"\uD800\"}"));
+        Assert.Equal(
+            Bower.Abstractions.RedactedEventIdentity.Comparison.InvalidOriginal,
+            Bower.Abstractions.RedactedEventIdentity.Compare("{\"eventType\":\"\uD800\"}", "{\"eventType\":\"\uD800\"}"));
+
+        PackDetectionRedactor corruptingRedactor = new(
+            new FixedOutputRedactor("{\"eventId\":\"\uD800\"}"),
+            new Bower.PolicyEngine.DeterministicPolicyEvaluator([]),
+            []);
+        Bower.Abstractions.RedactionResult corruptResult = corruptingRedactor.Redact(validEventJson);
+        Assert.False(corruptResult.Succeeded);
+        Assert.Equal(Bower.Abstractions.RedactedEventIdentity.RetryReason, corruptResult.FailureCode);
+
+        // When both input and output carry unpaired surrogates (malformed original), PackDetectionRedactor preserves passthrough without throwing.
+        string malformedSurrogateInput = "{\"eventType\":\"\uD800\"}";
+        PackDetectionRedactor passthroughRedactor = new(
+            new FixedOutputRedactor(malformedSurrogateInput),
+            new Bower.PolicyEngine.DeterministicPolicyEvaluator([]),
+            []);
+        Bower.Abstractions.RedactionResult passthroughResult = passthroughRedactor.Redact(malformedSurrogateInput);
+        Assert.True(passthroughResult.Succeeded);
+
+        // PackTester wraps unpaired UTF-16 surrogates in sample lines into InvalidDataException.
+        PackManifest manifest = new(
+            "bower.security/v1",
+            PackManifest.CurrentKind,
+            "surrogate-pack",
+            "1.0.0",
+            "Surrogate Pack",
+            null,
+            "Security",
+            DateTimeOffset.UtcNow,
+            [],
+            [],
+            "sha256:0000000000000000000000000000000000000000000000000000000000000000");
+        LoadedPack surrogatePack = new(manifest, "test-key", [], null, [], [], ["{\"name\":\"\uD800\",\"event\":{}}"], null);
+        Assert.Throws<InvalidDataException>(() => PackTester.Run(surrogatePack, PrivacyPolicy.CreateDefault()));
+
+        // PackRuntime.Parse converts unpaired UTF-16 surrogates in raw JSON into InvalidDataException("pack-record-invalid").
+        CustomLogParserConfiguration runtimeParser = new(
+            "1.0",
+            CustomLogFormat.Json,
+            [
+                new CustomLogField("id", CustomLogValueType.Text, null, null, false),
+                new CustomLogField("ts", CustomLogValueType.DateTime, null, null, false),
+                new CustomLogField("kind", CustomLogValueType.Text, null, null, false)
+            ],
+            Runtime: new CustomLogRuntimeMapping(
+                "app",
+                "prod",
+                "authentication",
+                "authentication_failure",
+                "login",
+                "failure",
+                new Dictionary<string, string> { ["kind"] = "login" },
+                new Dictionary<string, string> { ["eventId"] = "id", ["timeGenerated"] = "ts" }));
+        InvalidDataException runtimeError = Assert.Throws<InvalidDataException>(() =>
+            PackRuntime.Parse(runtimeParser, "{\"id\":\"\uD800\",\"ts\":\"2026-12-27T00:00:00Z\",\"kind\":\"login\"}", TestEvents.Now));
+        Assert.Equal("pack-record-invalid", runtimeError.Message);
+    }
+
+    private sealed class FixedOutputRedactor(string output) : Bower.Abstractions.IEventRedactor
+    {
+        public Bower.Abstractions.RedactionResult Redact(string json) =>
+            new(true, output, [], [], null);
+    }
 }

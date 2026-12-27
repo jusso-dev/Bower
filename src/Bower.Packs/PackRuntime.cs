@@ -65,7 +65,7 @@ public static class PackRuntime
         });
 
         CustomLogRuntimeMapping mapping = compiled.Mapping;
-        using JsonDocument document = JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 16 });
+        using JsonDocument document = ParseRecordDocument(raw);
         JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() > 64 || HasDuplicates(root))
         {
@@ -224,6 +224,18 @@ public static class PackRuntime
         value = default;
         return text.Contains('T') && (text.EndsWith('Z') || (text.Length >= 6 && text[^6] is '+' or '-' && text[^3] == ':'))
             && DateTimeOffset.TryParseExact(text, "yyyy-MM-dd\'T\'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+    }
+
+    private static JsonDocument ParseRecordDocument(string raw)
+    {
+        try
+        {
+            return JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 16 });
+        }
+        catch (ArgumentException)
+        {
+            throw new InvalidDataException("pack-record-invalid");
+        }
     }
 
     private static bool HasDuplicates(JsonElement element)

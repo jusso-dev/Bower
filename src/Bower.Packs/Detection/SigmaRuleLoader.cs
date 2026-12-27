@@ -96,6 +96,16 @@ public static class SigmaRuleLoader
         string version = OptionalScalar(root, "version")
             ?? OptionalScalar(root, "date")
             ?? "1.0.0";
+        ValidateMetadata(id, "id", 128, sourceName);
+        ValidateMetadata(title, "title", 256, sourceName);
+        ValidateMetadata(version, "version", 64, sourceName);
+        ValidateMetadata(level, "level", 32, sourceName);
+        ValidateMetadata(status, "status", 32, sourceName);
+        if (description.Contains('\0'))
+        {
+            throw new InvalidDataException(
+                $"Sigma rule{(sourceName is null ? string.Empty : $" '{sourceName}'")} description cannot contain NUL bytes.");
+        }
 
         List<string> logSources = [];
         if (root.Children.TryGetValue(new YamlScalarNode("logsource"), out YamlNode? logSourceNode) &&
@@ -309,5 +319,14 @@ public static class SigmaRuleLoader
         return root.Children.TryGetValue(new YamlScalarNode(name), out YamlNode? node)
             ? node is YamlScalarNode scalar ? scalar.Value : throw DetectionSemantics.Invalid()
             : null;
+    }
+
+    private static void ValidateMetadata(string value, string name, int maxLength, string? source)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > maxLength || value.Any(char.IsControl))
+        {
+            throw new InvalidDataException(
+                $"Sigma rule{(source is null ? string.Empty : $" '{source}'")} field '{name}' is empty, exceeds {maxLength} characters or contains control characters.");
+        }
     }
 }

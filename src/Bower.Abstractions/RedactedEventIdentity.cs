@@ -24,7 +24,7 @@ public static class RedactedEventIdentity
         {
             before = ReadId(original, requireString: true);
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
         {
             return Comparison.InvalidOriginal;
         }
@@ -41,7 +41,7 @@ public static class RedactedEventIdentity
             return string.Equals(before, ReadId(redacted, requireString: false), StringComparison.Ordinal)
                 ? Comparison.Unchanged : Comparison.Changed;
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
         {
             return Comparison.Changed;
         }

@@ -687,7 +687,7 @@ public static partial class CustomLogParser
         {
             using JsonDocument document = JsonDocument.Parse(
                 sample,
-                new JsonDocumentOptions { MaxDepth = 16 });
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
             if (document.RootElement.ValueKind == JsonValueKind.Array)
             {
                 int line = 1;
@@ -713,7 +713,7 @@ public static partial class CustomLogParser
                 return true;
             }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             // JSON Lines is checked below.
         }
@@ -725,7 +725,7 @@ public static partial class CustomLogParser
             {
                 using JsonDocument document = JsonDocument.Parse(
                     lines[index],
-                    new JsonDocumentOptions { MaxDepth = 16 });
+                    new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                 {
                     records = [];
@@ -733,7 +733,7 @@ public static partial class CustomLogParser
                 }
                 parsed.Add(new SourceRecord(index + 1, FlattenJson(document.RootElement)));
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException)
             {
                 records = [];
                 return false;

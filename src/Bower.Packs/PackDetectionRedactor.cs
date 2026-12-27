@@ -45,10 +45,12 @@ public sealed class PackDetectionRedactor(
         {
             try
             {
-                using JsonDocument _ = JsonDocument.Parse(result.RedactedJson);
+                using JsonDocument _ = JsonDocument.Parse(
+                    result.RedactedJson,
+                    new JsonDocumentOptions { MaxDepth = 64 });
                 return result;
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException)
             {
                 // Fall through to distinguish malformed input from inner-damaged output.
             }
@@ -60,7 +62,7 @@ public sealed class PackDetectionRedactor(
             envelope = JsonSerializer.Deserialize(result.RedactedJson, BowerJson.Envelope)
                 ?? throw new JsonException();
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             // Distinguish a malformed original from a valid original damaged by redaction.
             // The former reaches the processor's normal schema check; the latter must retry.
@@ -71,7 +73,7 @@ public sealed class PackDetectionRedactor(
                     return result;
                 }
             }
-            catch (JsonException)
+            catch (Exception innerException) when (innerException is JsonException or ArgumentException)
             {
                 return result;
             }
