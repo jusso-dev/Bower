@@ -247,7 +247,7 @@ export function EnrolmentPage() {
               <button className="button button--danger" type="submit" disabled={busy}>
                 {busy ? "Revoking…" : "Revoke"}
               </button>
-              <button className="button button--secondary" type="button" onClick={() => setRevoking(null)}>
+              <button className="button button--secondary" type="button" disabled={busy} onClick={() => setRevoking(null)}>
                 Cancel
               </button>
             </div>
@@ -298,6 +298,7 @@ export function EnrolmentPage() {
                             <button
                               className="button button--secondary"
                               type="button"
+                              disabled={busy}
                               onClick={() => setRevoking({ kind: "token", id: token.id })}
                             >
                               Revoke
@@ -367,6 +368,7 @@ export function EnrolmentPage() {
                             <button
                               className="button button--secondary"
                               type="button"
+                              disabled={busy}
                               onClick={() =>
                                 setRevoking({
                                   kind: "credential",

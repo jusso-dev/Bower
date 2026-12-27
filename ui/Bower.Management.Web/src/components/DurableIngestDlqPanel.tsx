@@ -116,7 +116,7 @@ export function DurableIngestDlqPanel() {
         <button
           className="button button--secondary"
           type="button"
-          disabled={refreshing || dlq.loading}
+          disabled={refreshing || dlq.loading || replaying}
           onClick={() => void refreshQueue()}
         >
           <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh queue"}
@@ -138,19 +138,23 @@ export function DurableIngestDlqPanel() {
         </div>
       </dl>
 
-      {snapshot.reasonCounts.length > 0 && (
+      {(snapshot.reasonCounts.length > 0 || (Boolean(reasonFilter) && snapshot.items.length > 0)) && (
         <div className="fleet-filters" aria-label="Dead-letter reason breakdown">
           <div className="fleet-field">
             <label htmlFor="dlq-reason-filter">Filter by reason code</label>
             <select
               id="dlq-reason-filter"
               value={reasonFilter}
+              disabled={replaying}
               onChange={(event) => {
                 setReasonFilter(event.target.value);
                 setSelected([]);
               }}
             >
               <option value="">All reasons ({snapshot.items.length})</option>
+              {reasonFilter && !snapshot.reasonCounts.some((entry) => entry.reason === reasonFilter) && (
+                <option value={reasonFilter}>{reasonFilter} (0)</option>
+              )}
               {snapshot.reasonCounts.map((entry) => (
                 <option key={entry.reason} value={entry.reason}>
                   {entry.reason} ({entry.count})
@@ -201,6 +205,7 @@ export function DurableIngestDlqPanel() {
                           type="checkbox"
                           aria-label={`Select dead letter #${item.sequenceNumber}`}
                           checked={activeSelected.includes(item.sequenceNumber)}
+                          disabled={replaying}
                           onChange={() => toggleSequence(item.sequenceNumber)}
                         />
                       </td>
@@ -225,6 +230,7 @@ export function DurableIngestDlqPanel() {
                   type="text"
                   maxLength={500}
                   value={justification}
+                  disabled={replaying}
                   onChange={(event) => setJustification(event.target.value)}
                   placeholder="Why these dead letters are safe to replay"
                 />
@@ -244,6 +250,21 @@ export function DurableIngestDlqPanel() {
             </p>
           )}
         </>
+      ) : snapshot.items.length > 0 && reasonFilter ? (
+        <div className="fleet-filters">
+          <p className="home-card__note">No dead-lettered messages match the selected reason filter.</p>
+          <button
+            className="button button--secondary"
+            type="button"
+            disabled={replaying}
+            onClick={() => {
+              setReasonFilter("");
+              setSelected([]);
+            }}
+          >
+            Clear filter
+          </button>
+        </div>
       ) : (
         <p className="home-card__note">No dead-lettered messages in the Azure Service Bus queue.</p>
       )}

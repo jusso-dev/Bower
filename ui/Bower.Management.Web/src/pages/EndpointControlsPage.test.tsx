@@ -236,4 +236,44 @@ describe("EndpointControlsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect((await screen.findByRole("status")).textContent).toContain("Could not refresh endpoint controls.");
   });
+
+  it("clears a prior success banner when a subsequent action fails local validation", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/access/me")) {
+          return json({
+            objectId: "admin-1",
+            displayName: "Admin",
+            roles: ["Bower.Administrator"],
+            developmentAuthentication: true
+          });
+        }
+        if (url.includes("/api/producer-scopes") || url.includes("/api/endpoint-configs")) {
+          return json([]);
+        }
+        if (url.includes("/api/fleet/bulk/command")) {
+          return json({ action: "pause-intake", matched: 1, succeeded: 1, skipped: 0, results: [] });
+        }
+        return json({});
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <EndpointControlsPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Fleet bulk actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run bulk command" }));
+    expect(await screen.findByText("Issued bulk command 'pause-intake' to production.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Assign policy" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Enter a policy hash before assigning.");
+    expect(screen.queryByText("Issued bulk command 'pause-intake' to production.")).toBeNull();
+  });
 });

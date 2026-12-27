@@ -133,7 +133,7 @@ export function SourcesPage() {
                           <small>{formatDate(item.requestedAt)}</small>
                         </td>
                         <td data-label="Details">
-                          <Link to={`/sources?request=${item.id}`} aria-label={`Open ${item.typeTitle} on ${item.collectorId}`}>
+                          <Link to={`/sources?request=${encodeURIComponent(item.id)}`} aria-label={`Open ${item.typeTitle} on ${item.collectorId}`}>
                             Open
                           </Link>
                         </td>
@@ -375,6 +375,9 @@ function SourceSetupWizard({
                 }}
               >
                 <option value="">Choose a collector</option>
+                {collectorId && !eligible.some((collector) => collector.id === collectorId) && (
+                  <option value={collectorId}>{collectorId} (no longer eligible)</option>
+                )}
                 {eligible.map((collector) => (
                   <option key={collector.id} value={collector.id}>
                     {collector.machineName} ({collector.id}, {collector.environment})

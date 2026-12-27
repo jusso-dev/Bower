@@ -53,11 +53,12 @@ export function PacksPage() {
     setSubmitted(null);
   }
 
-  async function submitInstall(pack: PackGalleryItem) {
+  async function submitInstall(pack: PackGalleryItem, environment: string) {
     if (submitInFlight.current || !pack.id || !pack.version) {
       return;
     }
-    if (!targetEnvironment.trim()) {
+    const trimmedEnvironment = environment.trim();
+    if (!trimmedEnvironment) {
       setError("Choose a collector group first.");
       return;
     }
@@ -74,7 +75,7 @@ export function PacksPage() {
         body: JSON.stringify({
           packId: pack.id,
           version: pack.version,
-          targetEnvironment: targetEnvironment.trim(),
+          targetEnvironment: trimmedEnvironment,
           reason: reason.trim()
         })
       });
@@ -165,7 +166,10 @@ export function PacksPage() {
                     {trusted.map((pack) => {
                       const key = `${pack.id}@${pack.version}`;
                       const isInstalling = installingKey === key;
-                      const selectedGroup = data.groups.find((group) => group.environment === targetEnvironment);
+                      const selectedGroup =
+                        data.groups.find((group) => group.environment === targetEnvironment) ??
+                        data.groups[0];
+                      const effectiveEnvironment = selectedGroup?.environment ?? "";
                       const passedSamples = pack.sampleResults.filter((sample) => sample.passed).length;
 
                       return (
@@ -240,6 +244,7 @@ export function PacksPage() {
                               <button
                                 className="button button--primary"
                                 type="button"
+                                disabled={busy}
                                 onClick={() => startInstall(pack, defaultGroup)}
                               >
                                 Install to group
@@ -249,14 +254,15 @@ export function PacksPage() {
                                 className="approval-form"
                                 onSubmit={(event) => {
                                   event.preventDefault();
-                                  void submitInstall(pack);
+                                  void submitInstall(pack, effectiveEnvironment);
                                 }}
                               >
                                 <label htmlFor={`group-${key}`}>Collector group</label>
                                 <select
                                   id={`group-${key}`}
                                   autoFocus
-                                  value={targetEnvironment}
+                                  value={effectiveEnvironment}
+                                  disabled={busy}
                                   onChange={(event) => setTargetEnvironment(event.target.value)}
                                 >
                                   {data.groups.map((group) => (
@@ -273,7 +279,7 @@ export function PacksPage() {
                                     Will assign pack hash <code>{pack.packHash?.slice(0, 12)}</code> to{" "}
                                     {selectedGroup?.eligibleCollectors ?? 0} collector
                                     {selectedGroup?.eligibleCollectors === 1 ? "" : "s"} in{" "}
-                                    <strong>{targetEnvironment}</strong>, enabling {pack.eventTypes.length} event type
+                                    <strong>{effectiveEnvironment}</strong>, enabling {pack.eventTypes.length} event type
                                     {pack.eventTypes.length === 1 ? "" : "s"} ({pack.eventTypes.join(", ")}).
                                   </p>
                                 </div>

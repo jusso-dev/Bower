@@ -24,7 +24,7 @@ export function CustomLogWorkbench() {
 
   function parseConfigurationJson(): CustomLogParserConfiguration | null {
     try {
-      const parsed: unknown = JSON.parse(configuration);
+      const parsed: unknown = JSON.parse(configuration.replace(/^\uFEFF/, ""));
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         setStatusMessage(null);
         setError("Parser configuration must be a JSON object.");
@@ -265,7 +265,11 @@ export function CustomLogWorkbench() {
             <h2>2. Review inference</h2>
             <span>
               {generation
-                ? `${generation.format} · ${Math.round(generation.confidence * 100)}%`
+                ? `${generation.format} · ${
+                    Number.isFinite(generation.confidence)
+                      ? Math.min(100, Math.max(0, Math.round(generation.confidence * 100)))
+                      : 0
+                  }%`
                 : "Awaiting sample"}
             </span>
           </div>

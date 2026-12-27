@@ -565,6 +565,104 @@ describe("Privacy profiles page", () => {
     expect(stale.getAttribute("role")).toBe("status");
     expect(screen.getByText("In sync · contoso-hr@1.0.0")).toBeTruthy();
   });
+
+  it("prevents duplicate clear-assignment submissions while a clear request is in flight", async () => {
+    let resolveClear!: (response: Response) => void;
+    let clearPosts = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/access/me") {
+        return Promise.resolve(
+          json({
+            objectId: "admin-oid",
+            displayName: "Ada Admin",
+            roles: ["Bower.Administrator"],
+            developmentAuthentication: false
+          })
+        );
+      }
+      if (path === "/api/privacy-profiles") {
+        return Promise.resolve(json([pendingSummary, approvedSummary]));
+      }
+      if (path === "/api/privacy-profiles/assignments") {
+        return Promise.resolve(json(assignmentHistory));
+      }
+      if (path === "/api/collectors") {
+        return Promise.resolve(json(collectors));
+      }
+      if (path === "/api/collectors/finance-prod-01/privacy-profile/clear" && init?.method === "POST") {
+        clearPosts += 1;
+        return new Promise<Response>((resolve) => {
+          resolveClear = resolve;
+        });
+      }
+      return Promise.resolve(json({ error: `Unexpected ${path}` }, 500));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem("bower-console-view:development:admin-oid", "detailed");
+    renderApp("/privacy-profiles");
+
+    const form = await screen.findByRole("form", { name: "Clear assignment" });
+    const select = within(form).getByLabelText("Collector") as HTMLSelectElement;
+    fireEvent.change(within(form).getByLabelText("Clear reason"), {
+      target: { value: "Incident rollback" }
+    });
+
+    // Submit twice synchronously before React flushes busy state.
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(clearPosts).toBe(1);
+      expect(select.disabled).toBe(true);
+    });
+
+    resolveClear(json(collectors[0]));
+    expect(await screen.findByText(/Cleared the privacy profile assignment on finance-app-01/)).toBeTruthy();
+    expect(clearPosts).toBe(1);
+  });
+
+  it("prunes collectors that become revoked on refresh before assigning", async () => {
+    let collectorCalls = 0;
+    const fetchMock = stubApi({
+      roles: ["Bower.Administrator"],
+      handler: (path, init) => {
+        if (path === "/api/collectors" && (!init?.method || init.method === "GET")) {
+          collectorCalls += 1;
+          return json(
+            collectorCalls === 1
+              ? collectors
+              : collectors.map((item) =>
+                  item.id === "claims-prod-03" ? { ...item, status: "Revoked" } : item
+                )
+          );
+        }
+        if (path === "/api/collectors/finance-prod-01/privacy-profile") {
+          return json(collectors[0]);
+        }
+        return undefined;
+      }
+    });
+    renderApp(`/privacy-profiles?version=${approvedSummary.id}`);
+
+    const form = await screen.findByRole("form", { name: "Assign to collectors" });
+    fireEvent.click(within(form).getByRole("checkbox", { name: /finance-app-01/ }));
+    fireEvent.click(within(form).getByRole("checkbox", { name: /claims-api-03/ }));
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+    await waitFor(() => {
+      expect(within(form).queryByText("claims-api-03")).toBeNull();
+    });
+
+    fireEvent.change(within(form).getByLabelText("Assignment reason"), {
+      target: { value: "Roll out after revocation" }
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Assign to collectors" }));
+
+    expect(await screen.findByText(/Assigned contoso-hr@1\.0\.0 to 1 of 1 collector\./)).toBeTruthy();
+    expect(postsTo(fetchMock, "/api/collectors/claims-prod-03/privacy-profile")).toHaveLength(0);
+    expect(postsTo(fetchMock, "/api/collectors/finance-prod-01/privacy-profile")).toHaveLength(1);
+  });
 });
 
 function renderApp(path: string) {

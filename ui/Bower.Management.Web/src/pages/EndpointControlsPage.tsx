@@ -96,6 +96,11 @@ export function EndpointControlsPage() {
     return parsed;
   }
 
+  function showValidationError(text: string) {
+    setMessage(null);
+    setError(text);
+  }
+
   async function runAction(action: () => Promise<void>, successText: string) {
     if (actionInFlight.current) {
       return;
@@ -186,13 +191,16 @@ export function EndpointControlsPage() {
             className="parser-form"
             onSubmit={(event) => {
               event.preventDefault();
+              if (actionInFlight.current) {
+                return;
+              }
               const env = scopeEnv.trim();
               const producer = scopeProducer.trim();
               const app = scopeApp.trim();
               const appEnv = scopeAppEnv.trim();
               const reason = scopeReason.trim();
               if (!env || !producer || !app || !appEnv || !reason) {
-                setError("Complete all required producer scope fields and enter a reason.");
+                showValidationError("Complete all required producer scope fields and enter a reason.");
                 return;
               }
               void runAction(async () => {
@@ -307,9 +315,12 @@ export function EndpointControlsPage() {
                                   type="button"
                                   disabled={busy}
                                   onClick={() => {
+                                    if (actionInFlight.current) {
+                                      return;
+                                    }
                                     const reason = scopeDecisionReason.trim();
                                     if (!reason) {
-                                      setError("Enter a decision reason before approving.");
+                                      showValidationError("Enter a decision reason before approving.");
                                       return;
                                     }
                                     void runAction(async () => {
@@ -329,9 +340,12 @@ export function EndpointControlsPage() {
                                   type="button"
                                   disabled={busy}
                                   onClick={() => {
+                                    if (actionInFlight.current) {
+                                      return;
+                                    }
                                     const reason = scopeDecisionReason.trim();
                                     if (!reason) {
-                                      setError("Enter a decision reason before rejecting.");
+                                      showValidationError("Enter a decision reason before rejecting.");
                                       return;
                                     }
                                     void runAction(async () => {
@@ -354,9 +368,12 @@ export function EndpointControlsPage() {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => {
+                                  if (actionInFlight.current) {
+                                    return;
+                                  }
                                   const reason = scopeDecisionReason.trim();
                                   if (!reason) {
-                                    setError("Enter a decision reason before revoking.");
+                                    showValidationError("Enter a decision reason before revoking.");
                                     return;
                                   }
                                   void runAction(async () => {
@@ -438,21 +455,24 @@ export function EndpointControlsPage() {
             className="parser-form"
             onSubmit={(event) => {
               event.preventDefault();
+              if (actionInFlight.current) {
+                return;
+              }
               const env = cfgEnv.trim();
               const reason = cfgReason.trim();
               if (!env || !reason) {
-                setError("Enter an environment and a reason before proposing configuration.");
+                showValidationError("Enter an environment and a reason before proposing configuration.");
                 return;
               }
               const parsedRate = parseIntegerInRange(cfgRate, 1, 100000);
               if (parsedRate === null) {
-                setError("Ingest rate per minute must be a whole number between 1 and 100000.");
+                showValidationError("Ingest rate per minute must be a whole number between 1 and 100000.");
                 return;
               }
               const parsedMaxBytes =
                 cfgOutput === "ama-syslog" ? parseIntegerInRange(cfgMaxBytes, 1024, 65507) : null;
               if (cfgOutput === "ama-syslog" && parsedMaxBytes === null) {
-                setError("AMA syslog max bytes must be a whole number between 1024 and 65507.");
+                showValidationError("AMA syslog max bytes must be a whole number between 1024 and 65507.");
                 return;
               }
               void runAction(async () => {
@@ -600,9 +620,12 @@ export function EndpointControlsPage() {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => {
+                                  if (actionInFlight.current) {
+                                    return;
+                                  }
                                   const reason = cfgDecisionReason.trim();
                                   if (!reason) {
-                                    setError("Enter a decision reason before approving.");
+                                    showValidationError("Enter a decision reason before approving.");
                                     return;
                                   }
                                   void runAction(async () => {
@@ -622,9 +645,12 @@ export function EndpointControlsPage() {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => {
+                                  if (actionInFlight.current) {
+                                    return;
+                                  }
                                   const reason = cfgDecisionReason.trim();
                                   if (!reason) {
-                                    setError("Enter a decision reason before rejecting.");
+                                    showValidationError("Enter a decision reason before rejecting.");
                                     return;
                                   }
                                   void runAction(async () => {
@@ -731,14 +757,17 @@ export function EndpointControlsPage() {
               type="button"
               disabled={busy}
               onClick={() => {
+                if (actionInFlight.current) {
+                  return;
+                }
                 const env = bulkEnv.trim();
                 const maxCollectors = parseIntegerInRange(bulkMaxCollectors, 1, 100);
                 if (!env) {
-                  setError("Enter a target environment first.");
+                  showValidationError("Enter a target environment first.");
                   return;
                 }
                 if (maxCollectors === null) {
-                  setError("Max collectors must be a whole number between 1 and 100.");
+                  showValidationError("Max collectors must be a whole number between 1 and 100.");
                   return;
                 }
                 void runAction(async () => {
@@ -772,19 +801,22 @@ export function EndpointControlsPage() {
               type="button"
               disabled={busy}
               onClick={() => {
+                if (actionInFlight.current) {
+                  return;
+                }
                 const env = bulkEnv.trim();
                 const policyHash = bulkPolicyHash.trim();
                 const maxCollectors = parseIntegerInRange(bulkMaxCollectors, 1, 100);
                 if (!env) {
-                  setError("Enter a target environment first.");
+                  showValidationError("Enter a target environment first.");
                   return;
                 }
                 if (!policyHash) {
-                  setError("Enter a policy hash before assigning.");
+                  showValidationError("Enter a policy hash before assigning.");
                   return;
                 }
                 if (maxCollectors === null) {
-                  setError("Max collectors must be a whole number between 1 and 100.");
+                  showValidationError("Max collectors must be a whole number between 1 and 100.");
                   return;
                 }
                 void runAction(async () => {
@@ -818,19 +850,22 @@ export function EndpointControlsPage() {
               type="button"
               disabled={busy}
               onClick={() => {
+                if (actionInFlight.current) {
+                  return;
+                }
                 const env = bulkEnv.trim();
                 const versionId = bulkProfileVersionId.trim();
                 const maxCollectors = parseIntegerInRange(bulkMaxCollectors, 1, 100);
                 if (!env) {
-                  setError("Enter a target environment first.");
+                  showValidationError("Enter a target environment first.");
                   return;
                 }
                 if (!versionId) {
-                  setError("Enter an approved privacy profile version ID before assigning.");
+                  showValidationError("Enter an approved privacy profile version ID before assigning.");
                   return;
                 }
                 if (maxCollectors === null) {
-                  setError("Max collectors must be a whole number between 1 and 100.");
+                  showValidationError("Max collectors must be a whole number between 1 and 100.");
                   return;
                 }
                 void runAction(async () => {

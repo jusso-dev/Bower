@@ -294,6 +294,31 @@ describe("Home page", () => {
     expect(await screen.findByText(/Yes\. All 5/)).toBeTruthy();
     expect(fetch.mock.calls.filter(([input]) => String(input).includes("/api/home"))).toHaveLength(2);
   });
+
+  it("renders empty and malformed protection.since dates safely without throwing", async () => {
+    stubHome(() =>
+      json({
+        ...home,
+        protection: { ...home.protection, since: "not-a-date" }
+      })
+    );
+    renderApp("/");
+
+    const protectedRegion = await screen.findByRole("region", { name: "What was protected this week?" });
+    expect(within(protectedRegion).getByText(/Counts of events since not-a-date,/)).toBeTruthy();
+
+    cleanup();
+    stubHome(() =>
+      json({
+        ...home,
+        protection: { ...home.protection, since: "   " }
+      })
+    );
+    renderApp("/");
+
+    const emptySinceRegion = await screen.findByRole("region", { name: "What was protected this week?" });
+    expect(within(emptySinceRegion).getByText(/Counts of events since not reported,/)).toBeTruthy();
+  });
 });
 
 function renderApp(path: string) {

@@ -214,4 +214,98 @@ describe("PoliciesPage", () => {
     expect(await screen.findByText("Policy templates may be out of date.")).toBeTruthy();
     expect(screen.getByLabelText("Start from policy template")).toBeTruthy();
   });
+
+  it("disables template selection while a policy preview request is in flight and strips UTF-8 BOM in preview JSON", async () => {
+    const initialYaml = "apiVersion: bower.security/v1\nkind: TelemetryPolicy\n";
+    let formCalls = 0;
+    let resolvePreview!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                objectId: "op-1",
+                displayName: "Alex Operator",
+                roles: ["Bower.Operator"],
+                developmentAuthentication: true
+              }),
+              { status: 200 }
+            )
+          );
+        }
+        if (path === "/api/policies/templates") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                { id: "t1", title: "Template One", description: "One", content: initialYaml },
+                { id: "t2", title: "Template Two", description: "Two", content: `${initialYaml}# two\n` }
+              ]),
+              { status: 200 }
+            )
+          );
+        }
+        if (path === "/api/policies/form" && init?.method === "POST") {
+          formCalls += 1;
+          const payload = {
+            form: {
+              id: "BWR-POL-AUTH-FAILURE",
+              name: "Authentication failures",
+              version: "1.0.0",
+              owner: "Security Operations",
+              eventCategories: ["authentication"],
+              eventTypes: ["authentication_failure"],
+              requiredFields: ["timeGenerated", "eventType"],
+              atLeastOne: [],
+              recommendedFields: [],
+              action: "accept",
+              minimumValueScore: 70,
+              neverSample: true,
+              suppression: null
+            },
+            content: initialYaml,
+            valid: true,
+            errors: [],
+            policyHash: "sha256:aaaaaaaaaaaaaaaaaaaa",
+            diff: null,
+            preview: {
+              valid: true,
+              beforeDecision: "accept",
+              afterDecision: "accept",
+              valueScore: 80,
+              redactedEventJson: '\uFEFF{"eventType":"authentication_failure"}',
+              findings: []
+            }
+          };
+          if (formCalls === 1) {
+            return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
+          }
+          return new Promise<Response>((resolve) => {
+            resolvePreview = () => resolve(new Response(JSON.stringify(payload), { status: 200 }));
+          });
+        }
+        return Promise.resolve(new Response("Not found", { status: 404 }));
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/policies"]}>
+          <App />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    const templateSelect = (await screen.findByLabelText("Start from policy template")) as HTMLSelectElement;
+    await screen.findByLabelText("Policy ID");
+    expect(screen.getByLabelText("Redacted sample event").textContent).toContain('"eventType": "authentication_failure"');
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview & diff" }));
+    await waitFor(() => expect(templateSelect.disabled).toBe(true));
+
+    resolvePreview(new Response("", { status: 200 }));
+    await waitFor(() => expect(templateSelect.disabled).toBe(false));
+  });
 });

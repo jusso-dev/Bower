@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Collector } from "../types";
-import { CollectorTable, CopyButton, CoverageRow, ResourceState } from "./ui";
+import { CollectorTable, CopyButton, CoverageRow, Metric, ResourceState } from "./ui";
 
 const base: Collector = {
   id: "c1",
@@ -80,5 +80,23 @@ describe("Collector table policy and dead-letter state", () => {
     rerender(<CoverageRow label="Healthy collectors" value={15} total={10} />);
     const progress = screen.getByRole("progressbar", { name: "Healthy collectors: 100%" });
     expect(progress.getAttribute("value")).toBe("100");
+  });
+
+  it("guards CoverageRow and Metric against NaN and non-finite numbers", () => {
+    const { rerender } = render(<CoverageRow label="Reporting" value={Number.NaN} total={10} />);
+    let progress = screen.getByRole("progressbar", { name: "Reporting: 0%" });
+    expect(progress.getAttribute("value")).toBe("0");
+    expect(screen.getByText("0")).toBeTruthy();
+
+    rerender(<CoverageRow label="Reporting" value={Number.POSITIVE_INFINITY} total={Number.POSITIVE_INFINITY} />);
+    progress = screen.getByRole("progressbar", { name: "Reporting: 0%" });
+    expect(progress.getAttribute("value")).toBe("0");
+
+    rerender(<CoverageRow label="Reporting" value={5} total={Number.NaN} />);
+    progress = screen.getByRole("progressbar", { name: "Reporting: 0%" });
+    expect(progress.getAttribute("value")).toBe("0");
+
+    rerender(<Metric label="Queued" value={Number.NaN} />);
+    expect(screen.getByText("0")).toBeTruthy();
   });
 });

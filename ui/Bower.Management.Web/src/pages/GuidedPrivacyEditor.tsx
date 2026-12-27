@@ -10,7 +10,7 @@ type Result = { form: Form; content: string; validation: PrivacyProfileValidatio
 
 function formatJsonSafely(raw: string): string {
   try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
+    return JSON.stringify(JSON.parse(raw.replace(/^\uFEFF/, "")), null, 2);
   } catch {
     return raw;
   }
@@ -125,7 +125,11 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
             <select id={`privacy-action-${index}`} value={field.action} onChange={event => update({ ...field, action: event.target.value, maxLength: event.target.value === "truncate" ? (field.maxLength ?? 64) : null })}>
               {actions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
-            {field.action === "truncate" && <><label htmlFor={`privacy-length-${index}`}>Maximum characters</label><input id={`privacy-length-${index}`} type="number" required min={1} max={65536} value={field.maxLength ?? ""} onChange={event => update({ ...field, maxLength: event.target.value === "" ? null : Number(event.target.value) })} /></>}
+            {field.action === "truncate" && <><label htmlFor={`privacy-length-${index}`}>Maximum characters</label><input id={`privacy-length-${index}`} type="number" required min={1} max={65536} value={field.maxLength ?? ""} onChange={event => {
+              const raw = event.target.value;
+              const parsed = raw === "" ? null : Number(raw);
+              update({ ...field, maxLength: parsed !== null && Number.isFinite(parsed) ? parsed : null });
+            }} /></>}
             {field.action === "hmac" && <p className="form-help">The collector needs its own HMAC key. The example uses a temporary key, so its identifiers differ from production.</p>}
             {["allow", "alertonly", "sha256", "truncate"].includes(field.action) && <p className="form-help">This action can retain identifying information. Review the reason and intended field carefully.</p>}
             <button className="button button--secondary" type="button" onClick={() => change({ ...form, fields: form.fields.filter((_, i) => i !== index) })}>Remove field {index + 1}</button>

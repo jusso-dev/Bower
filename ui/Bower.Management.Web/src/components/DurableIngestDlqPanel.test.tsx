@@ -300,4 +300,119 @@ describe("DurableIngestDlqPanel", () => {
       justification: "Replay remaining item"
     });
   });
+
+  it("shows a filtered empty message with Clear filter when a reason filter matches zero items", async () => {
+    let dlqCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({
+            objectId: "op-1",
+            displayName: "Operator",
+            roles: ["Bower.Operator"],
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          dlqCalls += 1;
+          return respond(
+            dlqCalls === 1
+              ? sampleDlq
+              : {
+                  ...sampleDlq,
+                  deadLetterMessages: 1,
+                  reasonCounts: [{ reason: "azure-http-400-isolated", count: 1 }],
+                  items: [sampleDlq.items[0]!]
+                }
+          );
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    const filter = (await screen.findByLabelText("Filter by reason code")) as HTMLSelectElement;
+    fireEvent.change(filter, {
+      target: { value: "delivery-attempts-exhausted:destination-azure-http-503" }
+    });
+    expect(screen.getByText("privilege_escalation")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh queue/i }));
+    expect(
+      await screen.findByText("No dead-lettered messages match the selected reason filter.")
+    ).toBeTruthy();
+    expect(screen.queryByText(/No dead-lettered messages in the Azure Service Bus queue/)).toBeNull();
+    expect(filter.value).toBe("delivery-attempts-exhausted:destination-azure-http-503");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    expect(screen.getByText("authentication_failure")).toBeTruthy();
+  });
+
+  it("disables selection checkboxes and the reason filter select while replaying", async () => {
+    let resolveReplay!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return Promise.resolve(
+            respond({
+              objectId: "op-1",
+              displayName: "Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: false
+            })
+          );
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          return Promise.resolve(respond(sampleDlq));
+        }
+        if (path === "/api/durable-ingest/dead-letters/replay" && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveReplay = resolve;
+          });
+        }
+        return Promise.resolve(respond({ error: "Not found" }, 404));
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    const checkbox = (await screen.findByLabelText("Select dead letter #42")) as HTMLInputElement;
+    const filter = screen.getByLabelText("Filter by reason code") as HTMLSelectElement;
+    fireEvent.click(checkbox);
+    fireEvent.change(screen.getByLabelText("Audit justification"), {
+      target: { value: "Transient 503 resolved" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Replay selected \(1\)/i }));
+
+    await waitFor(() => {
+      expect(checkbox.disabled).toBe(true);
+      expect(filter.disabled).toBe(true);
+    });
+
+    resolveReplay(
+      respond({
+        replayed: 1,
+        skipped: 0,
+        replayedSequenceNumbers: [42],
+        auditedAtUtc: "2026-12-05T10:15:00Z"
+      })
+    );
+
+    await waitFor(() => {
+      expect(filter.disabled).toBe(false);
+    });
+  });
 });

@@ -283,6 +283,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                               <button
                                 className="button button--secondary"
                                 type="button"
+                                disabled={muteBusy}
                                 onClick={() => {
                                   setMutingId(item.id);
                                   setMuteReason("");
@@ -399,7 +400,12 @@ function count(value: number, one: string, many: string): string {
 }
 
 function formatDay(value: string): string {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(
-    new Date(value)
-  );
+  if (!value || !value.trim()) {
+    return "not reported";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(date);
 }

@@ -237,4 +237,69 @@ describe("PipelinesPage visual flow", () => {
     expect(await screen.findByText(/Live pipeline flow may be out of date/i)).toBeTruthy();
     expect(screen.queryByText(/bower tap --stale-edge-01/)).toBeNull();
   });
+
+  it("strips an optional leading UTF-8 BOM in CustomLogWorkbench parser configuration JSON", async () => {
+    let previewBody: unknown = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return json({ objectId: "u1", displayName: "Alex", roles: ["Bower.Operator"], developmentAuthentication: true });
+        }
+        if (path === "/api/pipelines/live") {
+          return json([sampleFlow]);
+        }
+        if (path === "/api/pipelines/templates") {
+          return json([]);
+        }
+        if (path === "/api/custom-logs/generate" && init?.method === "POST") {
+          return json({
+            format: "json",
+            confidence: Number.NaN,
+            rationale: ["Structured JSON records detected."],
+            schema: {
+              fields: [
+                { name: "action", type: "string", ocsfPath: "activity_name", asimField: "EventType", required: true }
+              ]
+            },
+            configuration: { version: "1.0", format: "json", fields: [] },
+            tests: [],
+            preview: { isValid: true, parsedLineCount: 1, rejectedLineCount: 0, issues: [], rows: [] }
+          });
+        }
+        if (path === "/api/custom-logs/preview" && init?.method === "POST") {
+          previewBody = JSON.parse(String(init.body));
+          return json({ isValid: true, parsedLineCount: 1, rejectedLineCount: 0, issues: [], rows: [] });
+        }
+        return json({ error: `Unexpected ${path}` }, 500);
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    fireEvent.change(await screen.findByLabelText("Sample records"), {
+      target: { value: '{"action":"login"}' }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Infer parser and schema" }));
+
+    const configEditor = (await screen.findByLabelText("Parser configuration")) as HTMLTextAreaElement;
+    expect(screen.getByText("json · 0%")).toBeTruthy();
+
+    fireEvent.change(configEditor, {
+      target: { value: '\uFEFF{"version":"1.0","format":"json","fields":[]}' }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Validate live preview" }));
+
+    expect(await screen.findByText(/Preview validated: 1 parsed, 0 rejected\./)).toBeTruthy();
+    expect(previewBody).toMatchObject({
+      configuration: { version: "1.0", format: "json", fields: [] }
+    });
+  });
 });

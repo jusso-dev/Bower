@@ -57,8 +57,10 @@ export function OverviewPage() {
         {(overview) => {
           // Reporting + degraded is every known source; unknown is the part of degraded
           // whose collector has no fresh heartbeat or is not active.
-          const totalSources = overview.sourcesReporting + overview.sourcesDegraded;
-          const unknownSources = overview.sourcesUnknown ?? 0;
+          const sourcesReporting = Number.isFinite(overview.sourcesReporting) ? overview.sourcesReporting : 0;
+          const sourcesDegraded = Number.isFinite(overview.sourcesDegraded) ? overview.sourcesDegraded : 0;
+          const totalSources = sourcesReporting + sourcesDegraded;
+          const unknownSources = Number.isFinite(overview.sourcesUnknown) ? overview.sourcesUnknown! : 0;
           const privacyExceptions = overview.privacyProfileExceptions ?? [];
           return (
             <>
@@ -101,12 +103,12 @@ export function OverviewPage() {
                   <h2>Source coverage</h2>
                   <CoverageRow
                     label="Reporting"
-                    value={overview.sourcesReporting}
+                    value={sourcesReporting}
                     total={totalSources}
                   />
                   <CoverageRow
                     label="Degraded"
-                    value={Math.max(0, overview.sourcesDegraded - unknownSources)}
+                    value={Math.max(0, sourcesDegraded - unknownSources)}
                     total={totalSources}
                     tone="warning"
                   />

@@ -90,7 +90,7 @@ export function SourcePreviewView({ preview }: { preview: SourceSetupPreview }) 
 
 function pretty(json: string) {
   try {
-    return JSON.stringify(JSON.parse(json), null, 2);
+    return JSON.stringify(JSON.parse(json.replace(/^\uFEFF/, "")), null, 2);
   } catch {
     return json;
   }

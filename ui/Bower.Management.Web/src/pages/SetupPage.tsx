@@ -101,7 +101,8 @@ export function SetupPage() {
       <ResourceState loading={setup.loading} error={setup.error} data={setup.data} onRetry={() => void setup.reload()}>
         {(status) => {
           const current = selected ?? firstUnfinished(status.steps);
-          const index = status.steps.findIndex((item) => item.id === current);
+          const foundIndex = status.steps.findIndex((item) => item.id === current);
+          const index = foundIndex >= 0 ? foundIndex : 0;
           const step = status.steps[index];
           const previous = status.steps[index - 1];
           const next = status.steps[index + 1];
@@ -111,6 +112,7 @@ export function SetupPage() {
               <button className="button button--secondary" type="button" onClick={() => void setup.reload()}>Refresh setup progress</button>
             </>;
           }
+          const stepTitle = stepCopy[step.id]?.title ?? step.id;
           return (
             <>
               {!status.canChange && (
@@ -125,10 +127,10 @@ export function SetupPage() {
               <div className="setup-layout">
                 <Stepper
                   label="Setup steps"
-                  current={current}
+                  current={step.id}
                   steps={status.steps.map((item) => ({
                     id: item.id,
-                    title: stepCopy[item.id].title,
+                    title: stepCopy[item.id]?.title ?? item.id,
                     state: item.state
                   }))}
                   onSelect={(id) => setSelected(id as SetupStepId)}
@@ -137,12 +139,12 @@ export function SetupPage() {
                   id={step.id}
                   number={index + 1}
                   total={status.steps.length}
-                  title={stepCopy[step.id].title}
+                  title={stepTitle}
                   state={step.state}
                   stateLabel={stateLabel(step, status.latestRun)}
-                  why={stepCopy[step.id].why}
+                  why={stepCopy[step.id]?.why ?? ""}
                 >
-                  <CheckList label={`${stepCopy[step.id].title} checks`} checks={step.checks} />
+                  <CheckList label={`${stepTitle} checks`} checks={step.checks} />
                   <UpdatedLine step={step} />
                   <StepBody step={step} status={status} onChanged={revalidate} />
                   <div className="button-row guided-step__nav">
@@ -209,7 +211,7 @@ function useAnnouncement(status: SetupStatus | null): string {
     for (const step of status.steps) {
       const old = before.steps.find((item) => item.id === step.id);
       if (old && old.state !== step.state) {
-        parts.push(`${stepCopy[step.id].title}: ${announcedStates[step.state]}.`);
+        parts.push(`${stepCopy[step.id]?.title ?? step.id}: ${announcedStates[step.state] ?? step.state}.`);
       }
     }
     if (parts.length) {

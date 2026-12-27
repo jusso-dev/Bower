@@ -344,6 +344,59 @@ describe("Setup page", () => {
     expect(await screen.findByText(/Could not refresh setup progress/i)).toBeTruthy();
     expect(screen.getByRole("region", { name: "Choose where events go" })).toBeTruthy();
   });
+
+  it("handles unknown step IDs and states from a newer API without crashing", async () => {
+    const unknownInitial: SetupStatus = {
+      ...baseStatus,
+      steps: [
+        {
+          id: "future-step" as SetupStepId,
+          state: "verifying" as SetupStep["state"],
+          checks: [],
+          updatedBy: null,
+          updatedAt: null
+        }
+      ]
+    };
+    const unknownUpdated: SetupStatus = {
+      ...baseStatus,
+      steps: [
+        {
+          id: "future-step" as SetupStepId,
+          state: "complete",
+          checks: [],
+          updatedBy: null,
+          updatedAt: null
+        }
+      ]
+    };
+    stubSetup([unknownInitial, unknownUpdated]);
+    renderSetup();
+
+    const step = await screen.findByRole("region", { name: "future-step" });
+    expect(within(step).getByText("verifying")).toBeTruthy();
+    expect(within(step).queryByText("Why this matters:")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+    await waitFor(() => expect(liveRegion().textContent).toContain("future-step: Done."));
+  });
+
+  it("falls back to the first step when the selected step disappears on refresh", async () => {
+    const narrowed: SetupStatus = {
+      ...baseStatus,
+      steps: steps({}).filter((step) => step.id === "sign-in" || step.id === "entra")
+    };
+    stubSetup([baseStatus, narrowed]);
+    renderSetup("/setup?step=proof");
+
+    expect(await screen.findByRole("region", { name: "See proof it arrived" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+    expect(await screen.findByRole("region", { name: "Sign in" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "No setup steps available" })).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Setup steps" });
+    expect(within(nav).getByRole("button", { name: /Step 1: Sign in/ }).getAttribute("aria-current")).toBe("step");
+  });
 });
 
 function liveRegion(): HTMLElement {

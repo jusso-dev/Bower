@@ -215,10 +215,11 @@ export function Metric({
   value: number;
   tone?: "warning" | "danger";
 }) {
+  const safeValue = Number.isFinite(value) ? value : 0;
   return (
     <div className={`metric${tone ? ` metric--${tone}` : ""}`}>
       <span>{label}</span>
-      <strong>{value.toLocaleString()}</strong>
+      <strong>{safeValue.toLocaleString()}</strong>
     </div>
   );
 }
@@ -234,12 +235,16 @@ export function CoverageRow({
   total: number;
   tone?: "warning";
 }) {
-  const percent = total > 0 ? Math.min(100, Math.max(0, Math.round((value / total) * 100))) : 0;
+  const safeValue = Number.isFinite(value) ? value : 0;
+  const percent =
+    Number.isFinite(value) && Number.isFinite(total) && total > 0
+      ? Math.min(100, Math.max(0, Math.round((value / total) * 100)))
+      : 0;
   return (
     <div className={`coverage-row${tone ? " coverage-row--warning" : ""}`}>
       <div>
         <span>{label}</span>
-        <strong>{value.toLocaleString()}</strong>
+        <strong>{safeValue.toLocaleString()}</strong>
       </div>
       <progress max={100} value={percent} aria-label={`${label}: ${percent}%`} />
     </div>

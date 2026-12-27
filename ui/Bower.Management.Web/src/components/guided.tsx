@@ -33,11 +33,11 @@ const stateIcons: Record<GuidedState, typeof CheckCircle2> = {
 
 /** A plain-language status: "Done", "Needs attention"… `label` overrides the words, not the tone. */
 export function PlainStatus({ state, label }: { state: GuidedState; label?: string }) {
-  const Icon = stateIcons[state];
+  const Icon = stateIcons[state] ?? CircleDashed;
   return (
     <span className={`plain-status plain-status--${state}`}>
       <Icon aria-hidden="true" />
-      {label ?? stateLabels[state]}
+      {label ?? stateLabels[state] ?? state}
     </span>
   );
 }
@@ -139,7 +139,7 @@ export function GuidedStep({
         <PlainStatus state={state} label={stateLabel} />
       </header>
       <div className="guided-step__body">
-        <WhyItMatters>{why}</WhyItMatters>
+        {why && <WhyItMatters>{why}</WhyItMatters>}
         {children}
       </div>
     </section>
@@ -169,11 +169,11 @@ const lightIcons: Record<HomeState, typeof CheckCircle2> = {
 
 /** A traffic light: "All good", "Needs a look" or "Needs action now", always words plus an icon shape. */
 export function TrafficLight({ state }: { state: HomeState }) {
-  const Icon = lightIcons[state];
+  const Icon = lightIcons[state] ?? CircleDashed;
   return (
     <span className={`traffic-light traffic-light--${state}`}>
       <Icon aria-hidden="true" />
-      {lightLabels[state]}
+      {lightLabels[state] ?? state}
     </span>
   );
 }
@@ -200,13 +200,13 @@ export function CheckList({ label, checks }: { label: string; checks: GuidedChec
   return (
     <ul className="check-list" aria-label={label}>
       {checks.map((check) => {
-        const Icon = checkIcons[check.state];
+        const Icon = checkIcons[check.state] ?? CircleDashed;
         return (
           <li key={check.id} className={`check-list__item check-list__item--${check.state}`}>
             <Icon aria-hidden="true" />
             <div>
               <p>
-                <span className="visually-hidden">{checkLabels[check.state]}: </span>
+                <span className="visually-hidden">{checkLabels[check.state] ?? check.state}: </span>
                 {check.message}
               </p>
               {check.fix && check.state !== "pass" && (

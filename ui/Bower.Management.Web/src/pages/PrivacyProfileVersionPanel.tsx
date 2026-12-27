@@ -294,6 +294,8 @@ function AssignSection({
   }
 
   const eligible = (collectors ?? []).filter((collector) => collector.status !== "Revoked");
+  const eligibleIds = new Set(eligible.map((collector) => collector.id));
+  const activeSelected = selected.filter((collectorId) => eligibleIds.has(collectorId));
 
   async function assign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -301,7 +303,7 @@ function AssignSection({
       return;
     }
     const trimmed = reason.trim();
-    if (!selected.length) {
+    if (!activeSelected.length) {
       setError("Select at least one collector.");
       return;
     }
@@ -315,7 +317,7 @@ function AssignSection({
     onResults([]);
     const outcome: AssignResult[] = [];
     try {
-      for (const collectorId of selected) {
+      for (const collectorId of activeSelected) {
         try {
           await api<Collector>(
             `/api/collectors/${encodeURIComponent(collectorId)}/privacy-profile`,
@@ -367,7 +369,8 @@ function AssignSection({
             <label key={collector.id}>
               <input
                 type="checkbox"
-                checked={selected.includes(collector.id)}
+                checked={activeSelected.includes(collector.id)}
+                disabled={busy}
                 onChange={(event) =>
                   setSelected((current) =>
                     event.target.checked

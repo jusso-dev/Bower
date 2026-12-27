@@ -347,6 +347,7 @@ function ClearAssignmentForm({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const clearInFlight = useRef(false);
 
   if (!assigned.length) {
     return null;
@@ -355,11 +356,15 @@ function ClearAssignmentForm({
 
   async function clear(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (clearInFlight.current) {
+      return;
+    }
     const trimmed = reason.trim();
     if (!trimmed) {
       setError("Enter a reason before clearing.");
       return;
     }
+    clearInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -374,6 +379,7 @@ function ClearAssignmentForm({
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Clearing failed.");
     } finally {
+      clearInFlight.current = false;
       setBusy(false);
     }
   }
@@ -394,6 +400,7 @@ function ClearAssignmentForm({
       <select
         id="privacy-clear-collector"
         value={target.id}
+        disabled={busy}
         onChange={(event) => setCollectorId(event.target.value)}
       >
         {assigned.map((collector) => (

@@ -68,7 +68,7 @@ const decisionOptions = [
 
 function formatJsonSafely(raw: string): string {
   try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
+    return JSON.stringify(JSON.parse(raw.replace(/^\uFEFF/, "")), null, 2);
   } catch {
     return raw;
   }
@@ -92,6 +92,7 @@ export function PoliciesPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const refreshInFlight = useRef(false);
   const previewInFlight = useRef(false);
+  const templateRevision = useRef(0);
 
   async function refreshTemplates() {
     if (refreshInFlight.current) {
@@ -183,6 +184,7 @@ export function PoliciesPage() {
         return;
       }
     }
+    const requestRevision = templateRevision.current;
     previewInFlight.current = true;
     setBusy(true);
     setError(null);
@@ -192,6 +194,9 @@ export function PoliciesPage() {
         method: "POST",
         body: JSON.stringify({ content: baselineContent, form })
       });
+      if (requestRevision !== templateRevision.current) {
+        return;
+      }
       setResult(next);
       if (next.valid) {
         setForm(next.form);
@@ -203,10 +208,14 @@ export function PoliciesPage() {
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Policy check failed.");
+      if (requestRevision === templateRevision.current) {
+        setError(err instanceof Error ? err.message : "Policy check failed.");
+      }
     } finally {
       previewInFlight.current = false;
-      setBusy(false);
+      if (requestRevision === templateRevision.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -277,14 +286,19 @@ export function PoliciesPage() {
               <select
                 id="policy-template-select"
                 value={selectedTemplateId}
+                disabled={busy}
                 onChange={(event) => {
                   const chosen = items.find((item) => item.id === event.target.value);
                   if (chosen) {
+                    templateRevision.current += 1;
                     setSelectedTemplateId(chosen.id);
                     setBaselineContent(chosen.content);
                   }
                 }}
               >
+                {selectedTemplateId && !items.some((item) => item.id === selectedTemplateId) && (
+                  <option value={selectedTemplateId}>{selectedTemplateId} (unavailable)</option>
+                )}
                 {items.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.title}

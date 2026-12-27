@@ -246,4 +246,108 @@ describe("PacksPage", () => {
     expect(notice.getAttribute("role")).toBe("status");
     expect(screen.getByText("Linux SSH Gateway")).toBeTruthy();
   });
+
+  it("falls back to an available collector group if the chosen group disappears on refresh", async () => {
+    let packFetches = 0;
+    let submittedEnvironment: string | null = null;
+    fetchMock.mockImplementation((input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/access/me")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              objectId: "op-1",
+              displayName: "Alex Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: true
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      if (url.endsWith("/api/packs")) {
+        packFetches += 1;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify(
+              packFetches === 1
+                ? {
+                    ...galleryFixture,
+                    groups: [
+                      { environment: "production", eligibleCollectors: 2, collectorIds: ["col-prod-1", "col-prod-2"] },
+                      { environment: "staging", eligibleCollectors: 1, collectorIds: ["col-stg-1"] }
+                    ]
+                  }
+                : {
+                    ...galleryFixture,
+                    groups: [{ environment: "staging", eligibleCollectors: 1, collectorIds: ["col-stg-1"] }]
+                  }
+            ),
+            { status: 200 }
+          )
+        );
+      }
+      if (url.endsWith("/api/packs/install-requests") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { targetEnvironment: string };
+        submittedEnvironment = body.targetEnvironment;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "1".repeat(32),
+              packId: "linux-ssh-gateway",
+              packVersion: "1.0.0",
+              packName: "Linux SSH Gateway",
+              packHash: "abcdef0123456789abcdef0123456789",
+              signedByKeyId: "key-prod-1",
+              targetEnvironment: body.targetEnvironment,
+              targetCollectorId: null,
+              status: "pending-review",
+              diff: {
+                packId: "linux-ssh-gateway",
+                packVersion: "1.0.0",
+                packHash: "abcdef0123456789abcdef0123456789",
+                eventTypesAdded: ["auth.ssh.failed"],
+                policyChanges: [],
+                affectedCollectors: []
+              },
+              reason: "Stage rollout",
+              requestedByObjectId: "op-1",
+              requestedByName: "Alex Operator",
+              requestedAt: "2026-11-22T00:00:00Z",
+              reviewerName: null,
+              reviewedAt: null,
+              reviewReason: null
+            }),
+            { status: 201 }
+          )
+        );
+      }
+      if (url.endsWith("/api/packs/install-requests")) {
+        return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+      }
+      return Promise.resolve(new Response("Not found", { status: 404 }));
+    });
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/packs"]}>
+          <App />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Install to group" }));
+    const groupSelect = screen.getByLabelText("Collector group") as HTMLSelectElement;
+    expect(groupSelect.value).toBe("production");
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(groupSelect.value).toBe("staging"));
+
+    fireEvent.change(screen.getByLabelText("Reason for change"), {
+      target: { value: "Stage rollout" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+
+    await waitFor(() => expect(submittedEnvironment).toBe("staging"));
+  });
 });

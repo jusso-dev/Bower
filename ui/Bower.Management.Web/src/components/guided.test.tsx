@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CheckList, GuidedStep, PlainStatus, Stepper } from "./guided";
+import { CheckList, GuidedStep, PlainStatus, Stepper, TrafficLight } from "./guided";
+import type { GuidedCheck, GuidedState, HomeState } from "../types";
 
 afterEach(cleanup);
 
@@ -88,5 +89,22 @@ describe("guided primitives", () => {
     expect(within(list).getByText("Problem:")).toBeTruthy();
     expect(within(list).getByText("Give the identity Reader.")).toBeTruthy();
     expect(within(list).queryByText("Ignored for passing checks.")).toBeNull();
+  });
+
+  it("renders fallback labels and icons for unknown API states and hides empty why copy", () => {
+    render(
+      <GuidedStep id="custom" number={1} total={1} title="Future step" state={"verifying" as GuidedState} why="">
+        <TrafficLight state={"blue" as HomeState} />
+        <CheckList
+          label="Future checks"
+          checks={[{ id: "c1", state: "unknown-check" as GuidedCheck["state"], message: "Checked.", fix: null }]}
+        />
+      </GuidedStep>
+    );
+
+    expect(screen.getByText("verifying")).toBeTruthy();
+    expect(screen.getByText("blue")).toBeTruthy();
+    expect(screen.getByText("unknown-check:")).toBeTruthy();
+    expect(screen.queryByText("Why this matters:")).toBeNull();
   });
 });

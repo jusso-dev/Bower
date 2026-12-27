@@ -299,6 +299,21 @@ describe("Overview page", () => {
     expect(screen.getByText("No fleet exceptions")).toBeTruthy();
     expect(attempts).toBe(2);
   });
+
+  it("guards source coverage progress bars against missing or non-finite counts", async () => {
+    stubOverview({
+      ...healthyOverview,
+      sourcesReporting: Number.NaN,
+      sourcesDegraded: Number.NaN,
+      sourcesUnknown: Number.NaN
+    });
+    renderApp();
+
+    const reporting = await screen.findByRole("progressbar", { name: "Reporting: 0%" });
+    expect(reporting.getAttribute("value")).toBe("0");
+    expect(screen.getByRole("progressbar", { name: "Degraded: 0%" }).getAttribute("value")).toBe("0");
+    expect(screen.getByRole("progressbar", { name: "Unknown: 0%" }).getAttribute("value")).toBe("0");
+  });
 });
 
 function renderApp() {
