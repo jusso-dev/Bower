@@ -32,8 +32,10 @@ public sealed partial class ManagementHeartbeatJob(
     WindowsEventLogSource? windowsEventLog = null,
     WecRuntimeStatusTracker? wecRuntime = null,
     CrashRecoveryState? crashRecovery = null,
-    PolicyBundleHolder? bundleHolder = null)
+    PolicyBundleHolder? bundleHolder = null,
+    TimeProvider? clock = null)
 {
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
     private PolicyBundle ActiveBundle => bundleHolder?.CurrentBundle ?? bundle;
     public const string Id = "management-heartbeat";
     public const string HttpClientName = "bower-management";
@@ -98,7 +100,7 @@ public sealed partial class ManagementHeartbeatJob(
         HttpClient client = httpClientFactory.CreateClient(HttpClientName);
 
         QueueSnapshot snapshot = await eventStore.GetSnapshotAsync(cancellationToken);
-        DateTimeOffset now = DateTimeOffset.UtcNow;
+        DateTimeOffset now = time.GetUtcNow();
         // A busy or full volume omits the storage block instead of failing the heartbeat.
         Bower.Persistence.QueuePageUsage? pages = await QueueStorageStatus.TryReadPagesAsync(eventStore, cancellationToken);
         QueueStorageStatus? storage = await QueueStorageStatus.TryCaptureAsync(
@@ -169,9 +171,10 @@ public sealed partial class ManagementHeartbeatJob(
                     sources,
                     outputs),
                 CollectorJsonContext.Default.CollectorRegistration));
-        using (CancellationTokenSource registerExchange = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        using (CancellationTokenSource registerTimer = new(ExchangeTimeout, time))
+        using (CancellationTokenSource registerExchange = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, registerTimer.Token))
         {
-            registerExchange.CancelAfter(ExchangeTimeout);
             try
             {
                 using HttpResponseMessage registered = await client.SendAsync(
@@ -225,8 +228,9 @@ public sealed partial class ManagementHeartbeatJob(
                 CollectorJsonContext.Default.CollectorHeartbeat));
         // One budget for the whole exchange, body included: a stalled body cannot hold the
         // job (and so every later heartbeat) forever.
-        using CancellationTokenSource exchange = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        exchange.CancelAfter(ExchangeTimeout);
+        using CancellationTokenSource exchangeTimer = new(ExchangeTimeout, time);
+        using CancellationTokenSource exchange = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, exchangeTimer.Token);
         try
         {
             using HttpResponseMessage response = await client.SendAsync(

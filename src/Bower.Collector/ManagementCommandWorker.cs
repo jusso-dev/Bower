@@ -74,7 +74,13 @@ public sealed partial class ManagementCommandProcessor(
                 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
                     ? body.AsSpan(3)
                     : body;
-            response = body.Length == 0
+            if (payload.Length > MaximumResponseBytes)
+            {
+                LogResponseTooLarge(logger);
+                return;
+            }
+
+            response = payload.Length == 0
                 ? null
                 : JsonSerializer.Deserialize(payload, CollectorJsonContext.Default.ManagementHeartbeatResponse);
         }
@@ -167,9 +173,9 @@ public sealed partial class ManagementCommandProcessor(
         Message = "BOWER_MANAGEMENT_COMMAND_TRUSTED_KEYS ({Count} file(s)) must all be readable ECDSA P-256 public key PEM files ({ExceptionType}); management commands are disabled.")]
     private static partial void LogTrustedKeysInvalid(ILogger logger, int count, string exceptionType);
 
-    /// <summary>Null when the body exceeds <see cref="MaximumResponseBytes"/>.</summary>
+    /// <summary>Null when the body exceeds <see cref="MaximumResponseBytes"/> (plus optional 3-byte UTF-8 BOM).</summary>
     private static Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken) =>
-        Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, MaximumResponseBytes, cancellationToken);
+        Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, MaximumResponseBytes + 3, cancellationToken);
 
     [LoggerMessage(
         EventId = 1301,

@@ -119,13 +119,14 @@ public static partial class CollectorSettingsFile
             {
                 VerifyTrusted(full);
             }
-            if (stream.Length > MaximumBytes)
+            const long maximumRawBytes = MaximumBytes + 3;
+            if (stream.Length > maximumRawBytes)
             {
                 throw new InvalidOperationException($"{Variable} exceeds {MaximumBytes} bytes.");
             }
             // Length can change after it is checked. Bound the actual read as well, so
             // a concurrent writer cannot cause unbounded allocation.
-            byte[] bytes = new byte[MaximumBytes + 1];
+            byte[] bytes = new byte[maximumRawBytes + 1];
             try
             {
                 int count = 0;
@@ -135,13 +136,16 @@ public static partial class CollectorSettingsFile
                     if (readCount == 0) break;
                     count += readCount;
                 }
-                if (count > MaximumBytes)
+                if (count > maximumRawBytes)
                 {
                     throw new InvalidOperationException($"{Variable} exceeds {MaximumBytes} bytes.");
                 }
-                using MemoryStream bounded = new(bytes, 0, count, writable: false);
-                using StreamReader reader = new(bounded, StrictUtf8, detectEncodingFromByteOrderMarks: true);
-                content = reader.ReadToEnd();
+                int offset = count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+                if (count - offset > MaximumBytes)
+                {
+                    throw new InvalidOperationException($"{Variable} exceeds {MaximumBytes} bytes.");
+                }
+                content = StrictUtf8.GetString(bytes, offset, count - offset);
             }
             finally
             {

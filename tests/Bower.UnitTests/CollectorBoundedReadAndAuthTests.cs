@@ -757,6 +757,236 @@ public sealed class CollectorBoundedReadAndAuthTests
         Assert.Equal(0, tap.Snapshot().FramesDropped);
     }
 
+    [Fact]
+    public async Task CollectorJobsAndCaches_EnforceExactPostBomLimits_AndDriveBodyTimeoutsFromClock()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 12, 27, 14, 0, 0, TimeSpan.Zero);
+        using TemporaryDirectory directory = new();
+
+        // 1. CollectorSettingsFile.Load accepts exact MaximumBytes with 3-byte UTF-8 BOM.
+        string envDir = Path.Combine(directory.Path, "env-bom");
+        Directory.CreateDirectory(envDir);
+        string envPath = Path.Combine(envDir, "bower.env");
+        string envPrefix = "BOWER_OUTPUT=none\n#";
+        byte[] exactBomEnv = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(envPrefix + new string('a', (int)CollectorSettingsFile.MaximumBytes - envPrefix.Length))];
+        File.WriteAllBytes(envPath, exactBomEnv);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(envDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.SetUnixFileMode(envPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        Dictionary<string, string>? parsedEnv = CollectorSettingsFile.Load(envPath);
+        Assert.NotNull(parsedEnv);
+        Assert.Equal("none", parsedEnv["BOWER_OUTPUT"]);
+        File.WriteAllBytes(envPath, [.. exactBomEnv, (byte)'x']);
+        Assert.Throws<InvalidOperationException>(() => CollectorSettingsFile.Load(envPath));
+
+        // 2. ManagementCredentialStore.Load accepts exact MaximumCredentialFileBytes with 3-byte BOM.
+        string credDir = Path.Combine(directory.Path, "cred-exact");
+        Directory.CreateDirectory(credDir);
+        string credJson = """{"schemaVersion":1,"collectorId":"edge-exact","credentialId":null,"privateKeyPem":null,"expiresAt":null,"pendingPrivateKeyPem":null,"consumedTokenSha256":null,"refusedTokenSha256":null}""";
+        byte[] exactBomCred = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(credJson + new string(' ', ManagementCredentialStore.MaximumCredentialFileBytes - credJson.Length))];
+        string credFile = Path.Combine(credDir, ManagementCredentialStore.FileName);
+        File.WriteAllBytes(credFile, exactBomCred);
+        ManagementCredentialStore credStore = new(credDir);
+        Assert.Equal("edge-exact", credStore.Load()?.CollectorId);
+        File.WriteAllBytes(credFile, [.. exactBomCred, (byte)' ']);
+        Assert.Null(credStore.Load());
+
+        // 3. ManagedPrivacyProfileCache.LoadVerified accepts exact MaximumDocumentBytes with 3-byte BOM.
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string keyPath = Path.Combine(directory.Path, "privacy-pub.pem");
+        File.WriteAllText(keyPath, publicPem);
+        byte[] signedPayload = ManagedPrivacyProfileCache.SignedBytes(
+            "edge-01", 1, VerifiedManagedPrivacyProfile.Cleared, null, null, null, null, null, "2026-12-27T00:00:00.0000000Z");
+        DetachedSignature sig = DetachedSigner.Sign(signedPayload, privatePem);
+        JsonObject doc = new()
+        {
+            ["collectorId"] = "edge-01",
+            ["assignmentRevision"] = 1,
+            ["action"] = VerifiedManagedPrivacyProfile.Cleared,
+            ["issuedAt"] = "2026-12-27T00:00:00.0000000Z",
+            ["signature"] = new JsonObject { ["algorithm"] = sig.Algorithm, ["keyId"] = sig.KeyId, ["value"] = sig.Value }
+        };
+        string docText = doc.ToJsonString();
+        byte[] exactBomProfile = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(docText + new string(' ', ManagedPrivacyProfileCache.MaximumDocumentBytes - Encoding.UTF8.GetByteCount(docText)))];
+        CollectorSettings cacheSettings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "queue.db"),
+            PolicyDirectory = "policies",
+            CollectorId = "edge-01",
+            ManagementEndpoint = new Uri("https://management.example.test/"),
+            ManagementScope = "api://bower/.default",
+            ManagedPrivacyTrustedKeyFiles = [keyPath],
+            ManagementCommandTrustedKeyFiles = [keyPath]
+        };
+        Directory.CreateDirectory(cacheSettings.ManagedPrivacyCacheDirectory);
+        File.WriteAllBytes(ManagedPrivacyProfileCache.CachePath(cacheSettings), exactBomProfile);
+        VerifiedManagedPrivacyProfile? loadedProfile = ManagedPrivacyProfileCache.LoadVerified(cacheSettings, null);
+        Assert.NotNull(loadedProfile);
+        Assert.True(loadedProfile.IsCleared);
+
+        // 4. ManagedPrivacyProfileJob accepts exact MaximumDocumentBytes with 3-byte BOM and drives body timeout from TimeProvider.
+        using HttpClient profileOkClient = new(new StaticBytesOkHandler(exactBomProfile)) { BaseAddress = cacheSettings.ManagementEndpoint };
+        PolicyBundle bundle = new([], [], PrivacyPolicy.CreateDefault(), null, "sha256:empty");
+        ManagedPrivacyProfileJob okProfileJob = new(
+            new StaticHttpClientFactory(profileOkClient),
+            new StaticTokenCredential("synthetic-valid-token"),
+            cacheSettings,
+            bundle,
+            ManagedPrivacyProfileState.Local,
+            new DummyApplicationLifetime(),
+            NullLogger<ManagedPrivacyProfileJob>.Instance,
+            clock: new FakeClock(now));
+        await okProfileJob.RunAsync(ct);
+
+        ManualTimeProvider profileClock = new(now);
+        StallingBodyOkHandler profileStall = new();
+        using HttpClient profileStallClient = new(profileStall) { BaseAddress = cacheSettings.ManagementEndpoint };
+        ManagedPrivacyProfileJob stallProfileJob = new(
+            new StaticHttpClientFactory(profileStallClient),
+            new StaticTokenCredential("synthetic-valid-token"),
+            cacheSettings,
+            bundle,
+            ManagedPrivacyProfileState.Local,
+            new DummyApplicationLifetime(),
+            NullLogger<ManagedPrivacyProfileJob>.Instance,
+            clock: profileClock);
+        Task stallProfileTask = stallProfileJob.RunAsync(ct);
+        await profileStall.WaitForReadStartAsync(1, ct);
+        profileClock.Advance(TimeSpan.FromSeconds(16));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stallProfileTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // 5. ManagementCommandProcessor handles BOM-only and exact-limit BOM-prefixed heartbeat responses.
+        ManagementCommandLedger ledger = new(Path.Combine(directory.Path, "cmd-ledger"), new FakeClock(now));
+        ManagementCommandProcessor processor = new(
+            cacheSettings, ledger, new ManagementCommandInbox(), new FakeClock(now), NullLogger<ManagementCommandProcessor>.Instance);
+        await processor.HandleResponseAsync(new ByteArrayContent([0xEF, 0xBB, 0xBF]), [], ct);
+        string hbJson = """{"schemaVersion":2,"collectorId":"edge-01","status":"Active","commands":[],"acknowledgedResults":[]}""";
+        byte[] exactBomHb = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(hbJson + new string(' ', ManagementCommandProcessor.MaximumResponseBytes - hbJson.Length))];
+        await processor.HandleResponseAsync(new ByteArrayContent(exactBomHb), [], ct);
+
+        // 6. ManagedEndpointControlSyncJob drives 15s response-body timeout from injected TimeProvider.
+        ManualTimeProvider manualClock = new(now);
+        StallingBodyOkHandler stalling = new();
+        using HttpClient stallingClient = new(stalling) { BaseAddress = cacheSettings.ManagementEndpoint };
+        ManagedEndpointControlSyncJob syncJob = new(
+            new StaticHttpClientFactory(stallingClient),
+            new StaticTokenCredential("synthetic-valid-token"),
+            cacheSettings,
+            new ProducerAuthorizationHolder(ProducerAuthorization.FromJson(null), manualClock),
+            new CollectorIntakeGate(manualClock),
+            manualClock,
+            NullLogger<ManagedEndpointControlSyncJob>.Instance);
+        Task syncTask = syncJob.RunAsync(ct);
+        await stalling.WaitForReadStartAsync(1, ct);
+        manualClock.Advance(TimeSpan.FromSeconds(16));
+        await stalling.WaitForReadStartAsync(2, ct);
+        manualClock.Advance(TimeSpan.FromSeconds(16));
+        await syncTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(2, stalling.ReadCount);
+
+        // 7. ManagementHeartbeatJob drives exchange timeout from injected TimeProvider.
+        SqliteEventStore hbStore = new(cacheSettings.QueuePath, 10_000_000, new FakeClock(now));
+        await hbStore.InitializeAsync(ct);
+        ManualTimeProvider hbClock = new(now);
+        StallingBodyOkHandler hbStall = new();
+        using HttpClient hbStallClient = new(hbStall) { BaseAddress = cacheSettings.ManagementEndpoint };
+        ManagementHeartbeatJob hbJob = new(
+            new StaticHttpClientFactory(hbStallClient),
+            new StaticTokenCredential("synthetic-valid-token"),
+            hbStore,
+            new BackgroundJobCatalog(new RecurringJobRegistry()),
+            cacheSettings,
+            bundle,
+            NullLogger<ManagementHeartbeatJob>.Instance,
+            exchangeTimeout: TimeSpan.FromSeconds(15),
+            clock: hbClock);
+        Task hbTask = hbJob.RunAsync(ct);
+        await hbStall.WaitForReadStartAsync(1, ct);
+        hbClock.Advance(TimeSpan.FromSeconds(16));
+        await hbStall.WaitForReadStartAsync(2, ct);
+        hbClock.Advance(TimeSpan.FromSeconds(16));
+        await hbTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(2, hbStall.ReadCount);
+    }
+
+    private sealed class StaticBytesOkHandler(byte[] body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(body)
+            });
+    }
+
+    private sealed class StallingBodyOkHandler : HttpMessageHandler
+    {
+        private readonly Lock gate = new();
+        private readonly List<TaskCompletionSource> waiters = [];
+        private int readCount;
+
+        public int ReadCount => Volatile.Read(ref readCount);
+
+        public Task WaitForReadStartAsync(int expectedCount, CancellationToken cancellationToken)
+        {
+            lock (gate)
+            {
+                if (readCount >= expectedCount)
+                {
+                    return Task.CompletedTask;
+                }
+
+                TaskCompletionSource tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                waiters.Add(tcs);
+                return tcs.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            }
+        }
+
+        internal void NotifyReadStarted()
+        {
+            lock (gate)
+            {
+                readCount++;
+                foreach (TaskCompletionSource tcs in waiters)
+                {
+                    tcs.TrySetResult();
+                }
+
+                waiters.Clear();
+            }
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new HangingReadStream(this))
+            });
+
+        private sealed class HangingReadStream(StallingBodyOkHandler owner) : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                owner.NotifyReadStarted();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return 0;
+            }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+
     private sealed class CountingStatusHandler(HttpStatusCode statusCode) : HttpMessageHandler
     {
         public int RequestCount { get; private set; }

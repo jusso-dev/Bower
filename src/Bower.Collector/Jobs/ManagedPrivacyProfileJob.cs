@@ -30,8 +30,10 @@ public sealed partial class ManagedPrivacyProfileJob(
     ManagedPrivacyProfileState state,
     IHostApplicationLifetime lifetime,
     ILogger<ManagedPrivacyProfileJob> logger,
-    PolicyBundleHolder? bundleHolder = null)
+    PolicyBundleHolder? bundleHolder = null,
+    TimeProvider? clock = null)
 {
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
     public const string Id = "managed-privacy-profile";
 
     /// <summary>EX_TEMPFAIL: a deliberate restart to apply a new privacy profile.</summary>
@@ -88,9 +90,10 @@ public sealed partial class ManagedPrivacyProfileJob(
                 case HttpStatusCode.OK:
                     // HttpClient.Timeout stops at ResponseHeadersRead; bound body reads too.
                     byte[] document;
-                    using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                    using (CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), time))
+                    using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(
+                        cancellationToken, timer.Token))
                     {
-                        bodyTimeout.CancelAfter(TimeSpan.FromSeconds(15));
                         try
                         {
                             document = await ReadBoundedAsync(response.Content, bodyTimeout.Token);
@@ -228,10 +231,11 @@ public sealed partial class ManagedPrivacyProfileJob(
         lifetime.StopApplication();
     }
 
-    private static async Task TryDrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
+    private async Task TryDrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
     {
-        using CancellationTokenSource drainTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        drainTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), time);
+        using CancellationTokenSource drainTimeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, timer.Token);
         try
         {
             await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(content, 16 * 1024, drainTimeout.Token);
@@ -245,7 +249,7 @@ public sealed partial class ManagedPrivacyProfileJob(
 
     private static async Task<byte[]> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken) =>
         await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-            content, ManagedPrivacyProfileCache.MaximumDocumentBytes, cancellationToken)
+            content, ManagedPrivacyProfileCache.MaximumDocumentBytes + 3, cancellationToken)
         ?? throw new ManagedPrivacyProfileException("Managed privacy profile document is too large.");
 
     [LoggerMessage(

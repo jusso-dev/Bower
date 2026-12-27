@@ -96,7 +96,7 @@ public sealed class ManagementCredentialStore(string directory)
                 return null;
             }
 
-            byte[]? bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumCredentialFileBytes);
+            byte[]? bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumCredentialFileBytes + 3);
             if (bytes is null)
             {
                 return null;
@@ -108,6 +108,11 @@ public sealed class ManagementCredentialStore(string directory)
                 if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
                 {
                     span = span[3..];
+                }
+
+                if (span.IsEmpty || span.Length > MaximumCredentialFileBytes)
+                {
+                    return null;
                 }
 
                 ManagementCredentialState? state = JsonSerializer.Deserialize(
@@ -447,10 +452,11 @@ public sealed partial class ManagementEnrolment(
         }
     }
 
-    private static async Task TryDrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
+    private async Task TryDrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
     {
-        using CancellationTokenSource drainTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        drainTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), clock);
+        using CancellationTokenSource drainTimeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, timer.Token);
         try
         {
             await HttpGuardHelpers.DrainBoundedAsync(content, MaximumResponseBytes, drainTimeout.Token);
@@ -566,26 +572,28 @@ public sealed partial class ManagementEnrolment(
     }
 
     /// <summary>The issued credential, which must name the key this collector generated.</summary>
-    private static async Task<IssuedCollectorCredential> ReadIssuedAsync(
+    private async Task<IssuedCollectorCredential> ReadIssuedAsync(
         HttpResponseMessage response,
         string privateKeyPem,
         CancellationToken cancellationToken)
     {
-        if (response.Content.Headers.ContentLength > MaximumResponseBytes)
+        const int maximumRawBytes = MaximumResponseBytes + 3;
+        if (response.Content.Headers.ContentLength > maximumRawBytes)
         {
             throw new InvalidDataException("Management credential response is too large.");
         }
 
         // HttpClient.Timeout stops at ResponseHeadersRead; bound the body read separately.
-        using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        bodyTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), clock);
+        using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, timer.Token);
         await using Stream stream = await response.Content.ReadAsStreamAsync(bodyTimeout.Token);
         using MemoryStream buffer = new();
         byte[] chunk = new byte[4096];
         int read;
         while ((read = await stream.ReadAsync(chunk, bodyTimeout.Token)) > 0)
         {
-            if (buffer.Length + read > MaximumResponseBytes)
+            if (buffer.Length + read > maximumRawBytes)
             {
                 throw new InvalidDataException("Management credential response is too large.");
             }
@@ -594,16 +602,23 @@ public sealed partial class ManagementEnrolment(
         }
 
         byte[] body = buffer.ToArray();
+        ReadOnlySpan<byte> span = body;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        if (span.Length > MaximumResponseBytes)
+        {
+            throw new InvalidDataException("Management credential response is too large.");
+        }
+
         IssuedCollectorCredential? issued;
         try
         {
-            ReadOnlySpan<byte> span = body;
-            if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
-            {
-                span = span[3..];
-            }
-
-            issued = JsonSerializer.Deserialize(span, CollectorJsonContext.Default.IssuedCollectorCredential);
+            issued = span.IsEmpty
+                ? null
+                : JsonSerializer.Deserialize(span, CollectorJsonContext.Default.IssuedCollectorCredential);
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {

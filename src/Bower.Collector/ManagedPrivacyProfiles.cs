@@ -102,7 +102,7 @@ public static class ManagedPrivacyProfileCache
 
         try
         {
-            byte[] document = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumDocumentBytes)
+            byte[] document = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumDocumentBytes + 3)
                 ?? throw new ManagedPrivacyProfileException("Managed privacy profile document is too large.");
             return Verify(document, settings.CollectorId, ReadTrustedKeys(settings), hmacKey, settings.PrivacyHmacKeyId);
         }

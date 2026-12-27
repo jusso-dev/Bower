@@ -367,7 +367,7 @@ public sealed partial class ManagedEndpointControlSyncJob(
         }
     }
 
-    private static async Task<byte[]?> FetchBoundedAsync(
+    private async Task<byte[]?> FetchBoundedAsync(
         HttpClient client,
         string relativeUrl,
         string bearerToken,
@@ -381,8 +381,9 @@ public sealed partial class ManagedEndpointControlSyncJob(
         {
             using HttpResponseMessage response = await client.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            bodyTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), clock);
+            using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, timer.Token);
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(
@@ -391,7 +392,7 @@ public sealed partial class ManagedEndpointControlSyncJob(
             }
 
             return await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-                response.Content, MaximumDocumentBytes, bodyTimeout.Token);
+                response.Content, MaximumDocumentBytes + 3, bodyTimeout.Token);
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException
             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))

@@ -13,8 +13,10 @@ namespace Bower.Collector;
 public sealed partial class ConfigHotReloadService(
     PolicyBundleHolder holder,
     CollectorSettings settings,
-    ILogger<ConfigHotReloadService> logger) : BackgroundService
+    ILogger<ConfigHotReloadService> logger,
+    TimeProvider? clock = null) : BackgroundService
 {
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly Channel<string> triggers = Channel.CreateBounded<string>(new BoundedChannelOptions(1)
     {
         SingleReader = true,
@@ -52,7 +54,7 @@ public sealed partial class ConfigHotReloadService(
                 if (string.Equals(trigger, "watch", StringComparison.Ordinal))
                 {
                     // Debounce bursts from atomic saves / multi-file deployments.
-                    await Task.Delay(settings.PolicyWatchDebounce, stoppingToken);
+                    await Task.Delay(settings.PolicyWatchDebounce, time, stoppingToken);
                     while (triggers.Reader.TryRead(out string? coalesced))
                     {
                         if (string.Equals(coalesced, "sighup", StringComparison.Ordinal))
@@ -127,7 +129,7 @@ public sealed partial class ConfigHotReloadService(
         TimeSpan interval = settings.PolicyWatchDebounce > TimeSpan.FromMilliseconds(250)
             ? settings.PolicyWatchDebounce
             : TimeSpan.FromMilliseconds(250);
-        using PeriodicTimer timer = new(interval);
+        using PeriodicTimer timer = new(interval, time);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             string current = CaptureWatchedFingerprint();
