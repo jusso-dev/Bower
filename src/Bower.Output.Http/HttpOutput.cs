@@ -476,10 +476,10 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             throw new InvalidOperationException("The HTTP output could not add its request headers.");
         }
 
-        // One deadline from connect to the end of the bounded body read, so a stalled
-        // endpoint cannot hold delivery.
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(options.Timeout);
+        // One deadline (driven by time) from connect to the end of the bounded body read,
+        // so a stalled endpoint cannot hold delivery.
+        using CancellationTokenSource timeout = new(options.Timeout, time);
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         int status;
         DateTimeOffset? retryAfter;
         byte[]? response = null;
@@ -549,8 +549,21 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         return compressed.ToArray();
     }
 
-    private static Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken) =>
-        HttpGuardHelpers.ReadBoundedAsync(content, MaximumResponseBytes, cancellationToken);
+    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        byte[]? body = await HttpGuardHelpers.ReadBoundedAsync(content, MaximumResponseBytes + 3, cancellationToken);
+        if (body is null)
+        {
+            return null;
+        }
+
+        if (body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF)
+        {
+            body = body[3..];
+        }
+
+        return body.Length <= MaximumResponseBytes ? body : null;
+    }
 
     /// <summary>
     /// One JSON object within 64 levels, nothing after it, with at most one top-level

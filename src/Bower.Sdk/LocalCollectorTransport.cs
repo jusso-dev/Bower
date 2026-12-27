@@ -26,7 +26,8 @@ internal sealed class LocalCollectorTransport : IDisposable
         client = new HttpClient(handler, disposeHandler: true)
         {
             BaseAddress = baseAddress,
-            Timeout = options.RequestTimeout
+            // timeoutCts (driven by clock) enforces the single connect-to-drain deadline.
+            Timeout = Timeout.InfiniteTimeSpan
         };
     }
 
@@ -66,7 +67,7 @@ internal sealed class LocalCollectorTransport : IDisposable
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
         if (!response.IsSuccessStatusCode)
         {
-            TimeSpan? retryAfter = response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
+            TimeSpan? retryAfter = response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
                 ? ParseRetryAfter(response.Headers.RetryAfter, clock.GetUtcNow())
                 : null;
             try
@@ -81,8 +82,15 @@ internal sealed class LocalCollectorTransport : IDisposable
             throw new CollectorHttpException(response.StatusCode, retryAfter);
         }
 
-        // Drain the small JSON response body within the request timeout so HTTP/1.1 returns the connection to the pool.
-        await DrainBoundedAsync(response.Content, attemptCts.Token);
+        // Drain the small JSON response body within the request timeout so HTTP/1.1 returns the
+        // connection to the pool, without failing an already-accepted event if the tail resets.
+        try
+        {
+            await DrainBoundedAsync(response.Content, attemptCts.Token);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
     }
 
     internal static TimeSpan? ParseRetryAfter(RetryConditionHeaderValue? header, DateTimeOffset now)

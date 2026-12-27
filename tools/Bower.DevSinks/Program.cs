@@ -168,7 +168,13 @@ internal sealed class SyslogSocketListener(DevSinkStore store, IConfiguration co
         }
         finally
         {
-            File.Delete(path);
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
         }
     }
 }

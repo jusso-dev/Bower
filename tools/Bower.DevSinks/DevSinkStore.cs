@@ -72,6 +72,11 @@ public sealed class DevSinkStore
     /// <summary>The top-level <c>eventId</c> of a Bower envelope, or null when absent or not JSON.</summary>
     public static string? ReadEventId(ReadOnlySpan<byte> json)
     {
+        if (json.Length >= 3 && json[0] == 0xEF && json[1] == 0xBB && json[2] == 0xBF)
+        {
+            json = json[3..];
+        }
+
         try
         {
             Utf8JsonReader reader = new(json, new JsonReaderOptions { MaxDepth = 64 });

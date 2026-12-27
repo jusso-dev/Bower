@@ -534,13 +534,16 @@ public sealed record AzureLogsIngestionOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(StreamName);
         if (Id.Any(char.IsControl)
             || DcrImmutableId.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch))
-            || StreamName.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
+            || StreamName.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch))
+            || HasUnpairedSurrogate(Id)
+            || HasUnpairedSurrogate(DcrImmutableId)
+            || HasUnpairedSurrogate(StreamName))
         {
-            throw new ArgumentException("Azure ingestion identifiers must not contain invalid whitespace or control characters.");
+            throw new ArgumentException("Azure ingestion identifiers must not contain invalid whitespace, control or unpaired surrogate characters.");
         }
-        if (Endpoint.OriginalString.Any(char.IsControl))
+        if (Endpoint.OriginalString.Any(char.IsControl) || HasUnpairedSurrogate(Endpoint.OriginalString))
         {
-            throw new ArgumentException("Azure ingestion endpoint must not contain control characters.");
+            throw new ArgumentException("Azure ingestion endpoint must not contain control or unpaired surrogate characters.");
         }
 
         if (!Endpoint.IsAbsoluteUri
@@ -567,6 +570,29 @@ public sealed record AzureLogsIngestionOptions
         }
 
         ArgumentNullException.ThrowIfNull(Schema);
+    }
+
+    private static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 

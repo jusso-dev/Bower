@@ -202,11 +202,12 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
         DateTimeOffset? retryAfter;
         byte[]? body = null;
         // ResponseHeadersRead ends HttpClient.Timeout at the headers. Keep a deadline
-        // through the bounded body read so a stalled relay cannot hold delivery forever.
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout < MaximumRequestDuration
+        // (driven by time) through the bounded body read so a stalled relay cannot hold delivery forever.
+        TimeSpan requestTimeout = client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout < MaximumRequestDuration
             ? client.Timeout
-            : MaximumRequestDuration);
+            : MaximumRequestDuration;
+        using CancellationTokenSource timeout = new(requestTimeout, time);
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
             using HttpResponseMessage response = await client.SendAsync(

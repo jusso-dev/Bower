@@ -18,7 +18,7 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
     private long accepted, delivered, failed, rejected, retries;
     private string? lastFailureCode;
     private string? stoppedCode;
-    private bool disposed;
+    private Task? disposeTask;
 
     public DeliveryStatus DeliveryStatus
     {
@@ -174,15 +174,26 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
         return EnqueueAsync(envelope, cancellationToken);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
+        Task pending;
         lock (stateLock)
         {
-            if (disposed) return;
-            disposed = true;
-            stoppedCode ??= "sender-stopped";
-            channel.Writer.TryComplete();
+            if (disposeTask is null)
+            {
+                stoppedCode ??= "sender-stopped";
+                channel.Writer.TryComplete();
+                disposeTask = DisposeCoreAsync();
+            }
+
+            pending = disposeTask;
         }
+
+        return new ValueTask(pending);
+    }
+
+    private async Task DisposeCoreAsync()
+    {
         try
         {
             await sender.WaitAsync(shutdownFlushTimeout, clock);
