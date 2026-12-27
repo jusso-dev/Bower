@@ -307,8 +307,14 @@ public sealed partial class FunctionCollector(
         string candidateJson;
         try
         {
+            string ingestJson = StrictUtf8.GetString(body);
+            if (ingestJson.StartsWith('\uFEFF'))
+            {
+                ingestJson = ingestJson[1..];
+            }
+
             using JsonDocument document = JsonDocument.Parse(
-                StrictUtf8.GetString(body),
+                ingestJson,
                 new JsonDocumentOptions { MaxDepth = 64 });
 
             // Same exact producer identity tuples as the HTTP collector; missing scope denies,

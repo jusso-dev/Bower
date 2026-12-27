@@ -206,6 +206,72 @@ public sealed class FunctionsHardeningTests
         Assert.Equal(10, AzureServiceBusIngestBroker.SanitizeMetadataText(new string('x', 50), 10, "unknown").Length);
     }
 
+    [Fact]
+    public async Task IngestAsync_table_lookup_and_envelope_decode_handle_utf8_bom()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using Harness harness = new();
+        byte[] bomEvent = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(Harness.Event())];
+        using MemoryStream stream = new(bomEvent);
+        CollectorResponse response = await harness.Collector.IngestAsync(
+            new IngestRequest($"Bearer {harness.Entra.Token()}", "application/json", stream.Length, stream),
+            ct);
+        Assert.Equal(202, response.StatusCode);
+
+        using HttpClient tableClient = new(new BomConflictTableHandler());
+        using TableEventIdentityStore store = new(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            tableClient);
+        EventIdentityCheckOutcome duplicate = await store.CheckAndRecordAsync(
+            "evt-bom-1", "fp-bom-1", "sha256:same", DateTimeOffset.UtcNow, ct);
+        Assert.Equal(EventIdentityCheckOutcome.DuplicateEnqueued, duplicate);
+
+        (_, byte[] encoded) = ServiceBusEnvelopeCodec.Encode(
+            new Bower.Abstractions.QueuedEvent("evt-1", "fp-1", """{"eventType":"auth.failure"}""", DateTimeOffset.UtcNow));
+        byte[] bomEncoded = [0xEF, 0xBB, 0xBF, .. encoded];
+        Assert.True(ServiceBusEnvelopeCodec.TryDecode(BinaryData.FromBytes(bomEncoded), ServiceBusEnvelopeCodec.StandardMaxBodyBytes, out ServiceBusQueuedEnvelope? decoded));
+        Assert.NotNull(decoded);
+        Assert.Equal("evt-1", decoded.EventId);
+    }
+
+    [Fact]
+    public void Relative_endpoints_and_unsafe_service_bus_broker_arguments_fail_closed()
+    {
+        FunctionSettings valid = Harness.Settings();
+        InvalidOperationException dceError = Assert.Throws<InvalidOperationException>(
+            () => (valid with { LogsIngestionEndpoint = new Uri("/ingest", UriKind.Relative) }).Validate());
+        Assert.Contains("BOWER_DCE_ENDPOINT", dceError.Message, StringComparison.Ordinal);
+
+        InvalidOperationException tableError = Assert.Throws<InvalidOperationException>(
+            () => (valid with { IdentityTableEndpoint = new Uri("/tables", UriKind.Relative) }).Validate());
+        Assert.Contains("BOWER_IDENTITY_TABLE_ENDPOINT", tableError.Message, StringComparison.Ordinal);
+
+        Assert.Throws<ArgumentException>(() => new TableEventIdentityStore(
+            new Uri("/tables", UriKind.Relative),
+            "BowerEventIdentities",
+            new StaticCredential()));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AzureServiceBusIngestBroker(
+            "bower-test.servicebus.windows.net",
+            "bower-events",
+            (ServiceBusTier)99,
+            new StaticCredential()));
+
+        Assert.Throws<ArgumentException>(() => new AzureServiceBusIngestBroker(
+            "Endpoint=sb://bower-test.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=synthetic",
+            "bower-events",
+            ServiceBusTier.Standard,
+            new StaticCredential()));
+
+        Assert.Throws<ArgumentException>(() => new AzureServiceBusIngestBroker(
+            "https://bower-test.servicebus.windows.net/",
+            "bower-events",
+            ServiceBusTier.Standard,
+            new StaticCredential()));
+    }
+
     private sealed class NoOpDurableBroker : IDurableIngestBroker
     {
         public string QueueName => "bower-events";
@@ -243,6 +309,26 @@ public sealed class FunctionsHardeningTests
 
         public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
             ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
+    private sealed class BomConflictTableHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
+                {
+                    Content = new StringContent("""{"odata.error":{"code":"EntityAlreadyExists"}}""", Encoding.UTF8, "application/json")
+                });
+            }
+
+            byte[] bomEntity = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"Fingerprint":"fp-bom-1","ContentHash":"sha256:same","Enqueued":true}""")];
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(bomEntity)
+            });
+        }
     }
 
     private sealed class StubTableHandler(List<TrackingContent> contents) : HttpMessageHandler

@@ -227,7 +227,9 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         ArgumentNullException.ThrowIfNull(tableEndpoint);
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
         ArgumentNullException.ThrowIfNull(credential);
-        if (tableEndpoint.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(tableEndpoint.UserInfo)
+        if (!tableEndpoint.IsAbsoluteUri
+            || tableEndpoint.Scheme != Uri.UriSchemeHttps
+            || !string.IsNullOrEmpty(tableEndpoint.UserInfo)
             || !string.IsNullOrEmpty(tableEndpoint.Query)
             || !string.IsNullOrEmpty(tableEndpoint.Fragment))
         {
@@ -586,7 +588,13 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             TableIdentityEntity? existing;
             try
             {
-                existing = JsonSerializer.Deserialize(body, FunctionJsonContext.Default.TableIdentityEntity);
+                ReadOnlySpan<byte> payload = body;
+                if (payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF)
+                {
+                    payload = payload[3..];
+                }
+
+                existing = JsonSerializer.Deserialize(payload, FunctionJsonContext.Default.TableIdentityEntity);
             }
             catch (JsonException)
             {

@@ -240,7 +240,8 @@ public sealed record FunctionSettings
                 "BOWER_PACKS requires BOWER_PACK_TRUSTED_KEYS; packs are never loaded unverified.");
         }
 
-        if (LogsIngestionEndpoint is null || LogsIngestionEndpoint.Scheme != Uri.UriSchemeHttps
+        if (LogsIngestionEndpoint is null || !LogsIngestionEndpoint.IsAbsoluteUri
+            || LogsIngestionEndpoint.Scheme != Uri.UriSchemeHttps
             || !string.IsNullOrEmpty(LogsIngestionEndpoint.UserInfo)
             || !string.IsNullOrEmpty(LogsIngestionEndpoint.Query)
             || !string.IsNullOrEmpty(LogsIngestionEndpoint.Fragment)
@@ -391,7 +392,8 @@ public sealed record FunctionSettings
 
         if (IdentityTableEndpoint is not null)
         {
-            if (IdentityTableEndpoint.Scheme != Uri.UriSchemeHttps
+            if (!IdentityTableEndpoint.IsAbsoluteUri
+                || IdentityTableEndpoint.Scheme != Uri.UriSchemeHttps
                 || !string.IsNullOrEmpty(IdentityTableEndpoint.UserInfo)
                 || !string.IsNullOrEmpty(IdentityTableEndpoint.Query)
                 || !string.IsNullOrEmpty(IdentityTableEndpoint.Fragment))

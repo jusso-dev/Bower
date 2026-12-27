@@ -214,8 +214,14 @@ public static class ServiceBusEnvelopeCodec
 
         try
         {
+            ReadOnlySpan<byte> payload = memory.Span;
+            if (payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF)
+            {
+                payload = payload[3..];
+            }
+
             ServiceBusQueuedEnvelope? parsed = JsonSerializer.Deserialize(
-                memory.Span, FunctionJsonContext.Default.ServiceBusQueuedEnvelope);
+                payload, FunctionJsonContext.Default.ServiceBusQueuedEnvelope);
             if (parsed is null
                 || string.IsNullOrWhiteSpace(parsed.EventId)
                 || string.IsNullOrWhiteSpace(parsed.Fingerprint)
@@ -286,6 +292,25 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         ArgumentException.ThrowIfNullOrWhiteSpace(fullyQualifiedNamespace);
         ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
         ArgumentNullException.ThrowIfNull(credential);
+        if (!Enum.IsDefined(tier))
+        {
+            throw new ArgumentOutOfRangeException(nameof(tier), "Service Bus tier must be Standard or Premium.");
+        }
+
+        if (fullyQualifiedNamespace.Length is < 4 or > 256
+            || fullyQualifiedNamespace.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+            || fullyQualifiedNamespace.Contains("Endpoint=", StringComparison.OrdinalIgnoreCase)
+            || fullyQualifiedNamespace.Contains("SharedAccessKey", StringComparison.OrdinalIgnoreCase)
+            || fullyQualifiedNamespace.Contains(';', StringComparison.Ordinal)
+            || fullyQualifiedNamespace.Contains("://", StringComparison.Ordinal)
+            || fullyQualifiedNamespace.Contains('/', StringComparison.Ordinal)
+            || fullyQualifiedNamespace.Contains('@', StringComparison.Ordinal)
+            || !fullyQualifiedNamespace.Contains('.', StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "Service Bus namespace must be a fully qualified namespace (no scheme, connection string or SAS key).",
+                nameof(fullyQualifiedNamespace));
+        }
 
         QueueName = queueName;
         MaximumMessageBytes = ServiceBusEnvelopeCodec.MaximumBodyBytes(tier);
