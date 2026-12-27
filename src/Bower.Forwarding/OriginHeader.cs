@@ -23,8 +23,35 @@ public static class OriginHeader
     {
         ArgumentException.ThrowIfNullOrEmpty(logGroup);
         ArgumentException.ThrowIfNullOrEmpty(logStream);
-        return $"{CloudWatchLogs}; logGroup={Uri.EscapeDataString(logGroup)}; logStream={Uri.EscapeDataString(logStream)}";
+        if (!TryFormat(logGroup, logStream, out string? formatted))
+        {
+            throw new ArgumentException(
+                $"CloudWatch Logs origin values must be 1 to {MaximumValueLength} valid characters without control characters or unpaired surrogates.");
+        }
+
+        return formatted;
     }
+
+    /// <summary>Formats a CloudWatch Logs origin header value when both components are valid, otherwise false.</summary>
+    public static bool TryFormat(
+        string? logGroup,
+        string? logStream,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? header)
+    {
+        if (!IsValidComponent(logGroup) || !IsValidComponent(logStream))
+        {
+            header = null;
+            return false;
+        }
+
+        header = $"{CloudWatchLogs}; logGroup={Uri.EscapeDataString(logGroup!)}; logStream={Uri.EscapeDataString(logStream!)}";
+        return true;
+    }
+
+    private static bool IsValidComponent(string? value) =>
+        value is { Length: >= 1 and <= MaximumValueLength }
+        && !value.Any(char.IsControl)
+        && !ContainsUnpairedSurrogate(value);
 
     /// <summary>The origin from a trusted producer's header, or null.</summary>
     public static EventOrigin? Read(string? value, string producer, IReadOnlyList<string> trustedProducers)

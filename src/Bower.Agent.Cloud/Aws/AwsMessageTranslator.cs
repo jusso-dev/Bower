@@ -132,7 +132,9 @@ public sealed partial class AwsMessageTranslator(
                 for (int index = 0; index < result.Envelopes.Count; index++)
                 {
                     CloudWatchLogsOrigin? origin = index < result.Origins.Count ? result.Origins[index] : null;
-                    origins.Add(origin is null ? null : OriginHeader.Format(origin.LogGroup, origin.LogStream));
+                    origins.Add(origin is not null && OriginHeader.TryFormat(origin.LogGroup, origin.LogStream, out string? formattedOrigin)
+                        ? formattedOrigin
+                        : null);
                 }
 
                 skipped += result.Skipped;

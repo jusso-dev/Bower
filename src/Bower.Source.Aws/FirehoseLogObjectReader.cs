@@ -219,17 +219,13 @@ public static class FirehoseLogObjectReader
                         }
 
                         // The subscription payload names the log group and stream for all its events.
-                        CloudWatchLogsOrigin? origin =
-                            root.TryGetProperty("logGroup", out JsonElement group) && group.ValueKind == JsonValueKind.String
-                            && root.TryGetProperty("logStream", out JsonElement stream) && stream.ValueKind == JsonValueKind.String
-                                ? new CloudWatchLogsOrigin(group.GetString()!, stream.GetString()!)
-                                : null;
+                        CloudWatchLogsOrigin? origin = TryReadOrigin(root);
                         foreach (JsonElement logEvent in logEvents.EnumerateArray())
                         {
                             messages.Add((logEvent.ValueKind == JsonValueKind.Object
                                 && logEvent.TryGetProperty("message", out JsonElement message)
                                 && message.ValueKind == JsonValueKind.String
-                                    ? message.GetString()!
+                                    ? SafeGetString(message) ?? string.Empty
                                     : string.Empty, origin));
                         }
                     }
@@ -252,6 +248,41 @@ public static class FirehoseLogObjectReader
 
         return true;
     }
+
+    private static CloudWatchLogsOrigin? TryReadOrigin(JsonElement root)
+    {
+        if (!root.TryGetProperty("logGroup", out JsonElement group) || group.ValueKind != JsonValueKind.String
+            || !root.TryGetProperty("logStream", out JsonElement stream) || stream.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        string? groupText = SafeGetString(group);
+        string? streamText = SafeGetString(stream);
+        if (!IsValidOriginComponent(groupText) || !IsValidOriginComponent(streamText))
+        {
+            return null;
+        }
+
+        return new CloudWatchLogsOrigin(groupText!, streamText!);
+    }
+
+    private static string? SafeGetString(JsonElement element)
+    {
+        try
+        {
+            return element.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsValidOriginComponent(string? value) =>
+        value is { Length: >= 1 and <= 512 }
+        && !value.Any(char.IsControl)
+        && !AwsSourceOptions.HasUnpairedSurrogate(value);
 
     private static byte[] ReadBounded(Stream content, FirehoseLogObjectOptions options)
     {

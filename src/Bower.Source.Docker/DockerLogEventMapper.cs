@@ -198,7 +198,8 @@ public sealed partial class DockerLogEventMapper
     {
         if (!container.Labels.TryGetValue(name, out string? value)
             || string.IsNullOrWhiteSpace(value)
-            || value.Any(char.IsControl))
+            || value.Any(char.IsControl)
+            || DockerContainerCatalog.HasUnpairedSurrogate(value))
         {
             return null;
         }
@@ -227,7 +228,11 @@ public sealed partial class DockerLogEventMapper
         }
 
         string value = group.Value.Trim('\'', '"', '[', ']');
-        return value.Length is > 0 and <= 256 ? value : null;
+        return value.Length is > 0 and <= 256
+            && !value.Any(char.IsControl)
+            && !DockerContainerCatalog.HasUnpairedSurrogate(value)
+                ? value
+                : null;
     }
 
     private sealed record AuthenticationPattern(

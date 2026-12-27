@@ -422,7 +422,23 @@ public static class DockerJsonLogReader
             if (root.TryGetProperty("stream", out JsonElement streamElement)
                 && streamElement.ValueKind == JsonValueKind.String)
             {
-                stream = streamElement.GetString();
+                string? parsedStream;
+                try
+                {
+                    parsedStream = streamElement.GetString();
+                }
+                catch (InvalidOperationException)
+                {
+                    parsedStream = null;
+                }
+
+                if (!string.IsNullOrWhiteSpace(parsedStream)
+                    && parsedStream.Length <= 64
+                    && !parsedStream.Any(char.IsControl)
+                    && !DockerContainerCatalog.HasUnpairedSurrogate(parsedStream))
+                {
+                    stream = parsedStream;
+                }
             }
 
             if (root.TryGetProperty("time", out JsonElement timeElement)

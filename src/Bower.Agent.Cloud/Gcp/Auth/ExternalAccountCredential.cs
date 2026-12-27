@@ -247,12 +247,23 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
             // AIP-4117: file takes precedence over url.
             string path = source.File;
             return async cancellationToken =>
-                Extract(await ReadFileAsync(path, cancellationToken), json, field, "credential_source.file");
+            {
+                byte[] fileBytes = await ReadFileAsync(path, cancellationToken);
+                try
+                {
+                    return Extract(fileBytes, json, field, "credential_source.file");
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(fileBytes);
+                }
+            };
         }
 
         if (!string.IsNullOrEmpty(source.Url))
         {
             if (source.Url.Any(char.IsControl)
+                || CloudAgentSettings.HasUnpairedSurrogate(source.Url)
                 || !Uri.TryCreate(source.Url, UriKind.Absolute, out Uri? url)
                 || string.IsNullOrWhiteSpace(url.Host)
                 || !string.IsNullOrEmpty(url.UserInfo))
@@ -275,7 +286,9 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
                 {
                     if (string.IsNullOrWhiteSpace(name)
                         || name.Any(character => char.IsWhiteSpace(character) || char.IsControl(character) || character == ':')
+                        || CloudAgentSettings.HasUnpairedSurrogate(name)
                         || value.Any(char.IsControl)
+                        || CloudAgentSettings.HasUnpairedSurrogate(value)
                         || !request.Headers.TryAddWithoutValidation(name, value))
                     {
                         throw new InvalidOperationException("credential_source.headers contains an invalid header.");
@@ -316,6 +329,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
     private async Task<byte[]> ReadFileAsync(string path, CancellationToken cancellationToken)
     {
         if (path.Any(char.IsControl)
+            || CloudAgentSettings.HasUnpairedSurrogate(path)
             || !Path.IsPathFullyQualified(path)
             || path.Split(['/', '\\']).Any(segment => segment == ".."))
         {
@@ -337,7 +351,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
                 string canonicalRoot;
                 try
                 {
-                    if (root.Any(char.IsControl))
+                    if (root.Any(char.IsControl) || CloudAgentSettings.HasUnpairedSurrogate(root))
                     {
                         throw new InvalidOperationException("BOWER_GCP_ALLOWED_CREDENTIAL_FILE_ROOTS contains an invalid path.");
                     }

@@ -1,9 +1,15 @@
+using System.Net;
 using System.Text;
+using System.Text.Json;
 using Bower.Agent.Cloud;
+using Bower.Agent.Cloud.Aws;
+using Bower.Agent.Cloud.Gcp.Auth;
 using Bower.Agent.Docker;
+using Bower.Forwarding;
 using Bower.Source.Aws;
 using Bower.Source.Docker;
 using Bower.Source.Gcp;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Bower.UnitTests;
 
@@ -190,5 +196,181 @@ public sealed class CloudDockerSourcesAndAgentsHardeningTests
         Assert.Throws<InvalidOperationException>(() => (valid with { HeartbeatPath = $"/tmp/{HighSurrogate}" }).Validate());
         Assert.Throws<InvalidOperationException>(() => (valid with { Environment = $"prod-{LowSurrogate}" }).Validate());
         Assert.Throws<InvalidOperationException>(() => (valid with { CollectorUrl = new Uri("https://collector.example.com/\t") }).Validate());
+    }
+
+    [Fact]
+    public async Task OriginHeader_FirehoseTranslator_GoogleAuthClock_AndDockerStreamSanitisation_FailSafely()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory temp = new();
+
+        // 1. OriginHeader validates bounds, control chars and surrogates; TryFormat returns false without throwing.
+        Assert.Throws<ArgumentException>(() => OriginHeader.Format("/group\n", "stream"));
+        Assert.Throws<ArgumentException>(() => OriginHeader.Format($"/group-{HighSurrogate}", "stream"));
+        Assert.Throws<ArgumentException>(() => OriginHeader.Format(new string('g', OriginHeader.MaximumValueLength + 1), "stream"));
+        Assert.False(OriginHeader.TryFormat("", "stream", out _));
+        Assert.False(OriginHeader.TryFormat("/group", $"s-{LowSurrogate}", out _));
+        Assert.True(OriginHeader.TryFormat("/bower/app", "stream-1", out string? validHeader));
+        Assert.NotNull(validHeader);
+
+        // 2. FirehoseLogObjectReader drops empty/surrogate/control CloudWatch origins while preserving valid envelopes,
+        //    and AwsMessageTranslator translates the S3 object without throwing a poison-pill ArgumentException.
+        string envelope = """{"schemaVersion":"1.0.0","eventId":"evt-origin-1","eventType":"authentication_failure"}""";
+        string badOriginPayload =
+            $$"""{"messageType":"DATA_MESSAGE","logGroup":"","logStream":"s-1","logEvents":[{"id":"1","timestamp":1735257600000,"message":{{JsonSerializer.Serialize(envelope)}}}]}"""
+            + $$"""{"messageType":"DATA_MESSAGE","logGroup":"/aws/\uD800","logStream":"s-2","logEvents":[{"id":"2","timestamp":1735257600000,"message":{{JsonSerializer.Serialize(envelope)}}}]}"""
+            + $$"""{"messageType":"DATA_MESSAGE","logGroup":"/aws/good","logStream":"s-3","logEvents":[{"id":"3","timestamp":1735257600000,"message":{{JsonSerializer.Serialize(envelope)}}}]}""";
+        byte[] payloadBytes = Encoding.UTF8.GetBytes(badOriginPayload);
+        using (MemoryStream stream = new(payloadBytes, writable: false))
+        {
+            FirehoseLogObject parsed = FirehoseLogObjectReader.Read(
+                stream,
+                new FirehoseLogObjectOptions { SourceId = "aws:123456789012:ap-southeast-2" });
+            Assert.Equal(3, parsed.Envelopes.Count);
+            Assert.Null(parsed.Origins[0]);
+            Assert.Null(parsed.Origins[1]);
+            Assert.Equal(new CloudWatchLogsOrigin("/aws/good", "s-3"), parsed.Origins[2]);
+        }
+
+        AwsQueueSettings awsSettings = new()
+        {
+            QueueUrl = new Uri("https://sqs.ap-southeast-2.amazonaws.com/123456789012/bower"),
+            Region = "ap-southeast-2",
+            AccountId = "123456789012",
+            AllowedBuckets = new HashSet<string>(["firehose-logs"], StringComparer.Ordinal)
+        };
+        AwsMessageTranslator translator = new(
+            new AwsQueueMessageParser(new AwsQueueOptions { SourceId = "aws:123456789012" }),
+            new FixedS3Reader(payloadBytes),
+            awsSettings,
+            TimeProvider.System,
+            NullLogger<AwsMessageTranslator>.Instance);
+        string s3Notification = """{"Records":[{"eventSource":"aws:s3","eventName":"ObjectCreated:Put","s3":{"bucket":{"name":"firehose-logs"},"object":{"key":"cw/batch.json","size":128}}}]}""";
+        CloudTranslation translation = await translator.TranslateAsync(
+            new CloudMessage("msg-1", "handle-1", Encoding.UTF8.GetBytes(s3Notification), 1),
+            ct);
+        Assert.Equal(3, translation.Events.Count);
+        Assert.Null(translation.Origins[0]);
+        Assert.Null(translation.Origins[1]);
+        Assert.Equal(OriginHeader.Format("/aws/good", "s-3"), translation.Origins[2]);
+
+        // 3. GoogleAuthHttp drives request timeouts from injected TimeProvider.
+        ManualTimeProvider clock = new(TestEvents.Now);
+        WaitingHttpHandler hanging = new();
+        using GoogleAuthHttp authHttp = new(hanging, hanging, disposeHandlers: false, clock: clock);
+        using HttpRequestMessage authReq = new(HttpMethod.Get, new Uri("https://sts.googleapis.com/v1/token"));
+        Task<HttpResult> sendTask = authHttp.SendAsync(authReq, "test-auth", 1024, ct, TimeSpan.FromSeconds(10));
+        await hanging.WaitForRequestAsync(ct);
+        clock.Advance(TimeSpan.FromSeconds(11));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sendTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // 4. ExternalAccountCredential rejects unpaired surrogates in url, headers, and file path.
+        using GoogleAuthHttp stubAuthHttp = new(new OkHttpHandler(), new OkHttpHandler(), disposeHandlers: true);
+        GoogleCredentialFile badUrlFile = new()
+        {
+            Type = "external_account",
+            Audience = "//iam.googleapis.com/projects/123456/locations/global/workloadIdentityPools/p/providers/id",
+            SubjectTokenType = "urn:ietf:params:oauth:token-type:jwt",
+            TokenUrl = "https://sts.googleapis.com/v1/token",
+            CredentialSource = new CredentialSource { Url = $"https://metadata.example.test/{HighSurrogate}" }
+        };
+        Assert.Throws<InvalidOperationException>(() => new ExternalAccountCredential(
+            badUrlFile,
+            ["https://www.googleapis.com/auth/pubsub"],
+            stubAuthHttp,
+            _ => null,
+            TimeProvider.System));
+
+        GoogleCredentialFile badHeaderCred = badUrlFile with
+        {
+            CredentialSource = new CredentialSource
+            {
+                Url = "https://metadata.example.test/token",
+                Headers = new Dictionary<string, string>(StringComparer.Ordinal) { ["X-Test"] = $"val-{LowSurrogate}" }
+            }
+        };
+        ExternalAccountCredential headerCredential = new(
+            badHeaderCred,
+            ["https://www.googleapis.com/auth/pubsub"],
+            stubAuthHttp,
+            _ => null,
+            TimeProvider.System);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => headerCredential.FetchAsync(ct));
+
+        GoogleCredentialFile badFileCred = badUrlFile with
+        {
+            CredentialSource = new CredentialSource { File = $"/tmp/token-{HighSurrogate}.jwt" }
+        };
+        ExternalAccountCredential fileCredential = new(
+            badFileCred,
+            ["https://www.googleapis.com/auth/pubsub"],
+            stubAuthHttp,
+            _ => null,
+            TimeProvider.System);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fileCredential.FetchAsync(ct));
+
+        // 5. DockerJsonLogReader sanitises control/surrogate stream names, and DockerLogEventMapper rejects surrogate labels.
+        string containerId = new('a', 64);
+        string containerDir = Path.Combine(temp.Path, containerId);
+        Directory.CreateDirectory(containerDir);
+        string logPath = Path.Combine(containerDir, $"{containerId}-json.log");
+        await File.WriteAllTextAsync(
+            logPath,
+            """{"log":"Failed password for alice from 192.0.2.10 port 22 ssh2\n","stream":"stderr\u001b[31m","time":"2026-12-27T12:00:00Z"}""" + "\n",
+            ct);
+
+        DockerContainer container = new(
+            containerId,
+            "edge-ssh",
+            "alpine:latest",
+            containerDir,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["bower.application"] = $"app-{HighSurrogate}"
+            });
+        DockerLogBatch batch = DockerJsonLogReader.Read(
+            container,
+            cursor: null,
+            new DockerLogReaderOptions { StartAtEnd = false });
+        DockerLogRecord record = Assert.Single(batch.Records);
+        Assert.Equal("stdout", record.Stream);
+
+        DockerLogEventMapper mapper = new(new DockerMapperOptions { SidecarId = "sidecar-1" });
+        DockerMappedEvent mapped = mapper.Map(container, record, TestEvents.Now);
+        Assert.Equal(DockerMappingKind.RecognisedSignal, mapped.Kind);
+        Assert.NotNull(mapped.Json);
+        using JsonDocument doc = JsonDocument.Parse(mapped.Json);
+        Assert.Equal("edge-ssh", doc.RootElement.GetProperty("application").GetProperty("name").GetString());
+        Assert.Equal("stdout", doc.RootElement.GetProperty("labels").GetProperty("docker.stream").GetString());
+    }
+
+    private sealed class FixedS3Reader(byte[] payload) : IS3ObjectReader
+    {
+        public Task<byte[]> ReadAsync(string bucket, string key, string expectedOwner, long maximumBytes, CancellationToken cancellationToken) =>
+            Task.FromResult(payload);
+    }
+
+    private sealed class WaitingHttpHandler : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource received = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task WaitForRequestAsync(CancellationToken cancellationToken) =>
+            received.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            received.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    private sealed class OkHttpHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            });
     }
 }

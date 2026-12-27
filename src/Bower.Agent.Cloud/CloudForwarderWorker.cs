@@ -372,7 +372,12 @@ public sealed partial class CloudForwarderWorker(
     private void WriteHeartbeat()
     {
         string path = settings.HeartbeatPath(source.Name);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string? directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
         string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
@@ -385,7 +390,7 @@ public sealed partial class CloudForwarderWorker(
             {
                 File.Delete(temporary);
             }
-            catch (IOException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
             }
 

@@ -23,12 +23,18 @@ internal sealed partial class GoogleAuthHttp : IDisposable
 
     private readonly HttpClient metadata;
     private readonly HttpClient web;
+    private readonly TimeProvider clock;
     private int disposed;
 
-    public GoogleAuthHttp(HttpMessageHandler metadataHandler, HttpMessageHandler webHandler, bool disposeHandlers)
+    public GoogleAuthHttp(
+        HttpMessageHandler metadataHandler,
+        HttpMessageHandler webHandler,
+        bool disposeHandlers,
+        TimeProvider? clock = null)
     {
         metadata = new HttpClient(metadataHandler, disposeHandlers) { Timeout = TimeSpan.FromSeconds(10) };
         web = new HttpClient(webHandler, disposeHandlers) { Timeout = TimeSpan.FromSeconds(30) };
+        this.clock = clock ?? TimeProvider.System;
     }
 
     public static GoogleAuthHttp CreateDefault()
@@ -81,17 +87,18 @@ internal sealed partial class GoogleAuthHttp : IDisposable
         }
 
         HttpClient client = local ? metadata : web;
-        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         TimeSpan effectiveTimeout = timeout ?? client.Timeout;
         if (effectiveTimeout > MaximumRequestTimeout)
         {
             effectiveTimeout = MaximumRequestTimeout;
         }
 
-        if (effectiveTimeout != Timeout.InfiniteTimeSpan && effectiveTimeout > TimeSpan.Zero)
-        {
-            limit.CancelAfter(effectiveTimeout);
-        }
+        using CancellationTokenSource? timer = effectiveTimeout != Timeout.InfiniteTimeSpan && effectiveTimeout > TimeSpan.Zero
+            ? new CancellationTokenSource(effectiveTimeout, clock)
+            : null;
+        using CancellationTokenSource limit = timer is not null
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token)
+            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
         using HttpResponseMessage response = await client.SendAsync(
             request,
