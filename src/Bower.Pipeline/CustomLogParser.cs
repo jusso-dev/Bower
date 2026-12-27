@@ -406,7 +406,7 @@ public static partial class CustomLogParser
             {
                 issues.Add($"Invalid ASIM field on source field '{field.SourceName}'.");
             }
-            if (IsProhibited(field.SourceName))
+            if (field.SourceName is not null && IsProhibited(field.SourceName))
             {
                 issues.Add($"Prohibited source field name '{field.SourceName}'.");
             }
@@ -440,10 +440,11 @@ public static partial class CustomLogParser
                 "actor.username", "actor.userId", "target.type", "target.id", "target.name",
                 "source.ipAddress", "request.correlationId", "eventOutcomeReason"];
             static bool IsValidRuntimeTarget(string target, string[] allowedTargets) =>
-                allowedTargets.Contains(target, StringComparer.Ordinal)
-                || (target.StartsWith("labels.", StringComparison.Ordinal)
-                    && target.Length is > 7 and <= 71
-                    && IsValidLabelKey(target[7..]));
+                !string.IsNullOrEmpty(target)
+                && (allowedTargets.Contains(target, StringComparer.Ordinal)
+                    || (target.StartsWith("labels.", StringComparison.Ordinal)
+                        && target.Length is > 7 and <= 71
+                        && IsValidLabelKey(target[7..])));
 
             if (configuration.Format != CustomLogFormat.Json
                 || metadata.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 128 || value.Any(char.IsControl))
@@ -1057,6 +1058,11 @@ public static partial class CustomLogParser
                 .ToHashSet(StringComparer.Ordinal);
             foreach (CustomLogField field in configuration.Fields)
             {
+                if (field is null || string.IsNullOrEmpty(field.SourceName))
+                {
+                    continue;
+                }
+
                 if (!groups.Contains(field.SourceName))
                 {
                     issues.Add(
@@ -1270,8 +1276,9 @@ public static partial class CustomLogParser
         }
     }
 
-    internal static bool IsValidFieldName(string value) =>
-        value.Length is > 0 and <= 128
+    internal static bool IsValidFieldName([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) =>
+        value is not null
+        && value.Length is > 0 and <= 128
         && value.All(character =>
             char.IsAsciiLetterOrDigit(character)
             || character is '_' or '-' or '.' or '@');

@@ -107,24 +107,44 @@ public sealed class CronSchedule
         {
             if ((months & (1 << candidate.Month)) == 0)
             {
+                if (candidate.Year == DateTime.MaxValue.Year && candidate.Month == 12)
+                {
+                    break;
+                }
+
                 candidate = new DateTime(candidate.Year, candidate.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
                 continue;
             }
 
             if (!DayMatches(candidate))
             {
+                if (candidate.Date >= DateTime.MaxValue.Date)
+                {
+                    break;
+                }
+
                 candidate = candidate.Date.AddDays(1);
                 continue;
             }
 
             if ((hours & (1U << candidate.Hour)) == 0)
             {
+                if (candidate.Date >= DateTime.MaxValue.Date && candidate.Hour == 23)
+                {
+                    break;
+                }
+
                 candidate = candidate.Date.AddHours(candidate.Hour + 1);
                 continue;
             }
 
             if ((minutes & (1UL << candidate.Minute)) == 0)
             {
+                if (candidate > DateTime.MaxValue.AddMinutes(-1))
+                {
+                    break;
+                }
+
                 candidate = candidate.AddMinutes(1);
                 continue;
             }

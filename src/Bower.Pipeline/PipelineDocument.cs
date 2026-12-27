@@ -82,14 +82,21 @@ public static class PipelineDocument
 
         public static PipelineDto FromModel(TelemetryPipeline pipeline)
         {
+            IReadOnlyList<PipelineNode> nodes = pipeline.Nodes ?? [];
+            IReadOnlyList<PipelineEdge> edges = pipeline.Edges ?? [];
+            if (nodes.Any(node => node is null) || edges.Any(edge => edge is null))
+            {
+                throw new ArgumentException("Pipeline nodes and edges cannot contain null entries.", nameof(pipeline));
+            }
+
             return new PipelineDto
             {
                 Id = pipeline.Id,
                 Name = pipeline.Name,
                 Version = pipeline.Version,
                 Description = pipeline.Description,
-                Nodes = pipeline.Nodes.Select(NodeDto.FromModel).ToList(),
-                Edges = pipeline.Edges.Select(EdgeDto.FromModel).ToList(),
+                Nodes = nodes.Select(NodeDto.FromModel).ToList(),
+                Edges = edges.Select(EdgeDto.FromModel).ToList(),
                 Tags = pipeline.Tags?.ToList()
             };
         }

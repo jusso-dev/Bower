@@ -220,6 +220,33 @@ public sealed class SourcePipelineAndPolicyHardeningTests
     }
 
     [Fact]
+    public void CustomLogParser_And_PipelineDocument_HandleNullEntriesWithoutCrashing()
+    {
+        CustomLogParserConfiguration nullSourceName = new(
+            "1.0",
+            CustomLogFormat.Json,
+            [new CustomLogField(null!, CustomLogValueType.Text, null, null, false)]);
+        IReadOnlyList<string> nullNameIssues = CustomLogParser.ValidateConfiguration(nullSourceName);
+        Assert.Contains(nullNameIssues, issue => issue.Contains("Invalid source field name", StringComparison.Ordinal));
+
+        CustomLogParserConfiguration regexWithNullField = new(
+            "1.0",
+            CustomLogFormat.Regex,
+            [null!, new CustomLogField("status", CustomLogValueType.WholeNumber, null, null, false)],
+            Pattern: "^(?<status>\\d{3})$");
+        CustomLogPreviewResult preview = CustomLogParser.Preview(regexWithNullField, "200");
+        Assert.False(preview.IsValid);
+        Assert.Contains(preview.Issues, issue => issue.Contains("unsupported", StringComparison.OrdinalIgnoreCase));
+
+        TelemetryPipeline nullCollections = new("p1", "P1", "1.0.0", "desc", null!, null!);
+        string yaml = PipelineDocument.ToYaml(nullCollections);
+        Assert.Contains("id: p1", yaml, StringComparison.Ordinal);
+
+        TelemetryPipeline nullNode = new("p2", "P2", "1.0.0", "desc", [null!], []);
+        Assert.Throws<ArgumentException>(() => PipelineDocument.ToYaml(nullNode));
+    }
+
+    [Fact]
     public void TransformProgram_EnforcesNestedContainerBoundsAndStreamingOutputSizeCap()
     {
         TransformProgram passthrough = TransformProgram.Compile(

@@ -105,6 +105,11 @@ public sealed class RecurringJobRegistry(TimeProvider? clock = null)
     /// <summary>Requests an immediate run. Returns false for an unknown job id.</summary>
     public bool Trigger(string id)
     {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
         lock (gate)
         {
             if (!jobs.TryGetValue(id, out RecurringJob? job))

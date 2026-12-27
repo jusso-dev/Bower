@@ -321,18 +321,46 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
         Assert.Null(failure);
         Assert.Single(trusted);
 
-        // 3. Signed air-gapped bundle with invalid sequence bounds fails verification.
+        // 3. Signed air-gapped bundle crafted with invalid sequence bounds fails verification
+        //    even if a valid signer signs it directly (Create also refuses invalid bounds).
         string badSeqPath = Path.Combine(directory.Path, "bad-seq.bowerbundle");
-        AirGappedBundle.Create(
-            badSeqPath,
-            new AirGappedBundleManifest(
-                AirGappedBundleManifest.CurrentKind, "b-bad", "site-1", "host-1", "env",
-                "1.0.0", "sha256:p", "default", 0, AirGappedBundleManifest.GenesisBundleHash,
-                5, 2, "sha256:h", 1, 0, 0, string.Empty, false, "2026-11-22T09:00:00Z"),
-            ["{\"eventId\":\"e1\"}"],
+        byte[] badPayload = Encoding.UTF8.GetBytes("{\"eventId\":\"e1\"}\n");
+        AirGappedBundleManifest badManifest = new(
+            AirGappedBundleManifest.CurrentKind, "b-bad", "site-1", "host-1", "env",
+            "1.0.0", "sha256:p", "default", 0, AirGappedBundleManifest.GenesisBundleHash,
+            5, 2, "sha256:h", 1, 0, 0,
+            "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(badPayload)),
+            false, "2026-11-22T09:00:00Z");
+        byte[] badManifestCanonical = CanonicalJson.Bytes(
+            System.Text.Json.JsonSerializer.SerializeToNode(badManifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)!);
+        DetachedSignature badManifestSig = DetachedSigner.Sign(badManifestCanonical, privatePem);
+        OfflineSiteReportDocument badReportDoc = new(
+            OfflineSiteReportDocument.CurrentKind, badManifest.BundleId, badManifest.CollectorId,
+            badManifest.MachineName, badManifest.Environment, badManifest.Version, badManifest.PolicyHash,
+            badManifest.PrivacyProfileHash, badManifest.BundleSequence, badManifest.PreviousBundleHash,
+            "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(badManifestCanonical)),
+            badManifest.ToLedgerSequence, badManifest.LedgerHeadHash, badManifest.EventCount,
+            badManifest.QueueDepth, badManifest.DeadLettered, badManifest.CreatedAt);
+        DetachedSignature badReportSig = DetachedSigner.Sign(
+            CanonicalJson.Bytes(System.Text.Json.JsonSerializer.SerializeToNode(badReportDoc, AirGappedBundleJsonContext.Default.OfflineSiteReportDocument)!),
             privatePem);
+        using (ZipArchive zip = ZipFile.Open(badSeqPath, ZipArchiveMode.Create))
+        {
+            static void WriteEntry(ZipArchive archive, string name, byte[] bytes)
+            {
+                using Stream stream = archive.CreateEntry(name).Open();
+                stream.Write(bytes);
+            }
+            WriteEntry(zip, "manifest.json", [.. bom, .. System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(badManifest, AirGappedBundleJsonContext.Default.AirGappedBundleManifest)]);
+            WriteEntry(zip, "manifest.sig", System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(badManifestSig, AirGappedBundleJsonContext.Default.DetachedSignature));
+            WriteEntry(zip, "events.ndjson", badPayload);
+            WriteEntry(zip, "status-report.json", System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                new SignedOfflineSiteReport(badReportDoc, badReportSig), AirGappedBundleJsonContext.Default.SignedOfflineSiteReport));
+        }
+
         AirGappedBundleVerification badVerification = AirGappedBundle.Verify(badSeqPath, [publicPem]);
         Assert.False(badVerification.Valid);
+        Assert.Contains("invalid identity or sequence bounds", badVerification.Error, StringComparison.OrdinalIgnoreCase);
 
         // 4. UTF-8 BOM-prefixed producer scopes file loads cleanly and authorizes in O(1).
         string scopesPath = Path.Combine(directory.Path, "scopes-bom.json");

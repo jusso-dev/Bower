@@ -209,6 +209,30 @@ public sealed class BackgroundJobsTests
         Assert.Equal(BackgroundJobStates.Succeeded, registry.List().Single().LastState);
     }
 
+    [Fact]
+    public void CronSchedule_NearDateTimeMaxValue_ThrowsInvalidOperationInsteadOfOverflow()
+    {
+        CronSchedule januaryOnly = CronSchedule.Parse("0 0 1 1 *");
+        Assert.Throws<InvalidOperationException>(() =>
+            januaryOnly.GetNextOccurrence(new DateTimeOffset(9999, 12, 1, 0, 0, 0, TimeSpan.Zero)));
+
+        CronSchedule firstOfMonth = CronSchedule.Parse("0 0 1 * *");
+        Assert.Throws<InvalidOperationException>(() =>
+            firstOfMonth.GetNextOccurrence(new DateTimeOffset(9999, 12, 31, 0, 0, 0, TimeSpan.Zero)));
+
+        CronSchedule midnightOnly = CronSchedule.Parse("0 0 * * *");
+        Assert.Throws<InvalidOperationException>(() =>
+            midnightOnly.GetNextOccurrence(new DateTimeOffset(9999, 12, 31, 23, 0, 0, TimeSpan.Zero)));
+
+        CronSchedule topOfHour = CronSchedule.Parse("0 * * * *");
+        Assert.Throws<InvalidOperationException>(() =>
+            topOfHour.GetNextOccurrence(new DateTimeOffset(9999, 12, 31, 23, 58, 0, TimeSpan.Zero)));
+
+        RecurringJobRegistry registry = new();
+        Assert.False(registry.Trigger(null!));
+        Assert.False(registry.Trigger("   "));
+    }
+
     private static async Task WaitForAsync(Func<bool> condition, CancellationToken cancellationToken)
     {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

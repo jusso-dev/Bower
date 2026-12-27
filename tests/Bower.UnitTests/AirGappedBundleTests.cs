@@ -225,6 +225,25 @@ public sealed class AirGappedBundleTests
         Assert.Contains(audits, a => a.Action == "fleet.offline-bundle-imported" && a.TargetId == "airgap-site-01");
     }
 
+    [Fact]
+    public void Create_RejectsBlankIdentityOrInvalidSequenceBoundsBeforeWriting()
+    {
+        using TemporaryDirectory directory = new();
+        (string privatePem, _, _) = DetachedSigner.GenerateKeyPair();
+        AirGappedBundleManifest valid = new(
+            AirGappedBundleManifest.CurrentKind, "b1", "airgap-site-01", "airgap-host", "scif-south",
+            "1.0.1", "sha256:pol1", "default", 1, AirGappedBundleManifest.GenesisBundleHash,
+            1, 10, "sha256:head10", 1, 0, 0, string.Empty, false, Now.ToString("O"));
+
+        string outputPath = Path.Combine(directory.Path, "rejected.bowerbundle");
+        Assert.Throws<ArgumentException>(() => AirGappedBundle.Create(outputPath, valid with { BundleId = "  " }, ["{\"e\":1}"], privatePem));
+        Assert.Throws<ArgumentException>(() => AirGappedBundle.Create(outputPath, valid with { CollectorId = "" }, ["{\"e\":1}"], privatePem));
+        Assert.Throws<ArgumentException>(() => AirGappedBundle.Create(outputPath, valid with { BundleSequence = 0 }, ["{\"e\":1}"], privatePem));
+        Assert.Throws<ArgumentException>(() => AirGappedBundle.Create(outputPath, valid with { FromLedgerSequence = -1 }, ["{\"e\":1}"], privatePem));
+        Assert.Throws<ArgumentException>(() => AirGappedBundle.Create(outputPath, valid with { FromLedgerSequence = 10, ToLedgerSequence = 5 }, ["{\"e\":1}"], privatePem));
+        Assert.False(File.Exists(outputPath));
+    }
+
     private static AirGappedBundleManifest BuildManifest(
         string bundleId,
         string collectorId,

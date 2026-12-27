@@ -126,10 +126,15 @@ public static class AirGappedBundle
             throw new ArgumentException($"Encryption key must be exactly {AesKeyBytes} bytes (AES-256-GCM).", nameof(encryptionKey));
         }
 
-        if (BoundedResponseReader.ContainsControlCharacter(manifestTemplate.BundleId)
-            || BoundedResponseReader.ContainsControlCharacter(manifestTemplate.CollectorId))
+        if (string.IsNullOrWhiteSpace(manifestTemplate.BundleId)
+            || string.IsNullOrWhiteSpace(manifestTemplate.CollectorId)
+            || BoundedResponseReader.ContainsControlCharacter(manifestTemplate.BundleId)
+            || BoundedResponseReader.ContainsControlCharacter(manifestTemplate.CollectorId)
+            || manifestTemplate.BundleSequence < 1
+            || manifestTemplate.FromLedgerSequence < 0
+            || manifestTemplate.ToLedgerSequence < manifestTemplate.FromLedgerSequence)
         {
-            throw new ArgumentException("Bundle manifest identity fields contain invalid control characters.", nameof(manifestTemplate));
+            throw new ArgumentException("Bundle manifest contains invalid identity or sequence bounds.", nameof(manifestTemplate));
         }
 
         StringBuilder ndjson = new();
@@ -343,11 +348,11 @@ public static class AirGappedBundle
                 }
 
                 AirGappedBundleManifest? manifest = JsonSerializer.Deserialize(
-                    manifestBytes, AirGappedBundleJsonContext.Default.AirGappedBundleManifest);
+                    TrimUtf8Bom(manifestBytes), AirGappedBundleJsonContext.Default.AirGappedBundleManifest);
                 DetachedSignature? signature = JsonSerializer.Deserialize(
-                    sigBytes, AirGappedBundleJsonContext.Default.DetachedSignature);
+                    TrimUtf8Bom(sigBytes), AirGappedBundleJsonContext.Default.DetachedSignature);
                 SignedOfflineSiteReport? signedReport = JsonSerializer.Deserialize(
-                    reportBytes, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport);
+                    TrimUtf8Bom(reportBytes), AirGappedBundleJsonContext.Default.SignedOfflineSiteReport);
                 if (manifest is null || signature is null || signedReport is null)
                 {
                     return Invalid("Bundle metadata could not be parsed.");
@@ -698,6 +703,11 @@ public static class AirGappedBundle
 
         return count;
     }
+
+    private static ReadOnlySpan<byte> TrimUtf8Bom(byte[] bytes) =>
+        bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsSpan(3)
+            : bytes;
 
     private static AirGappedBundleVerification Invalid(string error) =>
         new(false, error, null, null, null);
