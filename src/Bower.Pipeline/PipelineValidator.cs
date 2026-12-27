@@ -349,9 +349,9 @@ public static class PipelineValidator
                     node.Id));
         }
 
-        if (string.IsNullOrWhiteSpace(node.Type) || node.Type.Length > 128 || node.Type.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(node.Type) || node.Type.Length > 128 || node.Type.Any(char.IsControl) || HasUnpairedSurrogate(node.Type))
         {
-            issues.Add(new PipelineValidationIssue("node-type", "Node type is required, must be <= 128 chars and cannot contain control characters.", node.Id));
+            issues.Add(new PipelineValidationIssue("node-type", "Node type is required, must be <= 128 chars and cannot contain control or invalid surrogate characters.", node.Id));
         }
 
         if (node.Kind == PipelineNodeKind.Source &&

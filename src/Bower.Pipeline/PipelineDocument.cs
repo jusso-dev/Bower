@@ -38,7 +38,7 @@ public static class PipelineDocument
             throw new InvalidDataException("Pipeline document exceeds 512 KiB.");
         }
 
-        Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000);
+        Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000, rejectDuplicateKeys: true);
 
         PipelineDto dto = Deserializer.Deserialize<PipelineDto>(yaml)
             ?? throw new InvalidDataException("Pipeline document was empty.");

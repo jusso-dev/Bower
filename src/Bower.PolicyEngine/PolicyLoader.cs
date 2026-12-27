@@ -34,7 +34,7 @@ public static class PolicyLoader
         byte[]? bytes;
         try
         {
-            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumPolicyBytes);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumPolicyBytes + 3);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -50,6 +50,11 @@ public static class PolicyLoader
         if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
         {
             span = span[3..];
+        }
+
+        if (span.Length > MaximumPolicyBytes)
+        {
+            throw new InvalidDataException("Policy exceeds maximum size.");
         }
 
         string yaml;

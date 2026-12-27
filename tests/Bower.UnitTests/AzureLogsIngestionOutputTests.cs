@@ -728,6 +728,60 @@ public sealed class AzureLogsIngestionOutputTests
         await Assert.ThrowsAsync<ObjectDisposedException>(() => output.DeliverAsync([duplicateA], cancellationToken));
     }
 
+    [Fact]
+    public async Task AddBounded_RetryAfterAndOptions_HandlePositiveOffsetMaxValueAndControlCharsInEndpoint()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        DateTimeOffset nearMaxWithPositiveOffset = new(
+            DateTime.MaxValue - TimeSpan.FromSeconds(10),
+            TimeSpan.FromHours(10));
+
+        // AddBounded must not overflow local DateTime when timestamp has a positive offset near DateTime.MaxValue.
+        DateTimeOffset added = AzureLogsIngestionOutput.AddBounded(nearMaxWithPositiveOffset, TimeSpan.FromSeconds(60));
+        Assert.Equal(nearMaxWithPositiveOffset.ToUniversalTime().AddSeconds(60), added);
+        Assert.Equal(DateTimeOffset.MaxValue, AzureLogsIngestionOutput.AddBounded(nearMaxWithPositiveOffset, TimeSpan.FromHours(24)));
+
+        // DurableRetryPolicy + ReadRetryAfter handle positive-offset timestamps near DateTime.MaxValue without throwing.
+        HeaderHandler handler = new(429, "120");
+        LogsIngestionClientOptions clientOptions = new()
+        {
+            Transport = new HttpClientTransport(new HttpClient(handler)),
+            Retry = { MaxRetries = 1, Delay = TimeSpan.FromMilliseconds(1), MaxDelay = TimeSpan.FromMilliseconds(10) }
+        };
+        using AzureLogsIngestionOutput output = new(
+            new AzureLogsIngestionOptions
+            {
+                Id = "azure-logs-ingestion",
+                Endpoint = new Uri("https://example.ingest.monitor.azure.com"),
+                DcrImmutableId = "dcr-00000000000000000000000000000000",
+                StreamName = "Custom-BowerSecurity"
+            },
+            new StaticCredential(),
+            clientOptions,
+            new FixedTimeProvider(nearMaxWithPositiveOffset));
+
+        DeliveryResult result = await output.DeliverAsync([Event("a")], cancellationToken);
+        DeliveryFailure failure = Assert.Single(result.Failures);
+        Assert.True(failure.IsRetryable);
+        Assert.Equal(nearMaxWithPositiveOffset.ToUniversalTime().AddSeconds(120), failure.RetryAfter);
+
+        // Endpoint containing control characters in OriginalString fails closed.
+        Assert.Throws<ArgumentException>(() => new AzureLogsIngestionOutput(
+            new AzureLogsIngestionOptions
+            {
+                Id = "sentinel",
+                Endpoint = new Uri("https://example.ingest.monitor.azure.com/\tpath"),
+                DcrImmutableId = "dcr-00000000000000000000000000000000",
+                StreamName = "Custom-BowerSecurity"
+            },
+            new StaticCredential()));
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     private sealed class ThrowingHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

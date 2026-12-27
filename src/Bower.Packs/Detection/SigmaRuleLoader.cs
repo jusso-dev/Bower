@@ -91,7 +91,7 @@ public static class SigmaRuleLoader
         YamlStream stream = new();
         try
         {
-            Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000);
+            Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000, rejectDuplicateKeys: true);
             ValidateYamlBounds(yaml);
             using StringReader reader = new(yaml);
             stream.Load(reader);

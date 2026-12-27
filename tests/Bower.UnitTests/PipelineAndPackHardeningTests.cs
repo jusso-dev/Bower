@@ -10,6 +10,7 @@ using Bower.Integrity;
 using Bower.Output.Http;
 using Bower.Packs;
 using Bower.Pipeline;
+using Bower.PolicyEngine;
 using Bower.Redaction.Privacy;
 
 namespace Bower.UnitTests;
@@ -918,6 +919,155 @@ public sealed class PipelineAndPackHardeningTests
         Assert.Contains(validation.Issues, i => i.Code == "node-id");
         Assert.Contains(validation.Issues, i => i.Code == "config-key-empty");
         Assert.Contains(validation.Issues, i => i.Code == "config-invalid-value");
+
+        TelemetryPipeline badNodeType = new(
+            "pipe-ok",
+            "Name",
+            "1.0.0",
+            "Desc",
+            [
+                new PipelineNode("src", PipelineNodeKind.Source, "http-\uD800"),
+                new PipelineNode("out", PipelineNodeKind.Output, "azure-logs-ingestion")
+            ],
+            [new PipelineEdge("src", "out")]);
+        PipelineValidationResult nodeTypeValidation = PipelineValidator.Validate(badNodeType);
+        Assert.False(nodeTypeValidation.IsValid);
+        Assert.Contains(nodeTypeValidation.Issues, i => i.Code == "node-type");
+    }
+
+    [Fact]
+    public void YamlLoaders_RejectDuplicateKeysAndEscapedSurrogatesAndRespectPolicyBomLimit()
+    {
+        // PolicyLoader rejects YAML double-quoted lone surrogate escapes.
+        const string escapedSurrogatePolicy = """
+            apiVersion: bower.security/v1
+            kind: TelemetryPolicy
+            metadata:
+              id: BWR-POL-SURROGATE
+              name: "Escaped \uD800 policy"
+              version: 1.0.0
+              owner: Security Operations
+              reviewDate: 2027-01-01
+            match:
+              eventCategories:
+                - authentication
+              eventTypes:
+                - authentication_failure
+            requirements:
+              requiredFields:
+                - timeGenerated
+                - eventType
+                - eventResult
+                - application.name
+            decision:
+              action: accept
+              minimumValueScore: 50
+            """;
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(escapedSurrogatePolicy, "surrogate.yaml"));
+
+        // PolicyLoader.LoadFile allows an exact 1 MiB YAML policy with a 3-byte UTF-8 BOM,
+        // and still rejects 1 MiB + 1 byte with or without BOM.
+        const string validPolicy = """
+            apiVersion: bower.security/v1
+            kind: TelemetryPolicy
+            metadata:
+              id: BWR-POL-BOM-EXACT
+              name: BOM exact policy
+              version: 1.0.0
+              owner: Security Operations
+              reviewDate: 2027-01-01
+            match:
+              eventCategories:
+                - authentication
+              eventTypes:
+                - authentication_failure
+            requirements:
+              requiredFields:
+                - timeGenerated
+                - eventType
+                - eventResult
+                - application.name
+            decision:
+              action: accept
+              minimumValueScore: 50
+            """;
+        using TemporaryDirectory temp = new();
+        const int maxPolicyBytes = 1_048_576;
+        int validPolicyBytes = Encoding.UTF8.GetByteCount(validPolicy);
+        byte[] exactPolicyPayload = Encoding.UTF8.GetBytes(validPolicy + "\n#" + new string('a', maxPolicyBytes - validPolicyBytes - 2));
+        Assert.Equal(maxPolicyBytes, exactPolicyPayload.Length);
+
+        string exactBomPath = Path.Combine(temp.Path, "exact-bom.yaml");
+        File.WriteAllBytes(exactBomPath, [0xEF, 0xBB, 0xBF, .. exactPolicyPayload]);
+        LoadedPolicy loadedExact = PolicyLoader.LoadFile(exactBomPath);
+        Assert.Equal("BWR-POL-BOM-EXACT", loadedExact.Policy.Metadata.Id);
+
+        string overBomPath = Path.Combine(temp.Path, "over-bom.yaml");
+        File.WriteAllBytes(overBomPath, [0xEF, 0xBB, 0xBF, .. exactPolicyPayload, (byte)'a']);
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadFile(overBomPath));
+
+        string overPlainPath = Path.Combine(temp.Path, "over-plain.yaml");
+        File.WriteAllBytes(overPlainPath, [.. exactPolicyPayload, (byte)'a']);
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadFile(overPlainPath));
+
+        // PackArchive.Build rejects duplicate keys and escaped surrogates in pack.yaml.
+        (string privateKey, _, _) = DetachedSigner.GenerateKeyPair();
+
+        string dupPackDir = Path.Combine(temp.Path, "dup-pack");
+        Directory.CreateDirectory(dupPackDir);
+        File.WriteAllText(Path.Combine(dupPackDir, "pack.yaml"), """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: dup-pack
+              id: other-pack
+              version: 1.0.0
+              name: Dup Pack
+              owner: security
+            """);
+        Assert.Throws<InvalidDataException>(() => PackArchive.Build(dupPackDir, privateKey, temp.Path));
+
+        // SigmaRuleLoader rejects duplicate keys and YAML escaped lone surrogates.
+        const string duplicateSigma = """
+            id: sigma-dup-1
+            id: sigma-dup-2
+            title: Duplicate Key Rule
+            detection:
+              selection:
+                category: auth
+              condition: selection
+            """;
+        Assert.Throws<InvalidDataException>(() => SigmaRuleLoader.LoadYaml(duplicateSigma, "dup-sigma.yaml"));
+
+        const string escapedSurrogateSigma = """
+            id: sigma-surrogate-1
+            title: "Bad \uD800 Title"
+            detection:
+              selection:
+                category: auth
+              condition: selection
+            """;
+        Assert.Throws<InvalidDataException>(() => SigmaRuleLoader.LoadYaml(escapedSurrogateSigma, "surrogate-sigma.yaml"));
+
+        // PipelineDocument.ParseYaml rejects duplicate keys and YAML escaped lone surrogates.
+        const string duplicatePipeline = """
+            id: pipe-1
+            id: pipe-2
+            name: Pipeline
+            version: 1.0.0
+            nodes: []
+            edges: []
+            """;
+        Assert.Throws<YamlDotNet.Core.YamlException>(() => PipelineDocument.ParseYaml(duplicatePipeline));
+
+        const string escapedSurrogatePipeline = """
+            id: pipe-1
+            name: "Pipe \uD800"
+            version: 1.0.0
+            nodes: []
+            edges: []
+            """;
+        Assert.ThrowsAny<YamlDotNet.Core.YamlException>(() => PipelineDocument.ParseYaml(escapedSurrogatePipeline));
     }
 
     private sealed class FixedOutputRedactor(string output) : Bower.Abstractions.IEventRedactor

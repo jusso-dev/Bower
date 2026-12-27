@@ -20,7 +20,7 @@ internal static class PackSourceYamlReader
 
     public static Model.PackSource? Read(string yaml)
     {
-        Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000);
+        Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000, rejectDuplicateKeys: true);
         return Deserializer.Deserialize<PackSource?>(yaml)?.ToModel();
     }
 }

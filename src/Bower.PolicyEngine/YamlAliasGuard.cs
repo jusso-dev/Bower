@@ -86,6 +86,11 @@ internal static class YamlAliasGuard
 
                     break;
                 case Scalar scalar:
+                    if (ContainsUnpairedSurrogate(scalar.Value))
+                    {
+                        throw new YamlException(scalar.Start, scalar.End, "YAML scalar contains an unpaired UTF-16 surrogate.");
+                    }
+
                     long bytes = Encoding.UTF8.GetByteCount(scalar.Value) + 1;
                     totalBytes += bytes;
                     totalEvents++;
@@ -154,6 +159,29 @@ internal static class YamlAliasGuard
                 throw new YamlException(current.Start, current.End, "YAML document exceeds allowed complexity bounds.");
             }
         }
+    }
+
+    private static bool ContainsUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private sealed class AnchorFrame(string? anchor, long bytes, long events, bool isMapping, HashSet<string>? keys)

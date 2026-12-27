@@ -468,10 +468,23 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
             HasLongDelay(message) ? ValueTask.FromResult(false) : base.ShouldRetryAsync(message, exception);
     }
 
-    internal static DateTimeOffset AddBounded(DateTimeOffset timestamp, TimeSpan delta) =>
-        delta <= TimeSpan.Zero ? timestamp
-        : timestamp > DateTimeOffset.MaxValue - delta ? DateTimeOffset.MaxValue
-        : timestamp.Add(delta);
+    internal static DateTimeOffset AddBounded(DateTimeOffset timestamp, TimeSpan delta)
+    {
+        if (delta <= TimeSpan.Zero)
+        {
+            return timestamp;
+        }
+
+        DateTimeOffset utc = timestamp.ToUniversalTime();
+        TimeSpan remainingUtc = DateTimeOffset.MaxValue - utc;
+        if (delta >= remainingUtc)
+        {
+            return DateTimeOffset.MaxValue;
+        }
+
+        TimeSpan remainingLocal = DateTime.MaxValue - timestamp.DateTime;
+        return delta <= remainingLocal ? timestamp.Add(delta) : utc.Add(delta);
+    }
 
     internal static DateTimeOffset? ReadRetryAfter(Response response, DateTimeOffset now)
     {
@@ -482,8 +495,8 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
                 && double.IsFinite(number) && number >= 0)
             {
                 double seconds = name == "Retry-After" ? number : number / 1000;
-                double maxSeconds = Math.Max(0, (DateTimeOffset.MaxValue - now).TotalSeconds - 1);
-                return now.AddSeconds(Math.Min(seconds, maxSeconds));
+                double maxSeconds = Math.Max(0, (DateTimeOffset.MaxValue - now.ToUniversalTime()).TotalSeconds - 1);
+                return AddBounded(now, TimeSpan.FromSeconds(Math.Min(seconds, maxSeconds)));
             }
             if (name == "Retry-After" && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset date))
@@ -525,6 +538,11 @@ public sealed record AzureLogsIngestionOptions
         {
             throw new ArgumentException("Azure ingestion identifiers must not contain invalid whitespace or control characters.");
         }
+        if (Endpoint.OriginalString.Any(char.IsControl))
+        {
+            throw new ArgumentException("Azure ingestion endpoint must not contain control characters.");
+        }
+
         if (!Endpoint.IsAbsoluteUri
             || !string.Equals(Endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
         {
