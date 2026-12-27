@@ -141,6 +141,9 @@ public sealed partial class QueueDeliveryWorker(
     /// <summary>A persistent loop failure (for example a full volume) is logged once, then once per this many attempts.</summary>
     public const int LoopFailureLogInterval = 12;
 
+    /// <summary>Grace window granted to local SQLite settlement when host shutdown begins before or during settlement.</summary>
+    internal static readonly TimeSpan ShutdownSettlementGrace = TimeSpan.FromSeconds(5);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         long consecutiveFailures = 0;
@@ -272,13 +275,14 @@ public sealed partial class QueueDeliveryWorker(
             delivered.Add(eventId);
         }
 
-        // If the host began shutting down while the adapter returned partial acknowledgements,
-        // give local SQLite a brief uncancelled grace window to persist those acknowledgements
-        // so already-delivered events are not replayed as duplicates on restart.
-        using CancellationTokenSource? shutdownSettleGrace = cancellationToken.IsCancellationRequested
-            ? new CancellationTokenSource(TimeSpan.FromSeconds(5))
-            : null;
-        CancellationToken settleToken = shutdownSettleGrace?.Token ?? cancellationToken;
+        // Give local SQLite a bounded grace window to persist acknowledgements and failure
+        // settlements if the host begins shutting down before or during settlement, so
+        // already-delivered events are not replayed as duplicates on restart.
+        using CancellationTokenSource shutdownSettleGrace = new(Timeout.InfiniteTimeSpan, clock);
+        using CancellationTokenRegistration onShutdown = cancellationToken.Register(
+            static state => ((CancellationTokenSource)state!).CancelAfter(ShutdownSettlementGrace),
+            shutdownSettleGrace);
+        CancellationToken settleToken = shutdownSettleGrace.Token;
 
         if (delivered.Count > 0)
         {
@@ -579,10 +583,23 @@ public sealed partial class QueueDeliveryWorker(
         return TimeSpan.FromSeconds(seconds + jitter);
     }
 
-    private static DateTimeOffset AddBounded(DateTimeOffset timestamp, TimeSpan delta) =>
-        delta <= TimeSpan.Zero ? timestamp
-        : timestamp > DateTimeOffset.MaxValue - delta ? DateTimeOffset.MaxValue
-        : timestamp.Add(delta);
+    private static DateTimeOffset AddBounded(DateTimeOffset timestamp, TimeSpan delta)
+    {
+        if (delta <= TimeSpan.Zero)
+        {
+            return timestamp;
+        }
+
+        DateTimeOffset utc = timestamp.ToUniversalTime();
+        TimeSpan remainingUtc = DateTimeOffset.MaxValue - utc;
+        if (delta >= remainingUtc)
+        {
+            return DateTimeOffset.MaxValue;
+        }
+
+        TimeSpan remainingLocal = DateTime.MaxValue - timestamp.DateTime;
+        return delta <= remainingLocal ? timestamp.Add(delta) : utc.Add(delta);
+    }
 
     [LoggerMessage(
         EventId = 1001,

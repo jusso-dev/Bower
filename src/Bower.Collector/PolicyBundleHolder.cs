@@ -129,14 +129,27 @@ public sealed partial class PolicyBundleHolder : IPolicyRuntimeProvider, IDispos
             long? ledgerSequence = null;
             if (eventStore is SqliteEventStore sqlite)
             {
-                ConfigReloadLedgerEntry entry = await sqlite.RecordConfigReloadAsync(
-                    trigger,
-                    active.Bundle.Hash,
-                    candidate.Hash,
-                    active.Bundle.PrivacyProfileHash ?? "default",
-                    candidate.PrivacyProfileHash ?? "default",
-                    cancellationToken);
-                ledgerSequence = entry.Sequence;
+                try
+                {
+                    ConfigReloadLedgerEntry entry = await sqlite.RecordConfigReloadAsync(
+                        trigger,
+                        active.Bundle.Hash,
+                        candidate.Hash,
+                        active.Bundle.PrivacyProfileHash ?? "default",
+                        candidate.PrivacyProfileHash ?? "default",
+                        cancellationToken);
+                    ledgerSequence = entry.Sequence;
+                }
+                catch
+                {
+                    if (candidate.Privacy.HmacKey is { } unusedCandidateKey
+                        && !ReferenceEquals(unusedCandidateKey, active.Bundle.Privacy.HmacKey))
+                    {
+                        CryptographicOperations.ZeroMemory(unusedCandidateKey);
+                    }
+
+                    throw;
+                }
             }
 
             Interlocked.Exchange(ref current, next);

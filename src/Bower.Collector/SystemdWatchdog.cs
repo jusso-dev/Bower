@@ -91,35 +91,54 @@ public sealed class SystemdWatchdogService(
             return;
         }
 
-        using CancellationTokenRegistration started = lifetime.ApplicationStarted.Register(() => notifier.Notify("READY=1"));
-        using CancellationTokenRegistration stopping = lifetime.ApplicationStopping.Register(() => notifier.Notify("STOPPING=1"));
-
-        if (options.WatchdogInterval is not { } interval)
+        int stoppingNotified = 0;
+        void NotifyStopping()
         {
-            try
+            if (Interlocked.Exchange(ref stoppingNotified, 1) == 0)
             {
-                await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
+                notifier.Notify("STOPPING=1");
             }
-            catch (OperationCanceledException)
-            {
-                // Stopping.
-            }
-
-            return;
         }
 
-        while (!stoppingToken.IsCancellationRequested)
+        using CancellationTokenRegistration started = lifetime.ApplicationStarted.Register(() => notifier.Notify("READY=1"));
+        using CancellationTokenRegistration stopping = lifetime.ApplicationStopping.Register(NotifyStopping);
+
+        try
         {
-            try
+            if (options.WatchdogInterval is not { } interval)
             {
-                await Task.Delay(interval, clock, stoppingToken);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Stopping.
+                }
+
+                return;
             }
 
-            notifier.Notify("WATCHDOG=1");
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(interval, clock, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                notifier.Notify("WATCHDOG=1");
+            }
+        }
+        finally
+        {
+            if (stoppingToken.IsCancellationRequested || lifetime.ApplicationStopping.IsCancellationRequested)
+            {
+                NotifyStopping();
+            }
         }
     }
 }

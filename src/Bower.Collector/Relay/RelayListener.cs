@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Bower.Abstractions;
 using Bower.Forwarding;
@@ -237,7 +238,15 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
                 return;
             }
 
-            RelayIntakeOutcome outcome = await intake.AcceptAsync(downstream, body, context.RequestAborted);
+            RelayIntakeOutcome outcome;
+            try
+            {
+                outcome = await intake.AcceptAsync(downstream, body, context.RequestAborted);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(body);
+            }
             if (outcome.Response is { } response)
             {
                 context.Response.StatusCode = StatusCodes.Status200OK;

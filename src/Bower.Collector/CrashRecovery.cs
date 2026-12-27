@@ -88,7 +88,17 @@ public static partial class CrashRecovery
                 continue;
             }
 
-            foreach (string path in Directory.EnumerateFiles(directory, ".*.tmp", SearchOption.TopDirectoryOnly))
+            IEnumerable<string> candidates;
+            try
+            {
+                candidates = Directory.EnumerateFiles(directory, ".*.tmp", SearchOption.TopDirectoryOnly).ToArray();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (string path in candidates)
             {
                 if (removed >= MaximumTemporaryFilesPerSweep)
                 {

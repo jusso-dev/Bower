@@ -48,12 +48,17 @@ public sealed partial class ConfigHotReloadService(
         {
             await foreach (string trigger in triggers.Reader.ReadAllAsync(stoppingToken))
             {
+                string effectiveTrigger = trigger;
                 if (string.Equals(trigger, "watch", StringComparison.Ordinal))
                 {
                     // Debounce bursts from atomic saves / multi-file deployments.
                     await Task.Delay(settings.PolicyWatchDebounce, stoppingToken);
-                    while (triggers.Reader.TryRead(out _))
+                    while (triggers.Reader.TryRead(out string? coalesced))
                     {
+                        if (string.Equals(coalesced, "sighup", StringComparison.Ordinal))
+                        {
+                            effectiveTrigger = "sighup";
+                        }
                     }
 
                     Volatile.Write(ref lastWatchedFingerprint, CaptureWatchedFingerprint());
@@ -61,7 +66,7 @@ public sealed partial class ConfigHotReloadService(
 
                 try
                 {
-                    await holder.ReloadAsync(trigger, stoppingToken);
+                    await holder.ReloadAsync(effectiveTrigger, stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -69,7 +74,7 @@ public sealed partial class ConfigHotReloadService(
                 }
                 catch (Exception exception)
                 {
-                    LogTriggerFailure(logger, trigger, exception.GetType().Name);
+                    LogTriggerFailure(logger, effectiveTrigger, exception.GetType().Name);
                 }
             }
         }
@@ -134,13 +139,16 @@ public sealed partial class ConfigHotReloadService(
         }
     }
 
-    private string CaptureWatchedFingerprint()
+    internal string CaptureWatchedFingerprint()
     {
         StringBuilder sb = new();
         if (Directory.Exists(settings.PolicyDirectory))
         {
             try
             {
+                string canonicalDir = ResolveCanonicalPath(settings.PolicyDirectory);
+                sb.Append("dir|").Append(canonicalDir).Append('\n');
+
                 foreach (string file in Directory.GetFiles(settings.PolicyDirectory).Order(StringComparer.Ordinal))
                 {
                     AppendFileStat(sb, file);
@@ -178,19 +186,91 @@ public sealed partial class ConfigHotReloadService(
     {
         try
         {
-            FileInfo info = new(path);
-            if (!info.Exists)
+            string full = Path.GetFullPath(path);
+            string canonical = ResolveCanonicalPath(full);
+            FileInfo effective = new(canonical);
+            if (!effective.Exists)
             {
-                sb.Append(path).Append("|missing\n");
+                sb.Append(path).Append(string.Equals(canonical, full, StringComparison.Ordinal) ? "|missing\n" : "|broken-link\n");
                 return;
             }
 
-            sb.Append(path).Append('|').Append(info.Length).Append('|').Append(info.LastWriteTimeUtc.Ticks).Append('\n');
+            sb.Append(path)
+                .Append('|').Append(canonical)
+                .Append('|').Append(effective.Length)
+                .Append('|').Append(effective.LastWriteTimeUtc.Ticks)
+                .Append('\n');
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             sb.Append(path).Append("|io-error\n");
         }
+    }
+
+    /// <summary>
+    /// Resolves both leaf and intermediate directory symlinks (for example Kubernetes ConfigMap
+    /// mounts where <c>auth.yaml -&gt; ..data/auth.yaml</c> and <c>..data -&gt; ..timestamp</c>)
+    /// with a bounded hop budget so cyclic links fail closed.
+    /// </summary>
+    private static string ResolveCanonicalPath(string path)
+    {
+        const int maxSymlinkHops = 32;
+        string full = Path.GetFullPath(path);
+        int hops = 0;
+        while (hops < maxSymlinkHops)
+        {
+            string? root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root))
+            {
+                return full;
+            }
+
+            string remainder = full[root.Length..];
+            string[] segments = remainder.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries);
+            string current = root;
+            bool expanded = false;
+            for (int index = 0; index < segments.Length; index++)
+            {
+                string next = Path.Combine(current, segments[index]);
+                string? target = ReadLinkTarget(next);
+                if (target is not null)
+                {
+                    hops++;
+                    string resolvedSegment = Path.IsPathRooted(target)
+                        ? target
+                        : Path.Combine(current, target);
+                    string tail = index + 1 < segments.Length
+                        ? Path.Combine(segments[(index + 1)..])
+                        : string.Empty;
+                    full = Path.GetFullPath(tail.Length == 0 ? resolvedSegment : Path.Combine(resolvedSegment, tail));
+                    expanded = true;
+                    break;
+                }
+
+                current = next;
+            }
+
+            if (!expanded)
+            {
+                return current;
+            }
+        }
+
+        return full;
+    }
+
+    private static string? ReadLinkTarget(string path)
+    {
+        FileInfo file = new(path);
+        if (file.LinkTarget is { Length: > 0 } fileTarget)
+        {
+            return fileTarget;
+        }
+
+        DirectoryInfo directory = new(path);
+        return directory.LinkTarget is { Length: > 0 } dirTarget ? dirTarget : null;
     }
 
     private PosixSignalRegistration? RegisterSighup()
@@ -266,21 +346,35 @@ public sealed partial class ConfigHotReloadService(
             return;
         }
 
-        FileSystemWatcher watcher = new(directory, filter)
+        FileSystemWatcher? watcher = null;
+        try
         {
-            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime | NotifyFilters.Size,
-            IncludeSubdirectories = false
-        };
-        FileSystemEventHandler onChanged = (_, _) => triggers.Writer.TryWrite("watch");
-        RenamedEventHandler onRenamed = (_, _) => triggers.Writer.TryWrite("watch");
-        ErrorEventHandler onError = (_, _) => triggers.Writer.TryWrite("watch");
-        watcher.Changed += onChanged;
-        watcher.Created += onChanged;
-        watcher.Deleted += onChanged;
-        watcher.Renamed += onRenamed;
-        watcher.Error += onError;
-        watcher.EnableRaisingEvents = true;
-        targetWatchers.Add(watcher);
+            watcher = new FileSystemWatcher(directory, filter)
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime | NotifyFilters.Size,
+                IncludeSubdirectories = false
+            };
+            FileSystemEventHandler onChanged = (_, _) => triggers.Writer.TryWrite("watch");
+            RenamedEventHandler onRenamed = (_, _) => triggers.Writer.TryWrite("watch");
+            ErrorEventHandler onError = (_, _) => triggers.Writer.TryWrite("watch");
+            watcher.Changed += onChanged;
+            watcher.Created += onChanged;
+            watcher.Deleted += onChanged;
+            watcher.Renamed += onRenamed;
+            watcher.Error += onError;
+            watcher.EnableRaisingEvents = true;
+            targetWatchers.Add(watcher);
+            watcher = null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            // Fall back to metadata polling (for example when Linux inotify instances are exhausted).
+            LogWatcherUnavailable(logger, exception.GetType().Name);
+        }
+        finally
+        {
+            watcher?.Dispose();
+        }
     }
 
     [LoggerMessage(
@@ -294,4 +388,10 @@ public sealed partial class ConfigHotReloadService(
         Level = LogLevel.Warning,
         Message = "Hot reload trigger ({Trigger}) failed with {ExceptionType}; the previous policy bundle stays active.")]
     private static partial void LogTriggerFailure(ILogger logger, string trigger, string exceptionType);
+
+    [LoggerMessage(
+        EventId = 1706,
+        Level = LogLevel.Warning,
+        Message = "Policy filesystem watcher could not start ({ExceptionType}); metadata polling remains active.")]
+    private static partial void LogWatcherUnavailable(ILogger logger, string exceptionType);
 }
