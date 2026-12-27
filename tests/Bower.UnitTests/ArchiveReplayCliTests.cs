@@ -60,6 +60,31 @@ public sealed class ArchiveReplayCliTests
         Assert.Contains("\"eventId\":\"c0\"", Assert.Single(collector.Bodies), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ArchiveReplay_ClassifiesBaseOperationCanceledTimeoutAsUnreachable()
+    {
+        using TemporaryDirectory directory = new();
+        string archive = await ArchiveWithCollectorsAsync(directory);
+        using BaseTimeoutHandler timeoutHandler = new();
+        StringWriter output = new();
+        StringWriter error = new();
+
+        int code = await ArchiveCommands.ReplayAsync(
+            ["--archive", archive, "--collector-url", "http://127.0.0.1:4329"],
+            timeoutHandler,
+            output,
+            error);
+
+        Assert.Equal(2, code);
+        Assert.Contains("\"unreachable\": 1", output.ToString(), StringComparison.Ordinal);
+    }
+
+    private sealed class BaseTimeoutHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new OperationCanceledException("Request timed out.", new TimeoutException("Simulated timeout."));
+    }
+
     private static async Task<string> ArchiveWithCollectorsAsync(TemporaryDirectory directory)
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

@@ -384,6 +384,25 @@ public sealed class SettingsHealthAndDoctorHardeningTests
             handler,
             _ => null);
         Assert.Single(invalidChecks, c => c.Status == "FAIL" && c.Detail.Contains("not a valid HTTP(S) URL", StringComparison.Ordinal));
+
+        // Base OperationCanceledException wrapping TimeoutException is reported as unreachable rather than crashing doctor.
+        using BaseTimeoutHandler timeoutHandler = new();
+        List<(string Status, string Detail)> timeoutChecks = [];
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromSeconds(5),
+            (_, detail) => timeoutChecks.Add(("PASS", detail)),
+            (_, detail) => timeoutChecks.Add(("WARN", detail)),
+            (_, detail) => timeoutChecks.Add(("FAIL", detail)),
+            timeoutHandler,
+            _ => null);
+        Assert.Single(timeoutChecks, c => c.Status == "FAIL" && c.Detail.Contains("Unreachable:", StringComparison.Ordinal));
+    }
+
+    private sealed class BaseTimeoutHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new OperationCanceledException("Request timed out.", new TimeoutException("Simulated timeout."));
     }
 
     [Fact]

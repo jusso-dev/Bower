@@ -258,7 +258,7 @@ public sealed class SecurityEventProcessor(
         {
             redaction = activeRedactor.Redact(candidateJson, context);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return RedactionFailure(candidateJson, bytesIn, identityChanged: false);
         }

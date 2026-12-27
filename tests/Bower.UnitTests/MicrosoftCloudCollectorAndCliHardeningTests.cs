@@ -251,6 +251,79 @@ public sealed class MicrosoftCloudCollectorAndCliHardeningTests
         Assert.Throws<InvalidDataException>(() => TapAndTopCommands.ParseStatusJson([.. bomExact, (byte)' '], 256));
     }
 
+    [Fact]
+    public async Task MicrosoftCloudHttp_BoundsHangingTokenAcquisition_AndRetriesAsUnavailable()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        MicrosoftCloudInputOptions input = new(
+            "intune-hanging-token",
+            MicrosoftCloudKinds.IntuneAudit,
+            "11111111-1111-1111-1111-111111111111",
+            new MicrosoftCloudRoute("microsoft-intune", 0));
+
+        // 1. All attempts hang on token acquisition -> bounded by request timeout, retries, then Unavailable.
+        using (HttpClient http = new(new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)))
+        {
+            Timeout = TimeSpan.FromMilliseconds(40)
+        })
+        {
+            HangingTokenProvider hanging = new(hangCount: int.MaxValue);
+            MicrosoftCloudHttp cloudHttp = new(http, hanging, TimeProvider.System, jitter: () => 0.0);
+            MicrosoftCloudException error = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+                cloudHttp.SendAsync(
+                    HttpMethod.Get,
+                    new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                    input,
+                    "https://graph.microsoft.com/.default",
+                    "graph.microsoft.com",
+                    ct));
+            Assert.Equal(MicrosoftCloudFailures.Unavailable, error.Code);
+            Assert.Equal(cloudHttp.MaximumAttempts, hanging.Calls);
+        }
+
+        // 2. First attempt hangs on token acquisition, second succeeds -> recovers cleanly.
+        using (HttpClient http = new(new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"value":[]}""", Encoding.UTF8, "application/json")
+        }))
+        {
+            Timeout = TimeSpan.FromMilliseconds(40)
+        })
+        {
+            HangingTokenProvider flaky = new(hangCount: 1);
+            MicrosoftCloudHttp cloudHttp = new(http, flaky, TimeProvider.System, jitter: () => 0.0);
+            using MicrosoftCloudResponse response = await cloudHttp.SendAsync(
+                HttpMethod.Get,
+                new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                input,
+                "https://graph.microsoft.com/.default",
+                "graph.microsoft.com",
+                ct);
+            Assert.Equal(2, flaky.Calls);
+            Assert.Equal(JsonValueKind.Array, response.Document.RootElement.GetProperty("value").ValueKind);
+        }
+    }
+
+    private sealed class HangingTokenProvider(int hangCount) : IMicrosoftCloudTokenProvider
+    {
+        private int calls;
+        public int Calls => calls;
+
+        public async ValueTask<string> GetTokenAsync(
+            MicrosoftCloudInputOptions input,
+            string scope,
+            bool forceRefresh,
+            CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref calls) <= hangCount)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            return "synthetic-recovered-token";
+        }
+    }
+
     private sealed class FixedTokenProvider(string token) : IMicrosoftCloudTokenProvider
     {
         public ValueTask<string> GetTokenAsync(

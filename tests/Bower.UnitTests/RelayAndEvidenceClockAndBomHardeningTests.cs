@@ -73,6 +73,40 @@ public sealed class RelayAndEvidenceClockAndBomHardeningTests
     }
 
     [Fact]
+    public async Task RelayHttp_OpenTunnel_UsesInjectedTimeProviderForHandshakeTimeout()
+    {
+        using TemporaryDirectory directory = new();
+        RelayPki pki = new(directory.Path);
+        (string clientCert, string clientKey, _) = pki.CreateClient("edge-tunnel-timeout");
+        using System.Net.Sockets.TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Task<System.Net.Sockets.Socket> acceptTask = listener.AcceptSocketAsync(Cancellation).AsTask();
+
+        MonotonicManualTimeProvider clock = new(TestEvents.Now);
+        CollectorSettings settings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "queue.db"),
+            PolicyDirectory = directory.Path,
+            CollectorId = "edge-tunnel-timeout",
+            OutputType = "relay",
+            RelayUrl = new Uri($"https://127.0.0.1:{port}/"),
+            RelayClientCertificateFile = clientCert,
+            RelayClientKeyFile = clientKey,
+            RelayCaBundle = pki.CaBundle
+        };
+
+        using RelayHttp relayHttp = new(settings, clock);
+        Task<Stream> openTask = relayHttp.OpenTunnelAsync(Cancellation).AsTask();
+        using System.Net.Sockets.Socket accepted = await acceptTask.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+        await Polling.UntilAsync(() => clock.ActiveTimers >= 1, Cancellation);
+
+        clock.Advance(TimeSpan.FromSeconds(16));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => openTask.WaitAsync(TimeSpan.FromSeconds(5), Cancellation));
+    }
+
+    [Fact]
     public async Task RelayIntake_AcceptsExactLimitBomBatchAndRejectsOneByteOver()
     {
         using TemporaryDirectory directory = new();

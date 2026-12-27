@@ -556,7 +556,7 @@ internal static class DoctorCommand
         {
             fail("collector", $"Unreachable: {exception.Message}");
         }
-        catch (TaskCanceledException exception) when (CliFailures.IsHttpTimeout(exception))
+        catch (OperationCanceledException exception) when (CliFailures.IsHttpTimeout(exception))
         {
             fail("collector", $"Unreachable: {exception.Message}");
         }

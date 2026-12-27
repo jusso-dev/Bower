@@ -170,7 +170,7 @@ internal static class ArchiveCommands
             {
                 outcome = "unreachable";
             }
-            catch (TaskCanceledException exception) when (CliFailures.IsHttpTimeout(exception))
+            catch (OperationCanceledException exception) when (CliFailures.IsHttpTimeout(exception))
             {
                 outcome = "unreachable";
             }

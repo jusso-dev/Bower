@@ -23,11 +23,13 @@ public sealed class RelayHttp : IDisposable
     private readonly Uri relay;
     private readonly X509Certificate2 clientCertificate;
     private readonly X509Certificate2Collection? roots;
+    private readonly TimeProvider clock;
     private int disposed;
 
-    public RelayHttp(CollectorSettings settings)
+    public RelayHttp(CollectorSettings settings, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        this.clock = clock ?? TimeProvider.System;
         relay = settings.RelayUrl ?? throw new InvalidOperationException("BOWER_RELAY_URL is required.");
         // Read here so a bad certificate, key or CA bundle stops start-up.
         clientCertificate = RelayCertificates.Load(
@@ -83,8 +85,8 @@ public sealed class RelayHttp : IDisposable
     public async ValueTask<Stream> OpenTunnelAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TunnelHandshakeTimeout);
+        using CancellationTokenSource timer = new(TunnelHandshakeTimeout, clock);
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
         Socket socket = new(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         SslStream? tls = null;
         try

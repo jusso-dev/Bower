@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using Bower.Abstractions;
 using Bower.Contracts;
 using Bower.Core;
@@ -249,5 +250,50 @@ public sealed class CoreAndAbstractionsHardeningTests
         Bower.Persistence.ArchiveVerification broken = await archive.VerifyAsync(cancellationToken: ct);
         Assert.False(broken.Intact);
         Assert.Equal("manifest-invalid", broken.BreakReason);
+    }
+
+    [Fact]
+    public async Task SecurityEventProcessor_TreatsNonCallerRedactionCancellationAsRedactionFailure()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FakeClock clock = new(TestEvents.Now);
+        RequestEventBuffer buffer = new();
+        NonCallerCancellingRedactor redactor = new();
+        SecurityEventProcessor processor = new(
+            redactor,
+            new Bower.PolicyEngine.DeterministicPolicyEvaluator([]),
+            buffer,
+            clock);
+
+        string validEventJson = JsonSerializer.Serialize(
+            TestEvents.AuthenticationFailure(TestEvents.Now, "evt-redact-cancel"),
+            BowerJson.Options);
+        ProcessingResult result = await processor.ProcessAsync(
+            validEventJson,
+            new CollectorIdentity("col-1", "1.0.0", "test", "sha256:cfg"),
+            ct);
+
+        Assert.True(redactor.Called);
+        Assert.Equal(DecisionAction.Quarantine, result.Action);
+        Assert.Equal(ProcessingStage.Redaction, result.Stage);
+        Assert.False(result.Queued);
+        Assert.Empty(buffer.Events);
+    }
+
+    private sealed class NonCallerCancellingRedactor : IEventRedactor
+    {
+        public bool Called { get; private set; }
+
+        public RedactionResult Redact(string rawEventJson)
+        {
+            Called = true;
+            throw new OperationCanceledException("Simulated internal redactor cancellation.");
+        }
+
+        public RedactionResult Redact(string rawEventJson, RedactionContext context)
+        {
+            Called = true;
+            throw new OperationCanceledException("Simulated internal redactor cancellation.");
+        }
     }
 }

@@ -141,59 +141,66 @@ public sealed class MicrosoftCloudHttp(
         for (int attempt = 1; ; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string token;
-            try
-            {
-                token = await tokens.GetTokenAsync(input, scope, forceRefresh, cancellationToken);
-                // Refresh exactly once after a 401, never on the retries that follow it.
-                forceRefresh = false;
-                if (string.IsNullOrWhiteSpace(token)
-                    || token.Length > 16_384
-                    || token.Any(static ch => ch < 0x21 || ch > 0x7E))
-                {
-                    throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, innerException: null);
-                }
-            }
-            catch (MicrosoftCloudException)
-            {
-                throw;
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                // The credential's own message can name files or claims; report the code only.
-                throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, innerException: null);
-            }
-
-            using HttpRequestMessage request = new(method, uri);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            if (extraHeaders is not null)
-            {
-                foreach (KeyValuePair<string, string> header in extraHeaders)
-                {
-                    request.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                }
-            }
-
-            if (method == HttpMethod.Post)
-            {
-                request.Content = new ByteArrayContent([]);
-            }
-
             bool retryTransport = false;
             TimeSpan? retryDelay = null;
             using (CancellationTokenSource attemptTimeout = new(ResolveRequestTimeout(), clock))
             using (CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, attemptTimeout.Token))
             {
-                HttpResponseMessage? response = null;
+                string? token = null;
                 try
                 {
-                    response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+                    token = await tokens.GetTokenAsync(input, scope, forceRefresh, attemptCts.Token);
+                    // Refresh exactly once after a 401, never on the retries that follow it.
+                    forceRefresh = false;
+                    if (string.IsNullOrWhiteSpace(token)
+                        || token.Length > 16_384
+                        || token.Any(static ch => ch < 0x21 || ch > 0x7E))
+                    {
+                        throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, innerException: null);
+                    }
                 }
-                catch (Exception exception) when (IsTransport(exception, cancellationToken))
+                catch (OperationCanceledException) when (attemptTimeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                 {
                     retryTransport = true;
+                }
+                catch (MicrosoftCloudException)
+                {
+                    throw;
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    // The credential's own message can name files or claims; report the code only.
+                    throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, innerException: null);
+                }
+
+                HttpResponseMessage? response = null;
+                if (!retryTransport)
+                {
+                    using HttpRequestMessage request = new(method, uri);
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                    if (extraHeaders is not null)
+                    {
+                        foreach (KeyValuePair<string, string> header in extraHeaders)
+                        {
+                            request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                        }
+                    }
+
+                    if (method == HttpMethod.Post)
+                    {
+                        request.Content = new ByteArrayContent([]);
+                    }
+
+                    try
+                    {
+                        response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+                    }
+                    catch (Exception exception) when (IsTransport(exception, cancellationToken))
+                    {
+                        retryTransport = true;
+                    }
                 }
 
                 if (!retryTransport && response is not null)
