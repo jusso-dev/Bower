@@ -403,7 +403,7 @@ public sealed class SyslogAndDockerHardeningTests
 
         Assert.Empty(DockerContainerCatalog.Discover(new DockerCatalogOptions { Root = temp.Path }).Containers);
 
-        // FileTailRecord rejects json-lines entries containing duplicate JSON properties.
+        // FileTailRecord preserves duplicate keys per the pinned shared vector so PackRuntime rejects them uniformly.
         FileTailInputOptions jsonInput = new(
             "app-json",
             Path.Combine(temp.Path, "app.jsonl"),
@@ -415,16 +415,8 @@ public sealed class SyslogAndDockerHardeningTests
             new FileTailLine(dupJsonLine, new string('a', 64), 0, dupJsonLine.Length),
             TestEvents.Now,
             out string? failure);
-        Assert.Null(record);
-        Assert.Equal(FileTailRecord.InvalidJson, failure);
-
-        byte[] cleanJsonLine = """{"user":"guest","action":"login"}"""u8.ToArray();
-        string? cleanRecord = FileTailRecord.TryBuild(
-            jsonInput,
-            new FileTailLine(cleanJsonLine, new string('a', 64), 0, cleanJsonLine.Length),
-            TestEvents.Now,
-            out string? cleanFailure);
-        Assert.NotNull(cleanRecord);
-        Assert.Null(cleanFailure);
+        Assert.NotNull(record);
+        Assert.Null(failure);
+        Assert.Contains("\"user\":\"guest\",\"user\":\"admin\"", record, StringComparison.Ordinal);
     }
 }

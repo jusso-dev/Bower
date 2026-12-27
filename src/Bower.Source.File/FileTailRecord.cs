@@ -61,9 +61,9 @@ public static class FileTailRecord
             {
                 try
                 {
-                    document = JsonDocument.Parse(
-                        line.Bytes,
-                        new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = MaximumJsonDepth });
+                    // Shared vector "json-lines keeps duplicate keys" pins verbatim forwarding
+                    // here so PackRuntime.HasDuplicates rejects ambiguous records uniformly.
+                    document = JsonDocument.Parse(line.Bytes, new JsonDocumentOptions { MaxDepth = MaximumJsonDepth });
                 }
                 catch (JsonException)
                 {
