@@ -63,24 +63,21 @@ internal static class PolicyCommands
         List<(string File, string Json)> events = [];
         foreach (string file in files)
         {
-            string? content;
             try
             {
-                content = HttpGuardHelpers.ReadBoundedFileUtf8(file, JsonEventRedactor.MaximumPayloadBytes);
+                string content = CliOptions.ReadBoundedText(file, JsonEventRedactor.MaximumPayloadBytes, "Event file");
+                events.Add((file, content));
             }
-            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            catch (FileNotFoundException)
             {
                 Console.Error.WriteLine($"Event file not found: {file}");
                 return 1;
             }
-
-            if (content is null)
+            catch (InvalidDataException exception)
             {
-                Console.Error.WriteLine($"Event file exceeds {JsonEventRedactor.MaximumPayloadBytes} bytes: {file}");
+                Console.Error.WriteLine($"{exception.Message}: {file}");
                 return 1;
             }
-
-            events.Add((file, content));
         }
 
         PolicyTestOutput output = await EvaluateAsync(bundle, events, TimeProvider.System);
@@ -110,24 +107,21 @@ internal static class PolicyCommands
         List<(string File, string Json)> events = [];
         foreach (string file in files)
         {
-            string? content;
             try
             {
-                content = HttpGuardHelpers.ReadBoundedFileUtf8(file, JsonEventRedactor.MaximumPayloadBytes);
+                string content = CliOptions.ReadBoundedText(file, JsonEventRedactor.MaximumPayloadBytes, "Event file");
+                events.Add((file, content));
             }
-            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            catch (FileNotFoundException)
             {
                 Console.Error.WriteLine($"Event file not found: {file}");
                 return 1;
             }
-
-            if (content is null)
+            catch (InvalidDataException exception)
             {
-                Console.Error.WriteLine($"Event file exceeds {JsonEventRedactor.MaximumPayloadBytes} bytes: {file}");
+                Console.Error.WriteLine($"{exception.Message}: {file}");
                 return 1;
             }
-
-            events.Add((file, content));
         }
 
         if (IsBundleComparison(args))
@@ -333,17 +327,37 @@ internal static class PolicyCommands
             return [];
         }
 
-        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(json);
-        static string Text(System.Text.Json.JsonElement item, string name) =>
-            item.TryGetProperty(name, out System.Text.Json.JsonElement value) ? value.GetString() ?? string.Empty : string.Empty;
-        return document.RootElement.TryGetProperty("attributes", out System.Text.Json.JsonElement attributes)
-            && attributes.ValueKind == System.Text.Json.JsonValueKind.Object
-            && attributes.TryGetProperty(PackDetectionRedactor.EvidenceAttribute, out System.Text.Json.JsonElement evidence)
-            && evidence.ValueKind == System.Text.Json.JsonValueKind.Array
-            ? evidence.EnumerateArray()
-                .Select(item => new PolicyBundleDetection(Text(item, "ruleId"), Text(item, "ruleVersion"), Text(item, "ruleHash")))
-                .ToArray()
-            : [];
+        return ParseDetections(json);
+    }
+
+    internal static PolicyBundleDetection[] ParseDetections(string json)
+    {
+        string text = json.StartsWith('\uFEFF') ? json[1..] : json;
+        try
+        {
+            using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(
+                text,
+                new System.Text.Json.JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false });
+            static string Text(System.Text.Json.JsonElement item, string name) =>
+                item.TryGetProperty(name, out System.Text.Json.JsonElement value)
+                && value.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? value.GetString() ?? string.Empty
+                    : string.Empty;
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty("attributes", out System.Text.Json.JsonElement attributes)
+                && attributes.ValueKind == System.Text.Json.JsonValueKind.Object
+                && attributes.TryGetProperty(PackDetectionRedactor.EvidenceAttribute, out System.Text.Json.JsonElement evidence)
+                && evidence.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? evidence.EnumerateArray()
+                    .Where(item => item.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    .Select(item => new PolicyBundleDetection(Text(item, "ruleId"), Text(item, "ruleVersion"), Text(item, "ruleHash")))
+                    .ToArray()
+                : [];
+        }
+        catch (Exception exception) when (exception is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)
+        {
+            return [];
+        }
     }
 
     private static List<string> ChangedFields(PolicyBundleOutcome old, PolicyBundleOutcome updated)

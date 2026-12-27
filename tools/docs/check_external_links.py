@@ -380,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         for url, detail, pages in entries:
             sample = ", ".join(pages[:3])
             extra = f" (+{len(pages) - 3} more)" if len(pages) > 3 else ""
-            print(f"{label} {url} ({detail}) — referenced from {sample}{extra}", file=sys.stderr)
+            print(f"{label} {url} ({detail}) - referenced from {sample}{extra}", file=sys.stderr)
     if rate_limited:
         print(f"{len(rate_limited)} external URL(s) stayed rate-limited and were not verified.", file=sys.stderr)
     if failures:

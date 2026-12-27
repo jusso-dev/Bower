@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json;
 using Bower.Cli.Commands;
 using Bower.Contracts;
@@ -24,7 +23,7 @@ static async Task<int> RunAsync(string[] args)
             ["queue", "verify", .. string[] rest] => await QueueCommands.VerifyAsync(rest),
             ["queue", "backup", .. string[] rest] => await QueueCommands.BackupAsync(rest),
             ["queue", "restore", .. string[] rest] => await QueueCommands.RestoreAsync(rest),
-            ["test", "emit", .. string[] rest] => await EmitCanaryAsync(rest),
+            ["test", "emit", .. string[] rest] => await CanaryCommands.EmitAsync(rest),
             ["token", "generate", .. string[] rest] => TokenCommands.Generate(rest),
             ["doctor", .. string[] rest] => await DoctorCommand.RunAsync(rest),
             ["dcr", "generate", .. string[] rest] => DcrCommands.Generate(rest),
@@ -70,7 +69,7 @@ static int WriteVersion()
 
 static int Validate(string[] args)
 {
-    string directory = GetOption(args, "--policy-directory")
+    string directory = CliOptions.Get(args, "--policy-directory")
         ?? Path.Combine(Directory.GetCurrentDirectory(), "policies", "default");
     IReadOnlyList<LoadedPolicy> policies = PolicyLoader.LoadDirectory(directory);
     Console.WriteLine(
@@ -88,7 +87,7 @@ static int Validate(string[] args)
 
 static int ValidatePipeline(string[] args)
 {
-    string? path = GetOption(args, "--file") ?? CliOptions.Positional(args);
+    string? path = CliOptions.Get(args, "--file") ?? CliOptions.Positional(args);
     if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
     {
         return Fail("Provide an existing pipeline file with --file PATH.");
@@ -114,7 +113,7 @@ static int ValidatePipeline(string[] args)
 
 static int PipelineTemplate(string[] args)
 {
-    string templateId = GetOption(args, "--id") ?? CliOptions.Positional(args) ?? "sentinel-app";
+    string templateId = CliOptions.Get(args, "--id") ?? CliOptions.Positional(args) ?? "sentinel-app";
     TelemetryPipeline pipeline = PipelineValidator.CreateTemplate(templateId);
     Console.WriteLine(PipelineDocument.ToYaml(pipeline));
     return 0;
@@ -129,71 +128,9 @@ static async Task<int> InspectQueueAsync(string[] args)
     return 0;
 }
 
-static async Task<int> EmitCanaryAsync(string[] args)
-{
-    string endpoint = GetOption(args, "--endpoint") ?? "http://127.0.0.1:4319";
-    string canaryId = $"bower-canary-{Guid.CreateVersion7()}";
-    SecurityEventEnvelope canary = new()
-    {
-        SchemaVersion = SecurityEventEnvelope.CurrentSchemaVersion,
-        EventId = Guid.CreateVersion7().ToString(),
-        EventOriginalId = canaryId,
-        TimeGenerated = DateTimeOffset.UtcNow,
-        EventCategory = SecurityEventCategories.Authentication,
-        EventType = SecurityEventTypes.AuthenticationFailure,
-        EventAction = "authentication.attempt",
-        EventResult = EventResult.Failure,
-        EventOutcomeReason = "SyntheticInvalidPassword",
-        Application = new ApplicationContext
-        {
-            Name = "BowerCanary",
-            Environment = "test",
-            Instance = Environment.MachineName
-        },
-        Actor = new ActorContext { Username = "synthetic-canary", Type = ActorType.System },
-        Source = new SourceContext { IpAddress = "192.0.2.1" },
-        Request = new RequestContext { CorrelationId = canaryId },
-        Labels = new Dictionary<string, string> { ["evidenceType"] = "test" }
-    };
-
-    string? token = CliOptions.ReadIngestToken();
-    Uri endpointUri = CliOptions.ValidateEndpointUrl(endpoint, "--endpoint");
-    using HttpClient client = CliOptions.CreateHttpClient(endpointUri, TimeSpan.FromSeconds(30));
-    using HttpRequestMessage request = new(HttpMethod.Post, "v1/events")
-    {
-        Content = JsonContent.Create(canary, BowerJson.Envelope)
-    };
-    if (!string.IsNullOrWhiteSpace(token))
-    {
-        request.Headers.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-    }
-
-    using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-    byte[]? responseBytes = null;
-    try
-    {
-        responseBytes = await CliOptions.ReadBoundedWithTimeoutAsync(
-            response.Content, 256 * 1024, TimeSpan.FromSeconds(30));
-    }
-    catch (Exception exception) when (!response.IsSuccessStatusCode
-        && (exception is IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception)))
-    {
-        // Preserve non-2xx exit code if the error body stalls or resets.
-    }
-
-    string result = responseBytes is null
-        ? response.IsSuccessStatusCode
-            ? "{\"error\":\"response-too-large\"}"
-            : $"{{\"error\":\"http-{(int)response.StatusCode}\"}}"
-        : CliOptions.DecodeUtf8WithoutBom(responseBytes);
-    Console.WriteLine(result);
-    return response.IsSuccessStatusCode ? 0 : 2;
-}
-
 static int DeveloperInit(string[] args)
 {
-    string root = Path.GetFullPath(GetOption(args, "--path") ?? Directory.GetCurrentDirectory());
+    string root = Path.GetFullPath(CliOptions.Get(args, "--path") ?? Directory.GetCurrentDirectory());
     if (!Directory.Exists(root))
     {
         return Fail($"Target directory does not exist: {root}");
@@ -257,12 +194,6 @@ static void WriteNewFile(string path, string content)
     }
 }
 
-static string? GetOption(string[] args, string name)
-{
-    int index = Array.IndexOf(args, name);
-    return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
-}
-
 static int WriteHelp()
 {
     Console.WriteLine(CliHelp.Text);
@@ -306,7 +237,7 @@ internal static class DeveloperTemplates
 
         Emit semantic Bower events at authoritative transaction boundaries. Keep
         actor, action, target, result and correlation context. Never include secrets,
-        cookies, authorization headers, unrestricted bodies or file contents.
+        cookies, authorisation headers, unrestricted bodies or file contents.
 
         Add `Bower.Sdk` and call `services.AddBower(...)`. Add contract tests for
         every catalogue entry.

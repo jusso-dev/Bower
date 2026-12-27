@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Net;
 using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Bower.Abstractions;
 
@@ -14,6 +16,9 @@ internal static partial class CliOptions
     public const int MaximumJsonInputBytes = 1024 * 1024;
     public const int MaximumEvidenceBytes = 4 * 1024 * 1024;
     public const int MaximumTokenFileBytes = 4 * 1024;
+    public const int MaximumManagementTokenBytes = 16 * 1024;
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private const string TimestampShape = "YYYY-MM-DDTHH:MM[:SS[.FFFFFFF]](Z|+HH:MM|-HH:MM)";
 
@@ -85,7 +90,14 @@ internal static partial class CliOptions
     public static string? Get(string[] args, string name)
     {
         int index = Array.IndexOf(args, name);
-        return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+        if (index < 0)
+        {
+            return null;
+        }
+
+        return index + 1 < args.Length
+            ? args[index + 1]
+            : throw new ArgumentException($"{name} requires a value.");
     }
 
     public static string Required(string[] args, string name) =>
@@ -94,11 +106,16 @@ internal static partial class CliOptions
     public static IReadOnlyList<string> All(string[] args, string name)
     {
         List<string> values = [];
-        for (int index = 0; index < args.Length - 1; index++)
+        for (int index = 0; index < args.Length; index++)
         {
             if (args[index] == name)
             {
-                values.Add(args[index + 1]);
+                if (index + 1 >= args.Length)
+                {
+                    throw new ArgumentException($"{name} requires a value.");
+                }
+
+                values.Add(args[++index]);
             }
         }
 
@@ -152,26 +169,67 @@ internal static partial class CliOptions
             : throw new ArgumentException($"{name} must be an integer.");
     }
 
-    /// <summary>Reads a UTF-8 text file bounded to <paramref name="maximumBytes"/>.</summary>
+    /// <summary>Reads a strict UTF-8 text file bounded to <paramref name="maximumBytes"/>, stripping any leading UTF-8 BOM.</summary>
     public static string ReadBoundedText(string path, int maximumBytes, string label, bool clearBuffer = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        string? text;
+        ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
+        byte[]? bytes;
         try
         {
-            text = HttpGuardHelpers.ReadBoundedFileUtf8(path, maximumBytes, clearBuffer);
+            bytes = ReadBoundedFileBytes(path, maximumBytes, clearBuffer);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             throw new FileNotFoundException($"{label} file was not found.", path, exception);
         }
 
-        if (text is null)
+        if (bytes is null)
         {
             throw new InvalidDataException($"{label} exceeds the maximum size of {maximumBytes} bytes.");
         }
 
-        return text;
+        try
+        {
+            return DecodeStrictUtf8WithoutBom(bytes, label);
+        }
+        finally
+        {
+            if (clearBuffer)
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
+        }
+    }
+
+    private static byte[]? ReadBoundedFileBytes(string path, int maximumBytes, bool clearIntermediate)
+    {
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] buffer = new byte[(int)Math.Min((long)maximumBytes + 1, 8192)];
+        using MemoryStream copy = new();
+        try
+        {
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                if (copy.Length + read > maximumBytes)
+                {
+                    return null;
+                }
+
+                copy.Write(buffer, 0, read);
+            }
+
+            return copy.ToArray();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+            if (clearIntermediate && copy.TryGetBuffer(out ArraySegment<byte> segment) && segment.Array is not null)
+            {
+                CryptographicOperations.ZeroMemory(segment.Array);
+            }
+        }
     }
 
     /// <summary>Validates an absolute HTTP(S) base URL without credentials, query strings or fragments.</summary>
@@ -275,16 +333,41 @@ internal static partial class CliOptions
         }
     }
 
+    /// <summary>Decodes UTF-8 bytes strictly, stripping a leading UTF-8 BOM if present.</summary>
+    public static string DecodeStrictUtf8WithoutBom(byte[] bytes, string label)
+    {
+        ReadOnlySpan<byte> span = StripUtf8Bom(bytes).Span;
+        try
+        {
+            return StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException($"{label} contains invalid UTF-8 bytes.", exception);
+        }
+    }
+
+    /// <summary>Attempts to decode UTF-8 bytes strictly, stripping a leading UTF-8 BOM if present.</summary>
+    public static bool TryDecodeStrictUtf8WithoutBom(byte[] bytes, out string text)
+    {
+        ReadOnlySpan<byte> span = StripUtf8Bom(bytes).Span;
+        try
+        {
+            text = StrictUtf8.GetString(span);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            text = string.Empty;
+            return false;
+        }
+    }
+
     /// <summary>Decodes UTF-8 bytes, stripping a leading UTF-8 BOM if present.</summary>
     public static string DecodeUtf8WithoutBom(byte[] bytes)
     {
-        ReadOnlySpan<byte> span = bytes;
-        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
-        {
-            span = span[3..];
-        }
-
-        return System.Text.Encoding.UTF8.GetString(span);
+        ReadOnlySpan<byte> span = StripUtf8Bom(bytes).Span;
+        return Encoding.UTF8.GetString(span);
     }
 
     /// <summary>Returns <paramref name="bytes"/> without a leading UTF-8 BOM if present.</summary>
@@ -292,6 +375,74 @@ internal static partial class CliOptions
         bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
             ? bytes.AsMemory(3)
             : bytes;
+
+    /// <summary>Returns true when <paramref name="value"/> contains an unpaired UTF-16 surrogate code unit.</summary>
+    public static bool ContainsUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char character = value[index];
+            if (char.IsHighSurrogate(character))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Bounds and strips control characters and unpaired surrogates from remote status strings before printing.</summary>
+    public static string SanitiseStatusText(string? value, int maximumLength = 128)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        StringBuilder clean = new(Math.Min(value.Length, maximumLength));
+        for (int index = 0; index < value.Length && clean.Length < maximumLength; index++)
+        {
+            char character = value[index];
+            if (char.IsHighSurrogate(character))
+            {
+                if (index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
+                {
+                    if (clean.Length + 2 > maximumLength)
+                    {
+                        break;
+                    }
+
+                    clean.Append(character);
+                    clean.Append(value[++index]);
+                }
+                else
+                {
+                    clean.Append('\uFFFD');
+                }
+
+                continue;
+            }
+
+            if (char.IsLowSurrogate(character))
+            {
+                clean.Append('\uFFFD');
+                continue;
+            }
+
+            clean.Append(char.IsControl(character) ? ' ' : character);
+        }
+
+        return clean.ToString().Trim();
+    }
 
     private static TaskCanceledException CreateBodyTimeoutException(TimeSpan timeout, Exception inner) =>
         new(
@@ -331,7 +482,7 @@ internal static partial class CliOptions
     {
         foreach (char character in value)
         {
-            if (!char.IsAscii(character) || char.IsControl(character) || char.IsWhiteSpace(character))
+            if (character is < '!' or > '~')
             {
                 return true;
             }
@@ -340,14 +491,21 @@ internal static partial class CliOptions
         return false;
     }
 
-    /// <summary>Reads the ingest bearer token from BOWER_INGEST_TOKEN_FILE (bounded 4 KiB) or BOWER_INGEST_TOKEN.</summary>
-    public static string? ReadIngestToken(Func<string, string?>? readEnvironment = null)
+    /// <summary>
+    /// Reads a bearer token from <paramref name="fileEnvName"/> (preferred) or <paramref name="envName"/>,
+    /// enforcing strict UTF-8, printable ASCII (0x21..0x7E), and a <paramref name="maximumBytes"/> bound.
+    /// </summary>
+    public static string? ReadBearerToken(
+        string envName,
+        string fileEnvName,
+        int maximumBytes,
+        Func<string, string?>? readEnvironment = null)
     {
         readEnvironment ??= Environment.GetEnvironmentVariable;
-        string? tokenFile = readEnvironment("BOWER_INGEST_TOKEN_FILE");
+        string? tokenFile = readEnvironment(fileEnvName);
         if (!string.IsNullOrWhiteSpace(tokenFile))
         {
-            string trimmed = ReadBoundedText(tokenFile.Trim(), MaximumTokenFileBytes, "BOWER_INGEST_TOKEN_FILE", clearBuffer: true).Trim();
+            string trimmed = ReadBoundedText(tokenFile.Trim(), maximumBytes, fileEnvName, clearBuffer: true).Trim();
             if (trimmed.Length == 0)
             {
                 return null;
@@ -355,29 +513,33 @@ internal static partial class CliOptions
 
             if (ContainsInvalidTokenCharacter(trimmed))
             {
-                throw new ArgumentException("BOWER_INGEST_TOKEN_FILE contains invalid non-ASCII, whitespace or control characters.");
+                throw new ArgumentException($"{fileEnvName} contains invalid non-ASCII, whitespace or control characters.");
             }
 
             return trimmed;
         }
 
-        string? token = readEnvironment("BOWER_INGEST_TOKEN");
+        string? token = readEnvironment(envName);
         if (string.IsNullOrWhiteSpace(token))
         {
             return null;
         }
 
         string trimmedDirect = token.Trim();
-        if (trimmedDirect.Length > MaximumTokenFileBytes)
+        if (trimmedDirect.Length > maximumBytes)
         {
-            throw new ArgumentException($"BOWER_INGEST_TOKEN exceeds the {MaximumTokenFileBytes}-byte limit.");
+            throw new ArgumentException($"{envName} exceeds the {maximumBytes}-byte limit.");
         }
 
         if (ContainsInvalidTokenCharacter(trimmedDirect))
         {
-            throw new ArgumentException("BOWER_INGEST_TOKEN contains invalid non-ASCII, whitespace or control characters.");
+            throw new ArgumentException($"{envName} contains invalid non-ASCII, whitespace or control characters.");
         }
 
         return trimmedDirect;
     }
+
+    /// <summary>Reads the ingest bearer token from BOWER_INGEST_TOKEN_FILE (bounded 4 KiB) or BOWER_INGEST_TOKEN.</summary>
+    public static string? ReadIngestToken(Func<string, string?>? readEnvironment = null) =>
+        ReadBearerToken("BOWER_INGEST_TOKEN", "BOWER_INGEST_TOKEN_FILE", MaximumTokenFileBytes, readEnvironment);
 }

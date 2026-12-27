@@ -1,5 +1,7 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using Bower.Abstractions;
+using Bower.Contracts;
 using Bower.Evidence;
 using Bower.Integrity;
 using Bower.Persistence;
@@ -25,6 +27,9 @@ internal static class EvidenceCommands
             ProbeProfiles.ResolveParser(probeProfile);
         }
 
+        string? key = CliOptions.Get(args, "--signing-key") is { } keyPath
+            ? CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true)
+            : null;
         string? workspaceId = CliOptions.Get(args, "--workspace-id");
         using HttpClient http = CliOptions.CreateHttpClient(null, TimeSpan.FromSeconds(30));
         Azure.Core.TokenCredential? credential = workspaceId is null && CliOptions.Get(args, "--workspace-resource-id") is null
@@ -50,9 +55,6 @@ internal static class EvidenceCommands
             },
             CancellationToken.None);
 
-        string? key = CliOptions.Get(args, "--signing-key") is { } keyPath
-            ? CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true)
-            : null;
         SignedEvidence signed = EvidenceRunner.Sign(bundle, key);
         string json = JsonSerializer.Serialize(signed, CliJsonContext.Default.SignedEvidence);
         string output = CliOptions.Get(args, "--out") ?? $"bower-evidence-{bundle.GeneratedAt:yyyyMMddTHHmmssZ}.json";
@@ -145,6 +147,16 @@ internal static class QueueCommands
     {
         string? code = CliOptions.Get(args, "--code");
         IReadOnlyList<string> events = CliOptions.All(args, "--event");
+        if (code is not null && string.IsNullOrWhiteSpace(code))
+        {
+            throw new ArgumentException("--code must not be blank.");
+        }
+
+        if (events.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException("--event must not be blank.");
+        }
+
         if (code is null && events.Count == 0)
         {
             throw new ArgumentException("Choose what to replay with --code PREFIX or --event ID.");
@@ -287,5 +299,95 @@ internal static class TokenCommands
         }
 
         return 0;
+    }
+}
+
+internal static class CanaryCommands
+{
+    public static Task<int> EmitAsync(string[] args) =>
+        EmitAsync(args, handler: null, Console.Out, readEnv: null);
+
+    internal static async Task<int> EmitAsync(
+        string[] args,
+        HttpMessageHandler? handler,
+        TextWriter output,
+        Func<string, string?>? readEnv)
+    {
+        string endpoint = CliOptions.Get(args, "--endpoint") ?? "http://127.0.0.1:4319";
+        string canaryId = $"bower-canary-{Guid.CreateVersion7()}";
+        SecurityEventEnvelope canary = new()
+        {
+            SchemaVersion = SecurityEventEnvelope.CurrentSchemaVersion,
+            EventId = Guid.CreateVersion7().ToString(),
+            EventOriginalId = canaryId,
+            TimeGenerated = DateTimeOffset.UtcNow,
+            EventCategory = SecurityEventCategories.Authentication,
+            EventType = SecurityEventTypes.AuthenticationFailure,
+            EventAction = "authentication.attempt",
+            EventResult = EventResult.Failure,
+            EventOutcomeReason = "SyntheticInvalidPassword",
+            Application = new ApplicationContext
+            {
+                Name = "BowerCanary",
+                Environment = "test",
+                Instance = Environment.MachineName
+            },
+            Actor = new ActorContext { Username = "synthetic-canary", Type = ActorType.System },
+            Source = new SourceContext { IpAddress = "192.0.2.1" },
+            Request = new RequestContext { CorrelationId = canaryId },
+            Labels = new Dictionary<string, string> { ["evidenceType"] = "test" }
+        };
+
+        string? token = CliOptions.ReadIngestToken(readEnv);
+        Uri endpointUri = CliOptions.ValidateEndpointUrl(endpoint, "--endpoint");
+        using HttpClient client = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
+        {
+            BaseAddress = endpointUri,
+            Timeout = TimeSpan.FromSeconds(30)
+        };
+        using HttpRequestMessage request = new(HttpMethod.Post, "v1/events")
+        {
+            Content = JsonContent.Create(canary, BowerJson.Envelope)
+        };
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+
+        using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        byte[]? responseBytes = null;
+        try
+        {
+            responseBytes = await CliOptions.ReadBoundedWithTimeoutAsync(
+                response.Content, 256 * 1024, TimeSpan.FromSeconds(30));
+        }
+        catch (Exception exception) when (!response.IsSuccessStatusCode
+            && (exception is IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception)))
+        {
+            // Preserve non-2xx exit code if the error body stalls or resets.
+        }
+
+        if (responseBytes is null)
+        {
+            output.WriteLine(response.IsSuccessStatusCode
+                ? "{\"error\":\"response-too-large\"}"
+                : $"{{\"error\":\"http-{(int)response.StatusCode}\"}}");
+            return 2;
+        }
+
+        if (!CliOptions.TryDecodeStrictUtf8WithoutBom(responseBytes, out string result))
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                throw new InvalidDataException("Collector response contains invalid UTF-8 bytes.");
+            }
+
+            output.WriteLine($"{{\"error\":\"http-{(int)response.StatusCode}\"}}");
+            return 2;
+        }
+
+        output.WriteLine(result);
+        return response.IsSuccessStatusCode ? 0 : 2;
     }
 }

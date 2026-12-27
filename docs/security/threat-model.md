@@ -69,7 +69,7 @@ evidence.
   persistence only through the allowlisted semantic mapping and the privacy engine.
   Management preview validates but never runs transforms.
 - Pack test output leaking raw values: `bower pack build` error text, `bower pack test`
-  output and its JSON/JUnit CI reports (new output: report files and CI artifacts)
+  output and its JSON/JUnit CI reports (new output: report files and CI artefacts)
   carry sample names, decisions and `expectFields` diffs only. Field assertions are
   checked against the redacted event; an expected string that equals a pre-redaction
   value missing from the redacted event, or that contains a `mustNotContain` entry,

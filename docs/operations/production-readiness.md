@@ -53,7 +53,7 @@ workflow or an application-acknowledged transport. See the
 [syslog reliability runbook](../production-readiness/01-syslog-delivery-reliability.md).
 
 Initial audit baseline: main `9eb7af047702dbde60e4e49773784e0db4704f59`, including PR #157.
-Existing AWS results are from the documented `473c6ec` backport artifact, not a test
+Existing AWS results are from the documented `473c6ec` backport artefact, not a test
 of every subsequent main change. Re-run against the release candidate hashes.
 
 | Gate | Existing evidence | Required before release |
@@ -65,7 +65,7 @@ of every subsequent main change. Re-run against the release candidate hashes.
 | Queue and disk pressure | [Storage pressure](../production-readiness/03-storage-pressure.md): free-space watermarks, settlement room, pressure retention and `storage` status, with AWS runs on 1 GiB and 2 GiB queue volumes that found and fixed a drain deadlock. Syslog TCP loses frames held in socket buffers if the collector restarts while backpressured. | Repeat with the signed release; qualify each syslog sender's replay. Spool and archive volumes, power loss and restore remain unproven. |
 | Sustained capacity and outage budget | [Native pilot](../evidence/pilot-native-20261030/README.md): 10/sec, 100/sec bursts for 60 sec, one-hour outage on each collector; 59,400 distinct source events reconciled per final campaign, 48.5/55.8-sec firewall/WEC drain. Four Windows replayed rows fail the retained strict zero-duplicate check. Two earlier firewall source-loss attempts remain recorded. | Repeat the measured envelope with the signed release and actual sender/payload distribution. Qualify longer operation, production retention and query/alert replay handling. The 81-minute campaigns do not establish multi-day soak or exactly-once delivery. |
 | Authentication, keys and privacy | Default-deny routing, redaction before persistence, signed packs and client-certificate rejection have local/AWS evidence. The [credential and security-failure campaign](../evidence/ws5-20261031-074543/README.md) exercised expired/revoked/disabled Entra credentials, role removal, wrong tenant, secret/certificate/HMAC/CA/CRL rotation, rejected packs and adversarial payloads against a disposable Sentinel workspace and AWS syslog host ([runbook](../production-readiness/05-credential-rotation-and-security-failures.md)). | Test expired/revoked credentials, certificate and HMAC-key rotation, malicious payloads, unsigned/untrusted packs and incorrect policy on the release deployment. Check durable files and reports for raw privacy sentinels. |
-| Signed distribution and upgrades | Installer and optional signing machinery exist. [Populated upgrade, crash, power-loss and restore evidence](../evidence/ws4-20261031-074918/README.md) on unsigned dev.264 → 270 → 277 RPM/MSI/Docker reconciles every accepted event at Sentinel, including the WEC v1 → v2 migration. The [recovery guide](../production-readiness/04-upgrade-backup-recovery.md) documents downgrades and limits. | Verify actual signed release artifacts and trusted pack provenance. Release versions must bump `major.minor.patch` (MSI cannot block dev-build downgrades). Kubernetes, Azure VM and DEB upgrades were not run live. |
+| Signed distribution and upgrades | Installer and optional signing machinery exist. [Populated upgrade, crash, power-loss and restore evidence](../evidence/ws4-20261031-074918/README.md) on unsigned dev.264 → 270 → 277 RPM/MSI/Docker reconciles every accepted event at Sentinel, including the WEC v1 → v2 migration. The [recovery guide](../production-readiness/04-upgrade-backup-recovery.md) documents downgrades and limits. | Verify actual signed release artefacts and trusted pack provenance. Release versions must bump `major.minor.patch` (MSI cannot block dev-build downgrades). Kubernetes, Azure VM and DEB upgrades were not run live. |
 | Operations and reproducible evidence | Source/queue reports, screenshots and [AWS cleanup proof](../evidence/aws-native-20261030/cleanup.json) are committed. [Alerts and runbooks](../production-readiness/06-monitoring-and-runbooks.md) were exercised live ([evidence](../evidence/ws6-20261031-074751/README.md)); the drill found a queue page-ceiling delivery stall. | Validate actionable alerts for source silence, destination failure, queue age/capacity and disk pressure. Exercise audited replay (queue restore is [exercised](../evidence/ws4-20261031-074918/README.md)). Publish the release manifest, configuration hashes, query results, measurements and final resource cleanup. |
 
 ## Current recovery work
@@ -88,7 +88,7 @@ startup. See [deadline semantics and regression coverage](queue-v5-durability.md
    configuration hashes. Record OS/runtime versions and all resource identifiers.
    Use isolated resources and test identities; keep secrets out of evidence.
 3. Run repository build, formatting and regression checks, including the native
-   Windows tests. Verify signatures and install those same artifacts in the lab.
+   Windows tests. Verify signatures and install those same artefacts in the lab.
 4. Exercise real WEF and firewall traffic through the intended delivery path.
    Persist a bounded manifest of expected identities before fault injection.
    Run restart/reboot, storage pressure, destination failure, upgrade, credential
@@ -145,7 +145,7 @@ separate at-least-once identity observations do not override it. A tested
 query-time deduplication example is included, but scheduled-alert suppression and
 outage-aware lookback still need qualification.
 
-The packages remain unsigned development artifacts. Release-signing identities
+The packages remain unsigned development artefacts. Release-signing identities
 are not configured. Populated upgrades, key rotation, storage pressure, restore,
 operational alerts and a sustained soak remain open; this pilot does not authorise
 changing the production-readiness status.

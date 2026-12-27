@@ -642,6 +642,323 @@ public sealed class CliHardeningTests
         Assert.Contains("non-zero GUID", clientIdEx.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void CliOptions_ReadBoundedText_AndStrictUtf8_RejectInvalidUtf8BytesWithoutLeakingContent()
+    {
+        using TemporaryDirectory temp = new();
+        byte[] invalidBytes = [0xFF, 0xFE, (byte)'s', (byte)'e', (byte)'c', (byte)'r', (byte)'e', (byte)'t'];
+        string invalidPath = Path.Combine(temp.Path, "invalid.txt");
+        File.WriteAllBytes(invalidPath, invalidBytes);
+
+        InvalidDataException readEx = Assert.Throws<InvalidDataException>(
+            () => CliOptions.ReadBoundedText(invalidPath, 64, "Config file", clearBuffer: true));
+        Assert.Contains("invalid UTF-8", readEx.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", readEx.Message, StringComparison.Ordinal);
+
+        string bomInvalidPath = Path.Combine(temp.Path, "bom-invalid.txt");
+        File.WriteAllBytes(bomInvalidPath, [0xEF, 0xBB, 0xBF, 0xC3, 0x28]);
+        Assert.Throws<InvalidDataException>(() => CliOptions.ReadBoundedText(bomInvalidPath, 64, "Config file"));
+
+        byte[] validWithBom = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("valid-text")];
+        Assert.Equal("valid-text", CliOptions.DecodeStrictUtf8WithoutBom(validWithBom, "Payload"));
+        Assert.True(CliOptions.TryDecodeStrictUtf8WithoutBom(validWithBom, out string decoded));
+        Assert.Equal("valid-text", decoded);
+        Assert.False(CliOptions.TryDecodeStrictUtf8WithoutBom(invalidBytes, out _));
+        Assert.Throws<InvalidDataException>(() => CliOptions.DecodeStrictUtf8WithoutBom(invalidBytes, "Payload"));
+
+        InvalidDataException tokenEx = Assert.Throws<InvalidDataException>(
+            () => CliOptions.ReadIngestToken(name => name == "BOWER_INGEST_TOKEN_FILE" ? invalidPath : null));
+        Assert.Contains("invalid UTF-8", tokenEx.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", tokenEx.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CliOptions_GetAndAll_RejectBareTrailingOptionsAndFailClosedInSecurityCommands()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        ArgumentException getEx = Assert.Throws<ArgumentException>(() => CliOptions.Get(["--expect-head"], "--expect-head"));
+        Assert.Contains("requires a value", getEx.Message, StringComparison.Ordinal);
+
+        ArgumentException allEx = Assert.Throws<ArgumentException>(() => CliOptions.All(["--trusted-key", "a.pem", "--trusted-key"], "--trusted-key"));
+        Assert.Contains("requires a value", allEx.Message, StringComparison.Ordinal);
+
+        IReadOnlyList<string> consumed = CliOptions.All(["--event", "--event", "evt-1"], "--event");
+        Assert.Equal(["--event"], consumed);
+
+        using TemporaryDirectory temp = new();
+        FakeClock clock = new(TestEvents.Now);
+        Bower.Persistence.SqliteEventStore store = await QueueArchiveTests.CreateStoreAsync(temp, clock, ct);
+        string dbPath = Path.Combine(temp.Path, "queue.db");
+        string archiveDir = Path.Combine(temp.Path, "archive");
+        await new Bower.Persistence.QueueArchive(archiveDir, "edge-a", clock).ArchiveAsync(store, ct);
+
+        // Bare security verification flags must throw ArgumentException instead of skipping verification.
+        await Assert.ThrowsAsync<ArgumentException>(() => QueueCommands.VerifyAsync(["--database", dbPath, "--expect-head"]));
+        await Assert.ThrowsAsync<ArgumentException>(() => ArchiveCommands.VerifyAsync(["--archive", archiveDir, "--anchor"]));
+        await Assert.ThrowsAsync<ArgumentException>(() => QueueCommands.ReplayAsync(["--database", dbPath, "--code", "   "]));
+        await Assert.ThrowsAsync<ArgumentException>(() => QueueCommands.ReplayAsync(["--database", dbPath, "--event", " "]));
+
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string pubPath = Path.Combine(temp.Path, "pub.pem");
+        File.WriteAllText(pubPath, publicPem);
+        string bundlePath = Path.Combine(temp.Path, "b1.bowerbundle");
+        Bower.Evidence.AirGappedBundle.Create(
+            bundlePath,
+            new Bower.Evidence.AirGappedBundleManifest(
+                Bower.Evidence.AirGappedBundleManifest.CurrentKind, "b1", "site-1", "host-1", "test",
+                "1.0.0", "sha256:p", "default", 1, Bower.Evidence.AirGappedBundleManifest.GenesisBundleHash,
+                1, 1, "sha256:h", 1, 0, 0, string.Empty, false, TestEvents.Now.ToString("O")),
+            ["""{"eventId":"e1"}"""],
+            privatePem);
+
+        Assert.Throws<ArgumentException>(() => BundleCommands.Verify(["--bundle", bundlePath, "--trusted-key", pubPath, "--expect-previous-hash"]));
+        Assert.Throws<ArgumentException>(() => BundleCommands.Verify(["--bundle", bundlePath, "--trusted-key", pubPath, "--expect-previous-hash", "   "]));
+    }
+
+    [Fact]
+    public async Task BundleCommands_ImportAsync_EnforcesManagementToken16KiBBoundStrictUtf8AndPrintableAscii()
+    {
+        using TemporaryDirectory temp = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string pubPath = Path.Combine(temp.Path, "pub.pem");
+        File.WriteAllText(pubPath, publicPem);
+        string bundlePath = Path.Combine(temp.Path, "site.bowerbundle");
+        Bower.Evidence.AirGappedBundle.Create(
+            bundlePath,
+            new Bower.Evidence.AirGappedBundleManifest(
+                Bower.Evidence.AirGappedBundleManifest.CurrentKind, "b-mgmt", "site-1", "host-1", "test",
+                "1.0.0", "sha256:p", "default", 1, Bower.Evidence.AirGappedBundleManifest.GenesisBundleHash,
+                1, 1, "sha256:h", 1, 0, 0, string.Empty, false, TestEvents.Now.ToString("O")),
+            ["""{"eventId":"e1"}"""],
+            privatePem);
+
+        // Entra JWT up to 16 KiB (e.g. 8192 bytes) is accepted for BOWER_MANAGEMENT_TOKEN.
+        string longJwt = new('A', 8192);
+        string? observedAuth = null;
+        using CallbackHandler captureHandler = new(req =>
+        {
+            observedAuth = req.Headers.Authorization?.ToString();
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+        });
+
+        using StringWriter okOut = new();
+        using StringWriter okErr = new();
+        int exit = await BundleCommands.ImportAsync(
+            ["--bundle", bundlePath, "--trusted-key", pubPath, "--management-url", "https://mgmt.example"],
+            captureHandler,
+            okOut,
+            okErr,
+            name => name == "BOWER_MANAGEMENT_TOKEN" ? longJwt : null);
+        Assert.Equal(0, exit);
+        Assert.Equal($"Bearer {longJwt}", observedAuth);
+
+        // Management token exceeding 16 KiB fails closed without echoing the token.
+        string tooLongJwt = "secret-prefix-" + new string('B', CliOptions.MaximumManagementTokenBytes);
+        ArgumentException sizeEx = await Assert.ThrowsAsync<ArgumentException>(() => BundleCommands.ImportAsync(
+            ["--bundle", bundlePath, "--trusted-key", pubPath, "--management-url", "https://mgmt.example"],
+            captureHandler,
+            new StringWriter(),
+            new StringWriter(),
+            name => name == "BOWER_MANAGEMENT_TOKEN" ? tooLongJwt : null));
+        Assert.DoesNotContain("secret-prefix", sizeEx.Message, StringComparison.Ordinal);
+
+        // DEL (0x7F) is rejected by printable-ASCII validation without echoing the token.
+        ArgumentException delEx = await Assert.ThrowsAsync<ArgumentException>(() => BundleCommands.ImportAsync(
+            ["--bundle", bundlePath, "--trusted-key", pubPath, "--management-url", "https://mgmt.example"],
+            captureHandler,
+            new StringWriter(),
+            new StringWriter(),
+            name => name == "BOWER_MANAGEMENT_TOKEN" ? "secret-del\x7Ftail" : null));
+        Assert.DoesNotContain("secret-del", delEx.Message, StringComparison.Ordinal);
+
+        // Invalid UTF-8 in BOWER_MANAGEMENT_TOKEN_FILE fails closed with InvalidDataException.
+        string badTokenFile = Path.Combine(temp.Path, "bad-mgmt.token");
+        File.WriteAllBytes(badTokenFile, [0xFF, 0xFE, (byte)'k', (byte)'e', (byte)'y']);
+        await Assert.ThrowsAsync<InvalidDataException>(() => BundleCommands.ImportAsync(
+            ["--bundle", bundlePath, "--trusted-key", pubPath, "--management-url", "https://mgmt.example"],
+            captureHandler,
+            new StringWriter(),
+            new StringWriter(),
+            name => name == "BOWER_MANAGEMENT_TOKEN_FILE" ? badTokenFile : null));
+    }
+
+    [Fact]
+    public async Task PolicyCommands_RejectsInvalidUtf8EventFilesAndSafelyParsesMalformedDetections()
+    {
+        using TemporaryDirectory temp = new();
+        string badEvent = Path.Combine(temp.Path, "invalid-utf8.json");
+        File.WriteAllBytes(badEvent, [0x7B, 0xC3, 0x28, 0x7D]);
+        string policyDir = Path.Combine(AppContext.BaseDirectory, "policies", "default");
+
+        int testExit = await PolicyCommands.TestAsync(["--policy-directory", policyDir, badEvent]);
+        Assert.Equal(1, testExit);
+
+        int diffExit = await PolicyCommands.DiffAsync(["--baseline", policyDir, "--candidate", policyDir, badEvent]);
+        Assert.Equal(1, diffExit);
+
+        // Malformed producer-supplied attributes.bowerDetections never crash ParseDetections.
+        PolicyBundleDetection[] mixed = PolicyCommands.ParseDetections(
+            """{"attributes":{"bowerDetections":[123,{"ruleId":42,"ruleVersion":true,"ruleHash":null},{"ruleId":"r1","ruleVersion":"1.0","ruleHash":"abc"}]}}""");
+        Assert.Equal(2, mixed.Length);
+        Assert.Equal(new PolicyBundleDetection(string.Empty, string.Empty, string.Empty), mixed[0]);
+        Assert.Equal(new PolicyBundleDetection("r1", "1.0", "abc"), mixed[1]);
+
+        // Duplicate keys and unpaired UTF-16 surrogates fail closed to empty detections; leading BOM parses cleanly.
+        Assert.Empty(PolicyCommands.ParseDetections("""{"attributes":{"bowerDetections":[]},"attributes":{"bowerDetections":[]}}"""));
+        Assert.Empty(PolicyCommands.ParseDetections("{\"attributes\":{\"bowerDetections\":[{\"ruleId\":\"\uD800\"}]}}"));
+        PolicyBundleDetection[] withBom = PolicyCommands.ParseDetections(
+            "\uFEFF{\"attributes\":{\"bowerDetections\":[{\"ruleId\":\"bom-rule\",\"ruleVersion\":\"1.0\",\"ruleHash\":\"h1\"}]}}");
+        Assert.Equal([new PolicyBundleDetection("bom-rule", "1.0", "h1")], withBom);
+    }
+
+    [Fact]
+    public async Task Doctor_CheckCollectorAsync_HandlesInvalidUtf8AndSanitisesControlCharsAndOverflowingWefCounters()
+    {
+        using TemporaryDirectory temp = new();
+        string badTokenFile = Path.Combine(temp.Path, "bad.token");
+        File.WriteAllBytes(badTokenFile, [0xFF, 0xFE, (byte)'s', (byte)'e', (byte)'c', (byte)'r', (byte)'e', (byte)'t']);
+
+        List<(string Status, string Area, string Detail)> checks = [];
+        using CallbackHandler invalidUtf8Handler = new(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent([0xFF, 0xFE, 0x80])
+        });
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            invalidUtf8Handler,
+            name => name == "BOWER_INGEST_TOKEN_FILE" ? badTokenFile : null);
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Detail.Contains("/health returned invalid UTF-8", StringComparison.Ordinal));
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Detail.Contains("invalid UTF-8", StringComparison.Ordinal) && item.Detail.Contains("BOWER_INGEST_TOKEN_FILE", StringComparison.Ordinal));
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Detail.Contains("/v1/status returned invalid UTF-8", StringComparison.Ordinal));
+        Assert.DoesNotContain(checks, item => item.Detail.Contains("secret", StringComparison.Ordinal));
+
+        // Control characters in remote strings are sanitised, and huge WEF counters saturate without overflowing.
+        checks.Clear();
+        using CallbackHandler hostileTextHandler = new(req =>
+        {
+            string body = req.RequestUri!.AbsolutePath.EndsWith("/health", StringComparison.Ordinal)
+                ? "{\"status\":\"degraded\\u001b[31m\\r\\ninjected\"}"
+                : """{"storage":{"state":"warn\u001b[2J\nline"},"policy":{"hash":"sha256:abc\r\n"},"wefEndpoint":[{"eventsAccepted":9223372036854775800,"eventsMalformed":0,"eventsOversized":0,"backpressure":0},{"eventsAccepted":100,"eventsMalformed":0,"eventsOversized":0,"backpressure":0}]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+        });
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            hostileTextHandler,
+            _ => null);
+        Assert.All(checks, item =>
+        {
+            Assert.DoesNotContain('\u001b', item.Detail);
+            Assert.DoesNotContain('\r', item.Detail);
+            Assert.DoesNotContain('\n', item.Detail);
+        });
+        Assert.Contains(checks, item => item.Status == "PASS" && item.Area == "wef" && item.Detail.Contains("9223372036854775807 event(s) accepted", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CanaryEmit_DcrDiff_TapTop_AndInit_HardeningChecks()
+    {
+        // 1. Canary emit returns exit 2 on oversized 200 response, throws on invalid UTF-8 200, and preserves exit 2 on invalid UTF-8 502.
+        using (CallbackHandler bigOk = new(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[300 * 1024]) }))
+        {
+            using StringWriter sw = new();
+            int exit = await CanaryCommands.EmitAsync(["--endpoint", "http://127.0.0.1:4319"], bigOk, sw, _ => null);
+            Assert.Equal(2, exit);
+            Assert.Contains("response-too-large", sw.ToString(), StringComparison.Ordinal);
+        }
+
+        using (CallbackHandler badUtf8Ok = new(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0xFF, 0xFE]) }))
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => CanaryCommands.EmitAsync(["--endpoint", "http://127.0.0.1:4319"], badUtf8Ok, new StringWriter(), _ => null));
+        }
+
+        using (CallbackHandler badUtf8Err = new(_ => new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new ByteArrayContent([0xFF, 0xFE]) }))
+        {
+            using StringWriter sw = new();
+            int exit = await CanaryCommands.EmitAsync(["--endpoint", "http://127.0.0.1:4319"], badUtf8Err, sw, _ => null);
+            Assert.Equal(2, exit);
+            Assert.Contains("http-502", sw.ToString(), StringComparison.Ordinal);
+        }
+
+        // 2. DcrCommands.DiffAsync fails when --workspace-resource-id is given and the table is missing instead of printing OK no drift.
+        using TemporaryDirectory temp = new();
+        string ruleFile = Path.Combine(temp.Path, "dcr.json");
+        Assert.Equal(0, DcrCommands.Generate(["--out", ruleFile]));
+        InvalidOperationException missingTableEx = await Assert.ThrowsAsync<InvalidOperationException>(() => DcrCommands.DiffAsync(
+            ["--rule", ruleFile, "--workspace-resource-id", "/subscriptions/s/resourceGroups/g/providers/Microsoft.OperationalInsights/workspaces/w"],
+            new NullArmReader(),
+            new StringWriter()));
+        Assert.Contains("BowerSecurity_CL not found", missingTableEx.Message, StringComparison.Ordinal);
+
+        // 3. TapAndTopCommands validates tap query parameters locally and hardens status JSON parsing.
+        Assert.Throws<ArgumentException>(() => TapAndTopCommands.BuildTapQuery(["--limit", "0"]));
+        Assert.Throws<ArgumentException>(() => TapAndTopCommands.BuildTapQuery(["--limit", "abc"]));
+        Assert.Throws<ArgumentException>(() => TapAndTopCommands.BuildTapQuery(["--duration", "-5"]));
+        Assert.Throws<ArgumentException>(() => TapAndTopCommands.BuildTapQuery(["--sample", "0"]));
+        Assert.Throws<ArgumentException>(() => TapAndTopCommands.BuildTapQuery(["--source", "app\r\ninjected"]));
+        Assert.Throws<ArgumentException>(() => TapAndTopCommands.BuildTapQuery(["--limit"]));
+        Assert.Equal("stage=decided&source=app1&limit=10&durationSeconds=30&sample=2",
+            TapAndTopCommands.BuildTapQuery(["--stage", "decided", "--source", "app1", "--limit", "10", "--duration", "30", "--sample", "2"]));
+
+        using (System.Text.Json.JsonDocument bomDoc = TapAndTopCommands.ParseStatusJson([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"status":"healthy"}""")]))
+        {
+            Assert.Equal("healthy", bomDoc.RootElement.GetProperty("status").GetString());
+        }
+
+        Assert.Throws<InvalidDataException>(() => TapAndTopCommands.ParseStatusJson(Encoding.UTF8.GetBytes("""{"a":1,"a":2}""")));
+        Assert.Throws<InvalidDataException>(() => TapAndTopCommands.ParseStatusJson(Encoding.UTF8.GetBytes("""[]""")));
+        Assert.Throws<InvalidDataException>(() => TapAndTopCommands.ParseStatusJson(Encoding.UTF8.GetBytes("""{"a":"\uD800"}""")));
+
+        // 4. TopView handles 2^63 float latency, long.MaxValue elapsed time, and overflowing row sums without throwing or wrapping negative.
+        using (System.Text.Json.JsonDocument hugeDoc = System.Text.Json.JsonDocument.Parse("""
+            {
+              "status": "healthy",
+              "intake": { "attemptedRequests": 1 },
+              "pipeline": {
+                "eventsIn": 9223372036854775807,
+                "rows": [
+                  { "stage": "policy", "policyId": "p1", "action": "accept", "events": 9223372036854775800, "suppressed": 0, "queued": 9223372036854775800, "duplicates": 0 },
+                  { "stage": "policy", "policyId": "p2", "action": "accept", "events": 100, "suppressed": 0, "queued": 100, "duplicates": 0 }
+                ]
+              },
+              "activity": [],
+              "queue": { "queued": 0, "retrying": 0, "uploading": 0, "deadLettered": 0, "undeliveredBytes": 0 },
+              "delivery": { "outputId": "azure", "limit": 4, "minimumLimit": 1, "maximumLimit": 8, "inFlight": 0, "latencyEwmaMilliseconds": 9223372036854775808.0, "throttles": 0, "serverErrors": 0, "timeouts": 0 }
+            }
+            """))
+        {
+            string rendered = TopView.Render("http://127.0.0.1:4319", hugeDoc.RootElement, hugeDoc.RootElement, long.MaxValue, TestEvents.Now);
+            Assert.Contains("latency -", rendered, StringComparison.Ordinal);
+            Assert.DoesNotContain("-9223372036854775808", rendered, StringComparison.Ordinal);
+            Assert.DoesNotContain("interval -", rendered, StringComparison.Ordinal);
+        }
+
+        // 5. InitCommands rejects a public key passed to --signing-key before creating output directories.
+        (_, string pubPem, _) = DetachedSigner.GenerateKeyPair();
+        string pubOnlyPath = Path.Combine(temp.Path, "only-pub.pem");
+        File.WriteAllText(pubOnlyPath, pubPem);
+        string initOutDir = Path.Combine(temp.Path, "init-should-not-exist");
+        ArgumentException keyEx = Assert.Throws<ArgumentException>(() => InitCommands.LinuxSyslog(
+            [
+                "--out-dir", initOutDir,
+                "--pack-source", Path.Combine(AppContext.BaseDirectory, "packs", "linux-syslog-security"),
+                "--signing-key", pubOnlyPath
+            ]));
+        Assert.Contains("private key", keyEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(initOutDir));
+    }
+
     private sealed class StalledStatusHandler(HttpStatusCode healthStatus, HttpStatusCode statusCode) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -858,5 +1175,20 @@ public sealed class CliHardeningTests
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             });
         }
+    }
+
+    private sealed class CallbackHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
+    private sealed class NullArmReader : Bower.Evidence.IArmReader
+    {
+        public Task<System.Text.Json.Nodes.JsonObject?> GetAsync(
+            string resourceId,
+            string apiVersion,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<System.Text.Json.Nodes.JsonObject?>(null);
     }
 }

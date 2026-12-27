@@ -207,14 +207,14 @@ Full design: [architecture](docs/architecture/overview.md).
 | Management UI and API | Fleet inventory, approval, health, audit, custom-log parser generation, privacy profile versioning with two-person review and signed assignment, and Entra app-role RBAC implemented |
 | AI-assisted custom log parser generator | Deterministic local JSON, CSV, key/value and common-regex inference with OCSF/ASIM mappings and redacted preview |
 | Windows Service | MSI installs the collector as the `Bower` service (`NT SERVICE\Bower`) |
-| Microsoft cloud sources | Intune audit events and a daily device compliance snapshot pulled from Microsoft Graph with least-privilege read permissions, durable per-page checkpoints, retry and throttling handling; signed `microsoft-intune` pack. [Details](docs/deployment/microsoft-cloud-sources.md) |
+| Microsoft cloud sources | Intune audit events and daily device compliance snapshots, Dataverse audit, Power Platform / Power Automate activity, and Entra provisioning pulled with least-privilege read permissions, durable checkpoints, retry and throttling handling; signed `microsoft-intune`, `microsoft-power-platform` and `microsoft-entra-provisioning` packs. [Details](docs/deployment/microsoft-cloud-sources.md) |
 | SQL Server source | EF Core adapter library with durable keyset/overlap cursors; collector polling orchestration not yet wired |
 | AWS security signal | GuardDuty, Security Hub and high-value CloudTrail via EventBridge → SQS, plus Bower events from CloudWatch Logs via Firehose → S3; CloudFormation, signed `aws-security` pack, `bower-cloud` agent with IAM-role credentials |
 | Google Cloud security signal | Security Command Center findings and Admin Activity audit logs via Pub/Sub with Australian storage policy; Terraform, signed `gcp-security` pack, ADC / Workload Identity Federation (key files refused) |
 | Windows Event Log source | Channel and event ID allow-list per signed pack parser, generated query, durable bookmarks in the queue database (C# collector on Windows; [details](docs/deployment/windows-event-log-source.md)) |
 | Syslog & RELP source | RFC 5424/3164 over RELP + mTLS (acknowledged after durable commit), TLS, TCP and UDP routed into signed packs such as `linux-syslog-security` (SSH, `sudo`, account management). [Linux syslog guide](docs/deployment/linux-syslog-transformation.md) |
 | File tail & journald sources | Local file tail (`BOWER_FILE_CONFIG`, rotation-safe cursors, `O_NOFOLLOW`, `linux-authlog-ssh`) and allow-listed `systemd-journald` (`linux-journald-ssh`) |
-| Generic REST pull sources | Not implemented (Microsoft Graph Intune pull is implemented via `BOWER_MICROSOFT_CONFIG`) |
+| Generic REST pull sources | Not implemented (Microsoft cloud pull sources for Intune, Dataverse, Power Platform and Entra provisioning are implemented via `BOWER_MICROSOFT_CONFIG`) |
 | Sentinel query proof/evidence bundle | Implemented: canary + KQL arrival + retention + ISM/E8 mapping, signed (`bower evidence`); tenant test required |
 | Signed Bower Packs | Implemented: policy, privacy profile, parsers (with an optional bounded, deterministic transform program that runs before redaction), detections, samples, DCR template; tested before signing |
 | DCR generator, drift and doctor | Implemented: schema-driven ARM template, live/offline drift, ingestion preflight, region checks |
@@ -553,8 +553,8 @@ PowerShell). It has not been exercised against a live tenant yet.
 | `BOWER_SOURCE_EXPECTATIONS` | (unset) | JSON file of applications that must keep sending events; quiet ones degrade `/health`. [Details](docs/operations/suppression-archive-and-source-silence.md#source-silence) |
 | `BOWER_ARCHIVE_PATH` | (unset) | Directory for the ledger-verified long-term archive; retention then purges only events a verified archive of this queue covers. [Details](docs/operations/suppression-archive-and-source-silence.md#archive-and-replay) |
 | `BOWER_FILE_CONFIG` | (unset) | JSON file of security-selected local files (no wildcards), their allowed roots and routes to signed pack parsers; lines no parser selects are counted and dropped. [Details](docs/deployment/file-tail-source.md) |
-| `BOWER_MICROSOFT_CONFIG` | (unset) | JSON file of Microsoft cloud API inputs (Intune audit and device compliance), each one tenant and one route to a signed pack parser; least-privilege read-only Graph permissions. [Details](docs/deployment/microsoft-cloud-sources.md) |
-| `BOWER_SYSLOG_CONFIG` | (unset) | JSON file of syslog listeners (RFC 5424/3164 over TCP, TLS or UDP), sender allow-lists and routes to signed pack parsers. Loopback unless TLS. [Details](docs/deployment/syslog-source.md) |
+| `BOWER_MICROSOFT_CONFIG` | (unset) | JSON file of Microsoft cloud API inputs (Intune audit and device compliance, Dataverse audit, Power Platform activity and Entra provisioning), each one tenant and one route to a signed pack parser; least-privilege read-only permissions. [Details](docs/deployment/microsoft-cloud-sources.md) |
+| `BOWER_SYSLOG_CONFIG` | (unset) | JSON file of syslog listeners (RFC 5424/3164 over RELP, TLS, TCP or UDP), sender allow-lists and routes to signed pack parsers. Loopback unless TLS or RELP mTLS. [Details](docs/deployment/syslog-source.md) |
 | `BOWER_ORIGIN_PRODUCERS` | (unset) | Tokens-file producer IDs trusted to report where an event came from (the cloud forwarder's `X-Bower-Origin`: CloudWatch Logs group and stream). Others' headers are ignored; `anonymous` is refused. Fills the `Origin` column. [Details](docs/reference/sentinel-table.md#origin) |
 | `BOWER_TAP_ENABLED` / `BOWER_TAP_PRODUCERS` | `true` / (unset) | Serve the post-redaction `bower tap` stream; tokens-file producers allowed to tap besides the shared token. [Details](docs/operations/tap-and-top.md) |
 | `BOWER_TAP_MAX_SESSIONS` / `_EVENTS_PER_SECOND` / `_DURATION_SECONDS` / `_EVENTS` / `_EVENT_BYTES` | `2` / `20` / `300` / `1000` / `16384` | Tap caps: concurrent sessions, frames per second per session, longest session, frames per session, largest event shown. [Details](docs/operations/tap-and-top.md#limits) |
@@ -605,8 +605,8 @@ Design, observability and how to add a job:
 | Forward AWS / GCP security signal | `deploy/aws` CloudFormation, `deploy/gcp` Terraform, `bower-cloud` agent | [AWS](docs/deployment/aws.md) · [Google Cloud](docs/deployment/gcp.md) |
 | Validate a pipeline document | `bower pipeline validate --file pipeline.yaml` · `bower pipeline template aws-security` | Exit 2 when invalid |
 
-CLI arguments: every `--option` takes the next argument as
-its value, the first occurrence wins, and unknown options are ignored **together with
+CLI arguments: every value-taking `--option` requires the next argument as
+its value (omitting the value fails with exit 1), the first occurrence wins, and unknown options are ignored **together with
 their value**. A positional argument (pack, bundle or pipeline file, template id) is
 the first argument that is neither an option nor an option's value, so
 `bower pipeline validate --format json p.yaml` validates `p.yaml`. HTTP timeouts are

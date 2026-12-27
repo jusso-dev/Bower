@@ -133,6 +133,10 @@ internal static class BundleCommands
             expectedSeq = parsedSeq;
         }
         string? expectedPrev = CliOptions.Get(args, "--expect-previous-hash");
+        if (expectedPrev is not null && string.IsNullOrWhiteSpace(expectedPrev))
+        {
+            throw new ArgumentException("--expect-previous-hash must not be blank.");
+        }
         byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
             ? AirGappedBundle.ReadEncryptionKeyFile(decFile)
             : null;
@@ -169,13 +173,21 @@ internal static class BundleCommands
     /// Verifies the bundle first. Submits already-redacted events only to --collector-url, and
     /// submits only the signed metadata-only status report to --management-url.
     /// </summary>
-    public static Task<int> ImportAsync(string[] args) => ImportAsync(args, null, Console.Out, Console.Error);
+    public static Task<int> ImportAsync(string[] args) => ImportAsync(args, null, Console.Out, Console.Error, null);
+
+    internal static Task<int> ImportAsync(
+        string[] args,
+        HttpMessageHandler? handler,
+        TextWriter output,
+        TextWriter error) =>
+        ImportAsync(args, handler, output, error, null);
 
     internal static async Task<int> ImportAsync(
         string[] args,
         HttpMessageHandler? handler,
         TextWriter output,
-        TextWriter error)
+        TextWriter error,
+        Func<string, string?>? readEnv)
     {
         string bundlePath = CliOptions.Required(args, "--bundle");
         IReadOnlyList<string> trustedKeyPaths = CliOptions.All(args, "--trusted-key");
@@ -236,7 +248,7 @@ internal static class BundleCommands
                 BaseAddress = collectorBase,
                 Timeout = requestTimeout
             };
-            if (ReadToken("BOWER_INGEST_TOKEN", "BOWER_INGEST_TOKEN_FILE") is { Length: > 0 } token)
+            if (CliOptions.ReadBearerToken("BOWER_INGEST_TOKEN", "BOWER_INGEST_TOKEN_FILE", CliOptions.MaximumTokenFileBytes, readEnv) is { Length: > 0 } token)
             {
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
             }
@@ -263,7 +275,7 @@ internal static class BundleCommands
                 BaseAddress = managementBase,
                 Timeout = requestTimeout
             };
-            if (ReadToken("BOWER_MANAGEMENT_TOKEN", "BOWER_MANAGEMENT_TOKEN_FILE") is { Length: > 0 } mgmtToken)
+            if (CliOptions.ReadBearerToken("BOWER_MANAGEMENT_TOKEN", "BOWER_MANAGEMENT_TOKEN_FILE", CliOptions.MaximumManagementTokenBytes, readEnv) is { Length: > 0 } mgmtToken)
             {
                 mgmt.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", mgmtToken);
             }
@@ -291,61 +303,5 @@ internal static class BundleCommands
                 managementStatus),
             CliJsonContext.Default.BundleImportOutput));
         return anyHttpFailure ? 1 : 0;
-    }
-
-    private const int MaximumTokenFileBytes = 4096;
-
-    private static string? ReadToken(string envName, string fileEnvName)
-    {
-        string? file = Environment.GetEnvironmentVariable(fileEnvName);
-        if (!string.IsNullOrWhiteSpace(file))
-        {
-            string? content;
-            try
-            {
-                content = Bower.Abstractions.HttpGuardHelpers.ReadBoundedFileUtf8(file.Trim(), MaximumTokenFileBytes, clearBuffer: true);
-            }
-            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-            {
-                throw new ArgumentException($"{fileEnvName} does not exist.", exception);
-            }
-
-            if (content is null)
-            {
-                throw new ArgumentException($"{fileEnvName} exceeds the {MaximumTokenFileBytes}-byte limit.");
-            }
-
-            string trimmed = content.Trim();
-            if (trimmed.Length == 0)
-            {
-                return null;
-            }
-
-            if (CliOptions.ContainsInvalidTokenCharacter(trimmed))
-            {
-                throw new ArgumentException($"{fileEnvName} contains invalid non-ASCII, whitespace or control characters.");
-            }
-
-            return trimmed;
-        }
-
-        string? direct = Environment.GetEnvironmentVariable(envName);
-        if (string.IsNullOrWhiteSpace(direct))
-        {
-            return null;
-        }
-
-        string trimmedDirect = direct.Trim();
-        if (trimmedDirect.Length > MaximumTokenFileBytes)
-        {
-            throw new ArgumentException($"{envName} exceeds the {MaximumTokenFileBytes}-byte limit.");
-        }
-
-        if (CliOptions.ContainsInvalidTokenCharacter(trimmedDirect))
-        {
-            throw new ArgumentException($"{envName} contains invalid non-ASCII, whitespace or control characters.");
-        }
-
-        return trimmedDirect;
     }
 }

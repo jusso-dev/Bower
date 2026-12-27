@@ -111,7 +111,7 @@ pseudonyms (distinct for every address, so two people with the same initial neve
 one). Without it, the default Australian redaction still masks email addresses, but you
 lose the ability to follow one person across events.
 
-Check it with `bower status` or `GET /v1/status`: the `microsoftCloud` block lists each
+Check it with `bower doctor --collector-url URL` or `GET /v1/status`: the `microsoftCloud` block lists each
 input's state, committed time, page, record and drop counters, retries and failure code.
 It never shows record content, URLs or tokens.
 

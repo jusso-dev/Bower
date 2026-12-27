@@ -123,7 +123,7 @@ Invalid combinations fail collector startup, including when delivery is disabled
 Nondefault delivery profiles append both values to the reported configuration hash;
 the default profile preserves existing configuration hashes.
 Configuration identity does not identify software behaviour: record the binary
-version and artifact hash separately. No database migration or lease-token change
+version and artefact hash separately. No database migration or lease-token change
 is involved.
 
 The output receives a token linked to the deadline and host shutdown. A deadline
@@ -161,7 +161,7 @@ restarts, destination-circuit delay, preserved poison budget, successful slow
 acknowledgement, host cancellation and live-lease exclusion. Its clock-driven
 restart checks are not a process-kill, Windows reboot or real Azure delivery test.
 The failed AWS recovery scorecard remains unresolved until the exact candidate
-artifact passes those external checks; see [production readiness](production-readiness.md).
+artefact passes those external checks; see [production readiness](production-readiness.md).
 
 ## Throttling and pauses
 

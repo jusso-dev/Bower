@@ -98,5 +98,5 @@ credential-rotation or bad-policy-push scenarios from
 The harness exports IDs, counts, timings and verdicts. Seed values, credentials,
 raw queue data and source payloads stay inside the lab. Teardown deletes the
 instances, disks, network endpoints, NAT gateway, Elastic IP and lab secrets;
-only private reports/artifacts with a 90-day lifecycle are retained. Always inspect
+only private reports/artefacts with a 90-day lifecycle are retained. Always inspect
 the generated cleanup report. A scheduled expiry guard is only a backup.

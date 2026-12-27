@@ -37,14 +37,16 @@ internal static class DcrCommands
     /// bower dcr diff (--rule FILE | --dcr-resource-id ID) [--table FILE | --workspace-resource-id ID] [--credential MODE]
     /// Exit code 1 when any error-level drift is found.
     /// </summary>
-    public static async Task<int> DiffAsync(string[] args)
+    public static Task<int> DiffAsync(string[] args) => DiffAsync(args, armOverride: null, Console.Out);
+
+    internal static async Task<int> DiffAsync(string[] args, IArmReader? armOverride, TextWriter output)
     {
         SentinelSchema schema = SentinelSchema.Default;
         List<DcrFinding> findings = [.. DcrDrift.LintSchema(schema)];
         string? ruleId = CliOptions.Get(args, "--dcr-resource-id");
         string? workspaceId = CliOptions.Get(args, "--workspace-resource-id");
-        ArmReader? arm = null;
-        if (ruleId is not null || workspaceId is not null)
+        IArmReader? arm = armOverride;
+        if (arm is null && (ruleId is not null || workspaceId is not null))
         {
             arm = AzureResources.CreateReader(CliOptions.Get(args, "--credential"));
         }
@@ -66,6 +68,7 @@ internal static class DcrCommands
             ? CliOptions.ReadBoundedText(tableFile, CliOptions.MaximumJsonInputBytes, "Table file")
             : workspaceId is not null
                 ? (await AzureResources.GetTableAsync(arm!, workspaceId, schema.TableName))?.ToJsonString()
+                    ?? throw new InvalidOperationException($"{schema.TableName} not found or not readable with this credential.")
                 : null;
         if (tableJson is not null)
         {
@@ -74,12 +77,12 @@ internal static class DcrCommands
 
         foreach (DcrFinding finding in findings)
         {
-            Console.WriteLine($"{finding.Level.ToString().ToUpperInvariant(),-7} {finding.Code,-26} {finding.Detail}");
+            output.WriteLine($"{finding.Level.ToString().ToUpperInvariant(),-7} {finding.Code,-26} {finding.Detail}");
         }
 
         if (findings.Count == 0)
         {
-            Console.WriteLine("OK      no drift          Deployed DCR matches Bower's schema.");
+            output.WriteLine("OK      no drift          Deployed DCR matches Bower's schema.");
         }
 
         return findings.Any(finding => finding.Level == FindingLevel.Error) ? 1 : 0;

@@ -783,9 +783,9 @@ diagnostics in the pilot; the recorded run still lost events.
 
 ## 3. Root causes of the pilot losses
 
-The six retained baseline artifacts linked below were copied byte-for-byte from
+The six retained baseline artefacts linked below were copied byte-for-byte from
 local campaign evidence; their sizes and SHA-256 hashes are recorded in the
-[baseline artifact provenance](../evidence/ws1-20261031-075451/baseline-artifact-provenance.json).
+[baseline artefact provenance](../evidence/ws1-20261031-075451/baseline-artifact-provenance.json).
 They describe baseline observations, not a completed production qualification.
 
 | Pilot loss | Mechanism | Evidence | Fixed by |
@@ -1439,7 +1439,7 @@ available in this test.
 ## 11. How we tested this
 
 The 31 October run (`bower-ws1-20261031-075451`) used separate sender and collector hosts
-and sequence-labelled synthetic messages; its retained baseline artifacts are listed in
+and sequence-labelled synthetic messages; its retained baseline artefacts are listed in
 [section 3](#3-root-causes-of-the-pilot-losses) with their
 [provenance](../evidence/ws1-20261031-075451/baseline-artifact-provenance.json). The 1 November final campaign
 reconciled the plain-TLS profile end to end against Sentinel

@@ -8,7 +8,7 @@ AWSPowerShell module on Windows Server 2022. These are lab-only tools: AWS CLI a
 AWSPowerShell use instance roles to fetch ephemeral secrets without embedding
 credentials in command text; OpenSSL creates the isolated TLS/signing material;
 nginx restricts development administration to loopback while collectors use TLS.
-The resolved AMI IDs and artifact hashes are recorded for each run. No product
+The resolved AMI IDs and artefact hashes are recorded for each run. No product
 runtime or Python package dependency is added. The wecfix profiler report
 (`lab/aws/wecfix/etlstacks`, lab-only, never shipped or run in CI) uses
 `Microsoft.Diagnostics.Tracing.TraceEvent` 3.1.23 (MIT, Microsoft) to read the in-box Windows
@@ -184,7 +184,7 @@ re-check that the path is not a link after opening.
 | npm `overrides` in `website/package.json` | Build time only | `serialize-javascript` 7.1.4, `tinypool` 2.2.0 and `uuid` 11.1.1 replace older transitive versions with known advisories (GHSA for prototype pollution, worker pool and buffer bounds). Each is loaded the same way as before (CommonJS `require` or dynamic `import`), checked by a full build. `deepmerge` (via `@svgr/plugin-svgo`, SVG imports at build time only) has no fixed release; the site imports no untrusted SVG. Remove each override once Docusaurus depends on a fixed version. |
 
 The site self-hosts the existing console's OFL-licensed Geist variable font. The
-license accompanies the font in `website/static/fonts/`. Browser checks reuse the
+licence accompanies the font in `website/static/fonts/`. Browser checks reuse the
 console's Playwright version in a separate locked test package. `@axe-core/playwright` is a development-only
 accessibility check for the documentation; it is never included in the published site. Lighthouse is a development-only performance/accessibility audit, also excluded from the site.
 

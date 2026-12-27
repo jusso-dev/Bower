@@ -4,20 +4,24 @@
 
 This is exactly what `bower --help` prints for this release.
 
-- **Options with a value** (`--name VALUE`) take the next argument, and the first
-  occurrence wins. The exceptions repeat and keep every value: `--pack`, `--trusted-key`
-  (and their `--baseline-`/`--candidate-` forms), `--ingestion-endpoint` (`doctor`),
-  `--event ID` (`queue replay`), `--issuer-ca` (`wec`) and `--event-type` on
-  `archive replay`, where the values are a union: events of every listed type are posted.
+- **Options with a value** (`--name VALUE`) require the next argument, and the first
+  occurrence wins (omitting the value fails with exit 1). The exceptions repeat and keep
+  every value: `--pack`, `--trusted-key` (and their `--baseline-`/`--candidate-` forms),
+  `--ingestion-endpoint` and `--wec-subscription` (`doctor`), `--event ID` (`queue replay`),
+  `--issuer-ca` (`wec`) and `--event-type` on `archive replay`, where the values are a
+  union: events of every listed type are posted.
 - **Flags** (`--json`, `--once`, `--dry-run`, `--read-existing`, `--fail-on-change`,
   `--allow-damaged`) take no value.
 - Unknown options are ignored together with the argument after them.
 
-Exit codes: 0 success, 1 failure (bad arguments or unreadable input). 2: `pipeline
-validate` found an invalid document, or `test emit` got a non-success HTTP response.
-3: `policy test --expect` saw another decision, `policy diff --fail-on-change` saw a
-change, `archive replay` refused an archive that failed verification, or `queue backup`
-wrote a backup marked damaged.
+Exit codes: 0 success, 1 failure (bad arguments, invalid UTF-8 or unreadable input). 2:
+`pipeline validate` found an invalid document, `privacy validate --sample` failed
+redaction, `evidence run` was not verified, `test emit` got a non-success or oversized
+HTTP response, or `archive replay` stopped on collector errors or mismatches. 3: `policy
+test --expect` saw another decision, `policy diff --fail-on-change` saw a change,
+`sources check` found an overdue source, `archive verify`, `archive replay` or `verify
+bundle` / `import bundle` failed integrity verification, or `queue backup` wrote a
+backup marked damaged.
 
 ```text
 Bower security telemetry

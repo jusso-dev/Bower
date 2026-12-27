@@ -52,7 +52,7 @@ says so.
 ## Before you release
 
 1. Work through the [release checklist](07-soak-and-release-validation.md) for the exact build
-   you are shipping, and record its version and artifact hashes.
+   you are shipping, and record its version and artefact hashes.
 2. Confirm every "Still open" item above is either closed by new evidence or accepted as a
    documented risk for your deployment.
 3. Re-run the parts of gaps 1–6 that your build or configuration changes, using the

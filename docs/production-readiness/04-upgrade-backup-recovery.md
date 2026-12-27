@@ -110,7 +110,7 @@ Work through each step and record the result.
    (or `/v1/status` `version`) with the target's version, as described in
    [release versioning](../operations/release-versioning.md). The packages refuse an older
    target unless you allow a rollback explicitly.
-2. **Record the artifact hash** and compare it with the release manifest. Packages are
+2. **Record the artefact hash** and compare it with the release manifest. Packages are
    unsigned today; the hash is your integrity check.
 
    ```bash
@@ -950,7 +950,7 @@ Lab run `bower-ws4-20261031-074918`, evidence in
 - Destination: a real Sentinel workspace through the repository Bicep DCR.
 - Traffic: real NTLM LDAP failures (native 4625, forwarded by WEF) at 5/sec, and a
   sequence-numbered RFC 5424 mutual-TLS sender at 10/sec.
-- Baseline: the pilot's CI artifacts (`0.1.0-dev.264`), upgraded to main (`dev.270`) and
+- Baseline: the pilot's CI artefacts (`0.1.0-dev.264`), upgraded to main (`dev.270`) and
   this branch (`dev.277`).
 
 Exact accounting against an independent verifier query:

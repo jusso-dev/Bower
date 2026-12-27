@@ -24,7 +24,8 @@ internal static class TopView
         StringBuilder text = new();
         long clampedElapsed = Math.Max(0, elapsedMilliseconds);
         string Rate(long value, long before) => RateText(value, before, previous is not null, clampedElapsed);
-        string interval = previous is null ? "-" : $"{Decimal((clampedElapsed + 50) / 100)} s";
+        long intervalTenths = clampedElapsed >= long.MaxValue - 50 ? long.MaxValue / 100 : (clampedElapsed + 50) / 100;
+        string interval = previous is null ? "-" : $"{Decimal(intervalTenths)} s";
         Line(text, $"bower top  {collector}  status {Text(current, "status")}  interval {interval}");
         text.Append('\n');
 
@@ -58,11 +59,12 @@ internal static class TopView
         foreach (JsonElement row in rows)
         {
             long events = Number(row, "events");
-            long before = previousRows
-                .Where(item => Text(item, "stage") == Text(row, "stage")
-                    && Text(item, "policyId") == Text(row, "policyId")
-                    && Text(item, "action") == Text(row, "action"))
-                .Sum(item => Number(item, "events"));
+            long before = SaturatingSum(
+                previousRows
+                    .Where(item => Text(item, "stage") == Text(row, "stage")
+                        && Text(item, "policyId") == Text(row, "policyId")
+                        && Text(item, "action") == Text(row, "action"))
+                    .Select(item => Number(item, "events")));
             Line(text, Row(L(Text(row, "stage"), 11), L(Text(row, "policyId"), 32), L(Text(row, "action"), 18),
                 R(events, 9), R(Rate(events, before), 7)));
         }
@@ -73,10 +75,11 @@ internal static class TopView
         foreach (JsonElement source in Array(current, "activity"))
         {
             long events = Number(source, "eventCount");
-            long before = previousSources
-                .Where(item => Text(item, "application") == Text(source, "application")
-                    && Text(item, "environment") == Text(source, "environment"))
-                .Sum(item => Number(item, "eventCount"));
+            long before = SaturatingSum(
+                previousSources
+                    .Where(item => Text(item, "application") == Text(source, "application")
+                        && Text(item, "environment") == Text(source, "environment"))
+                    .Select(item => Number(item, "eventCount")));
             Line(text, Row(L(Text(source, "application"), 32), L(Text(source, "environment"), 18),
                 R(events, 9), R(Rate(events, before), 7)));
         }
@@ -92,9 +95,10 @@ internal static class TopView
             foreach (JsonElement listener in listeners)
             {
                 long frames = Number(listener, "framesReceived");
-                long before = previousListeners
-                    .Where(item => Text(item, "id") == Text(listener, "id"))
-                    .Sum(item => Number(item, "framesReceived"));
+                long before = SaturatingSum(
+                    previousListeners
+                        .Where(item => Text(item, "id") == Text(listener, "id"))
+                        .Select(item => Number(item, "framesReceived")));
                 Line(text, Row(L(Text(listener, "id"), 18), L(Text(listener, "protocol"), 8), R(frames, 9),
                     R(Rate(frames, before), 7), R(Number(listener, "queued"), 9), R(Number(listener, "rejected"), 9),
                     R(Number(listener, "dropped"), 8), R(Number(listener, "malformed"), 9),
@@ -106,7 +110,7 @@ internal static class TopView
         text.Append('\n');
         JsonElement queue = Property(current, "queue");
         string oldest = Property(queue, "oldestUndelivered") is { ValueKind: JsonValueKind.String } value
-            && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset at)
+            && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out DateTimeOffset at)
             ? $"{Math.Max(0, (long)Math.Floor((now - at).TotalSeconds))} s"
             : "-";
         Line(text, $"Queue     queued {Number(queue, "queued")}  retrying {Number(queue, "retrying")}"
@@ -137,12 +141,14 @@ internal static class TopView
     private static string StageRow(string stage, JsonElement[] rows, long events, string rate)
     {
         long Count(params string[] actions) =>
-            rows.Where(row => actions.Contains(Text(row, "action"))).Sum(row => Number(row, "events"));
+            SaturatingSum(rows.Where(row => actions.Contains(Text(row, "action"))).Select(row => Number(row, "events")));
         long accepted = Count("accept", "redact-and-accept");
         long rejected = Count("reject");
         long quarantined = Count("quarantine");
+        Int128 otherRaw = (Int128)events - accepted - rejected - quarantined;
+        long other = ClampInt64(otherRaw);
         return Row(L(stage, 11), R(events, 9), R(rate, 7), R(accepted, 9), R(rejected, 9), R(quarantined, 11),
-            R(events - accepted - rejected - quarantined, 7), R(Sum(rows, "suppressed"), 10),
+            R(other, 7), R(Sum(rows, "suppressed"), 10),
             R(Sum(rows, "queued"), 9), R(Sum(rows, "duplicates"), 10));
     }
 
@@ -173,8 +179,8 @@ internal static class TopView
 
         if (element.TryGetDouble(out double fractional)
             && double.IsFinite(fractional)
-            && fractional >= long.MinValue
-            && fractional <= long.MaxValue)
+            && fractional >= -9223372036854775808.0
+            && fractional < 9223372036854775808.0)
         {
             long rounded = (long)Math.Round(fractional, MidpointRounding.AwayFromZero);
             return $"{rounded.ToString(CultureInfo.InvariantCulture)} ms";
@@ -183,8 +189,11 @@ internal static class TopView
         return "-";
     }
 
-    private static string Decimal(long tenths) =>
-        string.Create(CultureInfo.InvariantCulture, $"{tenths / 10}.{tenths % 10}");
+    private static string Decimal(long tenths)
+    {
+        long safe = Math.Max(0, tenths);
+        return string.Create(CultureInfo.InvariantCulture, $"{safe / 10}.{safe % 10}");
+    }
 
     private readonly record struct Cell(string Text, int Width, bool AlignRight);
 
@@ -214,7 +223,21 @@ internal static class TopView
             ? number
             : 0;
 
-    private static long Sum(JsonElement[] rows, string name) => rows.Sum(row => Number(row, name));
+    private static long Sum(JsonElement[] rows, string name) => SaturatingSum(rows.Select(row => Number(row, name)));
+
+    private static long SaturatingSum(IEnumerable<long> values)
+    {
+        Int128 total = 0;
+        foreach (long value in values)
+        {
+            total += value;
+        }
+
+        return ClampInt64(total);
+    }
+
+    private static long ClampInt64(Int128 value) =>
+        value > long.MaxValue ? long.MaxValue : value < long.MinValue ? long.MinValue : (long)value;
 
     private static JsonElement[] Array(JsonElement? element, string name) => Array(Property(element, name));
 

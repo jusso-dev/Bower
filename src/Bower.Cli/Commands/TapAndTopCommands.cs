@@ -22,30 +22,19 @@ internal static class TapAndTopCommands
     public static async Task<int> TapAsync(string[] args)
     {
         string collector = Collector(args);
-        string stage = CliOptions.Get(args, "--stage") ?? "redacted";
-        if (stage is not ("redacted" or "decided" or "queued"))
+        string queryString;
+        try
         {
-            return Fail(stage == "parsed" || stage == "raw"
-                ? "There is no pre-redaction tap point; the earliest is 'redacted'."
-                : "--stage must be redacted, decided or queued.");
+            queryString = BuildTapQuery(args);
         }
-
-        List<string> query = [$"stage={stage}"];
-        foreach ((string option, string name) in new[]
-                 {
-                     ("--source", "source"), ("--event-type", "eventType"), ("--limit", "limit"),
-                     ("--duration", "durationSeconds"), ("--sample", "sample")
-                 })
+        catch (ArgumentException exception)
         {
-            if (CliOptions.Get(args, option) is { } value)
-            {
-                query.Add($"{name}={Uri.EscapeDataString(value)}");
-            }
+            return Fail(exception.Message);
         }
 
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector");
         using HttpClient http = CliOptions.CreateHttpClient(collectorUri, Timeout.InfiniteTimeSpan);
-        using HttpRequestMessage request = new(HttpMethod.Get, "v1/tap?" + string.Join('&', query));
+        using HttpRequestMessage request = new(HttpMethod.Get, "v1/tap?" + queryString);
         Authorize(request);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         using CancellationTokenSource headerCts = new(TapHeaderTimeout);
@@ -56,10 +45,23 @@ internal static class TapAndTopCommands
         }
 
         await using Stream body = await response.Content.ReadAsStreamAsync();
-        using StreamReader reader = new(body, Encoding.UTF8);
+        using StreamReader reader = new(
+            body,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+            detectEncodingFromByteOrderMarks: false);
         string? eventName = null;
+        bool firstLine = true;
         while (await ReadBoundedLineAsync(reader, MaximumSseLineChars) is { } line)
         {
+            if (firstLine)
+            {
+                firstLine = false;
+                if (line.StartsWith('\uFEFF'))
+                {
+                    line = line[1..];
+                }
+            }
+
             if (line.StartsWith("event: ", StringComparison.Ordinal))
             {
                 eventName = line["event: ".Length..];
@@ -83,6 +85,51 @@ internal static class TapAndTopCommands
         }
 
         return 0;
+    }
+
+    internal static string BuildTapQuery(string[] args)
+    {
+        string stage = CliOptions.Get(args, "--stage") ?? "redacted";
+        if (stage is not ("redacted" or "decided" or "queued"))
+        {
+            throw new ArgumentException(stage is "parsed" or "raw"
+                ? "There is no pre-redaction tap point; the earliest is 'redacted'."
+                : "--stage must be redacted, decided or queued.");
+        }
+
+        List<string> query = [$"stage={stage}"];
+        foreach ((string option, string name) in new[] { ("--source", "source"), ("--event-type", "eventType") })
+        {
+            if (CliOptions.Get(args, option) is { } value)
+            {
+                if (string.IsNullOrWhiteSpace(value) || value.Length > 128 || CliOptions.ContainsControlCharacter(value))
+                {
+                    throw new ArgumentException($"{option} must be 1 to 128 characters without control characters.");
+                }
+
+                query.Add($"{name}={Uri.EscapeDataString(value)}");
+            }
+        }
+
+        foreach ((string option, string name, int maximum) in new[]
+                 {
+                     ("--limit", "limit", int.MaxValue),
+                     ("--duration", "durationSeconds", int.MaxValue),
+                     ("--sample", "sample", 10_000)
+                 })
+        {
+            if (CliOptions.Get(args, option) is { } raw)
+            {
+                if (!TryInteger(raw, 1, 1, maximum, out int parsed))
+                {
+                    throw new ArgumentException($"{option} must be a positive whole number.");
+                }
+
+                query.Add($"{name}={parsed.ToString(CultureInfo.InvariantCulture)}");
+            }
+        }
+
+        return string.Join('&', query);
     }
 
     public static async Task<int> TopAsync(string[] args)
@@ -169,9 +216,48 @@ internal static class TapAndTopCommands
 
         byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 2 * 1024 * 1024, timeout)
             ?? throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
-        return JsonDocument.Parse(
-            CliOptions.StripUtf8Bom(bytes),
-            new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false });
+        return ParseStatusJson(bytes);
+    }
+
+    internal static JsonDocument ParseStatusJson(byte[] bytes)
+    {
+        ReadOnlyMemory<byte> payload = CliOptions.StripUtf8Bom(bytes);
+        JsonDocument document;
+        try
+        {
+            ValidateNoUnpairedSurrogates(payload.Span);
+            document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false });
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+        {
+            throw new InvalidDataException("/v1/status returned unreadable JSON.", exception);
+        }
+
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            document.Dispose();
+            throw new InvalidDataException("/v1/status returned a non-object JSON payload.");
+        }
+
+        return document;
+    }
+
+    private static void ValidateNoUnpairedSurrogates(ReadOnlySpan<byte> utf8Json)
+    {
+        Utf8JsonReader reader = new(utf8Json, new JsonReaderOptions { MaxDepth = 64 });
+        while (reader.Read())
+        {
+            if (reader.TokenType is JsonTokenType.PropertyName or JsonTokenType.String)
+            {
+                string? text = reader.GetString();
+                if (text is not null && CliOptions.ContainsUnpairedSurrogate(text))
+                {
+                    throw new InvalidDataException("/v1/status contains an unpaired UTF-16 surrogate.");
+                }
+            }
+        }
     }
 
     internal static string TapRefusal(HttpStatusCode status, string? error) => status switch
@@ -201,7 +287,10 @@ internal static class TapAndTopCommands
                 && error.ValueKind == JsonValueKind.String)
             {
                 string? value = error.GetString();
-                if (!string.IsNullOrWhiteSpace(value) && value.Length <= 128 && !CliOptions.ContainsControlCharacter(value))
+                if (!string.IsNullOrWhiteSpace(value)
+                    && value.Length <= 128
+                    && !CliOptions.ContainsControlCharacter(value)
+                    && !CliOptions.ContainsUnpairedSurrogate(value))
                 {
                     return value;
                 }
@@ -209,7 +298,7 @@ internal static class TapAndTopCommands
 
             return null;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException or IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception))
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException or IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception))
         {
             return null;
         }

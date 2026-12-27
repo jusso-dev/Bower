@@ -52,6 +52,22 @@ internal static partial class InitCommands
 
         string[] allowedSenders = ResolveAllowedSenders(mode, CliOptions.Get(args, "--allowed-senders"));
 
+        string? existingSigningKeyPem = null;
+        string? existingPublicKeyPem = null;
+        if (!string.IsNullOrWhiteSpace(existingSigningKeyPath))
+        {
+            existingSigningKeyPem = CliOptions.ReadBoundedText(existingSigningKeyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true);
+            if (!existingSigningKeyPem.Contains("PRIVATE KEY", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("--signing-key must be a PEM-encoded ECDSA private key.");
+            }
+
+            using ECDsa key = ECDsa.Create();
+            key.ImportFromPem(existingSigningKeyPem);
+            existingPublicKeyPem = key.ExportSubjectPublicKeyInfoPem();
+            _ = DetachedSigner.KeyIdFromPublicKeyPem(existingPublicKeyPem);
+        }
+
         string keysDir = Path.Combine(outDir, "keys");
         string packsDir = Path.Combine(outDir, "packs");
         string secretsDir = Path.Combine(outDir, "secrets");
@@ -67,13 +83,10 @@ internal static partial class InitCommands
         string publicKeyPem;
         string publicKeyPath = Path.Combine(keysDir, "bower-signing.pub.pem");
         string? generatedPrivateKeyPath = null;
-        if (!string.IsNullOrWhiteSpace(existingSigningKeyPath))
+        if (existingSigningKeyPem is not null && existingPublicKeyPem is not null)
         {
-            privateKeyPem = CliOptions.ReadBoundedText(existingSigningKeyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true);
-            using ECDsa key = ECDsa.Create();
-            key.ImportFromPem(privateKeyPem);
-            publicKeyPem = key.ExportSubjectPublicKeyInfoPem();
-            _ = DetachedSigner.KeyIdFromPublicKeyPem(publicKeyPem);
+            privateKeyPem = existingSigningKeyPem;
+            publicKeyPem = existingPublicKeyPem;
             File.WriteAllText(publicKeyPath, publicKeyPem);
         }
         else

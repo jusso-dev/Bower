@@ -150,7 +150,8 @@ internal static class ArchiveCommands
                     {
                         byte[]? errorBytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 64 * 1024, requestTimeout);
                         if (errorBytes is not null
-                            && CliOptions.DecodeUtf8WithoutBom(errorBytes).Contains("archive-replay-collector-mismatch", StringComparison.Ordinal))
+                            && CliOptions.TryDecodeStrictUtf8WithoutBom(errorBytes, out string errorBody)
+                            && errorBody.Contains("archive-replay-collector-mismatch", StringComparison.Ordinal))
                         {
                             outcome = CollectorMismatch;
                         }
@@ -165,7 +166,7 @@ internal static class ArchiveCommands
                     await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, requestTimeout);
                 }
             }
-            catch (HttpRequestException)
+            catch (Exception exception) when (exception is HttpRequestException or IOException)
             {
                 outcome = "unreachable";
             }

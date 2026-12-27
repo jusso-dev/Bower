@@ -46,10 +46,13 @@ bower import bundle \
 
 - Already-redacted events (`events.ndjson`) are sent **only** to the receiving collector
   (`/v1/events`), which deduplicates by fingerprint so re-importing a bundle is idempotent.
+  Provide collector credentials via `BOWER_INGEST_TOKEN_FILE` (preferred) or
+  `BOWER_INGEST_TOKEN` (printable ASCII, up to 4 KiB).
 - Only the signed metadata-only `status-report.json` (zero event payloads, preserving
-  ISM-1985) is posted to `POST /api/fleet/offline-import`. Configure
-  `BOWER_OFFLINE_IMPORT_TRUSTED_KEYS` on the management API to trust the offline site's
-  public signing key.
+  ISM-1985) is posted to `POST /api/fleet/offline-import`. Provide management credentials via
+  `BOWER_MANAGEMENT_TOKEN_FILE` (preferred) or `BOWER_MANAGEMENT_TOKEN` (printable ASCII, up
+  to 16 KiB for Entra bearer tokens). Configure `BOWER_OFFLINE_IMPORT_TRUSTED_KEYS` on the
+  management API to trust the offline site's public signing key.
 - Imported offline collectors appear in the plain-English fleet view (`GET /api/fleet` and
   the console) under **Offline site** (`offline-site`) instead of being flagged as stale or
   offline.

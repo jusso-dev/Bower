@@ -56,7 +56,7 @@ internal static class DoctorCommand
                 Warn("policies", $"Policy directory {policyDirectory} not found (fine if packs supply policies).");
             }
         }
-        catch (Exception exception) when (exception is InvalidDataException or IOException)
+        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
             Fail("policies", exception.Message);
         }
@@ -88,7 +88,7 @@ internal static class DoctorCommand
                 packProfile ??= loaded.PrivacyProfileYaml;
                 Pass("pack", $"{loaded.Manifest.Id}@{loaded.Manifest.Version} signature and hashes verified (key {loaded.SignedByKeyId}).");
             }
-            catch (Exception exception) when (exception is PackVerificationException or InvalidDataException or IOException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is PackVerificationException or InvalidDataException or IOException or UnauthorizedAccessException or JsonException or ArgumentException)
             {
                 Fail("pack", $"{Path.GetFileName(pack)}: {exception.Message}");
             }
@@ -115,7 +115,7 @@ internal static class DoctorCommand
                 privacy = PrivacyProfileLoader.Load(profileYaml, hmacKey).Policy;
                 Pass("privacy", $"Privacy profile loads; {privacy.FieldRules.Count} field rule(s), max field length {privacy.MaximumFieldLength}.");
             }
-            catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
             {
                 Fail("privacy", exception.Message);
             }
@@ -137,15 +137,38 @@ internal static class DoctorCommand
         try
         {
             PrivacyScanResult sample = new PrivacyEngine(privacy).RedactJson(SampleEnvelope());
-            if (sample.Succeeded && JsonNode.Parse(sample.RedactedJson!) is JsonObject record)
+            if (!sample.Succeeded || sample.RedactedJson is null)
             {
-                IReadOnlyList<PreflightIssue> issues = IngestionPreflight.Check(record, schema);
-                if (issues.Count == 0)
+                Fail("preflight", $"Representative event failed redaction ({sample.FailureCode ?? "unknown"}).");
+            }
+            else
+            {
+                JsonObject? record = null;
+                try
                 {
-                    Pass("preflight", "Representative event passes Logs Ingestion API size, type and field checks after redaction.");
+                    record = JsonNode.Parse(
+                        sample.RedactedJson,
+                        documentOptions: new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false }) as JsonObject;
+                }
+                catch (Exception exception) when (exception is JsonException or ArgumentException)
+                {
+                    Fail("preflight", "Representative event could not be parsed after redaction.");
                 }
 
-                issues.ToList().ForEach(issue => Fail("preflight", $"{issue.Field}: {issue.Detail}"));
+                if (record is not null)
+                {
+                    IReadOnlyList<PreflightIssue> issues = IngestionPreflight.Check(record, schema);
+                    if (issues.Count == 0)
+                    {
+                        Pass("preflight", "Representative event passes Logs Ingestion API size, type and field checks after redaction.");
+                    }
+
+                    issues.ToList().ForEach(issue => Fail("preflight", $"{issue.Field}: {issue.Detail}"));
+                }
+                else if (!checks.Any(check => check.Area == "preflight" && check.Status == "FAIL"))
+                {
+                    Fail("preflight", "Representative event did not produce a JSON object after redaction.");
+                }
             }
         }
         finally
@@ -156,7 +179,7 @@ internal static class DoctorCommand
             }
         }
 
-        if (privacy.MaximumFieldLength * 2 > IngestionPreflight.MaximumFieldBytes)
+        if ((long)privacy.MaximumFieldLength * 2 > IngestionPreflight.MaximumFieldBytes)
         {
             Warn("preflight", $"maximumFieldLength {privacy.MaximumFieldLength} could exceed Azure's 64 KB field limit for non-ASCII text.");
         }
@@ -265,34 +288,47 @@ internal static class DoctorCommand
         string? workspaceId = CliOptions.Get(args, "--workspace-resource-id");
         if (ruleId is not null || workspaceId is not null)
         {
-            ArmReader arm = AzureResources.CreateReader(CliOptions.Get(args, "--credential"));
-            if (ruleId is not null)
+            try
             {
-                JsonObject? rule = await AzureResources.GetRuleAsync(arm, ruleId);
-                if (rule is null)
+                ArmReader arm = AzureResources.CreateReader(CliOptions.Get(args, "--credential"));
+                if (ruleId is not null)
                 {
-                    Fail("dcr", "DCR not found or not readable with this credential.");
+                    JsonObject? rule = await AzureResources.GetRuleAsync(arm, ruleId);
+                    if (rule is null)
+                    {
+                        Fail("dcr", "DCR not found or not readable with this credential.");
+                    }
+                    else
+                    {
+                        Report("dcr", DcrDrift.CompareRule(rule.ToJsonString(), schema), Pass, Warn, Fail);
+                        CheckRegion("dcr", TryGetString(rule["location"]), Pass, Warn);
+                    }
                 }
-                else
+
+                if (workspaceId is not null)
                 {
-                    Report("dcr", DcrDrift.CompareRule(rule.ToJsonString(), schema), Pass, Warn, Fail);
-                    CheckRegion("dcr", TryGetString(rule["location"]), Pass, Warn);
+                    JsonObject? workspace = await AzureResources.GetWorkspaceAsync(arm, workspaceId);
+                    CheckRegion("workspace", TryGetString(workspace?["location"]), Pass, Warn);
+                    JsonObject? table = await AzureResources.GetTableAsync(arm, workspaceId, schema.TableName);
+                    if (table is null)
+                    {
+                        Fail("table", $"{schema.TableName} not found; deploy with 'bower dcr generate'.");
+                    }
+                    else
+                    {
+                        Report("table", DcrDrift.CompareTable(table.ToJsonString(), schema), Pass, Warn, Fail);
+                    }
                 }
             }
-
-            if (workspaceId is not null)
+            catch (Exception exception) when (exception is HttpRequestException
+                or IOException
+                or InvalidOperationException
+                or InvalidDataException
+                or JsonException
+                or ArgumentException
+                || CliFailures.IsHttpTimeout(exception))
             {
-                JsonObject? workspace = await AzureResources.GetWorkspaceAsync(arm, workspaceId);
-                CheckRegion("workspace", TryGetString(workspace?["location"]), Pass, Warn);
-                JsonObject? table = await AzureResources.GetTableAsync(arm, workspaceId, schema.TableName);
-                if (table is null)
-                {
-                    Fail("table", $"{schema.TableName} not found; deploy with 'bower dcr generate'.");
-                }
-                else
-                {
-                    Report("table", DcrDrift.CompareTable(table.ToJsonString(), schema), Pass, Warn, Fail);
-                }
+                Fail("azure", exception.Message);
             }
         }
 
@@ -363,16 +399,23 @@ internal static class DoctorCommand
                 return;
             }
 
-            string? healthBody = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes, timeout);
+            (string? healthBody, _, bool healthInvalidUtf8) = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes, timeout);
 
-            string? healthStatus = TryParseHealthStatus(healthBody);
-            if (healthStatus is not null && !string.Equals(healthStatus, "healthy", StringComparison.OrdinalIgnoreCase))
+            if (healthInvalidUtf8)
             {
-                warn("collector", $"{baseAddress.Host} reported /health status '{healthStatus}'.");
+                warn("collector", "/health returned invalid UTF-8.");
             }
             else
             {
-                pass("collector", $"{baseAddress.Host} is reachable.");
+                string? healthStatus = TryParseHealthStatus(healthBody);
+                if (healthStatus is not null && !string.Equals(healthStatus, "healthy", StringComparison.OrdinalIgnoreCase))
+                {
+                    warn("collector", $"{baseAddress.Host} reported /health status '{CliOptions.SanitiseStatusText(healthStatus)}'.");
+                }
+                else
+                {
+                    pass("collector", $"{baseAddress.Host} is reachable.");
+                }
             }
 
             using HttpRequestMessage request = new(HttpMethod.Get, "v1/status");
@@ -389,11 +432,17 @@ internal static class DoctorCommand
                 return;
             }
 
-            string? statusBody = await ReadBoundedTextAsync(response, MaximumStatusResponseBytes, timeout);
+            (string? statusBody, bool statusOversized, bool statusInvalidUtf8) = await ReadBoundedTextAsync(response, MaximumStatusResponseBytes, timeout);
 
-            if (statusBody is null)
+            if (statusOversized)
             {
                 warn("collector", "/v1/status response exceeded the 1 MiB limit.");
+                return;
+            }
+
+            if (statusInvalidUtf8 || statusBody is null)
+            {
+                warn("collector", "/v1/status returned invalid UTF-8.");
                 return;
             }
 
@@ -422,13 +471,14 @@ internal static class DoctorCommand
             if (status["storage"] is JsonObject storage && TryGetString(storage["state"]) is { } storageState
                 && !string.Equals(storageState, "ok", StringComparison.OrdinalIgnoreCase))
             {
+                string safeStorageState = CliOptions.SanitiseStatusText(storageState);
                 if (string.Equals(storageState, "full", StringComparison.OrdinalIgnoreCase))
                 {
-                    fail("collector", $"Collector storage state is '{storageState}'.");
+                    fail("collector", $"Collector storage state is '{safeStorageState}'.");
                 }
                 else
                 {
-                    warn("collector", $"Collector storage state is '{storageState}'.");
+                    warn("collector", $"Collector storage state is '{safeStorageState}'.");
                 }
             }
 
@@ -475,10 +525,10 @@ internal static class DoctorCommand
                         continue;
                     }
 
-                    accepted += TryGetLong(client["eventsAccepted"]) ?? 0;
-                    malformed += TryGetLong(client["eventsMalformed"]) ?? 0;
-                    oversized += TryGetLong(client["eventsOversized"]) ?? 0;
-                    backpressure += TryGetLong(client["backpressure"]) ?? 0;
+                    accepted = SaturatingAdd(accepted, Math.Max(0, TryGetLong(client["eventsAccepted"]) ?? 0));
+                    malformed = SaturatingAdd(malformed, Math.Max(0, TryGetLong(client["eventsMalformed"]) ?? 0));
+                    oversized = SaturatingAdd(oversized, Math.Max(0, TryGetLong(client["eventsOversized"]) ?? 0));
+                    backpressure = SaturatingAdd(backpressure, Math.Max(0, TryGetLong(client["backpressure"]) ?? 0));
                 }
 
                 if (malformed > 0 || oversized > 0 || backpressure > 0)
@@ -492,7 +542,8 @@ internal static class DoctorCommand
             }
 
             string? policyHash = status["policy"] is JsonObject policy ? TryGetString(policy["hash"]) : null;
-            pass("collector", $"Running policy bundle {policyHash ?? "unknown"}.");
+            string safePolicyHash = string.IsNullOrEmpty(policyHash) ? "unknown" : CliOptions.SanitiseStatusText(policyHash);
+            pass("collector", $"Running policy bundle {safePolicyHash}.");
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
@@ -504,10 +555,23 @@ internal static class DoctorCommand
         }
     }
 
-    private static async Task<string?> ReadBoundedTextAsync(HttpResponseMessage response, int maximumBytes, TimeSpan timeout)
+    private static long SaturatingAdd(long total, long delta) =>
+        delta > long.MaxValue - total ? long.MaxValue : total + delta;
+
+    private static async Task<(string? Text, bool ExceededLimit, bool InvalidUtf8)> ReadBoundedTextAsync(
+        HttpResponseMessage response,
+        int maximumBytes,
+        TimeSpan timeout)
     {
         byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, maximumBytes, timeout);
-        return bytes is null ? null : CliOptions.DecodeUtf8WithoutBom(bytes);
+        if (bytes is null)
+        {
+            return (null, true, false);
+        }
+
+        return CliOptions.TryDecodeStrictUtf8WithoutBom(bytes, out string text)
+            ? (text, false, false)
+            : (null, false, true);
     }
 
     private static string? TryParseHealthStatus(string? body)
@@ -540,14 +604,7 @@ internal static class DoctorCommand
         {
             try
             {
-                string? content = HttpGuardHelpers.ReadBoundedFileUtf8(file.Trim(), MaximumTokenFileBytes, clearBuffer: true);
-                if (content is null)
-                {
-                    warn("collector", $"{fileEnvName} exceeds the {MaximumTokenFileBytes}-byte limit.");
-                    return null;
-                }
-
-                string trimmed = content.Trim();
+                string trimmed = CliOptions.ReadBoundedText(file.Trim(), MaximumTokenFileBytes, fileEnvName, clearBuffer: true).Trim();
                 if (trimmed.Length == 0)
                 {
                     return null;
@@ -561,9 +618,14 @@ internal static class DoctorCommand
 
                 return trimmed;
             }
-            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            catch (FileNotFoundException)
             {
                 warn("collector", $"{fileEnvName} does not exist.");
+                return null;
+            }
+            catch (InvalidDataException exception)
+            {
+                warn("collector", exception.Message);
                 return null;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -652,7 +714,7 @@ internal static class DoctorCommand
         {
             configuration = WindowsEventLogSourceConfigurationLoader.LoadFile(path);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)
         {
             fail("wef", $"Native WEF config {Path.GetFileName(path)} is invalid: {exception.Message}");
             return;
@@ -813,7 +875,8 @@ internal static class DoctorCommand
         }
         else
         {
-            warn(area, $"Located in '{location ?? "unknown"}', outside Australia.");
+            string safeLocation = string.IsNullOrEmpty(location) ? "unknown" : CliOptions.SanitiseStatusText(location);
+            warn(area, $"Located in '{safeLocation}', outside Australia.");
         }
 
         if (area == "workspace" && normalised is not "australiaeast" and not "")
