@@ -30,6 +30,32 @@ function ConvertFrom-BowerSecureString {
     [System.Net.NetworkCredential]::new([string]::Empty, $SecureString).Password
 }
 
+function Test-BowerSecureTokenCharacter {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [securestring] $SecureString
+    )
+
+    $pointer = [System.IntPtr]::Zero
+    try {
+        $pointer = [System.Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($SecureString)
+        for ($index = 0; $index -lt $SecureString.Length; $index++) {
+            $code = [System.Runtime.InteropServices.Marshal]::ReadInt16($pointer, $index * 2)
+            if ($code -lt 0x21 -or $code -gt 0x7E) {
+                return $false
+            }
+        }
+        return $true
+    }
+    finally {
+        if ($pointer -ne [System.IntPtr]::Zero) {
+            [System.Runtime.InteropServices.Marshal]::ZeroFreeGlobalAllocUnicode($pointer)
+        }
+    }
+}
+
 function Resolve-BowerToken {
     <#
     Normalises a token source result to { Token = SecureString; ExpiresOn = DateTimeOffset? }.
@@ -73,6 +99,9 @@ function Resolve-BowerToken {
     }
     if ($token.Length -gt 16384) {
         throw [System.InvalidOperationException]::new("$Source returned a token exceeding the 16384-character limit.")
+    }
+    if (-not (Test-BowerSecureTokenCharacter -SecureString $token)) {
+        throw [System.InvalidOperationException]::new("$Source returned a token containing non-ASCII, whitespace or control characters.")
     }
 
     if ($expiresOn -is [datetime]) {

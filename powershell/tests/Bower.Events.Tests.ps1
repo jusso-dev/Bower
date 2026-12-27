@@ -525,5 +525,24 @@ Describe 'Input validation and error sanitisation hardening' {
         $badIdError | Should -Not -Match '[\r\n]'
         $badIdError | Should -Match '\.\.\.'
     }
+
+    It 'rejects SecureString tokens with whitespace or control characters and strips ANSI sequences from API errors' {
+        $newlineSecure = New-TestSecureString "tok-secret`r`n"
+        { InModuleScope Bower.Events -Parameters @{ Tok = $newlineSecure } {
+                param($Tok)
+                Resolve-BowerToken -Result $Tok -Source 'UnitTestProvider'
+            } } | Should -Throw '*non-ASCII, whitespace or control characters*'
+
+        $nonAsciiSecure = New-TestSecureString "tok$([char]0x00E9)n"
+        { InModuleScope Bower.Events -Parameters @{ Tok = $nonAsciiSecure } {
+                param($Tok)
+                Resolve-BowerToken -Result $Tok -Source 'UnitTestProvider'
+            } } | Should -Throw '*non-ASCII, whitespace or control characters*'
+
+        $ansiError = InModuleScope Bower.Events {
+            Get-BowerApiErrorMessage -StatusCode 400 -Body ('{"error":"' + [char]0x1B + '[31mred' + [char]0x9B + '0m text"}')
+        }
+        $ansiError | Should -Be 'HTTP 400 (BadRequest): red text'
+    }
 }
 

@@ -162,6 +162,15 @@ Describe 'New-BowerCustomDetector' {
             ConvertTo-BowerYamlScalar -Value ("prefix$([char]0x009B)suffix")
         }
         $c1Scalar | Should -BeExactly '"prefix\u009Bsuffix"'
+
+        { InModuleScope Bower.Privacy {
+                ConvertTo-BowerYamlScalar -Value ("bad$([char]0xD800)surrogate")
+            } } | Should -Throw '*unpaired UTF-16 surrogates*'
+
+        $ansiCli = InModuleScope Bower.Privacy {
+            Get-BowerCliErrorText -Text ("$([char]0x1B)[31mfailed$([char]0x9B)0m here")
+        }
+        $ansiCli | Should -BeExactly 'failed here'
     }
 
     It 'validates the id format and length' -ForEach @(

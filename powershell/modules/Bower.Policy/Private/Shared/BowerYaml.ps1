@@ -15,6 +15,19 @@ function ConvertTo-BowerYamlScalar {
         [string] $Value
     )
 
+    for ($index = 0; $index -lt $Value.Length; $index++) {
+        $current = $Value[$index]
+        if ([char]::IsHighSurrogate($current)) {
+            if ($index + 1 -ge $Value.Length -or -not [char]::IsLowSurrogate($Value[$index + 1])) {
+                throw [System.ArgumentException]::new('YAML scalar value cannot contain unpaired UTF-16 surrogates.')
+            }
+            $index++
+        }
+        elseif ([char]::IsLowSurrogate($current)) {
+            throw [System.ArgumentException]::new('YAML scalar value cannot contain unpaired UTF-16 surrogates.')
+        }
+    }
+
     if ($Value -notmatch '[\x00-\x1F\x7F-\x9F\u2028\u2029]') {
         return "'" + $Value.Replace("'", "''") + "'"
     }

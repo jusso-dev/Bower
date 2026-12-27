@@ -77,7 +77,8 @@ function Get-BowerCliErrorText {
     if ([string]::IsNullOrWhiteSpace($Text)) {
         return 'no error output'
     }
-    $trimmed = ($Text -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+', ' ').Trim()
+    $cleaned = $Text -replace '(?:\x1B\[|\x9B)[0-9;?]*[ -/]*[@-~]', ''
+    $trimmed = ($cleaned -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]+', ' ').Trim()
     if ([string]::IsNullOrWhiteSpace($trimmed)) {
         return 'no error output'
     }
