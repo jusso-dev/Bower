@@ -580,4 +580,13 @@ Describe 'Management input validation hardening' {
         { Invoke-BowerPrivacyProfilePreview -Content 'kind: PrivacyProfile' -Sample (([string][char]0xFEFF) + '  ') } | Should -Throw '*valid JSON*'
         Disconnect-BowerManagement
     }
+
+    It 'rejects invalid and excessive nested percent-encoding in management API paths' {
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ objectId = 'oid-1'; displayName = 'Alex'; roles = @() } } -ParameterFilter { $Uri.AbsolutePath -eq '/api/access/me' }
+        Connect-TestManagement
+        { Invoke-BowerManagementRequest -Method GET -Path '/collectors/%2G/audit' } | Should -Throw '*invalid percent-encoding*'
+        { Invoke-BowerManagementRequest -Method GET -Path '/collectors/trailing%' } | Should -Throw '*invalid percent-encoding*'
+        { Invoke-BowerManagementRequest -Method GET -Path '/collectors/%25252525252e%25252525252e/audit' } | Should -Throw '*excessive percent-encoding*'
+        Disconnect-BowerManagement
+    }
 }

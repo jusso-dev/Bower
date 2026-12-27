@@ -93,21 +93,32 @@ function Invoke-BowerManagementApi {
             'BowerManagementNotConnected', 'ConnectionError', $null)
     }
     $candidate = $Path
+    $settled = $false
     for ($pass = 0; $pass -le 4; $pass++) {
+        if ($candidate -match '%(?![0-9A-Fa-f]{2})') {
+            throw [System.ArgumentException]::new('Path contains invalid percent-encoding.')
+        }
         if ($candidate -match '(^|[\\/])\.\.?([\\/]|$)') {
             throw [System.ArgumentException]::new('Path must not contain dot segments.')
         }
         if ($candidate -match '[\x00-\x1F\x7F-\x9F]') {
             throw [System.ArgumentException]::new('Path must not contain control characters.')
         }
+        if (Test-BowerHasUnpairedSurrogate -Value $candidate) {
+            throw [System.ArgumentException]::new('Path must not contain unpaired UTF-16 surrogates.')
+        }
         if ($candidate -match '//' -or $candidate -match '\\') {
             throw [System.ArgumentException]::new('Path must not contain empty segments or backslashes.')
         }
         $next = [uri]::UnescapeDataString($candidate)
         if ($next -ceq $candidate) {
+            $settled = $true
             break
         }
         $candidate = $next
+    }
+    if (-not $settled) {
+        throw [System.ArgumentException]::new('Path contains excessive percent-encoding.')
     }
 
     $builder = [System.UriBuilder]::new($connection.Endpoint)
@@ -214,17 +225,34 @@ function Read-BowerProfileContent {
         if (-not (Test-Path -LiteralPath $resolved.ProviderPath -PathType Leaf)) {
             throw [System.IO.FileNotFoundException]::new("Privacy profile '$Path' was not found.")
         }
-        $fileInfo = [System.IO.FileInfo]::new($resolved.ProviderPath)
-        if ($fileInfo.Length -gt (262144 + 3)) {
-            throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
+        $maxRaw = 262144 + 3
+        $stream = [System.IO.File]::Open($resolved.ProviderPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        try {
+            if ($stream.CanSeek -and $stream.Length -gt $maxRaw) {
+                throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
+            }
+            $buffer = [byte[]]::new($maxRaw + 1)
+            $totalRead = 0
+            while ($totalRead -lt $buffer.Length) {
+                $read = $stream.Read($buffer, $totalRead, $buffer.Length - $totalRead)
+                if ($read -eq 0) {
+                    break
+                }
+                $totalRead += $read
+            }
+            if ($totalRead -gt $maxRaw) {
+                throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
+            }
         }
-        $bytes = [System.IO.File]::ReadAllBytes($resolved.ProviderPath)
-        $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
-        if (($bytes.Length - $offset) -gt 262144) {
+        finally {
+            $stream.Dispose()
+        }
+        $offset = if ($totalRead -ge 3 -and $buffer[0] -eq 0xEF -and $buffer[1] -eq 0xBB -and $buffer[2] -eq 0xBF) { 3 } else { 0 }
+        if (($totalRead - $offset) -gt 262144) {
             throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
         }
         $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
-        $text = $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
+        $text = $strictUtf8.GetString($buffer, $offset, $totalRead - $offset)
         if ([string]::IsNullOrWhiteSpace($text)) {
             throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')
         }

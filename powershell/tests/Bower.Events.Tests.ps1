@@ -572,6 +572,14 @@ Describe 'Input validation and error sanitisation hardening' {
                 Resolve-BowerEventEndpoint -Uri ([uri]"https://collector.example.test/$([char]0x0085)")
             } } | Should -Throw '*control characters*'
 
+        { InModuleScope Bower.Events {
+                Resolve-BowerEventEndpoint -Uri ([uri]'http://collector.example.test:4319')
+            } } | Should -Throw '*must use https*'
+
+        { InModuleScope Bower.Events {
+                Resolve-BowerEventEndpoint -Uri ([uri]'ftp://collector.example.test/v1/events')
+            } } | Should -Throw '*must use https*'
+
         { New-TestEvent | Send-BowerSecurityEvent -Target AzureFunction -Uri https://fn.example.test -Audience "api://fn`n" } |
             Should -Throw '*whitespace or control characters*'
         { New-TestEvent | Send-BowerSecurityEvent -Target AzureFunction -Uri https://fn.example.test -Audience "api://fn$high" } |

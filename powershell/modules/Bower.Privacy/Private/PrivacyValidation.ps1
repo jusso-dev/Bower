@@ -83,16 +83,34 @@ function Invoke-BowerRemotePrivacyValidation {
     }
     $text = if ($Path) {
         $existingPath = Resolve-BowerExistingFile -Path $Path -Name 'Privacy profile'
-        if ([System.IO.FileInfo]::new($existingPath).Length -gt (262144 + 3)) {
-            throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
+        $maxRaw = 262144 + 3
+        $stream = [System.IO.File]::Open($existingPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        try {
+            if ($stream.CanSeek -and $stream.Length -gt $maxRaw) {
+                throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
+            }
+            $buffer = [byte[]]::new($maxRaw + 1)
+            $totalRead = 0
+            while ($totalRead -lt $buffer.Length) {
+                $read = $stream.Read($buffer, $totalRead, $buffer.Length - $totalRead)
+                if ($read -eq 0) {
+                    break
+                }
+                $totalRead += $read
+            }
+            if ($totalRead -gt $maxRaw) {
+                throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
+            }
         }
-        $bytes = [System.IO.File]::ReadAllBytes($existingPath)
-        $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
-        if (($bytes.Length - $offset) -gt 262144) {
+        finally {
+            $stream.Dispose()
+        }
+        $offset = if ($totalRead -ge 3 -and $buffer[0] -eq 0xEF -and $buffer[1] -eq 0xBB -and $buffer[2] -eq 0xBF) { 3 } else { 0 }
+        if (($totalRead - $offset) -gt 262144) {
             throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
         }
         $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
-        $decoded = $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
+        $decoded = $strictUtf8.GetString($buffer, $offset, $totalRead - $offset)
         if ([string]::IsNullOrWhiteSpace($decoded)) {
             throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')
         }
