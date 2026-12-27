@@ -5,6 +5,16 @@ import { bowerConfig } from "./runtimeConfig";
 
 const baseUrl = bowerConfig.apiBaseUrl;
 
+/** Joins an optional API base URL and request path without introducing double slashes. */
+export function buildApiUrl(base: string, path: string): string {
+  const cleanBase = base.trim().replace(/\/+$/, "");
+  if (!cleanBase) {
+    return path;
+  }
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  return `${cleanBase}${cleanPath}`;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -20,7 +30,7 @@ export function useApi() {
   return useCallback(
     async function request<T>(path: string, init?: RequestInit): Promise<T> {
       const token = await getAccessToken();
-      const response = await fetch(`${baseUrl}${path}`, {
+      const response = await fetch(buildApiUrl(baseUrl, path), {
         ...init,
         headers: {
           Accept: "application/json",
@@ -37,8 +47,8 @@ export function useApi() {
         throw new ApiError(message, response.status);
       }
       // 202/204 responses (for example job triggers) carry no body.
-      const text = await response.text();
-      if (!text) {
+      const text = (await response.text()).replace(/^\uFEFF/, "");
+      if (!text.trim()) {
         return undefined as T;
       }
       try {
@@ -56,12 +66,20 @@ export function useApi() {
 
 async function readErrorMessage(response: Response, fallback: string): Promise<string> {
   try {
-    const body = (await response.json()) as {
+    const raw = (await response.text()).replace(/^\uFEFF/, "");
+    if (!raw.trim()) {
+      return fallback;
+    }
+    const body = JSON.parse(raw) as unknown;
+    if (!body || typeof body !== "object") {
+      return fallback;
+    }
+    const details = body as {
       error?: string;
       title?: string;
       errors?: Record<string, unknown>;
     };
-    return body.error ?? validationMessages(body.errors) ?? body.title ?? fallback;
+    return details.error ?? validationMessages(details.errors) ?? details.title ?? fallback;
   } catch {
     // The status is still useful when the response is not JSON.
     return fallback;
@@ -89,7 +107,7 @@ export function useApiDownload() {
   return useCallback(
     async (path: string, fileName: string) => {
       const token = await getAccessToken();
-      const response = await fetch(`${baseUrl}${path}`, {
+      const response = await fetch(buildApiUrl(baseUrl, path), {
         headers: {
           Accept: "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {})

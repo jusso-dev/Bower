@@ -1,6 +1,6 @@
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, useApi, useApiDownload } from "./api";
+import { ApiError, buildApiUrl, useApi, useApiDownload } from "./api";
 
 vi.mock("./auth", () => ({
   useAuth: () => ({
@@ -49,5 +49,48 @@ describe("API client error handling", () => {
     expect(caught).toBeInstanceOf(ApiError);
     expect((caught as ApiError).status).toBe(503);
     expect((caught as ApiError).message).toBe("Source setup signing is not configured.");
+  });
+
+  it("normalises base URL slashes, handles BOM-prefixed JSON, empty 204 bodies, and null error payloads", async () => {
+    expect(buildApiUrl("", "/api/home")).toBe("/api/home");
+    expect(buildApiUrl("https://mgmt.example.test/", "/api/home")).toBe(
+      "https://mgmt.example.test/api/home"
+    );
+    expect(buildApiUrl("https://mgmt.example.test///", "api/home")).toBe(
+      "https://mgmt.example.test/api/home"
+    );
+
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response("\uFEFF{\"ok\":true}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        })
+      )
+      .mockResolvedValueOnce(new Response("   ", { status: 202 }))
+      .mockResolvedValueOnce(
+        new Response("\uFEFF{\"error\":\"Collector is suspended.\"}", {
+          status: 409,
+          headers: { "Content-Type": "application/json" }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response("null", {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        })
+      );
+
+    const { result } = renderHook(() => useApi());
+    await expect(result.current<{ ok: boolean }>("/api/bom")).resolves.toEqual({ ok: true });
+    await expect(result.current("/api/empty")).resolves.toBeUndefined();
+    await expect(result.current("/api/bom-error")).rejects.toMatchObject({
+      status: 409,
+      message: "Collector is suspended."
+    });
+    await expect(result.current("/api/null-error")).rejects.toMatchObject({
+      status: 500,
+      message: "Request failed with status 500."
+    });
   });
 });

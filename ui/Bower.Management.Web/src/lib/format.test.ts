@@ -10,12 +10,14 @@ afterEach(() => {
 describe("format helpers", () => {
   it("handles empty and malformed timestamps without throwing", () => {
     expect(formatDate("")).toBe("not reported");
+    expect(formatDate("   ")).toBe("not reported");
     expect(formatDate("not-a-timestamp")).toBe("not-a-timestamp");
     expect(formatDate("2026-12-27T01:02:03Z")).toMatch(/2026/);
   });
 
   it("shortens sha256 hashes and keeps fallback labels readable", () => {
     expect(shortHash(null)).toBe("not reported");
+    expect(shortHash("   ")).toBe("not reported");
     expect(shortHash("default")).toBe("default");
     expect(shortHash("sha256:0123456789abcdef")).toBe("01234567");
   });

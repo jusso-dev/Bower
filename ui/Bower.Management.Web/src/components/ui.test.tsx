@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Collector } from "../types";
-import { CollectorTable, ResourceState } from "./ui";
+import { CollectorTable, CopyButton, CoverageRow, ResourceState } from "./ui";
 
 const base: Collector = {
   id: "c1",
@@ -60,5 +60,25 @@ describe("Collector table policy and dead-letter state", () => {
     expect(screen.getByRole("alert").textContent).toContain("Management API unavailable.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets CopyButton status when text changes and clamps CoverageRow percentages", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true
+    });
+
+    const { rerender } = render(<CopyButton text="token-one" label="Copy token" />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy token" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Copied."));
+    expect(writeText).toHaveBeenCalledWith("token-one");
+
+    rerender(<CopyButton text="token-two" label="Copy token" />);
+    expect(screen.getByRole("status").textContent).toBe("");
+
+    rerender(<CoverageRow label="Healthy collectors" value={15} total={10} />);
+    const progress = screen.getByRole("progressbar", { name: "Healthy collectors: 100%" });
+    expect(progress.getAttribute("value")).toBe("100");
   });
 });

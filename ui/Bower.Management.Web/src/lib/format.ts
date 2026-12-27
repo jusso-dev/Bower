@@ -1,5 +1,5 @@
 export function formatDate(value: string): string {
-  if (!value) {
+  if (!value || !value.trim()) {
     return "not reported";
   }
   const date = new Date(value);
@@ -14,10 +14,11 @@ export function formatDate(value: string): string {
 
 /** First eight hex characters of a sha256 hash; "default" and missing values stay readable. */
 export function shortHash(value: string | null | undefined): string {
-  if (!value) {
+  const trimmed = value?.trim();
+  if (!trimmed) {
     return "not reported";
   }
-  return value === "default" ? "default" : value.replace("sha256:", "").slice(0, 8);
+  return trimmed === "default" ? "default" : trimmed.replace("sha256:", "").slice(0, 8);
 }
 
 /** Triggers a browser download for a Blob and releases the temporary object URL. */

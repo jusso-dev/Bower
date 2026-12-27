@@ -1,13 +1,26 @@
 import { Activity, CheckCircle2, CircleDashed, Copy, XCircle } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { guideForPath } from "./helpGuides";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { formatDate, shortHash } from "../lib/format";
 import type { Collector, PrivacyProfileVersionStatus } from "../types";
 
 /** Copies text to the clipboard (never browser storage) and says so politely. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+
+  useEffect(() => {
+    setState("idle");
+  }, [text]);
+
+  useEffect(() => {
+    if (state !== "copied") {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setState("idle"), 3000);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+
   return (
     <span className="copy-button">
       <button
@@ -162,7 +175,7 @@ export function HistoryTable({ headings, rows }: { headings: string[]; rows: str
           {rows.map((row, rowIndex) => (
             <tr key={`${row[0]}-${rowIndex}`}>
               {row.map((cell, index) => (
-                <td key={`${headings[index]}-${cell}`} data-label={headings[index]}>
+                <td key={`${rowIndex}-${index}`} data-label={headings[index]}>
                   {cell}
                 </td>
               ))}
@@ -221,7 +234,7 @@ export function CoverageRow({
   total: number;
   tone?: "warning";
 }) {
-  const percent = total ? Math.round((value / total) * 100) : 0;
+  const percent = total > 0 ? Math.min(100, Math.max(0, Math.round((value / total) * 100))) : 0;
   return (
     <div className={`coverage-row${tone ? " coverage-row--warning" : ""}`}>
       <div>
