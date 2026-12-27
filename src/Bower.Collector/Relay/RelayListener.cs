@@ -138,6 +138,12 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         builder.Logging.AddFilter("Microsoft.Hosting", LogLevel.Warning);
 
         WebApplication relay = builder.Build();
+        relay.Use(async (context, next) =>
+        {
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            context.Response.Headers.CacheControl = "no-store";
+            await next(context);
+        });
         relay.MapPost("/" + RelayProtocol.BatchPath, AcceptBatchAsync);
         relay.MapGet("/" + RelayProtocol.TunnelPath, OpenTunnelAsync);
         try
@@ -468,7 +474,11 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
     private static Task WriteErrorAsync(HttpContext context, int statusCode, string message)
     {
         context.Response.StatusCode = statusCode;
-        return context.Response.WriteAsJsonAsync(new ErrorResponse(message), CollectorJsonContext.Default.ErrorResponse);
+        return context.Response.WriteAsJsonAsync(
+            new ErrorResponse(message),
+            CollectorJsonContext.Default.ErrorResponse,
+            contentType: null,
+            context.RequestAborted);
     }
 
     private sealed class Activity(TimeProvider clock)

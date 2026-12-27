@@ -82,6 +82,7 @@ public sealed class EventOriginTests
         await PostAsync(client, AppToken, "origin-app", header, forgedOriginInEnvelope: true, cancellationToken);
         await PostAsync(client, ForwarderToken, "origin-forwarder", header, forgedOriginInEnvelope: true, cancellationToken);
         await PostAsync(client, ForwarderToken, "origin-none", null, forgedOriginInEnvelope: false, cancellationToken);
+        await PostAsync(client, ForwarderToken, "origin-duplicate", header, forgedOriginInEnvelope: false, cancellationToken, extraOriginHeader: "injected");
         await app.StopAsync(cancellationToken);
 
         SqliteEventStore store = new(settings.QueuePath, 1_048_576);
@@ -101,10 +102,18 @@ public sealed class EventOriginTests
         Assert.Equal("/bower/app-events", origin.GetProperty("logGroup").GetString());
         Assert.Equal("i-0abc", origin.GetProperty("logStream").GetString());
         Assert.False(collector["origin-none"].TryGetProperty("origin", out _));
+        // Duplicate X-Bower-Origin headers must be ignored rather than comma-joined into logStream.
+        Assert.False(collector["origin-duplicate"].TryGetProperty("origin", out _));
     }
 
     private static async Task PostAsync(
-        HttpClient client, string token, string eventId, string? origin, bool forgedOriginInEnvelope, CancellationToken cancellationToken)
+        HttpClient client,
+        string token,
+        string eventId,
+        string? origin,
+        bool forgedOriginInEnvelope,
+        CancellationToken cancellationToken,
+        string? extraOriginHeader = null)
     {
         SecurityEventEnvelope envelope = TestEvents.AuthenticationFailure(DateTimeOffset.UtcNow, eventId, originalId: "source-" + eventId);
         if (forgedOriginInEnvelope)
@@ -133,8 +142,15 @@ public sealed class EventOriginTests
             post.Headers.TryAddWithoutValidation(OriginHeader.Name, origin);
         }
 
+        if (extraOriginHeader is not null)
+        {
+            post.Headers.TryAddWithoutValidation(OriginHeader.Name, extraOriginHeader);
+        }
+
         using HttpResponseMessage response = await client.SendAsync(post, cancellationToken);
         Assert.True(response.IsSuccessStatusCode, $"{eventId}: HTTP {(int)response.StatusCode}");
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
     }
 
     private static string Sha256(string value) =>

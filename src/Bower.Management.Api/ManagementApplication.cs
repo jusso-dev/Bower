@@ -339,6 +339,12 @@ public static class ManagementApplication
                     "style-src 'self'; script-src 'self'; " +
                     "connect-src 'self' https://login.microsoftonline.com; " +
                     "frame-src https://login.microsoftonline.com;");
+                if (context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+                    || context.Request.Path.Equals("/health", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                }
+
                 await next(context);
             });
         // Runtime console settings (public SPA values, never secrets) so one published image

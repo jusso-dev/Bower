@@ -160,6 +160,25 @@ public sealed class ManagementApiHardeningTests
             req.Headers.Add("X-Test-CollectorId", "col-a");
             using HttpResponseMessage resp = await client.SendAsync(req, ct);
             Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+            Assert.Equal("no-store", resp.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", Assert.Single(resp.Headers.GetValues("X-Content-Type-Options")));
+        }
+
+        using (HttpResponseMessage healthResp = await client.GetAsync("/health", ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
+            Assert.Equal("no-store", healthResp.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", Assert.Single(healthResp.Headers.GetValues("X-Content-Type-Options")));
+        }
+
+        using (HttpRequestMessage accessReq = new(HttpMethod.Get, "/api/access/me"))
+        {
+            accessReq.Headers.Add("X-Test-Roles", BowerRoles.Viewer);
+            accessReq.Headers.Add("X-Test-Oid", "viewer-oid");
+            using HttpResponseMessage accessResp = await client.SendAsync(accessReq, ct);
+            Assert.Equal(HttpStatusCode.OK, accessResp.StatusCode);
+            Assert.Equal("no-store", accessResp.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", Assert.Single(accessResp.Headers.GetValues("X-Content-Type-Options")));
         }
 
         // Unknown command lists every command in CollectorCommandTypes.All (including pause-intake/drain-queue).
@@ -171,6 +190,8 @@ public sealed class ManagementApiHardeningTests
             ManagementJsonContext.Default.CollectorCommandRequest);
         using HttpResponseMessage cmdResp = await client.SendAsync(cmdReq, ct);
         Assert.Equal(HttpStatusCode.BadRequest, cmdResp.StatusCode);
+        Assert.Equal("no-store", cmdResp.Headers.CacheControl?.ToString());
+        Assert.Equal("nosniff", Assert.Single(cmdResp.Headers.GetValues("X-Content-Type-Options")));
         string body = await cmdResp.Content.ReadAsStringAsync(ct);
         foreach (string command in CollectorCommandTypes.All)
         {

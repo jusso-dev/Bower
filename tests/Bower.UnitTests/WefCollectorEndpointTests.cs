@@ -193,10 +193,20 @@ public sealed class WefCollectorEndpointTests
             cancellation))
         {
             Assert.Equal(HttpStatusCode.OK, enumerateResponse.StatusCode);
+            Assert.Equal("no-store", enumerateResponse.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", Assert.Single(enumerateResponse.Headers.GetValues("X-Content-Type-Options")));
             string xml = await enumerateResponse.Content.ReadAsStringAsync(cancellation);
             Assert.Contains("bower-security-logon", xml, StringComparison.Ordinal);
             Assert.Contains("EventID=4625", xml, StringComparison.Ordinal);
             Assert.DoesNotContain("BookmarkList", xml, StringComparison.Ordinal);
+        }
+
+        // Unmatched paths on the WEF listener also carry no-store and nosniff headers.
+        using (HttpResponseMessage missingResponse = await client.GetAsync("/not-found", cancellation))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, missingResponse.StatusCode);
+            Assert.Equal("no-store", missingResponse.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", Assert.Single(missingResponse.Headers.GetValues("X-Content-Type-Options")));
         }
 
         // 3. Push Events batch on /wsman: 4625 accepted + redacted + queued, 4624 filtered out, bookmark persisted.

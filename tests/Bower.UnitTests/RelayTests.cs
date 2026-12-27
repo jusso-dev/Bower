@@ -672,10 +672,23 @@ public sealed class RelayEndToEndTests
         Assert.True((await RelayHosts.VerifyAsync(edgeSettings.QueuePath, ct)).Intact);
         Assert.True((await RelayHosts.VerifyAsync(relayQueue, ct)).Intact);
 
-        // Relay status: counters per pinned downstream, metadata only.
+        // Relay status: counters per pinned downstream, metadata only, with security headers.
         using HttpRequestMessage statusRequest = new(HttpMethod.Get, "/v1/status");
         using HttpResponseMessage status = await relay.GetTestClient().SendAsync(statusRequest, ct);
+        Assert.Equal("no-store", status.Headers.CacheControl?.ToString());
+        Assert.Equal("nosniff", Assert.Single(status.Headers.GetValues("X-Content-Type-Options")));
         string body = await status.Content.ReadAsStringAsync(ct);
+
+        // Relay mTLS listener responses also emit no-store and nosniff headers.
+        using RelayHttp probeHttp = new(edgeSettings);
+        using HttpClient relayClient = new(probeHttp.CreateBatchHandler()) { BaseAddress = edgeSettings.RelayUrl };
+        using HttpResponseMessage relayInvalid = await relayClient.PostAsync(
+            "/" + RelayProtocol.BatchPath,
+            new StringContent("not-json", Encoding.UTF8, "application/json"),
+            ct);
+        Assert.Equal(HttpStatusCode.BadRequest, relayInvalid.StatusCode);
+        Assert.Equal("no-store", relayInvalid.Headers.CacheControl?.ToString());
+        Assert.Equal("nosniff", Assert.Single(relayInvalid.Headers.GetValues("X-Content-Type-Options")));
         using JsonDocument document = JsonDocument.Parse(body);
         JsonElement downstream = Assert.Single(document.RootElement.GetProperty("relay").GetProperty("downstreams").EnumerateArray());
         Assert.Equal("edge-01", downstream.GetProperty("collectorId").GetString());

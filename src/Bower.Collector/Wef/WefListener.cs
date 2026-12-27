@@ -130,6 +130,12 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         builder.Logging.AddFilter("Microsoft.Hosting", LogLevel.Warning);
 
         WebApplication wef = builder.Build();
+        wef.Use(async (context, next) =>
+        {
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            context.Response.Headers.CacheControl = "no-store";
+            await next(context);
+        });
         wef.MapPost(WsmanPath, HandleRequestAsync);
         wef.MapPost(SubscriptionManagerPath, HandleRequestAsync);
         try

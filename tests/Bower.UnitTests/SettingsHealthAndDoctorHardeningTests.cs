@@ -193,14 +193,26 @@ public sealed class SettingsHealthAndDoctorHardeningTests
             using HttpResponseMessage health = await client.GetAsync("/health", cancellation);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, health.StatusCode);
             Assert.Equal("no-store", health.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", Assert.Single(health.Headers.GetValues("X-Content-Type-Options")));
             using JsonDocument healthDoc = JsonDocument.Parse(await health.Content.ReadAsStringAsync(cancellation));
             Assert.Equal("degraded", healthDoc.RootElement.GetProperty("status").GetString());
+
+            using HttpResponseMessage live = await client.GetAsync("/health/live", cancellation);
+            Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+            Assert.Equal("no-store", live.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", Assert.Single(live.Headers.GetValues("X-Content-Type-Options")));
+
+            using HttpResponseMessage unauthenticatedStatus = await client.GetAsync("/v1/status", cancellation);
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthenticatedStatus.StatusCode);
+            Assert.Equal("no-store", unauthenticatedStatus.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", Assert.Single(unauthenticatedStatus.Headers.GetValues("X-Content-Type-Options")));
 
             using HttpRequestMessage intakeRequest = new(HttpMethod.Get, "/health/intake");
             intakeRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", settings.IngestToken);
             using HttpResponseMessage intake = await client.SendAsync(intakeRequest, cancellation);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, intake.StatusCode);
             Assert.Equal("no-store", intake.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", Assert.Single(intake.Headers.GetValues("X-Content-Type-Options")));
             using JsonDocument intakeDoc = JsonDocument.Parse(await intake.Content.ReadAsStringAsync(cancellation));
             Assert.Equal("unavailable", intakeDoc.RootElement.GetProperty("status").GetString());
         }

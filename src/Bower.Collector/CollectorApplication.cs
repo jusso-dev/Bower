@@ -451,6 +451,12 @@ public static partial class CollectorApplication
         configure?.Invoke(builder);
 
         WebApplication app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            context.Response.Headers.CacheControl = "no-store";
+            await next(context);
+        });
         app.UseRateLimiter();
         MapEndpoints(app);
         return app;
@@ -609,7 +615,7 @@ public static partial class CollectorApplication
                 {
                     static void EchoCorrelation(HttpContext ctx)
                     {
-                        if (ctx.Request.Headers[IngestReceipt.Header].ToString() is { } correlation
+                        if (ctx.Request.Headers[IngestReceipt.Header] is [string correlation]
                             && IngestReceipt.IsValid(correlation))
                         {
                             ctx.Response.Headers[IngestReceipt.Header] = correlation;
@@ -728,10 +734,13 @@ public static partial class CollectorApplication
                             ProcessingResult result;
                             try
                             {
-                                // Origin only from a producer the operator trusts to report it (the cloud
-                                // forwarder); never from the event, so an application cannot choose it.
+                                // Origin only from a single header sent by a producer the operator trusts to
+                                // report it (the cloud forwarder); never from the event or duplicate headers.
+                                string? rawOriginHeader = context.Request.Headers[OriginHeader.Name] is [string singleOrigin]
+                                    ? singleOrigin
+                                    : null;
                                 EventOrigin? origin = OriginHeader.Read(
-                                    context.Request.Headers[OriginHeader.Name].ToString(), producer,
+                                    rawOriginHeader, producer,
                                     context.RequestServices.GetRequiredService<CollectorSettings>().OriginProducers);
                                 result = await processor.ProcessAsync(
                                     candidate.GetRawText(),
@@ -806,7 +815,6 @@ public static partial class CollectorApplication
         app.MapGet("/health/intake", async (CollectorIntakeGate gate, ManagedPrivacyProfileState privacy,
             IDurableEventStore queue, HttpContext context, CancellationToken token) =>
         {
-            context.Response.Headers.CacheControl = "no-store";
             bool ready = false;
             if (!gate.IsPaused && privacy.AcceptsEvents && queue is SqliteEventStore sqlite)
             {
@@ -829,7 +837,6 @@ public static partial class CollectorApplication
             "/health",
             async (IDurableEventStore eventQueue, SourceHealth sources, StorageGuard storage, MonitoredVolumes volumes, HttpContext context, CancellationToken cancellationToken) =>
             {
-                context.Response.Headers.CacheControl = "no-store";
                 QueueSnapshot snapshot;
                 try
                 {
@@ -978,9 +985,9 @@ public static partial class CollectorApplication
     /// record and degraded ones of every severity (result failure; low, medium, high), since a
     /// bundle that refused only those would hide exactly the records the alerts need.
     /// </summary>
-    internal static void RequireHealthRecordPolicy(CollectorSettings settings, PolicyBundle bundle)
+    internal static void RequireHealthRecordPolicy(CollectorSettings settings, PolicyBundle bundle, TimeProvider? clock = null)
     {
-        DateTimeOffset now = DateTimeOffset.UtcNow;
+        DateTimeOffset now = (clock ?? TimeProvider.System).GetUtcNow();
         long capacity = settings.MaximumQueueBytes;
         CollectorHealthSample healthy = new(
             now, now, 1, settings.HealthRecordInterval ?? TimeSpan.FromMinutes(5), settings.OutputType, "waiting", null,
