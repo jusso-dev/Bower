@@ -665,10 +665,10 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         roots = null;
         SocketsHttpHandler handler = new()
         {
-            // Plain http is allowed only to a loopback address; a proxy would carry it (and
-            // the token) off the host. HTTPS keeps the standard proxy variables, like the
-            // Azure output.
-            UseProxy = options.Endpoint.Scheme == Uri.UriSchemeHttps,
+            // Plain http or loopback endpoints never route through a proxy, keeping local
+            // traffic and its token on the host. Remote HTTPS keeps the standard proxy
+            // variables, like the Azure output.
+            UseProxy = options.Endpoint.Scheme == Uri.UriSchemeHttps && !options.Endpoint.IsLoopback,
             // A redirect is a misconfigured URL; it would also resend the token elsewhere.
             AllowAutoRedirect = false,
             UseCookies = false,

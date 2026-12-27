@@ -7,6 +7,9 @@ using Bower.Agent.Docker;
 using Bower.Cli.Commands;
 using Bower.Collector;
 using Bower.Management.Api;
+using Bower.Output.AzureLogsIngestion;
+using Bower.Source.Aws;
+using Bower.Source.MicrosoftCloud;
 using Bower.Source.WindowsEventLog;
 
 namespace Bower.UnitTests;
@@ -56,6 +59,71 @@ public sealed class TlsAndRegexAnchorHardeningTests
         using SocketsHttpHandler canary = SetupEvidenceClientFactory.CreateHttpHandler(endpoint);
         Assert.Equal(expectedUseProxy, canary.UseProxy);
         Assert.Equal(!expectedUseProxy, SetupEvidenceClientFactory.UsesDirectCollectorClient(endpoint));
+
+        using SocketsHttpHandler azure = AzureLogsIngestionOutput.CreateHttpHandler(endpoint);
+        Assert.Equal(expectedUseProxy, azure.UseProxy);
+        Assert.False(azure.AllowAutoRedirect);
+        Assert.Equal(SslProtocols.Tls12 | SslProtocols.Tls13, azure.SslOptions.EnabledSslProtocols);
+    }
+
+    [Fact]
+    public async Task AwsAndMicrosoftCloudParsers_RejectDuplicateJsonProperties()
+    {
+        AwsQueueMessageParser queueParser = new(new AwsQueueOptions { SourceId = "aws-dup-test" });
+        const string dupQueueBody = """{"detail-type":"AWS API Call via CloudTrail","detail-type":"GuardDuty Finding","detail":{}}""";
+        Assert.Throws<AwsTelemetryMalformedRecordException>(() => queueParser.Parse(dupQueueBody, TestEvents.Now));
+
+        AwsSecurityEventMapper mapper = new(new AwsSourceOptions
+        {
+            SourceId = "aws-dup-mapper",
+            Kind = AwsTelemetrySourceKind.CloudTrail
+        });
+        const string dupRecord = """{"eventName":"ConsoleLogin","eventName":"AssumeRole","eventSource":"signin.amazonaws.com"}""";
+        Assert.Throws<JsonException>(() => mapper.MapJsonDocument(dupRecord, TestEvents.Now));
+
+        using HttpClient dupClient = new(new StaticResponseHandler(
+            HttpStatusCode.OK,
+            """{"value":[],"value":[]}"""));
+        MicrosoftCloudHttp msHttp = new(
+            dupClient,
+            new StaticTokenProvider("synthetic-token"),
+            new FakeClock(TestEvents.Now))
+        {
+            MaximumAttempts = 1
+        };
+        MicrosoftCloudInputOptions input = new(
+            "ms-dup",
+            MicrosoftCloudKinds.IntuneAudit,
+            "00000000-0000-0000-0000-000000000001",
+            new MicrosoftCloudRoute("microsoft-intune", 0));
+        MicrosoftCloudException ex = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+            msHttp.SendAsync(
+                HttpMethod.Get,
+                new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                input,
+                "https://graph.microsoft.com/.default",
+                "graph.microsoft.com",
+                TestContext.Current.CancellationToken));
+        Assert.Equal(MicrosoftCloudFailures.ResponseInvalid, ex.Code);
+    }
+
+    private sealed class StaticResponseHandler(HttpStatusCode status, string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+    }
+
+    private sealed class StaticTokenProvider(string token) : IMicrosoftCloudTokenProvider
+    {
+        public ValueTask<string> GetTokenAsync(
+            MicrosoftCloudInputOptions input,
+            string scope,
+            bool forceRefresh,
+            CancellationToken cancellationToken) =>
+            ValueTask.FromResult(token);
     }
 
     [Fact]

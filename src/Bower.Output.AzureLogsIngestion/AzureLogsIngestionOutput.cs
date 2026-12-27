@@ -47,7 +47,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
             // Bound HTTP connection pool lifetime so long-running collectors recycle sockets cleanly
             // and follow DNS/VIP changes without accumulating stale handles. Disable redirects and
             // cookies so bearer tokens and telemetry batches can never follow a redirect or store cookies.
-            ownedHttpClient = new HttpClient(CreateHttpHandler(), disposeHandler: true);
+            ownedHttpClient = new HttpClient(CreateHttpHandler(options.Endpoint), disposeHandler: true);
             clientOptions = new LogsIngestionClientOptions
             {
                 Transport = new HttpClientTransport(ownedHttpClient)
@@ -67,10 +67,13 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         }
     }
 
-    internal static SocketsHttpHandler CreateHttpHandler()
+    internal static SocketsHttpHandler CreateHttpHandler(Uri? endpoint = null)
     {
         SocketsHttpHandler handler = new()
         {
+            UseProxy = endpoint is null
+                || (string.Equals(endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && !endpoint.IsLoopback),
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,

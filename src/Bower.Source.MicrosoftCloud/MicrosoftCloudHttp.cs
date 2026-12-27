@@ -430,7 +430,9 @@ public sealed class MicrosoftCloudHttp(
 
         try
         {
-            return JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
+            return JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
@@ -471,7 +473,7 @@ public sealed class MicrosoftCloudHttp(
             }
             using JsonDocument document = JsonDocument.Parse(
                 payload,
-                new JsonDocumentOptions { MaxDepth = 16 });
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("error", out JsonElement error)
                 && error.ValueKind == JsonValueKind.Object

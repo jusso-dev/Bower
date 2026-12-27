@@ -48,6 +48,7 @@ public sealed partial class AwsSecurityEventMapper
             json,
             new JsonDocumentOptions
             {
+                AllowDuplicateProperties = false,
                 AllowTrailingCommas = false,
                 CommentHandling = JsonCommentHandling.Disallow,
                 MaxDepth = 64

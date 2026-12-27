@@ -69,6 +69,7 @@ public sealed class AwsQueueMessageParser
 
     private static readonly JsonDocumentOptions DocumentOptions = new()
     {
+        AllowDuplicateProperties = false,
         AllowTrailingCommas = false,
         CommentHandling = JsonCommentHandling.Disallow,
         MaxDepth = 64

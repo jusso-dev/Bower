@@ -392,10 +392,13 @@ public sealed class HttpOutputTests
     {
         using SocketsHttpHandler plain = HttpOutput.CreateHandler(
             new HttpOutputOptions { Endpoint = new Uri("http://127.0.0.1:8088/x"), HecHost = "h", AllowInsecureLoopback = true });
+        using SocketsHttpHandler loopbackHttps = HttpOutput.CreateHandler(
+            new HttpOutputOptions { Endpoint = new Uri("https://127.0.0.1:8088/x"), HecHost = "h" });
         using SocketsHttpHandler secure = HttpOutput.CreateHandler(
             new HttpOutputOptions { Endpoint = new Uri("https://splunk.example.test/x"), HecHost = "h" });
 
         Assert.False(plain.UseProxy);
+        Assert.False(loopbackHttps.UseProxy);
         Assert.True(secure.UseProxy);
     }
 
