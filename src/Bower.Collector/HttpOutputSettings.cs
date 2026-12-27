@@ -117,9 +117,9 @@ public sealed class HttpOutputSettings
             throw new InvalidOperationException("BOWER_HTTP_* settings require BOWER_OUTPUT=http.");
         }
 
-        if (settings.Endpoint is null)
+        if (settings.Endpoint is null || !settings.Endpoint.IsAbsoluteUri)
         {
-            throw new InvalidOperationException("BOWER_OUTPUT=http requires BOWER_HTTP_URL.");
+            throw new InvalidOperationException("BOWER_OUTPUT=http requires an absolute BOWER_HTTP_URL.");
         }
 
         if (settings.TokenFile is not null == settings.HasEnvironmentToken)
@@ -222,9 +222,9 @@ public sealed class HttpOutputSettings
     /// </summary>
     public string HashMaterial()
     {
-        string endpoint = Endpoint is null
-            ? string.Empty
-            : Endpoint.Scheme + "://" + Endpoint.Host + ":" + Endpoint.Port.ToString(CultureInfo.InvariantCulture) + Endpoint.AbsolutePath;
+        string endpoint = Endpoint is { IsAbsoluteUri: true }
+            ? Endpoint.Scheme + "://" + Endpoint.Host + ":" + Endpoint.Port.ToString(CultureInfo.InvariantCulture) + Endpoint.AbsolutePath
+            : string.Empty;
         return string.Join(
             '\u001f',
             "http-url:" + endpoint,

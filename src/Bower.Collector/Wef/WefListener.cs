@@ -130,7 +130,16 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         WebApplication wef = builder.Build();
         wef.MapPost(WsmanPath, HandleRequestAsync);
         wef.MapPost(SubscriptionManagerPath, HandleRequestAsync);
-        await wef.StartAsync(cancellationToken);
+        try
+        {
+            await wef.StartAsync(cancellationToken);
+        }
+        catch
+        {
+            await wef.DisposeAsync();
+            throw;
+        }
+
         app = wef;
         LogStarted(logger, authenticator.TrustedRootCount);
     }

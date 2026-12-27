@@ -360,7 +360,8 @@ public sealed record CollectorSettings
     public string ManagementCommandDirectory =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(QueuePath)) ?? ".", "management-commands");
 
-    public bool IsLoopbackListener => IsLoopback(new Uri(ListenUrl).Host);
+    public bool IsLoopbackListener =>
+        Uri.TryCreate(ListenUrl, UriKind.Absolute, out Uri? listen) && IsLoopback(listen.Host);
 
     public static CollectorSettings FromEnvironment(Func<string, string?>? read = null)
     {
@@ -482,12 +483,36 @@ public sealed record CollectorSettings
     public void Validate()
     {
         if (!Uri.TryCreate(ListenUrl, UriKind.Absolute, out Uri? listen)
-            || listen.Scheme is not ("http" or "https"))
+            || listen.Scheme is not ("http" or "https")
+            || !string.IsNullOrEmpty(listen.UserInfo)
+            || !string.IsNullOrEmpty(listen.Query)
+            || !string.IsNullOrEmpty(listen.Fragment))
         {
-            throw new InvalidOperationException("BOWER_LISTEN_URL must be an absolute HTTP(S) URL.");
+            throw new InvalidOperationException("BOWER_LISTEN_URL must be an absolute HTTP(S) URL without credentials, query or fragment.");
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(CollectorId);
+        if (CollectorId.Any(char.IsControl))
+        {
+            throw new InvalidOperationException("BOWER_COLLECTOR_ID must not contain control characters.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl))
+        {
+            throw new InvalidOperationException("BOWER_ENVIRONMENT must be non-empty and must not contain control characters.");
+        }
+
+        if (string.IsNullOrWhiteSpace(StreamName) || StreamName.Any(char.IsControl))
+        {
+            throw new InvalidOperationException("BOWER_STREAM_NAME must be non-empty and must not contain control characters.");
+        }
+
+        if (!Enum.IsDefined(AzureCredential))
+        {
+            throw new InvalidOperationException(
+                "BOWER_AZURE_CREDENTIAL must be managed-identity, workload-identity, environment or azure-cli.");
+        }
+
         // App Service passes an unresolved Key Vault or App Configuration reference
         // literally, including when it is quoted or wrapped. Never accept that
         // predictable configuration string as a bearer credential.
@@ -495,6 +520,12 @@ public sealed record CollectorSettings
         {
             throw new InvalidOperationException(
                 "BOWER_INGEST_TOKEN contains an unresolved Key Vault or App Configuration reference.");
+        }
+
+        if (IngestToken is not null && IngestToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new InvalidOperationException(
+                "BOWER_INGEST_TOKEN must not contain whitespace or control characters.");
         }
 
         if (IngestToken is not null && IngestToken.Length < MinimumIngestTokenLength)

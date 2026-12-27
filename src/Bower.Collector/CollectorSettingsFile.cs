@@ -165,6 +165,12 @@ public static partial class CollectorSettingsFile
 
     public static Dictionary<string, string> Parse(string content)
     {
+        ArgumentNullException.ThrowIfNull(content);
+        if (content.Length > 0 && content[0] == '\uFEFF')
+        {
+            content = content[1..];
+        }
+
         Dictionary<string, string> values = new(StringComparer.Ordinal);
         string[] lines = content.Split('\n');
         for (int index = 0; index < lines.Length; index++)
@@ -188,6 +194,10 @@ public static partial class CollectorSettingsFile
                     throw new InvalidOperationException($"{Variable} line {index + 1} has an unterminated quote.");
                 }
                 value = value[1..^1];
+            }
+            if (value.Any(c => char.IsControl(c) && c != '\t'))
+            {
+                throw new InvalidOperationException($"{Variable} line {index + 1} contains a control character.");
             }
             if (!values.TryAdd(key, value))
             {

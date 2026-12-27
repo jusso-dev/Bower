@@ -50,6 +50,7 @@ public sealed class RelayHttp : IDisposable
     /// <summary>Handler for the batch client (<see cref="RelayOutput"/>).</summary>
     public SocketsHttpHandler CreateBatchHandler()
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         SocketsHttpHandler handler = new()
         {
             AllowAutoRedirect = false,
@@ -81,6 +82,7 @@ public sealed class RelayHttp : IDisposable
     /// </summary>
     public async ValueTask<Stream> OpenTunnelAsync(CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TunnelHandshakeTimeout);
         Socket socket = new(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
@@ -93,14 +95,15 @@ public sealed class RelayHttp : IDisposable
             options.TargetHost = RelayCertificates.ConnectHost(relay);
             await tls.AuthenticateAsClientAsync(options, timeout.Token);
             // Host header keeps IPv6 brackets; sockets and TLS take the bare address.
-            string authority = relay.IsDefaultPort ? relay.IdnHost : $"{relay.IdnHost}:{relay.Port}";
+            string authority = FormatHostHeader(relay);
             byte[] request = Encoding.ASCII.GetBytes(
                 $"GET /{RelayProtocol.TunnelPath} HTTP/1.1\r\nHost: {authority}\r\nConnection: Upgrade\r\n" +
                 $"Upgrade: {RelayProtocol.TunnelUpgrade}\r\n\r\n");
             await tls.WriteAsync(request, timeout.Token);
             await tls.FlushAsync(timeout.Token);
             string head = await ReadHeadAsync(tls, timeout.Token);
-            if (!head.StartsWith("HTTP/1.1 101", StringComparison.Ordinal))
+            if (!head.StartsWith("HTTP/1.1 101 ", StringComparison.Ordinal)
+                && !head.StartsWith("HTTP/1.1 101\r\n", StringComparison.Ordinal))
             {
                 throw new HttpRequestException(HttpRequestError.ProxyTunnelError, "The relay refused the management tunnel.");
             }
@@ -141,6 +144,14 @@ public sealed class RelayHttp : IDisposable
 
             roots.Clear();
         }
+    }
+
+    internal static string FormatHostHeader(Uri relay)
+    {
+        string host = relay.HostNameType == UriHostNameType.IPv6
+            ? $"[{relay.IdnHost.Trim('[', ']')}]"
+            : relay.IdnHost;
+        return relay.IsDefaultPort ? host : $"{host}:{relay.Port}";
     }
 
     private SslClientAuthenticationOptions ClientOptions() => new()

@@ -645,6 +645,20 @@ public static partial class CollectorApplication
                                 JsonEventRedactor.MaximumPayloadBytes,
                                 bodyTimeout.Token);
                         }
+                        catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)
+                        {
+                            EchoCorrelation(context);
+                            int badStatus = exception.StatusCode == StatusCodes.Status413PayloadTooLarge
+                                ? StatusCodes.Status413PayloadTooLarge
+                                : StatusCodes.Status400BadRequest;
+                            string badMessage = badStatus == StatusCodes.Status413PayloadTooLarge
+                                ? "Request body exceeds the maximum payload size."
+                                : "Request body could not be read.";
+                            return Results.Json(
+                                new ErrorResponse(badMessage),
+                                CollectorJsonContext.Default.ErrorResponse,
+                                statusCode: badStatus);
+                        }
                         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                         {
                             EchoCorrelation(context);

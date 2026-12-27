@@ -47,6 +47,12 @@ public sealed partial class ManagedPrivacyProfileJob(
         AccessToken accessToken = await credential.GetTokenAsync(
             new TokenRequestContext([settings.ManagementScope!]),
             cancellationToken);
+        if (string.IsNullOrWhiteSpace(accessToken.Token)
+            || accessToken.Token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new InvalidOperationException("Management credential returned an invalid bearer token.");
+        }
+
         HttpClient client = httpClientFactory.CreateClient(ManagementHeartbeatJob.HttpClientName);
         // The bearer token is attached per request, never to shared default headers.
         using HttpRequestMessage request = new(
@@ -77,19 +83,31 @@ public sealed partial class ManagedPrivacyProfileJob(
                     NoContent();
                     return;
                 case HttpStatusCode.Conflict:
+                    await TryDrainBoundedAsync(response.Content, cancellationToken);
                     LogCollectorNotActive(logger);
                     return;
                 case HttpStatusCode.OK:
                     // HttpClient.Timeout stops at ResponseHeadersRead; bound body reads too.
+                    byte[] document;
                     using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                     {
                         bodyTimeout.CancelAfter(TimeSpan.FromSeconds(15));
-                        byte[] document = await ReadBoundedAsync(response.Content, bodyTimeout.Token);
-                        Apply(document);
+                        try
+                        {
+                            document = await ReadBoundedAsync(response.Content, bodyTimeout.Token);
+                        }
+                        catch (Exception exception) when (exception is HttpRequestException or IOException
+                            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                        {
+                            LogUnreachable(logger, exception.GetType().Name);
+                            throw;
+                        }
                     }
 
+                    Apply(document);
                     return;
                 default:
+                    await TryDrainBoundedAsync(response.Content, cancellationToken);
                     LogUnexpectedStatus(logger, (int)response.StatusCode);
                     throw new ManagedPrivacyProfileException(
                         $"Management returned HTTP {(int)response.StatusCode} for the privacy profile deployment.");
@@ -209,6 +227,21 @@ public sealed partial class ManagedPrivacyProfileJob(
         ArgumentNullException.ThrowIfNull(lifetime);
         Volatile.Write(ref restartRequested, 1);
         lifetime.StopApplication();
+    }
+
+    private static async Task TryDrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource drainTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        drainTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(content, 16 * 1024, drainTimeout.Token);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException
+            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            // Best-effort drain on non-200 responses; preserve HTTP status handling.
+        }
     }
 
     private static async Task<byte[]> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken) =>

@@ -130,7 +130,11 @@ public static class ManagedPrivacyProfileCache
         ManagedPrivacyProfileDocument? document;
         try
         {
-            document = JsonSerializer.Deserialize(json, CollectorJsonContext.Default.ManagedPrivacyProfileDocument);
+            ReadOnlySpan<byte> utf8 = json.Length >= 3
+                && json[0] == 0xEF && json[1] == 0xBB && json[2] == 0xBF
+                    ? json[3..]
+                    : json;
+            document = JsonSerializer.Deserialize(utf8, CollectorJsonContext.Default.ManagedPrivacyProfileDocument);
         }
         catch (JsonException)
         {

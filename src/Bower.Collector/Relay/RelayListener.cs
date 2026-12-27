@@ -138,7 +138,16 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         WebApplication relay = builder.Build();
         relay.MapPost("/" + RelayProtocol.BatchPath, AcceptBatchAsync);
         relay.MapGet("/" + RelayProtocol.TunnelPath, OpenTunnelAsync);
-        await relay.StartAsync(cancellationToken);
+        try
+        {
+            await relay.StartAsync(cancellationToken);
+        }
+        catch
+        {
+            await relay.DisposeAsync();
+            throw;
+        }
+
         app = relay;
         LogStarted(logger, downstreams.CollectorIds.Count, settings.RelayManagementTunnel);
     }

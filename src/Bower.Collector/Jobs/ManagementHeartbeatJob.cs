@@ -158,12 +158,24 @@ public sealed partial class ManagementHeartbeatJob(
                     sources,
                     outputs),
                 CollectorJsonContext.Default.CollectorRegistration));
-        using HttpResponseMessage registered = await client.SendAsync(
-            registration, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!registered.IsSuccessStatusCode)
+        using (CancellationTokenSource registerExchange = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
-            LogRegistrationFailure(logger, (int)registered.StatusCode);
-            return;
+            registerExchange.CancelAfter(ExchangeTimeout);
+            try
+            {
+                using HttpResponseMessage registered = await client.SendAsync(
+                    registration, HttpCompletionOption.ResponseHeadersRead, registerExchange.Token);
+                await TryDrainBoundedAsync(registered.Content, registerExchange.Token, cancellationToken);
+                if (!registered.IsSuccessStatusCode)
+                {
+                    LogRegistrationFailure(logger, (int)registered.StatusCode);
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("The management registration exchange exceeded its time budget.");
+            }
         }
 
         using HttpRequestMessage heartbeat = CreateRequest(
@@ -210,15 +222,25 @@ public sealed partial class ManagementHeartbeatJob(
                 heartbeat, HttpCompletionOption.ResponseHeadersRead, exchange.Token);
             if (response.StatusCode == HttpStatusCode.Conflict)
             {
+                await TryDrainBoundedAsync(response.Content, exchange.Token, cancellationToken);
                 LogCollectorNotActive(logger);
                 return;
             }
 
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode)
+            {
+                await TryDrainBoundedAsync(response.Content, exchange.Token, cancellationToken);
+                response.EnsureSuccessStatusCode();
+            }
+
             if (commands is not null)
             {
                 // Commands are verified and handed to the hosted worker; never executed here.
                 await commands.HandleResponseAsync(response.Content, results, exchange.Token);
+            }
+            else
+            {
+                await TryDrainBoundedAsync(response.Content, exchange.Token, cancellationToken);
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -227,13 +249,36 @@ public sealed partial class ManagementHeartbeatJob(
         }
     }
 
+    private static async Task TryDrainBoundedAsync(
+        HttpContent content,
+        CancellationToken requestToken,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            await HttpGuardHelpers.DrainBoundedAsync(content, 16 * 1024, requestToken);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException
+            || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
+        {
+            // Best-effort drain so keep-alive connections can return to the pool without masking status handling.
+        }
+    }
+
     // The bearer token is attached per request, never to shared default headers.
-    private static HttpRequestMessage CreateRequest(string path, string token, JsonContent body) =>
-        new(HttpMethod.Post, path)
+    private static HttpRequestMessage CreateRequest(string path, string token, JsonContent body)
+    {
+        if (string.IsNullOrWhiteSpace(token) || token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new InvalidOperationException("Management credential returned an invalid bearer token.");
+        }
+
+        return new HttpRequestMessage(HttpMethod.Post, path)
         {
             Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) },
             Content = body
         };
+    }
 
     [LoggerMessage(
         EventId = 1101,

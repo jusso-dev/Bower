@@ -343,8 +343,12 @@ public sealed class ManagementCommandLedger
                 return;
             }
 
+            ReadOnlySpan<byte> payload = bytes.Length >= 3
+                && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+                    ? bytes.AsSpan(3)
+                    : bytes;
             CommandLedgerDocument? document = JsonSerializer.Deserialize(
-                bytes, CollectorJsonContext.Default.CommandLedgerDocument);
+                payload, CollectorJsonContext.Default.CommandLedgerDocument);
             if (document is not { SchemaVersion: 1, Entries: not null })
             {
                 return;

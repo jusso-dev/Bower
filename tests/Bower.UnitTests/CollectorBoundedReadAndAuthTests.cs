@@ -5,16 +5,21 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json.Nodes;
+using Azure.Core;
 using Bower.Abstractions;
 using Bower.Collector;
+using Bower.Collector.Jobs;
 using Bower.Collector.Relay;
 using Bower.Integrity;
+using Bower.Jobs;
 using Bower.Output.AzureLogsIngestion;
 using Bower.Output.Http;
 using Bower.Output.S3;
 using Bower.Packs;
 using Bower.Redaction.Privacy;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 
 namespace Bower.UnitTests;
@@ -375,6 +380,178 @@ public sealed class CollectorBoundedReadAndAuthTests
         Assert.Equal("destination-http-429", failure.Code);
         Assert.True(failure.IsRetryable);
         Assert.Equal(now.AddSeconds(12), failure.RetryAfter);
+    }
+
+    [Fact]
+    public void RelayHttp_FormatHostHeader_PreservesIpv6BracketsAndPorts()
+    {
+        Assert.Equal("[::1]:8443", RelayHttp.FormatHostHeader(new Uri("https://[::1]:8443/")));
+        Assert.Equal("[::1]", RelayHttp.FormatHostHeader(new Uri("https://[::1]/")));
+        Assert.Equal("relay.example.test:8443", RelayHttp.FormatHostHeader(new Uri("https://relay.example.test:8443/")));
+        Assert.Equal("relay.example.test", RelayHttp.FormatHostHeader(new Uri("https://relay.example.test/")));
+    }
+
+    [Fact]
+    public void CollectorSettings_HttpOutputSettings_AndSettingsFile_ValidateEdgeCasesAndBom()
+    {
+        using TemporaryDirectory directory = new();
+        CollectorSettings valid = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "queue.db"),
+            PolicyDirectory = "policies",
+            CollectorId = "edge-01"
+        };
+        valid.Validate();
+
+        Assert.False((valid with { ListenUrl = "not-a-uri" }).IsLoopbackListener);
+        Assert.Throws<InvalidOperationException>(() => (valid with { ListenUrl = "http://127.0.0.1:4319?debug=1" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { ListenUrl = "http://127.0.0.1:4319#frag" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { ListenUrl = "http://user:pass@127.0.0.1:4319" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { CollectorId = "edge\r\n01" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { Environment = "prod\0" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { StreamName = "Custom-Bower\t" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { IngestToken = new string('a', 20) + " " + new string('b', 20) }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { AzureCredential = (AzureCredentialMode)999 }).Validate());
+
+        HttpOutputSettings relativeHttp = new()
+        {
+            Endpoint = new Uri("/services/collector/event", UriKind.Relative)
+        };
+        relativeHttp.WithEnvironmentToken("synthetic-http-token-0123456789");
+        Assert.Throws<InvalidOperationException>(() => HttpOutputSettings.Validate("http", relativeHttp, "edge-01"));
+        Assert.Contains("http-url:", relativeHttp.HashMaterial(), StringComparison.Ordinal);
+
+        // CollectorSettingsFile.Parse accepts UTF-8 BOM and rejects control characters without echoing values.
+        Dictionary<string, string> bomParsed = CollectorSettingsFile.Parse("\uFEFFBOWER_OUTPUT=none\n");
+        Assert.Equal("none", bomParsed["BOWER_OUTPUT"]);
+        InvalidOperationException controlError = Assert.Throws<InvalidOperationException>(
+            () => CollectorSettingsFile.Parse("BOWER_INGEST_TOKEN=secret\0canary\n"));
+        Assert.DoesNotContain("canary", controlError.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CommandLedger_AndManagedPrivacyProfileCache_HandleUtf8Bom()
+    {
+        using TemporaryDirectory directory = new();
+        string ledgerDir = Path.Combine(directory.Path, "ledger");
+        Directory.CreateDirectory(ledgerDir);
+        string ledgerFile = Path.Combine(ledgerDir, ManagementCommandLedger.FileName);
+        File.WriteAllBytes(
+            ledgerFile,
+            [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"schemaVersion":1,"entries":[],"lastCanary":null,"lastReloadAt":null}""")]);
+        ManagementCommandLedger ledger = new(ledgerDir, TimeProvider.System);
+        Assert.True(ledger.Available);
+
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        byte[] signedPayload = ManagedPrivacyProfileCache.SignedBytes(
+            "edge-01",
+            1,
+            VerifiedManagedPrivacyProfile.Cleared,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "2026-12-27T00:00:00.0000000Z");
+        DetachedSignature signature = DetachedSigner.Sign(signedPayload, privatePem);
+        JsonObject doc = new()
+        {
+            ["collectorId"] = "edge-01",
+            ["assignmentRevision"] = 1,
+            ["action"] = VerifiedManagedPrivacyProfile.Cleared,
+            ["issuedAt"] = "2026-12-27T00:00:00.0000000Z",
+            ["signature"] = new JsonObject
+            {
+                ["algorithm"] = signature.Algorithm,
+                ["keyId"] = signature.KeyId,
+                ["value"] = signature.Value
+            }
+        };
+        byte[] bomDoc = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(doc.ToJsonString())];
+        VerifiedManagedPrivacyProfile verified = ManagedPrivacyProfileCache.Verify(bomDoc, "edge-01", [publicPem], null, "k1");
+        Assert.True(verified.IsCleared);
+        Assert.Equal(1, verified.AssignmentRevision);
+    }
+
+    [Fact]
+    public async Task ManagementJobs_RejectInvalidTokens_AndBoundRegistrationTimeout()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        CollectorSettings settings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "queue.db"),
+            PolicyDirectory = "policies",
+            CollectorId = "edge-01",
+            ManagementEndpoint = new Uri("https://management.example.test/"),
+            ManagementScope = "api://bower/.default"
+        };
+        PolicyBundle bundle = new([], [], PrivacyPolicy.CreateDefault(), null, "sha256:empty");
+
+        // ManagedPrivacyProfileJob fails closed when credential returns a token with control characters.
+        using HttpClient unusedClient = new(new HangingHttpHandler()) { BaseAddress = settings.ManagementEndpoint };
+        ManagedPrivacyProfileJob profileJob = new(
+            new StaticHttpClientFactory(unusedClient),
+            new StaticTokenCredential("bad\r\ntoken"),
+            settings,
+            bundle,
+            ManagedPrivacyProfileState.Local,
+            new DummyApplicationLifetime(),
+            NullLogger<ManagedPrivacyProfileJob>.Instance);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => profileJob.RunAsync(ct));
+
+        // ManagementHeartbeatJob bounds stalled registration by ExchangeTimeout instead of waiting 100s.
+        Bower.Persistence.SqliteEventStore store = new(settings.QueuePath, 10_000_000, TimeProvider.System);
+        await store.InitializeAsync(ct);
+        HangingHttpHandler hanging = new();
+        using HttpClient hangingClient = new(hanging) { BaseAddress = settings.ManagementEndpoint };
+        ManagementHeartbeatJob heartbeatJob = new(
+            new StaticHttpClientFactory(hangingClient),
+            new StaticTokenCredential("synthetic-mgmt-token"),
+            store,
+            new BackgroundJobCatalog(new RecurringJobRegistry()),
+            settings,
+            bundle,
+            NullLogger<ManagementHeartbeatJob>.Instance,
+            exchangeTimeout: TimeSpan.FromMilliseconds(100));
+        await heartbeatJob.RunAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(1, hanging.RequestCount);
+    }
+
+    private sealed class StaticHttpClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
+    }
+
+    private sealed class StaticTokenCredential(string token) : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new(token, DateTimeOffset.UtcNow.AddMinutes(5));
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
+    private sealed class HangingHttpHandler : HttpMessageHandler
+    {
+        public int RequestCount { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    private sealed class DummyApplicationLifetime : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() { }
     }
 
     private sealed class Stalling429BodyHandler : HttpMessageHandler
