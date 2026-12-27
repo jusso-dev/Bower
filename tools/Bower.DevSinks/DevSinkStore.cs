@@ -96,7 +96,7 @@ public sealed class DevSinkStore
                 reader.Skip();
             }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
         }
 

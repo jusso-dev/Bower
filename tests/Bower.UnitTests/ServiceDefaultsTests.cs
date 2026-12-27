@@ -88,6 +88,28 @@ public sealed class ServiceDefaultsTests
     }
 
     [Fact]
+    public void SpansScrubPoisonedAllowlistedTagsAndUnsafeDisplayNames()
+    {
+        using Activity activity = new("http.request");
+        activity.Start();
+        activity.SetTag("http.request.method", "GET");
+        activity.SetTag("http.route", "/v1/events?token=synthetic-private-marker");
+        activity.SetTag("error.type", "System.Exception\r\nBearer synthetic-private-marker");
+        activity.SetTag("url.scheme", "https");
+        activity.DisplayName = "GET /v1/events#synthetic-private-marker";
+        activity.Stop();
+
+        new MetadataOnlyActivityProcessor().OnEnd(activity);
+
+        Assert.Equal("GET", activity.DisplayName);
+        Assert.Null(activity.GetTagItem("http.route"));
+        Assert.Null(activity.GetTagItem("error.type"));
+        Assert.Equal("https", activity.GetTagItem("url.scheme"));
+        string exportedText = string.Concat(activity.TagObjects.Select(tag => tag.Key + "=" + tag.Value)) + activity.DisplayName;
+        Assert.DoesNotContain("synthetic-private-marker", exportedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RequestLogsReachTheExporterAtWarningOnly()
     {
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());

@@ -27,11 +27,12 @@ public sealed class MetadataOnlyActivityProcessor : BaseProcessor<Activity>
     {
         ArgumentNullException.ThrowIfNull(data);
         // Copy the names first: setting a tag to null removes it from the live collection.
-        foreach (string name in data.TagObjects.Select(tag => tag.Key).ToArray())
+        foreach (KeyValuePair<string, object?> tag in data.TagObjects.ToArray())
         {
-            if (!AllowedTags.Contains(name))
+            if (!AllowedTags.Contains(tag.Key)
+                || (tag.Value is string text && !IsSafeMetadataText(text)))
             {
-                data.SetTag(name, null);
+                data.SetTag(tag.Key, null);
             }
         }
 
@@ -47,11 +48,20 @@ public sealed class MetadataOnlyActivityProcessor : BaseProcessor<Activity>
             data.SetBaggage(key, null);
         }
 
-        // Never export query strings or full URLs that may have been placed into DisplayName.
-        if (data.DisplayName.Contains('?', StringComparison.Ordinal)
-            || data.DisplayName.Contains("://", StringComparison.Ordinal))
+        // Never export query strings, fragments, control characters or full URLs in DisplayName.
+        if (!IsSafeMetadataText(data.DisplayName))
         {
-            data.DisplayName = data.GetTagItem("http.request.method")?.ToString() ?? data.OperationName;
+            string? method = data.GetTagItem("http.request.method") as string;
+            data.DisplayName = method is not null && IsSafeMetadataText(method)
+                ? method
+                : IsSafeMetadataText(data.OperationName) ? data.OperationName : "span";
         }
     }
+
+    private static bool IsSafeMetadataText(string value) =>
+        value.Length <= 256
+        && !value.Contains('?', StringComparison.Ordinal)
+        && !value.Contains('#', StringComparison.Ordinal)
+        && !value.Contains("://", StringComparison.Ordinal)
+        && !value.Any(char.IsControl);
 }

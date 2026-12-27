@@ -1,8 +1,10 @@
 using System.IO.Compression;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Xml;
 using System.Xml.Linq;
 using Bower.DevSinks;
 using Bower.ServiceDefaults;
@@ -15,7 +17,16 @@ builder.AddBowerServiceDefaults();
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, DevSinkJsonContext.Default));
 builder.Services.AddSingleton<DevSinkStore>();
-builder.Services.AddHttpClient("s3");
+builder.Services.AddHttpClient("s3", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.MaxResponseContentBufferSize = S3ListPage.MaximumDecodedBytes;
+}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    UseCookies = false,
+    ConnectTimeout = TimeSpan.FromSeconds(10)
+});
 builder.Services.AddHostedService<SyslogSocketListener>();
 
 WebApplication app = builder.Build();
@@ -28,24 +39,31 @@ app.MapGet("/health", () => Results.Text("healthy"));
 app.MapPost("/ndjson", async (HttpRequest request, CancellationToken cancellationToken) =>
 {
     if (string.IsNullOrEmpty(httpToken)
-        || !string.Equals(request.Headers.Authorization.ToString(), "Bearer " + httpToken, StringComparison.Ordinal))
+        || request.Headers.Authorization.Count != 1
+        || !S3ListPage.IsAuthorizedBearer(request.Headers.Authorization[0], httpToken))
     {
         return Results.StatusCode(StatusCodes.Status401Unauthorized);
     }
 
-    Stream body = request.Headers.ContentEncoding.ToString().Contains("gzip", StringComparison.OrdinalIgnoreCase)
-        ? new GZipStream(request.Body, CompressionMode.Decompress)
-        : request.Body;
-    await using (body)
+    if (request.ContentLength is > S3ListPage.MaximumDecodedBytes)
     {
-        using StreamReader reader = new(body, Encoding.UTF8);
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
-        {
-            if (line.Length > 0)
-            {
-                store.Add("http", DevSinkStore.ReadEventId(Encoding.UTF8.GetBytes(line)), line);
-            }
-        }
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    bool gzip = request.Headers.ContentEncoding.ToString().Contains("gzip", StringComparison.OrdinalIgnoreCase);
+    List<string> lines;
+    try
+    {
+        lines = await S3ListPage.ReadLinesFromStreamAsync(request.Body, gzip, cancellationToken);
+    }
+    catch (InvalidDataException)
+    {
+        return Results.StatusCode(StatusCodes.Status400BadRequest);
+    }
+
+    foreach (string line in lines)
+    {
+        store.Add("http", DevSinkStore.ReadEventId(Encoding.UTF8.GetBytes(line)), line);
     }
 
     return Results.Ok();
@@ -123,7 +141,10 @@ internal sealed class SyslogSocketListener(DevSinkStore store, IConfiguration co
             return;
         }
 
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+        {
+            Directory.CreateDirectory(directory);
+        }
         File.Delete(path);
         using Socket socket = new(AddressFamily.Unix, SocketType.Dgram, ProtocolType.Unspecified);
         // Room for a burst of default-size (7680 byte) Bower frames.
@@ -163,9 +184,45 @@ internal sealed record S3ListPage(IReadOnlyList<string> Keys, string? NextContin
 {
     private static readonly XNamespace Ns = "http://s3.amazonaws.com/doc/2006-03-01/";
 
+    public static bool IsAuthorizedBearer(string? authorizationHeader, string expectedToken)
+    {
+        if (string.IsNullOrEmpty(authorizationHeader) || string.IsNullOrEmpty(expectedToken))
+        {
+            return false;
+        }
+
+        string expected = "Bearer " + expectedToken;
+        byte[] actualHash = SHA256.HashData(Encoding.UTF8.GetBytes(authorizationHeader));
+        byte[] expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(expected));
+        return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+    }
+
     public static S3ListPage Parse(string xml)
     {
-        XElement root = XDocument.Parse(xml).Root ?? throw new InvalidDataException("Empty S3 listing.");
+        if (string.IsNullOrWhiteSpace(xml) || xml.Length > MaximumDecodedBytes)
+        {
+            throw new InvalidDataException("Empty or oversized S3 listing.");
+        }
+
+        XmlReaderSettings settings = new()
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersInDocument = MaximumDecodedBytes,
+            MaxCharactersFromEntities = 1024
+        };
+        XElement root;
+        try
+        {
+            using StringReader stringReader = new(xml);
+            using XmlReader xmlReader = XmlReader.Create(stringReader, settings);
+            root = XDocument.Load(xmlReader).Root ?? throw new InvalidDataException("Empty S3 listing.");
+        }
+        catch (XmlException exception)
+        {
+            throw new InvalidDataException("Invalid S3 listing XML.", exception);
+        }
+
         bool truncated = string.Equals(root.Element(Ns + "IsTruncated")?.Value, "true", StringComparison.OrdinalIgnoreCase);
         string? next = root.Element(Ns + "NextContinuationToken")?.Value;
         return new S3ListPage(
@@ -188,47 +245,66 @@ internal sealed record S3ListPage(IReadOnlyList<string> Keys, string? NextContin
     public static async Task<List<string>> ReadLinesAsync(byte[] content, CancellationToken cancellationToken)
     {
         bool gzip = content.Length > 2 && content[0] == 0x1f && content[1] == 0x8b;
-        await using Stream source = gzip
-            ? new GZipStream(new MemoryStream(content), CompressionMode.Decompress)
-            : new MemoryStream(content);
-        // Limits count UTF-8 bytes, as DevSinkStore does, so a record accepted here is stored.
-        List<string> lines = [];
-        long decoded = 0;
-        byte[] buffer = new byte[4096];
-        using MemoryStream current = new();
-        int read;
-        while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
+        await using MemoryStream raw = new(content);
+        return await ReadLinesFromStreamAsync(raw, gzip, cancellationToken);
+    }
+
+    public static async Task<List<string>> ReadLinesFromStreamAsync(
+        Stream rawStream,
+        bool gzip,
+        CancellationToken cancellationToken)
+    {
+        Stream source = gzip
+            ? new GZipStream(rawStream, CompressionMode.Decompress, leaveOpen: true)
+            : rawStream;
+        try
         {
-            decoded += read;
-            if (decoded > MaximumDecodedBytes)
+            // Limits count UTF-8 bytes, as DevSinkStore does, so a record accepted here is stored.
+            List<string> lines = [];
+            long decoded = 0;
+            byte[] buffer = new byte[4096];
+            using MemoryStream current = new();
+            int read;
+            while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
             {
-                throw new InvalidDataException("S3 object exceeds the dev sink decode limit.");
+                decoded += read;
+                if (decoded > MaximumDecodedBytes)
+                {
+                    throw new InvalidDataException("Payload exceeds the dev sink decode limit.");
+                }
+
+                ReadOnlySpan<byte> chunk = buffer.AsSpan(0, read);
+                while (!chunk.IsEmpty)
+                {
+                    int newline = chunk.IndexOf((byte)'\n');
+                    ReadOnlySpan<byte> part = newline < 0 ? chunk : chunk[..newline];
+                    if (current.Length + part.Length > DevSinkStore.MaximumRecordBytes + 1)
+                    {
+                        // +1 allows the CR of a CRLF line ending, trimmed in AddLine.
+                        throw new InvalidDataException("Payload holds a record above the dev sink record limit.");
+                    }
+
+                    current.Write(part);
+                    if (newline < 0)
+                    {
+                        break;
+                    }
+
+                    AddLine(lines, current);
+                    chunk = chunk[(newline + 1)..];
+                }
             }
 
-            ReadOnlySpan<byte> chunk = buffer.AsSpan(0, read);
-            while (!chunk.IsEmpty)
+            AddLine(lines, current);
+            return lines;
+        }
+        finally
+        {
+            if (gzip)
             {
-                int newline = chunk.IndexOf((byte)'\n');
-                ReadOnlySpan<byte> part = newline < 0 ? chunk : chunk[..newline];
-                if (current.Length + part.Length > DevSinkStore.MaximumRecordBytes + 1)
-                {
-                    // +1 allows the CR of a CRLF line ending, trimmed in AddLine.
-                    throw new InvalidDataException("S3 object holds a record above the dev sink record limit.");
-                }
-
-                current.Write(part);
-                if (newline < 0)
-                {
-                    break;
-                }
-
-                AddLine(lines, current);
-                chunk = chunk[(newline + 1)..];
+                await source.DisposeAsync();
             }
         }
-
-        AddLine(lines, current);
-        return lines;
     }
 
     private static void AddLine(List<string> lines, MemoryStream current)

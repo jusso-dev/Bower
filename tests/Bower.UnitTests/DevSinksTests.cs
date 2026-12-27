@@ -125,4 +125,50 @@ public sealed class DevSinksTests
         Assert.Equal(DevSinkStore.Capacity, (await S3ListPage.ReadLinesAsync(
             Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("{}\r\n", DevSinkStore.Capacity))), cancellationToken)).Count);
     }
+
+    [Fact]
+    public async Task DevSinksHardening_RejectsDtdXmlInvalidUtf8SyslogOversizedFramesAndLoneSurrogates()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // S3ListPage.Parse prohibits DTD / XXE declarations and empty XML.
+        const string xxeXml = """
+            <!DOCTYPE foo [<!ENTITY xxe "secret">]>
+            <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated></ListBucketResult>
+            """;
+        Assert.Throws<InvalidDataException>(() => S3ListPage.Parse(xxeXml));
+        Assert.Throws<InvalidDataException>(() => S3ListPage.Parse(""));
+
+        // Bearer authorization helper compares tokens safely.
+        Assert.True(S3ListPage.IsAuthorizedBearer("Bearer test-token", "test-token"));
+        Assert.False(S3ListPage.IsAuthorizedBearer("Bearer wrong-token", "test-token"));
+        Assert.False(S3ListPage.IsAuthorizedBearer(null, "test-token"));
+
+        // Stream NDJSON reader rejects gzip bombs and invalid UTF-8 on HTTP /ndjson bodies.
+        using MemoryStream bomb = new();
+        await using (GZipStream gzip = new(bomb, CompressionLevel.SmallestSize, leaveOpen: true))
+        {
+            await gzip.WriteAsync(new byte[S3ListPage.MaximumDecodedBytes + 1], ct);
+        }
+        bomb.Position = 0;
+        await Assert.ThrowsAsync<InvalidDataException>(() => S3ListPage.ReadLinesFromStreamAsync(bomb, gzip: true, ct));
+
+        using MemoryStream badUtf8 = new([0xFF, 0xFE, 0xFD]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => S3ListPage.ReadLinesFromStreamAsync(badUtf8, gzip: false, ct));
+
+        // SyslogFrame rejects invalid UTF-8 base64 payloads, empty payloads, and frames exceeding MaximumRecordBytes.
+        byte[] invalidUtf8Datagram = Encoding.ASCII.GetBytes(
+            "<165>Nov 18 13:39:07 bower: bower-b64:" + Convert.ToBase64String([0xFF, 0xFE, 0xFD]));
+        Assert.Null(SyslogFrame.DecodeEnvelope(invalidUtf8Datagram));
+
+        byte[] emptyPayloadDatagram = Encoding.ASCII.GetBytes("<165>Nov 18 13:39:07 bower: bower-b64:\n");
+        Assert.Null(SyslogFrame.DecodeEnvelope(emptyPayloadDatagram));
+
+        byte[] oversizedDatagram = Encoding.ASCII.GetBytes(
+            "<165>Nov 18 13:39:07 bower: bower-b64:" + Convert.ToBase64String(new byte[DevSinkStore.MaximumRecordBytes + 16]));
+        Assert.Null(SyslogFrame.DecodeEnvelope(oversizedDatagram));
+
+        // DevSinkStore.ReadEventId fails closed (returns null, never throws) on unpaired UTF-16 JSON escapes.
+        Assert.Null(DevSinkStore.ReadEventId(Encoding.UTF8.GetBytes("""{"eventId":"\uD800"}""")));
+    }
 }
