@@ -126,9 +126,10 @@ function Get-BowerApiErrorMessage {
 
     $detail = $null
     $json = $null
-    if (-not [string]::IsNullOrWhiteSpace($Body) -and $Body.Length -le 65536) {
+    $normalizedBody = if ($null -eq $Body) { $null } else { $Body.TrimStart([char]0xFEFF) }
+    if (-not [string]::IsNullOrWhiteSpace($normalizedBody) -and $normalizedBody.Length -le 65536) {
         try {
-            $json = $Body | ConvertFrom-Json -Depth 16 -ErrorAction Stop
+            $json = $normalizedBody | ConvertFrom-Json -Depth 16 -ErrorAction Stop
         }
         catch {
             $json = $null

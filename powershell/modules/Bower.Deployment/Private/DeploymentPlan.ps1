@@ -178,7 +178,7 @@ function Invoke-BowerCliChecked {
     }
     if ($Json -and -not [string]::IsNullOrWhiteSpace($run.StdOut)) {
         try {
-            return $run.StdOut | ConvertFrom-Json -ErrorAction Stop
+            return $run.StdOut.TrimStart([char]0xFEFF) | ConvertFrom-Json -ErrorAction Stop
         }
         catch {
             Write-Verbose 'CLI output was not JSON; returning text.'

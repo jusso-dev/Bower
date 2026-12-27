@@ -44,7 +44,7 @@ function Invoke-BowerPolicyCli {
             "$command failed (exit code $($run.ExitCode)): $(Get-BowerCliErrorText -Text $run.StdErr)")
     }
     try {
-        $document = $run.StdOut | ConvertFrom-Json -ErrorAction Stop
+        $document = $run.StdOut.TrimStart([char]0xFEFF) | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
         $document = $null

@@ -264,4 +264,31 @@ Describe 'New-BowerPolicy' {
         New-BowerPolicy @script:PolicyParameters -Path $path -WhatIf | Should -BeNullOrEmpty
         Test-Path -LiteralPath $path | Should -BeFalse
     }
+
+    It 'sanitises control characters in CLI stderr and handles UTF-8 BOM CLI JSON output' {
+        $cleaned = InModuleScope Bower.Policy {
+            Get-BowerCliErrorText -Text ("err`e[31mred`0text`nline2")
+        }
+        $cleaned | Should -Not -Match "`e|`0"
+        $cleaned | Should -Match 'err'
+        $cleaned | Should -Match 'line2'
+
+        $onlyControl = InModuleScope Bower.Policy {
+            Get-BowerCliErrorText -Text "`e`0`a"
+        }
+        $onlyControl | Should -Be 'no error output'
+
+        Mock -ModuleName Bower.Policy Resolve-BowerCliPath { '/usr/local/bin/bower' }
+        Mock -ModuleName Bower.Policy Invoke-BowerCli {
+            [pscustomobject]@{
+                ExitCode = 0
+                StdOut   = ([string][char]0xFEFF + '{"valid":true,"policies":[]}')
+                StdErr   = ''
+            }
+        }
+        $parsed = InModuleScope Bower.Policy {
+            Invoke-BowerPolicyCli -ArgumentList @('validate')
+        }
+        $parsed.Document.valid | Should -BeTrue
+    }
 }

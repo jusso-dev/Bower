@@ -467,6 +467,11 @@ Describe 'Input validation and error sanitisation hardening' {
             Get-BowerApiErrorMessage -StatusCode 400 -Body '{"error":"bad\u0007input\r\nline"}'
         }
         $sanitised | Should -Be 'HTTP 400 (BadRequest): bad input line'
+
+        $bomError = InModuleScope Bower.Events {
+            Get-BowerApiErrorMessage -StatusCode 422 -Body ([string][char]0xFEFF + '{"error":"policy-denied"}')
+        }
+        $bomError | Should -Be 'HTTP 422 (UnprocessableEntity): policy-denied'
     }
 }
 

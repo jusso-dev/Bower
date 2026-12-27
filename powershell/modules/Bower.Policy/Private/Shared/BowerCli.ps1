@@ -77,7 +77,10 @@ function Get-BowerCliErrorText {
     if ([string]::IsNullOrWhiteSpace($Text)) {
         return 'no error output'
     }
-    $trimmed = $Text.Trim()
+    $trimmed = ($Text -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+', ' ').Trim()
+    if ([string]::IsNullOrWhiteSpace($trimmed)) {
+        return 'no error output'
+    }
     if ($trimmed.Length -gt 1000) {
         $trimmed = $trimmed.Substring(0, 1000) + '...'
     }

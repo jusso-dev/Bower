@@ -45,7 +45,7 @@ function Invoke-BowerLocalPrivacyValidation {
     $summary = $null
     if (-not [string]::IsNullOrWhiteSpace($run.StdOut)) {
         try {
-            $summary = $run.StdOut | ConvertFrom-Json -ErrorAction Stop
+            $summary = $run.StdOut.TrimStart([char]0xFEFF) | ConvertFrom-Json -ErrorAction Stop
         }
         catch {
             $summary = $null

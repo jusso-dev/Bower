@@ -58,7 +58,7 @@ function stubApi(roles: string[]) {
       return json({
         collectorId: "edge-01",
         mode: "cli",
-        command: "bower tap --url http://127.0.0.1:4319 --limit 10 --duration 15",
+        command: "bower tap --collector http://127.0.0.1:4319 --limit 10 --duration 15",
         note: "Collectors communicate outbound only.",
         frames: [],
         capturedAt: "2026-11-22T07:01:00Z"
@@ -101,7 +101,7 @@ describe("PipelinesPage visual flow", () => {
     expect(screen.getByText(/Tax file numbers/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Sample redacted events/i }));
-    expect(await screen.findByText(/bower tap --url/)).toBeTruthy();
+    expect(await screen.findByText(/bower tap --collector/)).toBeTruthy();
   });
 
   it("hides the tap button for Viewers", async () => {
