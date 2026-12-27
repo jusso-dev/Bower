@@ -33,7 +33,65 @@ if [[ -n "$subscription" ]]; then
   az() { command az "$@" --subscription "$subscription"; }
 fi
 
-stripped="$(grep -v '^[[:space:]]*//' "$params" || true)"
+strip_bicep_comments() {
+  awk '
+  BEGIN { in_block = 0 }
+  {
+    sub(/\r$/, "")
+    line = $0
+    out = ""
+    i = 1
+    n = length(line)
+    in_str = 0
+    while (i <= n) {
+      c = substr(line, i, 1)
+      nextc = (i < n) ? substr(line, i + 1, 1) : ""
+      if (in_block) {
+        if (c == "*" && nextc == "/") {
+          in_block = 0
+          out = out " "
+          i += 2
+          continue
+        }
+        i++
+        continue
+      }
+      if (in_str) {
+        out = out c
+        if (c == "\\" && i < n) {
+          out = out nextc
+          i += 2
+          continue
+        }
+        if (c == "\047") {
+          in_str = 0
+        }
+        i++
+        continue
+      }
+      if (c == "\047") {
+        in_str = 1
+        out = out c
+        i++
+        continue
+      }
+      if (c == "/" && nextc == "/") {
+        break
+      }
+      if (c == "/" && nextc == "*") {
+        in_block = 1
+        i += 2
+        continue
+      }
+      out = out c
+      i++
+    }
+    print out
+  }
+  ' "$1"
+}
+
+stripped="$(strip_bicep_comments "$params")"
 
 echo "[1/5] Checking for forbidden floating :latest tags in $params..."
 if printf '%s\n' "$stripped" | grep -E ":latest['\"]?" >/dev/null 2>&1; then
@@ -41,17 +99,17 @@ if printf '%s\n' "$stripped" | grep -E ":latest['\"]?" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "[2/5] Checking for unapproved 0.0.0.0/0 ingress in $params..."
-if printf '%s\n' "$stripped" | grep -E "0\.0\.0\.0/0" >/dev/null 2>&1; then
-  if ! printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+allowInternetIngress[[:space:]]*=[[:space:]]*true"; then
-    echo "FAIL: 0.0.0.0/0 detected without allowInternetIngress = true." >&2
+echo "[2/5] Checking for unapproved 0.0.0.0/0 or ::/0 ingress in $params..."
+if printf '%s\n' "$stripped" | grep -E "(0\.0\.0\.0/0|::/0)" >/dev/null 2>&1; then
+  if ! printf '%s\n' "$stripped" | grep -Eq "^[[:space:]]*param[[:space:]]+allowInternetIngress[[:space:]]*=[[:space:]]*true([[:space:]]|$)"; then
+    echo "FAIL: 0.0.0.0/0 or ::/0 detected without allowInternetIngress = true." >&2
     exit 1
   fi
 fi
 
 echo "[3/5] Checking Australian region residency policy..."
-if ! printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+allowNonAustralianRegion[[:space:]]*=[[:space:]]*true"; then
-  loc="$(printf '%s\n' "$stripped" | sed -n "s/^param[[:space:]]*location[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" | head -1)"
+if ! printf '%s\n' "$stripped" | grep -Eq "^[[:space:]]*param[[:space:]]+allowNonAustralianRegion[[:space:]]*=[[:space:]]*true([[:space:]]|$)"; then
+  loc="$(printf '%s\n' "$stripped" | sed -n "s/^[[:space:]]*param[[:space:]]\{1,\}location[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" | head -1 | tr '[:upper:]' '[:lower:]')"
   case "${loc:-australiaeast}" in
     australiaeast|australiasoutheast|australiacentral|australiacentral2) ;;
     *)
@@ -62,9 +120,9 @@ if ! printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+allowNonAustralianRe
 fi
 
 echo "[4/5] Compiling Bicep templates and parameter file..."
-az bicep build --file "$here/main.bicep" --stdout >/dev/null
-az bicep build --file "$here/acr.bicep" --stdout >/dev/null
-az bicep build-params --file "$params" --stdout >/dev/null
+command az bicep build --file "$here/main.bicep" --stdout >/dev/null
+command az bicep build --file "$here/acr.bicep" --stdout >/dev/null
+command az bicep build-params --file "$params" --stdout >/dev/null
 
 if [[ "$skip_azure_checks" -eq 1 ]]; then
   echo "[5/5] Offline mode: skipping live Azure provider checks."

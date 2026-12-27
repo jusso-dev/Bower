@@ -32,6 +32,9 @@ class IngestionPlanTests(unittest.TestCase):
             {"federation_issuer": "https://issuer.example.test/\x00tenant", "federation_subject": subject},
             {"federation_issuer": "https://issuer.example.test/\x07tenant", "federation_subject": subject},
             {"federation_issuer": "https://issuer.example.test/\x7ftenant", "federation_subject": subject},
+            {"federation_issuer": "HTTPS://issuer.example.test/tenant/", "federation_subject": subject},
+            {"federation_issuer": "https://issuer.example.test/\ud800tenant", "federation_subject": subject},
+            {"federation_issuer": issuer, "federation_subject": "system:serviceaccount:\ud800"},
         ]:
             with self.assertRaises(ValueError):
                 create_plan("security-law", "australiaeast", "bower", managed_identity=True, **invalid)

@@ -57,8 +57,24 @@ if [[ -n "$subscription" ]]; then
   az() { command az "$@" --subscription "$subscription"; }
 fi
 
+stripped_params="$(awk '
+BEGIN { in_block = 0 }
+{
+  sub(/\r$/, "")
+  line = $0; out = ""; i = 1; n = length(line); in_str = 0
+  while (i <= n) {
+    c = substr(line, i, 1); nextc = (i < n) ? substr(line, i + 1, 1) : ""
+    if (in_block) { if (c == "*" && nextc == "/") { in_block = 0; out = out " "; i += 2; continue } i++; continue }
+    if (in_str) { out = out c; if (c == "\\" && i < n) { out = out nextc; i += 2; continue } if (c == "\047") { in_str = 0 } i++; continue }
+    if (c == "\047") { in_str = 1; out = out c; i++; continue }
+    if (c == "/" && nextc == "/") { break }
+    if (c == "/" && nextc == "*") { in_block = 1; i += 2; continue }
+    out = out c; i++
+  }
+  print out
+}' "$params")"
 private_network=0
-if grep -v '^[[:space:]]*//' "$params" | grep -Eq "param[[:space:]]+enablePrivateNetworking[[:space:]]*=[[:space:]]*true"; then private_network=1; fi
+if printf '%s\n' "$stripped_params" | grep -Eq "^[[:space:]]*param[[:space:]]+enablePrivateNetworking[[:space:]]*=[[:space:]]*true([[:space:]]|$)"; then private_network=1; fi
 if [[ "$apply" -eq 1 && "$publish_function" -eq 1 && "$private_network" -eq 1 && -z "$package_storage" ]]; then
   echo "ERROR: --publish-function with enablePrivateNetworking = true requires --package-storage <account>." >&2
   exit 2

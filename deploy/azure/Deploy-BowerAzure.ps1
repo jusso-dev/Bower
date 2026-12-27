@@ -28,11 +28,62 @@ $ErrorActionPreference = 'Stop'
 # Pin every Azure CLI call to one subscription when -Subscription is supplied.
 $script:AzExecutable = (Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 function Invoke-Az {
-    if ($Subscription) { & $script:AzExecutable @args --subscription $Subscription }
+    if ($Subscription -and $args.Count -gt 0 -and $args[0] -ne 'bicep') { & $script:AzExecutable @args --subscription $Subscription }
     else { & $script:AzExecutable @args }
     if ($LASTEXITCODE -ne 0) {
         throw "az $($args[0]) failed with exit code $LASTEXITCODE."
     }
+}
+
+function Remove-BicepComments {
+    param([Parameter(Mandatory)][string]$Text)
+    $builder = [System.Text.StringBuilder]::new($Text.Length)
+    $inBlock = $false
+    $inString = $false
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $ch = $Text[$i]
+        $next = if ($i + 1 -lt $Text.Length) { $Text[$i + 1] } else { [char]0 }
+        if ($inBlock) {
+            if ($ch -eq '*' -and $next -eq '/') {
+                $inBlock = $false
+                [void]$builder.Append(' ')
+                $i++
+            }
+            elseif ($ch -eq "`n") {
+                [void]$builder.Append("`n")
+            }
+            continue
+        }
+        if ($inString) {
+            [void]$builder.Append($ch)
+            if ($ch -eq '\' -and $i + 1 -lt $Text.Length) {
+                [void]$builder.Append($next)
+                $i++
+            }
+            elseif ($ch -eq "'") {
+                $inString = $false
+            }
+            continue
+        }
+        if ($ch -eq "'") {
+            $inString = $true
+            [void]$builder.Append($ch)
+            continue
+        }
+        if ($ch -eq '/' -and $next -eq '/') {
+            while ($i + 1 -lt $Text.Length -and $Text[$i + 1] -ne "`n") { $i++ }
+            continue
+        }
+        if ($ch -eq '/' -and $next -eq '*') {
+            $inBlock = $true
+            $i++
+            continue
+        }
+        if ($ch -ne "`r") {
+            [void]$builder.Append($ch)
+        }
+    }
+    return $builder.ToString()
 }
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -42,17 +93,17 @@ if (-not (Test-Path $ParamsFile)) {
     throw "Parameter file not found: $ParamsFile"
 }
 
-$raw = (Get-Content -Path $ParamsFile | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
+$raw = Remove-BicepComments -Text (Get-Content -Path $ParamsFile -Raw)
 if ($raw -match ":latest['`"]?") {
     throw "Floating ':latest' image tag detected in $ParamsFile. Pin immutable @sha256 digests."
 }
 
-if ($raw -match '0\.0\.0\.0/0' -and $raw -notmatch 'param\s+allowInternetIngress\s*=\s*true') {
-    throw "0.0.0.0/0 detected in $ParamsFile without allowInternetIngress = true."
+if ($raw -match '(0\.0\.0\.0/0|::/0)' -and $raw -notmatch '(?m)^\s*param\s+allowInternetIngress\s*=\s*true(\s|$)') {
+    throw "0.0.0.0/0 or ::/0 detected in $ParamsFile without allowInternetIngress = true."
 }
 
-if ($raw -notmatch 'param\s+allowNonAustralianRegion\s*=\s*true') {
-    if ($raw -match "param\s+location\s*=\s*'([^']+)'") {
+if ($raw -notmatch '(?m)^\s*param\s+allowNonAustralianRegion\s*=\s*true(\s|$)') {
+    if ($raw -match "(?m)^\s*param\s+location\s*=\s*'([^']+)'") {
         $loc = $Matches[1].ToLowerInvariant()
         if ($loc -notin @('australiaeast', 'australiasoutheast', 'australiacentral', 'australiacentral2')) {
             throw "Region '$loc' is outside Australia. Set allowNonAustralianRegion = true only with written approval."

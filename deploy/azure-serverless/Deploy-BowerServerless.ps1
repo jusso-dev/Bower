@@ -31,11 +31,62 @@ if ($Apply -and -not $Subscription) {
 # Pin every Azure CLI call to one subscription so the CLI default is never used by accident.
 $script:AzExecutable = (Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 function az {
-    if ($Subscription) { & $script:AzExecutable @args --subscription $Subscription }
+    if ($Subscription -and $args.Count -gt 0 -and $args[0] -ne 'bicep') { & $script:AzExecutable @args --subscription $Subscription }
     else { & $script:AzExecutable @args }
     if ($LASTEXITCODE -ne 0) {
         throw "az $($args[0]) failed with exit code $LASTEXITCODE."
     }
+}
+
+function Remove-BicepComments {
+    param([Parameter(Mandatory)][string]$Text)
+    $builder = [System.Text.StringBuilder]::new($Text.Length)
+    $inBlock = $false
+    $inString = $false
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $ch = $Text[$i]
+        $next = if ($i + 1 -lt $Text.Length) { $Text[$i + 1] } else { [char]0 }
+        if ($inBlock) {
+            if ($ch -eq '*' -and $next -eq '/') {
+                $inBlock = $false
+                [void]$builder.Append(' ')
+                $i++
+            }
+            elseif ($ch -eq "`n") {
+                [void]$builder.Append("`n")
+            }
+            continue
+        }
+        if ($inString) {
+            [void]$builder.Append($ch)
+            if ($ch -eq '\' -and $i + 1 -lt $Text.Length) {
+                [void]$builder.Append($next)
+                $i++
+            }
+            elseif ($ch -eq "'") {
+                $inString = $false
+            }
+            continue
+        }
+        if ($ch -eq "'") {
+            $inString = $true
+            [void]$builder.Append($ch)
+            continue
+        }
+        if ($ch -eq '/' -and $next -eq '/') {
+            while ($i + 1 -lt $Text.Length -and $Text[$i + 1] -ne "`n") { $i++ }
+            continue
+        }
+        if ($ch -eq '/' -and $next -eq '*') {
+            $inBlock = $true
+            $i++
+            continue
+        }
+        if ($ch -ne "`r") {
+            [void]$builder.Append($ch)
+        }
+    }
+    return $builder.ToString()
 }
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -45,13 +96,13 @@ if (-not (Test-Path $ParamsFile)) {
     throw "Parameter file not found: $ParamsFile"
 }
 
-$raw = (Get-Content -Path $ParamsFile | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
-if ($raw -match '0\.0\.0\.0/0') {
-    throw "0.0.0.0/0 is refused in $ParamsFile. Specify explicit operator IPv4 CIDRs or leave keyVaultAllowedIpCidrs empty."
+$raw = Remove-BicepComments -Text (Get-Content -Path $ParamsFile -Raw)
+if ($raw -match '(0\.0\.0\.0/0|::/0)') {
+    throw "0.0.0.0/0 or ::/0 is refused in $ParamsFile. Specify explicit operator CIDRs or leave keyVaultAllowedIpCidrs empty."
 }
 
-if ($raw -notmatch 'param\s+allowNonAustralianRegions\s*=\s*true') {
-    if ($raw -match "param\s+location\s*=\s*'([^']+)'") {
+if ($raw -notmatch '(?m)^\s*param\s+allowNonAustralianRegions\s*=\s*true(\s|$)') {
+    if ($raw -match "(?m)^\s*param\s+location\s*=\s*'([^']+)'") {
         $loc = $Matches[1].ToLowerInvariant()
         if ($loc -notin @('australiaeast', 'australiasoutheast')) {
             throw "Region '$loc' is outside australiaeast/australiasoutheast. Set allowNonAustralianRegions = true only with written approval."
@@ -59,7 +110,22 @@ if ($raw -notmatch 'param\s+allowNonAustralianRegions\s*=\s*true') {
     }
 }
 
-if ($Apply -and $PublishFunction -and $raw -match 'param\s+enablePrivateNetworking\s*=\s*true') {
+if ($raw -match '(?m)^\s*param\s+enablePrivateNetworking\s*=\s*true(\s|$)') {
+    if ($raw -notmatch '(?m)^\s*param\s+enableApim\s*=\s*false(\s|$)') {
+        $apimSku = if ($raw -match "(?m)^\s*param\s+apimSku\s*=\s*'([^']+)'") { $Matches[1] } else { 'BasicV2' }
+        if ($apimSku -ne 'StandardV2') {
+            throw "enablePrivateNetworking = true with APIM enabled requires apimSku = 'StandardV2' (got '$apimSku')."
+        }
+    }
+    if ($raw -notmatch '(?m)^\s*param\s+enableDurableQueue\s*=\s*false(\s|$)') {
+        $sbSku = if ($raw -match "(?m)^\s*param\s+serviceBusSku\s*=\s*'([^']+)'") { $Matches[1] } else { 'Standard' }
+        if ($sbSku -ne 'Premium') {
+            throw "enablePrivateNetworking = true with enableDurableQueue = true requires serviceBusSku = 'Premium' (got '$sbSku')."
+        }
+    }
+}
+
+if ($Apply -and $PublishFunction -and $raw -match '(?m)^\s*param\s+enablePrivateNetworking\s*=\s*true(\s|$)') {
     throw '-PublishFunction cannot reach a private Function App. Use deploy.sh with --package-storage, or publish from inside the VNet.'
 }
 
@@ -153,6 +219,6 @@ if ($PublishFunction) {
     }
 }
 
-$privateHint = if ($raw -match 'param\s+enablePrivateNetworking\s*=\s*true') { ' -Private' } else { '' }
+$privateHint = if ($raw -match '(?m)^\s*param\s+enablePrivateNetworking\s*=\s*true(\s|$)') { ' -Private' } else { '' }
 Write-Host "`nDeployment complete. Verify the posture of this deployment with:"
 Write-Host "  ./deploy/azure-serverless/Test-BowerServerless.ps1 -ResourceGroupName '$($ResourceGroupName -replace "'", "''")' -Subscription '$($Subscription -replace "'", "''")'$privateHint"

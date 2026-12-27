@@ -27,12 +27,13 @@ def create_plan(workspace, location, prefix, principal=None, managed_identity=Fa
         raise ValueError("Federation requires both exact issuer and subject.")
     if federation_issuer:
         issuer = urlsplit(federation_issuer)
-        if (not managed_identity or issuer.scheme != "https" or not issuer.hostname
+        if (not managed_identity or not federation_issuer.startswith("https://")
+                or issuer.scheme != "https" or not issuer.hostname
                 or issuer.username or issuer.password or issuer.query or issuer.fragment
-                or any(ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or char.isspace() for char in federation_issuer)
+                or any(ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or 0xD800 <= ord(char) <= 0xDFFF or char.isspace() for char in federation_issuer)
                 or "*" in federation_issuer or len(federation_issuer) > 600
                 or len(federation_subject) > 600 or "*" in federation_subject
-                or any(ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or char.isspace() for char in federation_subject)):
+                or any(ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or 0xD800 <= ord(char) <= 0xDFFF or char.isspace() for char in federation_subject)):
             raise ValueError("Federation needs a new identity, HTTPS issuer and bounded exact subject.")
     parameters = {
         "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
@@ -86,7 +87,7 @@ def main():
     if any(path.exists() for path in paths):
         parser.error("Output plan already exists; select a new output directory.")
     for path, content in zip(paths, [parameters, plan]):
-        with path.open("x") as stream:
+        with path.open("x", encoding="utf-8") as stream:
             stream.write(content)
     print("Plan written. No credentials created; no Azure calls made.")
 

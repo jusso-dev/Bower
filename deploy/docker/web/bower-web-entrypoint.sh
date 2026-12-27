@@ -27,6 +27,17 @@ if ! printf '%s' "$BOWER_API_UPSTREAM" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0
   echo "BOWER_API_UPSTREAM must look like http://host:port (scheme, host and optional port only)." >&2
   exit 1
 fi
+upstream_no_scheme="${BOWER_API_UPSTREAM#*://}"
+upstream_authority="${upstream_no_scheme%/}"
+case "$upstream_authority" in
+  *:*)
+    upstream_port="${upstream_authority##*:}"
+    if [ "$upstream_port" -lt 1 ] || [ "$upstream_port" -gt 65535 ]; then
+      echo "BOWER_API_UPSTREAM port must be between 1 and 65535." >&2
+      exit 1
+    fi
+    ;;
+esac
 
 # Reject control characters up front (a failing $(...) inside the heredoc below
 # would not stop the script).

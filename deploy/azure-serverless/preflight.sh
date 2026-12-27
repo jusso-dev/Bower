@@ -39,17 +39,75 @@ if [[ -n "$subscription" ]]; then
   az() { command az "$@" --subscription "$subscription"; }
 fi
 
-stripped="$(grep -v '^[[:space:]]*//' "$params" || true)"
+strip_bicep_comments() {
+  awk '
+  BEGIN { in_block = 0 }
+  {
+    sub(/\r$/, "")
+    line = $0
+    out = ""
+    i = 1
+    n = length(line)
+    in_str = 0
+    while (i <= n) {
+      c = substr(line, i, 1)
+      nextc = (i < n) ? substr(line, i + 1, 1) : ""
+      if (in_block) {
+        if (c == "*" && nextc == "/") {
+          in_block = 0
+          out = out " "
+          i += 2
+          continue
+        }
+        i++
+        continue
+      }
+      if (in_str) {
+        out = out c
+        if (c == "\\" && i < n) {
+          out = out nextc
+          i += 2
+          continue
+        }
+        if (c == "\047") {
+          in_str = 0
+        }
+        i++
+        continue
+      }
+      if (c == "\047") {
+        in_str = 1
+        out = out c
+        i++
+        continue
+      }
+      if (c == "/" && nextc == "/") {
+        break
+      }
+      if (c == "/" && nextc == "*") {
+        in_block = 1
+        i += 2
+        continue
+      }
+      out = out c
+      i++
+    }
+    print out
+  }
+  ' "$1"
+}
 
-echo "[1/5] Checking for unapproved 0.0.0.0/0 entries in $params..."
-if printf '%s\n' "$stripped" | grep -E "0\.0\.0\.0/0" >/dev/null 2>&1; then
-  echo "FAIL: 0.0.0.0/0 is refused in $params. Allow-list explicit operator IPv4 CIDRs or keep keyVaultAllowedIpCidrs empty." >&2
+stripped="$(strip_bicep_comments "$params")"
+
+echo "[1/5] Checking for unapproved 0.0.0.0/0 or ::/0 entries in $params..."
+if printf '%s\n' "$stripped" | grep -E "(0\.0\.0\.0/0|::/0)" >/dev/null 2>&1; then
+  echo "FAIL: 0.0.0.0/0 or ::/0 is refused in $params. Allow-list explicit operator CIDRs or keep keyVaultAllowedIpCidrs empty." >&2
   exit 1
 fi
 
 echo "[2/5] Checking Australian region residency policy..."
-if ! printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+allowNonAustralianRegions[[:space:]]*=[[:space:]]*true"; then
-  loc="$(printf '%s\n' "$stripped" | sed -n "s/^param[[:space:]]*location[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" | head -1)"
+if ! printf '%s\n' "$stripped" | grep -Eq "^[[:space:]]*param[[:space:]]+allowNonAustralianRegions[[:space:]]*=[[:space:]]*true([[:space:]]|$)"; then
+  loc="$(printf '%s\n' "$stripped" | sed -n "s/^[[:space:]]*param[[:space:]]\{1,\}location[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" | head -1 | tr '[:upper:]' '[:lower:]')"
   case "${loc:-australiaeast}" in
     australiaeast|australiasoutheast) ;;
     *)
@@ -60,13 +118,13 @@ if ! printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+allowNonAustralianRe
 fi
 
 echo "[3/5] Checking private networking SKU constraints..."
-if printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+enablePrivateNetworking[[:space:]]*=[[:space:]]*true"; then
+if printf '%s\n' "$stripped" | grep -Eq "^[[:space:]]*param[[:space:]]+enablePrivateNetworking[[:space:]]*=[[:space:]]*true([[:space:]]|$)"; then
   apim_enabled=1
-  if printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+enableApim[[:space:]]*=[[:space:]]*false"; then
+  if printf '%s\n' "$stripped" | grep -Eq "^[[:space:]]*param[[:space:]]+enableApim[[:space:]]*=[[:space:]]*false([[:space:]]|$)"; then
     apim_enabled=0
   fi
   if [[ "$apim_enabled" -eq 1 ]]; then
-    apim_sku="$(printf '%s\n' "$stripped" | sed -n "s/^param[[:space:]]*apimSku[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" | head -1)"
+    apim_sku="$(printf '%s\n' "$stripped" | sed -n "s/^[[:space:]]*param[[:space:]]\{1,\}apimSku[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" | head -1)"
     if [[ "${apim_sku:-BasicV2}" != "StandardV2" ]]; then
       echo "FAIL: enablePrivateNetworking = true with APIM enabled requires apimSku = 'StandardV2' (got '${apim_sku:-BasicV2}')." >&2
       exit 1
@@ -74,11 +132,11 @@ if printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+enablePrivateNetworkin
   fi
 
   durable_enabled=1
-  if printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+enableDurableQueue[[:space:]]*=[[:space:]]*false"; then
+  if printf '%s\n' "$stripped" | grep -Eq "^[[:space:]]*param[[:space:]]+enableDurableQueue[[:space:]]*=[[:space:]]*false([[:space:]]|$)"; then
     durable_enabled=0
   fi
   if [[ "$durable_enabled" -eq 1 ]]; then
-    sb_sku="$(printf '%s\n' "$stripped" | sed -n "s/^param[[:space:]]*serviceBusSku[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" | head -1)"
+    sb_sku="$(printf '%s\n' "$stripped" | sed -n "s/^[[:space:]]*param[[:space:]]\{1,\}serviceBusSku[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" | head -1)"
     if [[ "${sb_sku:-Standard}" != "Premium" ]]; then
       echo "FAIL: enablePrivateNetworking = true with enableDurableQueue = true requires serviceBusSku = 'Premium' (got '${sb_sku:-Standard}')." >&2
       exit 1
@@ -87,10 +145,10 @@ if printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+enablePrivateNetworkin
 fi
 
 echo "[4/5] Compiling Bicep templates and parameter file..."
-az bicep build --file "$here/main.bicep" --stdout >/dev/null
-az bicep build --file "$here/modules/apim-integration.bicep" --stdout >/dev/null
-az bicep build --file "$here/modules/queue-alerts.bicep" --stdout >/dev/null
-az bicep build-params --file "$params" --stdout >/dev/null
+command az bicep build --file "$here/main.bicep" --stdout >/dev/null
+command az bicep build --file "$here/modules/apim-integration.bicep" --stdout >/dev/null
+command az bicep build --file "$here/modules/queue-alerts.bicep" --stdout >/dev/null
+command az bicep build-params --file "$params" --stdout >/dev/null
 
 if [[ "$skip_azure_checks" -eq 1 ]]; then
   echo "[5/5] Offline mode: skipping live Azure provider checks."
@@ -111,7 +169,7 @@ required_providers=(
   Microsoft.Storage
   Microsoft.Web
 )
-if ! printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+enableDurableQueue[[:space:]]*=[[:space:]]*false"; then
+if ! printf '%s\n' "$stripped" | grep -Eq "^[[:space:]]*param[[:space:]]+enableDurableQueue[[:space:]]*=[[:space:]]*false([[:space:]]|$)"; then
   required_providers+=(Microsoft.ServiceBus)
 fi
 missing=0
