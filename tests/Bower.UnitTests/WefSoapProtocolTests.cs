@@ -251,4 +251,43 @@ public sealed class WefSoapProtocolTests
         WindowsEventLogSourceConfiguration loaded = WindowsEventLogSourceConfigurationLoader.LoadFile(bomConfigPath);
         Assert.Single(loaded.Subscriptions);
     }
+
+    [Fact]
+    public void Parse_RejectsDuplicateEventsContainersMultipleInlineEventsUnpairedSurrogatesAndAllowsExactLimitWithBom()
+    {
+        // Duplicate <wl:Events> or mixed <wl:Events>/<w:Events> containers must fail closed instead of dropping events.
+        string singleEvent = $"<wl:Event>{System.Security.SecurityElement.Escape(SampleEventXml(4625, 301))}</wl:Event>";
+        string duplicateContainers = BuildEventsEnvelope([singleEvent]).Replace(
+            "</wl:Events>",
+            $"</wl:Events><w:Events>{singleEvent}</w:Events>",
+            StringComparison.Ordinal);
+        Assert.Equal(WefSoapFailures.SoapInvalid, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(duplicateContainers)).Code);
+
+        // Multiple inline <Event> elements inside one <wl:Event> wrapper must fail closed instead of dropping extras.
+        string doubleInline = $"<wl:Event>{SampleEventXml(4625, 302)}{SampleEventXml(4625, 303)}</wl:Event>";
+        string doubleInlineSoap = BuildEventsEnvelope([doubleInline]);
+        Assert.Equal(WefSoapFailures.SoapInvalid, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(doubleInlineSoap)).Code);
+
+        // Unpaired UTF-16 surrogates in SOAP XML fail closed with XmlInvalid instead of ArgumentException.
+        string surrogateSoap = BuildEventsEnvelope([]).Replace("dc01.corp.example", "dc01\uD800.corp.example", StringComparison.Ordinal);
+        Assert.Equal(WefSoapFailures.XmlInvalid, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(surrogateSoap)).Code);
+
+        // UTF-8 BOM-prefixed envelope whose XML payload is exactly MaximumEnvelopeBytes is accepted;
+        // 1 byte larger (with or without BOM) still fails with EnvelopeTooLarge.
+        string baseSoap = BuildEventsEnvelope([]);
+        int baseBytes = Encoding.UTF8.GetByteCount(baseSoap);
+        string paddedSoap = baseSoap + new string(' ', WefSoapLimits.MaximumEnvelopeBytes - baseBytes);
+        byte[] exactUtf8 = Encoding.UTF8.GetBytes(paddedSoap);
+        Assert.Equal(WefSoapLimits.MaximumEnvelopeBytes, exactUtf8.Length);
+
+        byte[] exactWithBom = [0xEF, 0xBB, 0xBF, .. exactUtf8];
+        WefSoapEnvelope parsedExact = WefSoapEnvelopeParser.Parse(exactWithBom);
+        Assert.Equal(WefSoapAction.Events, parsedExact.Action);
+
+        byte[] overByOneWithBom = [0xEF, 0xBB, 0xBF, .. exactUtf8, (byte)' '];
+        Assert.Equal(WefSoapFailures.EnvelopeTooLarge, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(overByOneWithBom)).Code);
+
+        byte[] overByOneWithoutBom = [.. exactUtf8, (byte)' '];
+        Assert.Equal(WefSoapFailures.EnvelopeTooLarge, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(overByOneWithoutBom)).Code);
+    }
 }

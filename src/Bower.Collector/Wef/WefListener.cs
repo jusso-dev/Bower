@@ -31,6 +31,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
     public const int MaximumConcurrentRequests = 16;
     public const string WsmanPath = "/wsman";
     public const string SubscriptionManagerPath = "/wsman/SubscriptionManager/WEC";
+    private const int MaximumWireEnvelopeBytes = WefSoapLimits.MaximumEnvelopeBytes + 3;
     private static readonly TimeSpan BodyReadTimeout = TimeSpan.FromSeconds(30);
 
     private readonly CollectorSettings settings;
@@ -86,7 +87,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.AddServerHeader = false;
-            options.Limits.MaxRequestBodySize = WefSoapLimits.MaximumEnvelopeBytes;
+            options.Limits.MaxRequestBodySize = MaximumWireEnvelopeBytes;
             options.Limits.MaxConcurrentConnections = 512;
             options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
             options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(60);
@@ -222,7 +223,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
                 return;
             }
 
-            if (context.Request.ContentLength > WefSoapLimits.MaximumEnvelopeBytes)
+            if (context.Request.ContentLength > MaximumWireEnvelopeBytes)
             {
                 await WriteSoapAsync(
                     context,
@@ -239,7 +240,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
                 {
                     body = await HttpGuardHelpers.ReadBoundedAsync(
                         context.Request.Body,
-                        WefSoapLimits.MaximumEnvelopeBytes,
+                        MaximumWireEnvelopeBytes,
                         readTimeout.Token);
                 }
                 catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)

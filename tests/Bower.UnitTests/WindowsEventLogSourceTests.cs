@@ -220,6 +220,19 @@ public sealed class WindowsEventLogSourceTests
             new string('m', WindowsEventRecord.MaximumValueLength + 1)))!;
         Assert.Null(noMessage["message"]);
 
+        // Rendered messages with unpaired UTF-16 surrogates are reversibly escaped before length bounding and JSON writing.
+        JsonNode escapedMessage = JsonNode.Parse(WindowsEventRecord.Build(
+            WindowsEventXml.Parse(xml),
+            Subscription,
+            "Failed logon for user\uD800name"))!;
+        Assert.Equal("Failed logon for user\uFFFDD800name", escapedMessage["message"]!.GetValue<string>());
+
+        JsonNode escapedOverflow = JsonNode.Parse(WindowsEventRecord.Build(
+            WindowsEventXml.Parse(xml),
+            Subscription,
+            new string('m', WindowsEventRecord.MaximumValueLength - 1) + "\uD800"))!;
+        Assert.Null(escapedOverflow["message"]);
+
         string wide = WindowsEventFixtures.Event(4, 1000, data: [.. Enumerable.Range(0, 60).Select(index => ($"f{index}", "v"))]);
         WindowsEventFormatException failure = Assert.Throws<WindowsEventFormatException>(
             () => WindowsEventRecord.Build(WindowsEventXml.Parse(wide), Subscription, null));

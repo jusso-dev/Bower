@@ -93,6 +93,11 @@ public static class WefSoapEnvelopeParser
 
     public static WefSoapEnvelope Parse(ReadOnlySpan<byte> utf8SoapXml)
     {
+        if (utf8SoapXml.Length >= 3 && utf8SoapXml[0] == 0xEF && utf8SoapXml[1] == 0xBB && utf8SoapXml[2] == 0xBF)
+        {
+            utf8SoapXml = utf8SoapXml[3..];
+        }
+
         if (utf8SoapXml.IsEmpty)
         {
             throw new WefSoapException(WefSoapFailures.XmlInvalid);
@@ -101,15 +106,6 @@ public static class WefSoapEnvelopeParser
         if (utf8SoapXml.Length > WefSoapLimits.MaximumEnvelopeBytes)
         {
             throw new WefSoapException(WefSoapFailures.EnvelopeTooLarge);
-        }
-
-        if (utf8SoapXml.Length >= 3 && utf8SoapXml[0] == 0xEF && utf8SoapXml[1] == 0xBB && utf8SoapXml[2] == 0xBF)
-        {
-            utf8SoapXml = utf8SoapXml[3..];
-            if (utf8SoapXml.IsEmpty)
-            {
-                throw new WefSoapException(WefSoapFailures.XmlInvalid);
-            }
         }
 
         string text;
@@ -152,7 +148,7 @@ public static class WefSoapEnvelopeParser
             };
             document = WindowsEventXml.LoadBoundedDocument(soapXml, settings, WindowsEventXml.MaximumXmlDepth);
         }
-        catch (XmlException)
+        catch (Exception exception) when (exception is XmlException or ArgumentException)
         {
             throw new WefSoapException(WefSoapFailures.XmlInvalid);
         }
@@ -210,7 +206,7 @@ public static class WefSoapEnvelopeParser
         List<string> rawEvents = [];
         if (action == WefSoapAction.Events)
         {
-            XElement? eventsContainer = body.Element(winLog + "Events") ?? body.Element(wsman + "Events");
+            XElement? eventsContainer = SingleOptional(body, WefSoapFailures.SoapInvalid, winLog + "Events", wsman + "Events");
             if (eventsContainer is null)
             {
                 throw new WefSoapException(WefSoapFailures.SoapInvalid);
@@ -230,9 +226,20 @@ public static class WefSoapEnvelopeParser
 
                 // MS-WSMV sends either an escaped <Event>...</Event> string inside wl:Event
                 // or an inline Windows Event XML element directly under Events.
-                XElement? inlineEvent = eventNode.Name == winEvent + "Event"
-                    ? eventNode
-                    : eventNode.Element(winEvent + "Event");
+                XElement? inlineEvent;
+                if (eventNode.Name == winEvent + "Event")
+                {
+                    inlineEvent = eventNode;
+                }
+                else
+                {
+                    inlineEvent = SingleOptional(eventNode, WefSoapFailures.SoapInvalid, winEvent + "Event");
+                    if (inlineEvent is not null && eventNode.Elements().Skip(1).Any())
+                    {
+                        throw new WefSoapException(WefSoapFailures.SoapInvalid);
+                    }
+                }
+
                 string rawXml = inlineEvent is not null
                     ? inlineEvent.ToString(SaveOptions.DisableFormatting)
                     : eventNode.Value.Trim();
@@ -375,7 +382,7 @@ public static class WefSoapEnvelopeParser
                 throw new WefSoapException(WefSoapFailures.BookmarkInvalid);
             }
         }
-        catch (XmlException)
+        catch (Exception exception) when (exception is XmlException or ArgumentException)
         {
             throw new WefSoapException(WefSoapFailures.BookmarkInvalid);
         }

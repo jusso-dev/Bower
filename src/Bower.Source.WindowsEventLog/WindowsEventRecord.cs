@@ -37,9 +37,10 @@ public static class WindowsEventRecord
         ];
         fields.AddRange(windowsEvent.Header);
         HashSet<string> names = new(fields.Select(field => field.Key), StringComparer.Ordinal);
-        if (message is { Length: > 0 and <= MaximumValueLength })
+        string? safeMessage = WindowsEventXml.EscapeUnpairedSurrogates(message);
+        if (safeMessage is { Length: > 0 and <= MaximumValueLength })
         {
-            fields.Add(new("message", message));
+            fields.Add(new("message", safeMessage));
             names.Add("message");
         }
 
