@@ -312,6 +312,20 @@ internal static partial class CliOptions
         return false;
     }
 
+    /// <summary>Returns true when <paramref name="value"/> contains any whitespace or control character.</summary>
+    public static bool ContainsControlOrWhitespaceCharacter(string value)
+    {
+        foreach (char character in value)
+        {
+            if (char.IsControl(character) || char.IsWhiteSpace(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Reads the ingest bearer token from BOWER_INGEST_TOKEN_FILE (bounded 4 KiB) or BOWER_INGEST_TOKEN.</summary>
     public static string? ReadIngestToken(Func<string, string?>? readEnvironment = null)
     {
@@ -325,9 +339,9 @@ internal static partial class CliOptions
                 return null;
             }
 
-            if (ContainsControlCharacter(trimmed))
+            if (ContainsControlOrWhitespaceCharacter(trimmed))
             {
-                throw new ArgumentException("BOWER_INGEST_TOKEN_FILE contains invalid control characters.");
+                throw new ArgumentException("BOWER_INGEST_TOKEN_FILE contains invalid whitespace or control characters.");
             }
 
             return trimmed;
@@ -340,9 +354,9 @@ internal static partial class CliOptions
         }
 
         string trimmedDirect = token.Trim();
-        if (ContainsControlCharacter(trimmedDirect))
+        if (ContainsControlOrWhitespaceCharacter(trimmedDirect))
         {
-            throw new ArgumentException("BOWER_INGEST_TOKEN contains invalid control characters.");
+            throw new ArgumentException("BOWER_INGEST_TOKEN contains invalid whitespace or control characters.");
         }
 
         return trimmedDirect;

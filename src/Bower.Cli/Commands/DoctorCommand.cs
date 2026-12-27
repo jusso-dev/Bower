@@ -402,7 +402,7 @@ internal static class DoctorCommand
             {
                 status = JsonNode.Parse(statusBody, documentOptions: new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false }) as JsonObject;
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException)
             {
                 warn("collector", "/v1/status returned unreadable JSON.");
                 return;
@@ -494,7 +494,7 @@ internal static class DoctorCommand
             string? policyHash = status["policy"] is JsonObject policy ? TryGetString(policy["hash"]) : null;
             pass("collector", $"Running policy bundle {policyHash ?? "unknown"}.");
         }
-        catch (HttpRequestException exception)
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
             fail("collector", $"Unreachable: {exception.Message}");
         }
@@ -523,7 +523,7 @@ internal static class DoctorCommand
                 ? TryGetString(obj["status"])
                 : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }
@@ -553,9 +553,9 @@ internal static class DoctorCommand
                     return null;
                 }
 
-                if (CliOptions.ContainsControlCharacter(trimmed))
+                if (CliOptions.ContainsControlOrWhitespaceCharacter(trimmed))
                 {
-                    warn("collector", $"{fileEnvName} contains invalid control characters.");
+                    warn("collector", $"{fileEnvName} contains invalid whitespace or control characters.");
                     return null;
                 }
 
@@ -580,9 +580,9 @@ internal static class DoctorCommand
         }
 
         string trimmedDirect = direct.Trim();
-        if (CliOptions.ContainsControlCharacter(trimmedDirect))
+        if (CliOptions.ContainsControlOrWhitespaceCharacter(trimmedDirect))
         {
-            warn("collector", $"{envName} contains invalid control characters.");
+            warn("collector", $"{envName} contains invalid whitespace or control characters.");
             return null;
         }
 

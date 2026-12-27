@@ -170,10 +170,22 @@ static async Task<int> EmitCanaryAsync(string[] args)
     }
 
     using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-    byte[]? responseBytes = await CliOptions.ReadBoundedWithTimeoutAsync(
-        response.Content, 256 * 1024, TimeSpan.FromSeconds(30));
+    byte[]? responseBytes = null;
+    try
+    {
+        responseBytes = await CliOptions.ReadBoundedWithTimeoutAsync(
+            response.Content, 256 * 1024, TimeSpan.FromSeconds(30));
+    }
+    catch (Exception exception) when (!response.IsSuccessStatusCode
+        && (exception is IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception)))
+    {
+        // Preserve non-2xx exit code if the error body stalls or resets.
+    }
+
     string result = responseBytes is null
-        ? "{\"error\":\"response-too-large\"}"
+        ? response.IsSuccessStatusCode
+            ? "{\"error\":\"response-too-large\"}"
+            : $"{{\"error\":\"http-{(int)response.StatusCode}\"}}"
         : CliOptions.DecodeUtf8WithoutBom(responseBytes);
     Console.WriteLine(result);
     return response.IsSuccessStatusCode ? 0 : 2;

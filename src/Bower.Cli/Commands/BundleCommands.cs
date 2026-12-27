@@ -321,9 +321,9 @@ internal static class BundleCommands
                 return null;
             }
 
-            if (CliOptions.ContainsControlCharacter(trimmed))
+            if (CliOptions.ContainsControlOrWhitespaceCharacter(trimmed))
             {
-                throw new ArgumentException($"{fileEnvName} contains invalid control characters.");
+                throw new ArgumentException($"{fileEnvName} contains invalid whitespace or control characters.");
             }
 
             return trimmed;
@@ -336,9 +336,9 @@ internal static class BundleCommands
         }
 
         string trimmedDirect = direct.Trim();
-        if (CliOptions.ContainsControlCharacter(trimmedDirect))
+        if (CliOptions.ContainsControlOrWhitespaceCharacter(trimmedDirect))
         {
-            throw new ArgumentException($"{envName} contains invalid control characters.");
+            throw new ArgumentException($"{envName} contains invalid whitespace or control characters.");
         }
 
         return trimmedDirect;

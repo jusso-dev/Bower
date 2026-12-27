@@ -133,8 +133,9 @@ internal static class QueueCommands
     /// <summary>bower queue dead-letters --database FILE [--max N]: metadata only.</summary>
     public static async Task<int> DeadLettersAsync(string[] args)
     {
+        int max = ParsePositiveMax(args, 100);
         SqliteEventStore store = await OpenAsync(args);
-        IReadOnlyList<DeadLetterRecord> records = await store.ListDeadLetteredAsync(CliOptions.Int(args, "--max", 100));
+        IReadOnlyList<DeadLetterRecord> records = await store.ListDeadLetteredAsync(max);
         Console.WriteLine(JsonSerializer.Serialize(records, CliJsonContext.Default.IReadOnlyListDeadLetterRecord));
         return 0;
     }
@@ -149,10 +150,19 @@ internal static class QueueCommands
             throw new ArgumentException("Choose what to replay with --code PREFIX or --event ID.");
         }
 
+        int max = ParsePositiveMax(args, 1000);
         SqliteEventStore store = await OpenAsync(args);
-        int replayed = await store.ReplayDeadLetteredAsync(code, events, CliOptions.Int(args, "--max", 1000));
+        int replayed = await store.ReplayDeadLetteredAsync(code, events, max);
         Console.WriteLine($"Returned {replayed} dead-lettered event(s) to the queue.");
         return 0;
+    }
+
+    internal static int ParsePositiveMax(string[] args, int fallback)
+    {
+        int max = CliOptions.Int(args, "--max", fallback);
+        return max is >= 1 and <= 100_000
+            ? max
+            : throw new ArgumentException("--max must be between 1 and 100000.");
     }
 
     /// <summary>bower queue verify --database FILE [--expect-head SEQUENCE:HASH]</summary>
@@ -240,9 +250,12 @@ internal static class TokenCommands
     public static int Generate(string[] args)
     {
         string? producer = CliOptions.Get(args, "--id");
-        if (producer is not null && (string.IsNullOrWhiteSpace(producer) || CliOptions.ContainsControlCharacter(producer)))
+        if (producer is not null
+            && (string.IsNullOrWhiteSpace(producer)
+                || producer.Length > 64
+                || CliOptions.ContainsControlOrWhitespaceCharacter(producer)))
         {
-            throw new ArgumentException("--id must be a non-empty producer identifier without control characters.");
+            throw new ArgumentException("--id must be 1 to 64 characters without whitespace or control characters.");
         }
 
         byte[] bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);

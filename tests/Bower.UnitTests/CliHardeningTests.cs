@@ -311,6 +311,10 @@ public sealed class CliHardeningTests
         ArgumentException envEx = Assert.Throws<ArgumentException>(
             () => CliOptions.ReadIngestToken(name => name == "BOWER_INGEST_TOKEN" ? "env-secret\0tail" : null));
         Assert.DoesNotContain("env-secret", envEx.Message, StringComparison.Ordinal);
+
+        ArgumentException spaceEx = Assert.Throws<ArgumentException>(
+            () => CliOptions.ReadIngestToken(name => name == "BOWER_INGEST_TOKEN" ? "env-secret with-space" : null));
+        Assert.DoesNotContain("env-secret", spaceEx.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -337,9 +341,64 @@ public sealed class CliHardeningTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("prod\r\ninjected")]
+    [InlineData("prod with space")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
     public void TokenCommands_Generate_RejectsInvalidProducerId(string producer)
     {
         Assert.Throws<ArgumentException>(() => TokenCommands.Generate(["--id", producer]));
+    }
+
+    [Fact]
+    public async Task QueueMaxBounds_DoctorDuplicateJsonAndIoErrors_AndTapBoundedLines_FailClosedCleanly()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        Assert.Equal(1, QueueCommands.ParsePositiveMax(["--max", "1"], 100));
+        Assert.Equal(100_000, QueueCommands.ParsePositiveMax(["--max", "100000"], 100));
+        Assert.Throws<ArgumentException>(() => QueueCommands.ParsePositiveMax(["--max", "0"], 100));
+        Assert.Throws<ArgumentException>(() => QueueCommands.ParsePositiveMax(["--max", "-5"], 100));
+        Assert.Throws<ArgumentException>(() => QueueCommands.ParsePositiveMax(["--max", "100001"], 100));
+
+        // Doctor handles duplicate JSON keys in /health and /v1/status without crashing, warns on whitespace token,
+        // and reports IOException body resets as Unreachable FAIL.
+        List<(string Status, string Area, string Detail)> checks = [];
+        using DuplicateKeyCollectorHandler dupHandler = new();
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            dupHandler,
+            name => name == "BOWER_INGEST_TOKEN" ? "tok en" : null);
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Detail.Contains("whitespace or control characters", StringComparison.Ordinal));
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Detail.Contains("/v1/status returned unreadable JSON.", StringComparison.Ordinal));
+
+        checks.Clear();
+        using BrokenBodyCollectorHandler ioHandler = new();
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            ioHandler,
+            _ => null);
+        Assert.Contains(checks, item => item.Status == "FAIL" && item.Detail.Contains("Unreachable:", StringComparison.Ordinal));
+
+        // Bounded SSE line reader preserves exact-limit CRLF/LF lines and rejects oversized lines.
+        using (StreamReader okReader = new(new MemoryStream(Encoding.UTF8.GetBytes("abc\r\n123\nxyz")), Encoding.UTF8))
+        {
+            Assert.Equal("abc", await TapAndTopCommands.ReadBoundedLineAsync(okReader, 3, ct));
+            Assert.Equal("123", await TapAndTopCommands.ReadBoundedLineAsync(okReader, 3, ct));
+            Assert.Equal("xyz", await TapAndTopCommands.ReadBoundedLineAsync(okReader, 3, ct));
+            Assert.Null(await TapAndTopCommands.ReadBoundedLineAsync(okReader, 3, ct));
+        }
+
+        using (StreamReader oversizedReader = new(new MemoryStream(Encoding.UTF8.GetBytes("abcd\n")), Encoding.UTF8))
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => TapAndTopCommands.ReadBoundedLineAsync(oversizedReader, 3, ct));
+        }
     }
 
     [Fact]
@@ -649,6 +708,45 @@ public sealed class CliHardeningTests
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         using X509Certificate2 cert = request.CreateSelfSigned(notBefore, notAfter);
         return cert.ExportCertificatePem();
+    }
+
+    private sealed class DuplicateKeyCollectorHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string body = request.RequestUri!.AbsolutePath.EndsWith("/health", StringComparison.Ordinal)
+                ? """{"status":"healthy","status":"degraded"}"""
+                : """{"intakePaused":false,"intakePaused":true}""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
+    private sealed class BrokenBodyCollectorHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new BrokenStream())
+            });
+
+        private sealed class BrokenStream : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new IOException("reset");
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+                ValueTask.FromException<int>(new IOException("reset"));
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
     }
 
     private sealed class StubStatusHandler(string statusJson) : HttpMessageHandler

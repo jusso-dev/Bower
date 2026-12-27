@@ -16,6 +16,8 @@ namespace Bower.Cli.Commands;
 internal static class TapAndTopCommands
 {
     public const string DefaultCollector = "http://127.0.0.1:4319";
+    internal const int MaximumSseLineChars = 256 * 1024;
+    private static readonly TimeSpan TapHeaderTimeout = TimeSpan.FromSeconds(30);
 
     public static async Task<int> TapAsync(string[] args)
     {
@@ -46,7 +48,8 @@ internal static class TapAndTopCommands
         using HttpRequestMessage request = new(HttpMethod.Get, "v1/tap?" + string.Join('&', query));
         Authorize(request);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using CancellationTokenSource headerCts = new(TapHeaderTimeout);
+        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
         if (!response.IsSuccessStatusCode)
         {
             return Fail(TapRefusal(response.StatusCode, await ErrorCodeAsync(response)));
@@ -55,7 +58,7 @@ internal static class TapAndTopCommands
         await using Stream body = await response.Content.ReadAsStreamAsync();
         using StreamReader reader = new(body, Encoding.UTF8);
         string? eventName = null;
-        while (await reader.ReadLineAsync() is { } line)
+        while (await ReadBoundedLineAsync(reader, MaximumSseLineChars) is { } line)
         {
             if (line.StartsWith("event: ", StringComparison.Ordinal))
             {
@@ -229,6 +232,43 @@ internal static class TapAndTopCommands
 
         return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out result)
             && result >= minimum && result <= maximum;
+    }
+
+    internal static async Task<string?> ReadBoundedLineAsync(
+        StreamReader reader,
+        int maximumChars,
+        CancellationToken cancellationToken = default)
+    {
+        StringBuilder line = new();
+        char[] single = new char[1];
+        bool sawAny = false;
+        while (true)
+        {
+            int read = await reader.ReadAsync(single.AsMemory(0, 1), cancellationToken);
+            if (read == 0)
+            {
+                return sawAny ? line.ToString() : null;
+            }
+
+            sawAny = true;
+            char ch = single[0];
+            if (ch == '\n')
+            {
+                if (line.Length > 0 && line[^1] == '\r')
+                {
+                    line.Length--;
+                }
+
+                return line.ToString();
+            }
+
+            if (line.Length > maximumChars || (line.Length == maximumChars && ch != '\r'))
+            {
+                throw new InvalidDataException($"Tap stream line exceeded the {maximumChars}-character limit.");
+            }
+
+            line.Append(ch);
+        }
     }
 
     private static int Fail(string message)
