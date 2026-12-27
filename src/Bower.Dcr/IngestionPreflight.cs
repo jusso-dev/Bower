@@ -74,7 +74,8 @@ public static class IngestionPreflight
             JsonValueKind kind = member.Kind;
             bool typeOk = column.Type switch
             {
-                "string" => kind == JsonValueKind.String,
+                "string" => kind == JsonValueKind.String
+                    && TryReadString(utf8Record.Slice(member.Start, member.Length), out _),
                 "datetime" => kind == JsonValueKind.String
                     && TryReadString(utf8Record.Slice(member.Start, member.Length), out string? timestamp)
                     && DateTimeOffset.TryParse(

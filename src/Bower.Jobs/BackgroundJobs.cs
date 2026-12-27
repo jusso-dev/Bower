@@ -38,9 +38,9 @@ public static class BackgroundJobServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
-        if (serverName.Length > 128 || serverName.Any(char.IsControl))
+        if (serverName.Length > 128 || serverName.Any(char.IsControl) || ContainsUnpairedSurrogate(serverName))
         {
-            throw new ArgumentException("Server name must be at most 128 non-control characters.", nameof(serverName));
+            throw new ArgumentException("Server name must be at most 128 non-control characters without unpaired surrogates.", nameof(serverName));
         }
 
         ArgumentOutOfRangeException.ThrowIfLessThan(workerCount, 1);
@@ -51,6 +51,29 @@ public static class BackgroundJobServiceCollectionExtensions
         services.AddSingleton<BackgroundJobCatalog>();
         services.AddHostedService<RecurringJobScheduler>();
         return services;
+    }
+
+    internal static bool ContainsUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 
@@ -86,9 +109,9 @@ public sealed class RecurringJobRegistry(TimeProvider? clock = null)
         where TJob : notnull
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        if (id.Length > 128 || id.Any(char.IsControl))
+        if (id.Length > 128 || id.Any(char.IsControl) || BackgroundJobServiceCollectionExtensions.ContainsUnpairedSurrogate(id))
         {
-            throw new ArgumentException("Job id must be at most 128 non-control characters.", nameof(id));
+            throw new ArgumentException("Job id must be at most 128 non-control characters without unpaired surrogates.", nameof(id));
         }
 
         ArgumentNullException.ThrowIfNull(run);
@@ -286,9 +309,9 @@ internal sealed partial class RecurringJobScheduler : BackgroundService
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.ServerName, nameof(options));
-        if (options.ServerName.Length > 128 || options.ServerName.Any(char.IsControl))
+        if (options.ServerName.Length > 128 || options.ServerName.Any(char.IsControl) || BackgroundJobServiceCollectionExtensions.ContainsUnpairedSurrogate(options.ServerName))
         {
-            throw new ArgumentException("Server name must be at most 128 non-control characters.", nameof(options));
+            throw new ArgumentException("Server name must be at most 128 non-control characters without unpaired surrogates.", nameof(options));
         }
 
         ArgumentOutOfRangeException.ThrowIfLessThan(options.WorkerCount, 1, nameof(options));

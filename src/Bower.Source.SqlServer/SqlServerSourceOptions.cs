@@ -87,9 +87,9 @@ public sealed partial record SqlServerSourceOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(Table);
         ArgumentNullException.ThrowIfNull(Columns);
 
-        if (SourceId.Length > 128 || SourceId.Any(char.IsControl))
+        if (SourceId.Length > 128 || SourceId.Any(char.IsControl) || ContainsUnpairedSurrogate(SourceId))
         {
-            throw new ArgumentException("Source identifier must be at most 128 non-control characters.");
+            throw new ArgumentException("Source identifier must be at most 128 non-control characters without unpaired surrogates.");
         }
 
         if (!Enum.IsDefined(CursorKind))
@@ -217,6 +217,29 @@ public sealed partial record SqlServerSourceOptions
                 "SQL identifiers must start with a letter or underscore and contain only letters, numbers or underscores.",
                 name);
         }
+    }
+
+    private static bool ContainsUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     [GeneratedRegex(

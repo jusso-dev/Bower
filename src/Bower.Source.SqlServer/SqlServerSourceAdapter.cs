@@ -306,9 +306,9 @@ public sealed class SqlServerSourceAdapter
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(value) || Encoding.UTF8.GetByteCount(value) > MaximumCursorBytes)
+            if (string.IsNullOrWhiteSpace(value))
             {
-                throw new JsonException("Cursor payload is empty or exceeds maximum size.");
+                throw new JsonException("Cursor payload is empty.");
             }
 
             if (value[0] == '\uFEFF')
@@ -318,6 +318,11 @@ public sealed class SqlServerSourceAdapter
                 {
                     throw new JsonException("Cursor payload is empty.");
                 }
+            }
+
+            if (Encoding.UTF8.GetByteCount(value) > MaximumCursorBytes)
+            {
+                throw new JsonException("Cursor payload exceeds maximum size.");
             }
 
             SqlServerSourceCursor cursor =

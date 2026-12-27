@@ -79,9 +79,20 @@ public sealed class ProducerAuthorization
         }
     }
 
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private void Load(string json)
     {
-        using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
+        try
+        {
+            _ = StrictUtf8.GetByteCount(json);
+        }
+        catch (System.Text.EncoderFallbackException exception)
+        {
+            throw new FormatException("Producer scopes document contains invalid UTF-16 surrogates.", exception);
+        }
+
+        using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 8 });
         if (document.RootElement.GetArrayLength() > 4096)
         {
             throw new FormatException();

@@ -31,9 +31,14 @@ public sealed class BowerOptions
             || Application.Environment.Any(char.IsControl)
             || (Application.Version is not null && Application.Version.Any(char.IsControl))
             || (Application.Instance is not null && Application.Instance.Any(char.IsControl))
-            || (Application.TenantId is not null && Application.TenantId.Any(char.IsControl)))
+            || (Application.TenantId is not null && Application.TenantId.Any(char.IsControl))
+            || ContainsUnpairedSurrogate(Application.Name)
+            || ContainsUnpairedSurrogate(Application.Environment)
+            || ContainsUnpairedSurrogate(Application.Version)
+            || ContainsUnpairedSurrogate(Application.Instance)
+            || ContainsUnpairedSurrogate(Application.TenantId))
         {
-            throw new ArgumentException("Application metadata fields must be at most 256 characters and must not contain control characters.");
+            throw new ArgumentException("Application metadata fields must be at most 256 characters and must not contain control or unpaired surrogate characters.");
         }
         if (BufferCapacity is < 1 or > 1_000_000)
         {
@@ -54,6 +59,7 @@ public sealed class BowerOptions
         if (string.IsNullOrWhiteSpace(LocalCollector.Endpoint)
             || LocalCollector.Endpoint.Length > 2048
             || LocalCollector.Endpoint.Any(char.IsControl)
+            || ContainsUnpairedSurrogate(LocalCollector.Endpoint)
             || !Uri.TryCreate(LocalCollector.Endpoint.Trim(), UriKind.Absolute, out Uri? endpoint)
             || endpoint.Scheme is not ("http" or "https")
             || string.IsNullOrWhiteSpace(endpoint.Host))
@@ -84,6 +90,34 @@ public sealed class BowerOptions
             throw new ArgumentException(
                 "An ingest token requires an HTTPS collector endpoint unless it is loopback.");
         }
+    }
+
+    private static bool ContainsUnpairedSurrogate(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 
