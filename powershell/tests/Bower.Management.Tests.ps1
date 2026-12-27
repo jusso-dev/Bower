@@ -494,16 +494,36 @@ Describe 'Management input validation hardening' {
         { InModuleScope Bower.Management { Assert-BowerReason -Reason "Approved`nwith control" } } | Should -Throw '*control characters*'
     }
 
-    It 'rejects double-encoded dot segments, percent-encoded control chars, and invalid UTF-8 profile files' {
+    It 'rejects multi-encoded dot segments, backslashes, double slashes, percent-encoded control chars, and invalid UTF-8 profile files' {
         Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ objectId = 'oid-1'; displayName = 'Alex'; roles = @() } }
         Connect-TestManagement
         { Invoke-BowerManagementRequest -Method GET -Path '/collectors/%252e%252e/audit' } | Should -Throw '*dot segments*'
+        { Invoke-BowerManagementRequest -Method GET -Path '/collectors/%25252e%25252e/audit' } | Should -Throw '*dot segments*'
+        { Invoke-BowerManagementRequest -Method GET -Path '/collectors/%5caudit' } | Should -Throw '*backslashes*'
+        { Invoke-BowerManagementRequest -Method GET -Path '//audit' } | Should -Throw '*empty segments*'
+        { Invoke-BowerManagementRequest -Method GET -Path '/collectors//audit' } | Should -Throw '*empty segments*'
         { Invoke-BowerManagementRequest -Method GET -Path '/collectors/web%0a-01' } | Should -Throw '*control characters*'
         { Invoke-BowerManagementRequest -Method GET -Path '/collectors/web%00-01' } | Should -Throw '*control characters*'
 
         $invalidUtf8 = Join-Path $TestDrive 'invalid-utf8-profile.yaml'
         [System.IO.File]::WriteAllBytes($invalidUtf8, [byte[]]@(0xFF, 0xFE, 0xFD))
         { Submit-BowerPrivacyProfile -Path $invalidUtf8 -ChangeSummary 'Invalid UTF-8 test' -Confirm:$false -ErrorAction Stop } | Should -Throw
+        Disconnect-BowerManagement
+    }
+
+    It 'bypasses HTTP proxy for loopback management endpoints and keeps proxy support for remote HTTPS' {
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ objectId = 'oid-1'; displayName = 'Alex'; roles = @() } }
+        $token = New-TestSecureString 'loopback-mgmt-token'
+        Connect-BowerManagement -Endpoint 'http://127.0.0.1:4320' -AccessToken $token | Out-Null
+        Should -Invoke -ModuleName Bower.Management Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $NoProxy -eq $true -and $AllowUnencryptedAuthentication -eq $true
+        }
+        Disconnect-BowerManagement
+
+        Connect-BowerManagement -Endpoint 'https://bower-api.example.test' -AccessToken $token | Out-Null
+        Should -Invoke -ModuleName Bower.Management Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            -not $NoProxy -and $Uri.Host -eq 'bower-api.example.test'
+        }
         Disconnect-BowerManagement
     }
 

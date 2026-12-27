@@ -161,14 +161,23 @@ Describe 'Send-BowerSecurityEvent to a collector' {
             $Authentication -eq 'Bearer' -and $Token -is [securestring] -and
             (ConvertFrom-TestSecureString $Token) -eq $script:PlainToken -and
             $null -eq $Headers -and -not $AllowUnencryptedAuthentication -and
+            -not $NoProxy -and
             $MaximumRedirection -eq 0 -and
             $Uri.AbsoluteUri -eq 'https://collector.example.test/v1/events'
         }
     }
 
-    It 'allows unencrypted bearer authentication only for loopback http' {
+    It 'allows unencrypted bearer authentication and bypasses proxy for loopback endpoints' {
         New-TestEvent | Send-BowerSecurityEvent -Uri http://localhost:4319 -Token $script:ProducerToken | Out-Null
-        Should -Invoke -ModuleName Bower.Events Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $AllowUnencryptedAuthentication -eq $true }
+        Should -Invoke -ModuleName Bower.Events Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $AllowUnencryptedAuthentication -eq $true -and $NoProxy -eq $true
+        }
+
+        New-TestEvent | Send-BowerSecurityEvent -Uri https://127.0.0.1:4319 -Token $script:ProducerToken | Out-Null
+        Should -Invoke -ModuleName Bower.Events Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            -not $AllowUnencryptedAuthentication -and $NoProxy -eq $true -and
+            $Uri.AbsoluteUri -eq 'https://127.0.0.1:4319/v1/events'
+        }
     }
 
     It 'never writes the token to verbose, debug, warning or output streams' {

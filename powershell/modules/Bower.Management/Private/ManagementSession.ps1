@@ -92,13 +92,22 @@ function Invoke-BowerManagementApi {
             [System.InvalidOperationException]::new('Not connected to Bower management. Run Connect-BowerManagement first.'),
             'BowerManagementNotConnected', 'ConnectionError', $null)
     }
-    $decodedOnce = [uri]::UnescapeDataString($Path)
-    $decodedTwice = [uri]::UnescapeDataString($decodedOnce)
-    if ($Path -match '(^|/)\.\.?(/|$)' -or $decodedOnce -match '(^|[\\/])\.\.?([\\/]|$)' -or $decodedTwice -match '(^|[\\/])\.\.?([\\/]|$)') {
-        throw [System.ArgumentException]::new('Path must not contain dot segments.')
-    }
-    if ($decodedOnce -match '[\x00-\x1F\x7F-\x9F]' -or $decodedTwice -match '[\x00-\x1F\x7F-\x9F]') {
-        throw [System.ArgumentException]::new('Path must not contain control characters.')
+    $candidate = $Path
+    for ($pass = 0; $pass -le 4; $pass++) {
+        if ($candidate -match '(^|[\\/])\.\.?([\\/]|$)') {
+            throw [System.ArgumentException]::new('Path must not contain dot segments.')
+        }
+        if ($candidate -match '[\x00-\x1F\x7F-\x9F]') {
+            throw [System.ArgumentException]::new('Path must not contain control characters.')
+        }
+        if ($candidate -match '//' -or $candidate -match '\\') {
+            throw [System.ArgumentException]::new('Path must not contain empty segments or backslashes.')
+        }
+        $next = [uri]::UnescapeDataString($candidate)
+        if ($next -ceq $candidate) {
+            break
+        }
+        $candidate = $next
     }
 
     $builder = [System.UriBuilder]::new($connection.Endpoint)

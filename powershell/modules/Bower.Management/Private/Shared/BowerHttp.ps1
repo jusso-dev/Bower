@@ -325,6 +325,9 @@ function Invoke-BowerHttpRequest {
             Verbose            = $false
             Debug              = $false
         }
+        if ($Uri.Scheme -ne 'https' -or (Test-BowerLoopbackUri -Uri $Uri)) {
+            $request.NoProxy = $true
+        }
         if ($null -ne $Body) {
             $request.Body = $Body
             $request.ContentType = $ContentType
