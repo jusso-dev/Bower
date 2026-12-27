@@ -472,6 +472,7 @@ function DestinationBody({
             name="workspaceId"
             type="text"
             required
+            disabled={save.busy}
             autoComplete="off"
             spellCheck={false}
             defaultValue={destination?.workspaceId ?? ""}
@@ -485,6 +486,7 @@ function DestinationBody({
             id="setup-workspace-resource-id"
             name="workspaceResourceId"
             type="text"
+            disabled={save.busy}
             autoComplete="off"
             spellCheck={false}
             defaultValue={destination?.workspaceResourceId ?? ""}
@@ -498,6 +500,7 @@ function DestinationBody({
             id="setup-dcr-resource-id"
             name="dcrResourceId"
             type="text"
+            disabled={save.busy}
             autoComplete="off"
             spellCheck={false}
             defaultValue={destination?.dcrResourceId ?? ""}
@@ -511,6 +514,7 @@ function DestinationBody({
             id="setup-table"
             name="table"
             type="text"
+            disabled={save.busy}
             autoComplete="off"
             spellCheck={false}
             defaultValue={destination?.table ?? "BowerSecurity_CL"}
@@ -620,7 +624,7 @@ function ProbeBody({ status, onChanged }: { status: SetupStatus; onChanged: () =
       }}
     >
       <ActionError error={save.error} />
-      <fieldset className="choice-list">
+      <fieldset className="choice-list" disabled={save.busy}>
         <legend>Test to run</legend>
         {status.probeOptions.map((option) => (
           <label key={option.profile} className="choice-list__item">

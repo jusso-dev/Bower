@@ -403,9 +403,12 @@ describe("EndpointControlsPage", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(reasonInput.getAttribute("aria-invalid")).toBeNull();
 
-    // Unmount while revoke POST is still in flight; resolving afterwards must not throw.
+    // Lock form inputs while revoke POST is in flight, and guard state on unmount.
     fireEvent.click(revokeButton);
-    await waitFor(() => expect(resolveRevoke).toBeTypeOf("function"));
+    await waitFor(() => {
+      expect(resolveRevoke).toBeTypeOf("function");
+      expect((reasonInput as HTMLInputElement).disabled).toBe(true);
+    });
     view.unmount();
     resolveRevoke(json({ id: "scope-1", status: "Revoked" }));
     await Promise.resolve();

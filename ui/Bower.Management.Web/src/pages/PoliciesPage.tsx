@@ -282,7 +282,7 @@ export function PoliciesPage() {
         </div>
       )}
       {error && (
-        <div className="alert alert--danger" role="alert">
+        <div id="policy-editor-error" className="alert alert--danger" role="alert">
           {error}
         </div>
       )}
@@ -339,6 +339,9 @@ export function PoliciesPage() {
                     id="policy-id"
                     type="text"
                     required
+                    disabled={busy}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? "policy-editor-error" : undefined}
                     value={form.id}
                     onChange={(event) => updateForm({ ...form, id: event.target.value })}
                   />
@@ -348,6 +351,9 @@ export function PoliciesPage() {
                     id="policy-version"
                     type="text"
                     required
+                    disabled={busy}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? "policy-editor-error" : undefined}
                     value={form.version}
                     onChange={(event) => updateForm({ ...form, version: event.target.value })}
                   />
@@ -357,6 +363,9 @@ export function PoliciesPage() {
                     id="policy-event-types"
                     type="text"
                     required
+                    disabled={busy}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? "policy-editor-error" : undefined}
                     value={form.eventTypes.join(", ")}
                     onChange={(event) =>
                       updateForm({
@@ -372,6 +381,7 @@ export function PoliciesPage() {
                   <label htmlFor="policy-action">Decision action</label>
                   <select
                     id="policy-action"
+                    disabled={busy}
                     value={form.action}
                     onChange={(event) => updateAction(event.target.value)}
                   >
@@ -388,6 +398,7 @@ export function PoliciesPage() {
                     type="number"
                     min={0}
                     max={100}
+                    disabled={busy}
                     value={form.minimumValueScore}
                     onChange={(event) =>
                       updateForm({
@@ -400,6 +411,7 @@ export function PoliciesPage() {
                   <label>
                     <input
                       type="checkbox"
+                      disabled={busy}
                       checked={form.suppression?.enabled ?? false}
                       onChange={(event) =>
                         updateForm({
@@ -422,7 +434,7 @@ export function PoliciesPage() {
                   </label>
 
                   {form.suppression?.enabled && (
-                    <fieldset className="privacy-field-rule">
+                    <fieldset className="privacy-field-rule" disabled={busy}>
                       <legend>Suppression &amp; aggregation window</legend>
                       <label htmlFor="policy-key-fields">Group by fields (comma-separated, max 5)</label>
                       <input

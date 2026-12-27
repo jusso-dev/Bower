@@ -51,6 +51,7 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
   useEffect(() => {
     let active = true;
     setBusy("load");
+    setResult(null);
     setError(null);
     api<Result>("/api/privacy-profiles/form", {
       method: "POST", body: JSON.stringify({ content: initialContent, form: null })
@@ -110,7 +111,7 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
     <div className="section-heading"><h2 id="guided-privacy-title">Choose what to protect</h2><span>{basedOn ?? "New privacy profile"}</span></div>
     <div className="sheet-body">
       <p>Choose an action for each field. Existing detector settings and advanced rules are preserved. Another person must approve the new version before it can be assigned.</p>
-      {error && <div className="alert alert--danger" role="alert">{error}</div>}
+      {error && <div id="guided-privacy-error" className="alert alert--danger" role="alert">{error}</div>}
       {busy === "load" && <p role="status">Opening profile…</p>}
       {!form && busy !== "load" && <button className="button button--secondary" type="button" onClick={() => setRetry(value => value + 1)}>Retry opening profile</button>}
       {form && <form className="parser-form" onSubmit={event => { event.preventDefault(); void check(); }}>
@@ -158,7 +159,19 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
         <details><summary>Generated YAML</summary><pre className="code-block" tabIndex={0}>{result.content}</pre><CopyButton label="Copy generated YAML" text={result.content} /></details>
         <form className="parser-form section-gap" onSubmit={event => { event.preventDefault(); void submit(); }}>
           <label htmlFor="privacy-guided-summary">Why this change is needed</label>
-          <textarea id="privacy-guided-summary" required maxLength={500} value={summary} disabled={busy === "submit"} onChange={event => setSummary(event.target.value)} />
+          <textarea
+            id="privacy-guided-summary"
+            required
+            maxLength={500}
+            value={summary}
+            disabled={busy === "submit"}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "guided-privacy-error" : undefined}
+            onChange={event => {
+              setSummary(event.target.value);
+              if (error) setError(null);
+            }}
+          />
           <button className="button button--primary" type="submit" disabled={busy !== null || !result.validation.valid || !result.preview.valid || !summary.trim()}>{busy === "submit" ? "Submitting…" : "Ask another person to approve"}</button>
         </form>
       </section>}

@@ -497,6 +497,12 @@ describe("Privacy profiles page", () => {
     const body = { versionId: approvedSummary.id, reason: "Roll out" };
     expect(postsTo(fetchMock, "/api/collectors/finance-prod-01/privacy-profile")).toEqual([body]);
     expect(postsTo(fetchMock, "/api/collectors/claims-prod-03/privacy-profile")).toEqual([body]);
+
+    // Switching to another version clears stale per-collector assignment results.
+    fireEvent.click(screen.getByRole("button", { name: "1.1.0" }));
+    await screen.findByRole("heading", { name: "contoso-hr@1.1.0" });
+    expect(screen.queryByText("Assignment results")).toBeNull();
+    expect(screen.queryByText(/Collector cannot be assigned\./)).toBeNull();
   });
 
   it("clears an assignment with a reason for administrators only", async () => {

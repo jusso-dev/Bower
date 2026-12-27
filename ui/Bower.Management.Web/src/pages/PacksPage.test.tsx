@@ -401,12 +401,61 @@ describe("PacksPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install to group" }));
     fireEvent.submit(screen.getByRole("button", { name: "Submit for approval" }).closest("form")!);
     expect(await screen.findByText(/Enter a short reason before submitting for approval\./)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Reason for change"), { target: { value: "Approved rollout" } });
+    const reasonBox = screen.getByLabelText("Reason for change") as HTMLTextAreaElement;
+    expect(reasonBox.getAttribute("aria-invalid")).toBe("true");
+    expect(reasonBox.getAttribute("aria-describedby")).toBe("packs-error");
+    fireEvent.change(reasonBox, { target: { value: "Approved rollout" } });
     expect(screen.queryByText(/Enter a short reason before submitting for approval\./)).toBeNull();
-    fireEvent.change(screen.getByLabelText("Reason for change"), { target: { value: "   " } });
+    expect(reasonBox.getAttribute("aria-invalid")).toBeNull();
+    fireEvent.change(reasonBox, { target: { value: "   " } });
     fireEvent.submit(screen.getByRole("button", { name: "Submit for approval" }).closest("form")!);
     expect(await screen.findByText(/Enter a short reason before submitting for approval\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByText(/Enter a short reason before submitting for approval\./)).toBeNull();
+  });
+
+  it("disables the install reason textarea while submitting a pack install request", async () => {
+    let resolvePost!: (response: Response) => void;
+    fetchMock.mockImplementation((input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/packs")) {
+        return Promise.resolve(new Response(JSON.stringify(galleryFixture), { status: 200 }));
+      }
+      if (url.endsWith("/api/packs/install-requests") && init?.method === "POST") {
+        return new Promise<Response>((resolve) => {
+          resolvePost = resolve;
+        });
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider
+            data={{
+              objectId: "op-1",
+              displayName: "Alex Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: false
+            }}
+            loading={false}
+            error={null}
+            reload={() => {}}
+          >
+            <PacksPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Install to group" }));
+    const reasonBox = screen.getByLabelText("Reason for change") as HTMLTextAreaElement;
+    fireEvent.change(reasonBox, { target: { value: "Change BWR-404" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+
+    await waitFor(() => expect(reasonBox.disabled).toBe(true));
+    resolvePost(new Response(JSON.stringify({ error: "Temporarily busy" }), { status: 503 }));
+    await waitFor(() => expect(reasonBox.disabled).toBe(false));
   });
 });

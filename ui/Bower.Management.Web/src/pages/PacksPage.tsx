@@ -139,7 +139,7 @@ export function PacksPage() {
         </div>
       )}
       {error && (
-        <div className="alert alert--danger" role="alert">
+        <div id="packs-error" className="alert alert--danger" role="alert">
           {error}
         </div>
       )}
@@ -320,6 +320,9 @@ export function PacksPage() {
                                   value={reason}
                                   maxLength={500}
                                   required
+                                  disabled={busy}
+                                  aria-invalid={error ? true : undefined}
+                                  aria-describedby={error ? "packs-error" : undefined}
                                   placeholder="Example: enable SSH gateway monitoring for production Linux hosts"
                                   onChange={(event) => {
                                     setReason(event.target.value);

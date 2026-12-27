@@ -500,6 +500,7 @@ function SourceSetupWizard({
                   value={reason}
                   maxLength={500}
                   required
+                  disabled={busy || !canOperate}
                   aria-invalid={error ? true : undefined}
                   aria-describedby={error ? "source-reason-help source-wizard-error" : "source-reason-help"}
                   placeholder="Example: SSH sign-in failures from the edge gateway, change BWR-210"

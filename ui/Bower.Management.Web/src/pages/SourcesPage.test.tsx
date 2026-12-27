@@ -637,6 +637,40 @@ describe("Sources page", () => {
     fireEvent.click(screen.getByRole("button", { name: /Step 3: Review and preview/i }));
     expect(screen.queryByText("Enter a reason before asking for approval.")).toBeNull();
   });
+
+  it("disables the approval reason textarea while a source setup request is submitting", async () => {
+    let resolveSubmit!: (response: Response) => void;
+    stub({ plans: [validPlan] });
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/sources/requests" && init?.method === "POST") {
+        return new Promise<Response>((resolve) => {
+          resolveSubmit = resolve;
+        });
+      }
+      return baseFetch(input, init);
+    }));
+    renderAt("/sources");
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Syslog/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const settingsStep = await screen.findByRole("region", { name: "Fill in the settings" });
+    fireEvent.change(within(settingsStep).getByLabelText("Collector"), { target: { value: "edge-01" } });
+    fireEvent.click(within(settingsStep).getByRole("button", { name: "Check settings" }));
+
+    const reviewStep = await screen.findByRole("region", { name: "Review and preview" });
+    fireEvent.click(within(reviewStep).getByRole("button", { name: "Continue" }));
+
+    const approvalStep = await screen.findByRole("region", { name: "Ask for approval" });
+    const reasonBox = within(approvalStep).getByLabelText("Why this source is needed") as HTMLTextAreaElement;
+    fireEvent.change(reasonBox, { target: { value: "Change BWR-301" } });
+    fireEvent.click(within(approvalStep).getByRole("button", { name: "Ask for approval" }));
+
+    await waitFor(() => expect(reasonBox.disabled).toBe(true));
+    resolveSubmit(json({ error: "Temporarily unavailable." }, 503));
+    await waitFor(() => expect(reasonBox.disabled).toBe(false));
+  });
 });
 
 describe("Source setup approvals", () => {

@@ -207,6 +207,8 @@ describe("PoliciesPage", () => {
     expect(
       await screen.findByText("Enter a policy ID, version, and at least one event type before checking.")
     ).toBeTruthy();
+    expect(policyIdInput.getAttribute("aria-invalid")).toBe("true");
+    expect(policyIdInput.getAttribute("aria-describedby")).toBe("policy-editor-error");
     expect(formPosts).toBe(1);
 
     // Fixing the invalid field clears the stale validation alert immediately.
@@ -305,13 +307,22 @@ describe("PoliciesPage", () => {
     );
 
     const templateSelect = (await screen.findByLabelText("Start from policy template")) as HTMLSelectElement;
-    await screen.findByLabelText("Policy ID");
+    const policyIdInput = (await screen.findByLabelText("Policy ID")) as HTMLInputElement;
+    const actionSelect = screen.getByLabelText("Decision action") as HTMLSelectElement;
     expect(screen.getByLabelText("Redacted sample event").textContent).toContain('"eventType": "authentication_failure"');
 
     fireEvent.click(screen.getByRole("button", { name: "Preview & diff" }));
-    await waitFor(() => expect(templateSelect.disabled).toBe(true));
+    await waitFor(() => {
+      expect(templateSelect.disabled).toBe(true);
+      expect(policyIdInput.disabled).toBe(true);
+      expect(actionSelect.disabled).toBe(true);
+    });
 
     resolvePreview(new Response("", { status: 200 }));
-    await waitFor(() => expect(templateSelect.disabled).toBe(false));
+    await waitFor(() => {
+      expect(templateSelect.disabled).toBe(false);
+      expect(policyIdInput.disabled).toBe(false);
+      expect(actionSelect.disabled).toBe(false);
+    });
   });
 });

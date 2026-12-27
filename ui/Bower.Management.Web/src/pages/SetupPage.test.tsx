@@ -400,6 +400,45 @@ describe("Setup page", () => {
     const nav = screen.getByRole("navigation", { name: "Setup steps" });
     expect(within(nav).getByRole("button", { name: /Step 1: Sign in/ }).getAttribute("aria-current")).toBe("step");
   });
+
+  it("disables destination inputs while saving the Sentinel destination", async () => {
+    let resolveSave!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        const method = init?.method ?? "GET";
+        if (path === "/api/access/me") {
+          return Promise.resolve(json({ objectId: "oid", displayName: "Alex", roles: ["Bower.Administrator"], developmentAuthentication: false }));
+        }
+        if (path === "/api/setup" && method === "GET") {
+          return Promise.resolve(json(baseStatus));
+        }
+        if (path === "/api/setup/destination" && method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveSave = resolve;
+          });
+        }
+        return Promise.resolve(json({ error: `Unexpected ${method} ${path}` }, 500));
+      })
+    );
+    renderSetup();
+
+    const workspaceInput = (await screen.findByLabelText("Workspace ID")) as HTMLInputElement;
+    const tableInput = screen.getByLabelText("Table") as HTMLInputElement;
+    fireEvent.change(workspaceInput, { target: { value: "6f1c2b9e-3d4a-4e5f-8a7b-9c0d1e2f3a4b" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save destination" }));
+
+    await waitFor(() => {
+      expect(workspaceInput.disabled).toBe(true);
+      expect(tableInput.disabled).toBe(true);
+    });
+    resolveSave(json({ error: "Try again" }, 503));
+    await waitFor(() => {
+      expect(workspaceInput.disabled).toBe(false);
+      expect(tableInput.disabled).toBe(false);
+    });
+  });
 });
 
 function liveRegion(): HTMLElement {

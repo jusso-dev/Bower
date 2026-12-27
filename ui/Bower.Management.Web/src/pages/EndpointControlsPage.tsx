@@ -289,16 +289,17 @@ export function EndpointControlsPage() {
           >
             <label>
               Target environment
-              <input value={scopeEnv} onChange={(e) => { setScopeEnv(e.target.value); clearErrorIfPresent(); }} required />
+              <input value={scopeEnv} disabled={busy} onChange={(e) => { setScopeEnv(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Producer ID
-              <input value={scopeProducer} onChange={(e) => { setScopeProducer(e.target.value); clearErrorIfPresent(); }} required />
+              <input value={scopeProducer} disabled={busy} onChange={(e) => { setScopeProducer(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Application name
               <input
                 value={scopeApp}
+                disabled={busy}
                 onChange={(e) => { setScopeApp(e.target.value); clearErrorIfPresent(); }}
                 placeholder="checkout-api"
                 required
@@ -306,12 +307,13 @@ export function EndpointControlsPage() {
             </label>
             <label>
               Application environment
-              <input value={scopeAppEnv} onChange={(e) => { setScopeAppEnv(e.target.value); clearErrorIfPresent(); }} required />
+              <input value={scopeAppEnv} disabled={busy} onChange={(e) => { setScopeAppEnv(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Collector ID (optional; blank = whole environment)
               <input
                 value={scopeCollectorId}
+                disabled={busy}
                 onChange={(e) => { setScopeCollectorId(e.target.value); clearErrorIfPresent(); }}
                 placeholder="edge-prod-01"
               />
@@ -321,6 +323,7 @@ export function EndpointControlsPage() {
               <input
                 value={scopeReason}
                 maxLength={500}
+                disabled={busy}
                 onChange={(e) => { setScopeReason(e.target.value); clearErrorIfPresent(); }}
                 placeholder="Onboard checkout-api to OWASP ASVS pack"
                 required
@@ -338,6 +341,7 @@ export function EndpointControlsPage() {
                 Decision reason (required for approve, reject, or revoke)
                 <input
                   value={scopeDecisionReason}
+                  disabled={busy}
                   aria-invalid={error ? true : undefined}
                   aria-describedby={error ? "endpoint-controls-error" : undefined}
                   onChange={(e) => { setScopeDecisionReason(e.target.value); clearErrorIfPresent(); }}
@@ -580,19 +584,20 @@ export function EndpointControlsPage() {
           >
             <label>
               Environment
-              <input value={cfgEnv} onChange={(e) => { setCfgEnv(e.target.value); clearErrorIfPresent(); }} required />
+              <input value={cfgEnv} disabled={busy} onChange={(e) => { setCfgEnv(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Collector ID (optional)
               <input
                 value={cfgCollectorId}
+                disabled={busy}
                 onChange={(e) => { setCfgCollectorId(e.target.value); clearErrorIfPresent(); }}
                 placeholder="Leave blank for environment default"
               />
             </label>
             <label>
               Output mode
-              <select value={cfgOutput} onChange={(e) => { setCfgOutput(e.target.value); clearErrorIfPresent(); }}>
+              <select value={cfgOutput} disabled={busy} onChange={(e) => { setCfgOutput(e.target.value); clearErrorIfPresent(); }}>
                 <option value="ama-syslog">ama-syslog (Linux AMA via /dev/log)</option>
                 <option value="ama-spool">ama-spool (AMA custom log spool)</option>
                 <option value="azure-logs-ingestion">azure-logs-ingestion (Direct DCE/DCR)</option>
@@ -605,7 +610,7 @@ export function EndpointControlsPage() {
               <>
                 <label>
                   AMA syslog facility
-                  <select value={cfgFacility} onChange={(e) => setCfgFacility(e.target.value)}>
+                  <select value={cfgFacility} disabled={busy} onChange={(e) => { setCfgFacility(e.target.value); clearErrorIfPresent(); }}>
                     {["local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7"].map((f) => (
                       <option key={f} value={f}>
                         {f}
@@ -619,6 +624,7 @@ export function EndpointControlsPage() {
                     type="number"
                     min={1024}
                     max={65507}
+                    disabled={busy}
                     value={cfgMaxBytes}
                     onChange={(e) => { setCfgMaxBytes(e.target.value); clearErrorIfPresent(); }}
                   />
@@ -631,6 +637,7 @@ export function EndpointControlsPage() {
                 type="number"
                 min={1}
                 max={100000}
+                disabled={busy}
                 value={cfgRate}
                 onChange={(e) => { setCfgRate(e.target.value); clearErrorIfPresent(); }}
               />
@@ -638,6 +645,7 @@ export function EndpointControlsPage() {
             <label>
               <input
                 type="checkbox"
+                disabled={busy}
                 checked={cfgPaused}
                 onChange={(e) => { setCfgPaused(e.target.checked); clearErrorIfPresent(); }}
               />{" "}
@@ -648,6 +656,7 @@ export function EndpointControlsPage() {
               <input
                 value={cfgReason}
                 maxLength={500}
+                disabled={busy}
                 onChange={(e) => { setCfgReason(e.target.value); clearErrorIfPresent(); }}
                 placeholder="Standardise production AMA syslog local4"
                 required
@@ -665,6 +674,7 @@ export function EndpointControlsPage() {
                 Config decision reason (required for approve or reject)
                 <input
                   value={cfgDecisionReason}
+                  disabled={busy}
                   aria-invalid={error ? true : undefined}
                   aria-describedby={error ? "endpoint-controls-error" : undefined}
                   onChange={(e) => { setCfgDecisionReason(e.target.value); clearErrorIfPresent(); }}
@@ -812,7 +822,7 @@ export function EndpointControlsPage() {
           <div className="parser-form">
             <label>
               Target environment
-              <input value={bulkEnv} onChange={(e) => { setBulkEnv(e.target.value); clearErrorIfPresent(); }} required />
+              <input value={bulkEnv} disabled={busy} onChange={(e) => { setBulkEnv(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Max collectors (canary batch cap, 1 to 100)
@@ -820,6 +830,7 @@ export function EndpointControlsPage() {
                 type="number"
                 min={1}
                 max={100}
+                disabled={busy}
                 value={bulkMaxCollectors}
                 onChange={(e) => { setBulkMaxCollectors(e.target.value); clearErrorIfPresent(); }}
               />
@@ -829,6 +840,7 @@ export function EndpointControlsPage() {
               <input
                 value={bulkReason}
                 maxLength={500}
+                disabled={busy}
                 onChange={(e) => { setBulkReason(e.target.value); clearErrorIfPresent(); }}
                 placeholder="Maintenance window / rollout"
                 required
@@ -840,8 +852,9 @@ export function EndpointControlsPage() {
           <div className="button-row">
             <select
               aria-label="Bulk command"
+              disabled={busy}
               value={bulkCommand}
-              onChange={(e) => setBulkCommand(e.target.value)}
+              onChange={(e) => { setBulkCommand(e.target.value); clearErrorIfPresent(); }}
             >
               {BULK_COMMANDS.map((cmd) => (
                 <option key={cmd.value} value={cmd.value}>
@@ -892,6 +905,7 @@ export function EndpointControlsPage() {
           <div className="button-row">
             <input
               aria-label="Bulk policy hash"
+              disabled={busy}
               value={bulkPolicyHash}
               onChange={(e) => { setBulkPolicyHash(e.target.value); clearErrorIfPresent(); }}
               placeholder="sha256:..."
@@ -944,6 +958,7 @@ export function EndpointControlsPage() {
           <div className="button-row">
             <input
               aria-label="Bulk privacy profile version ID"
+              disabled={busy}
               value={bulkProfileVersionId}
               onChange={(e) => { setBulkProfileVersionId(e.target.value); clearErrorIfPresent(); }}
               placeholder="Approved privacy profile version ID"

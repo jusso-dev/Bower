@@ -41,6 +41,10 @@ export function PrivacyProfileVersionPanel({
   const detail = useResource<PrivacyProfileVersionDetail>(versionPath(id), refresh);
   // Kept outside ResourceState so per-collector results survive the post-assignment reload.
   const [assignResults, setAssignResults] = useState<AssignResult[]>([]);
+
+  useEffect(() => {
+    setAssignResults([]);
+  }, [id]);
   return (
     <section className="sheet section-gap" aria-labelledby={versionDetailHeadingId}>
       <div className="section-heading">
@@ -242,6 +246,7 @@ function ReviewSection({
         value={reason}
         maxLength={500}
         required
+        disabled={busy}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? "privacy-review-help privacy-review-error" : "privacy-review-help"}
         placeholder="Example: reviewed diff and preview against change BWR-210"
@@ -438,6 +443,7 @@ function AssignSection({
         value={reason}
         maxLength={500}
         required
+        disabled={busy}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? "privacy-assign-help privacy-assign-error" : "privacy-assign-help"}
         placeholder="Example: roll out employee-id masking per change BWR-211"
