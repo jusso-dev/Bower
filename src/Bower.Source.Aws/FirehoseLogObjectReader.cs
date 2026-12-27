@@ -101,6 +101,11 @@ public static class FirehoseLogObjectReader
     /// </summary>
     public static string? TryExtractEnvelope(string message)
     {
+        if (string.IsNullOrEmpty(message))
+        {
+            return null;
+        }
+
         int start = message.IndexOf('{', StringComparison.Ordinal);
         if (start < 0)
         {

@@ -90,5 +90,11 @@ public sealed record AwsSourceOptions
         {
             throw new ArgumentException("AWS account id must be 12 ASCII digits when provided.");
         }
+
+        if (Region is not null
+            && (string.IsNullOrWhiteSpace(Region) || Region.Length > 64 || Region.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))))
+        {
+            throw new ArgumentException("AWS region must be 1-64 non-whitespace, non-control characters when provided.");
+        }
     }
 }

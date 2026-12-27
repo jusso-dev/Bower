@@ -41,9 +41,9 @@ public sealed class CollectorClient
     public CollectorClient(HttpClient client, string? ingestToken)
     {
         ArgumentNullException.ThrowIfNull(client);
-        if (ingestToken is not null && ingestToken.Any(char.IsControl))
+        if (ingestToken is not null && ingestToken.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
         {
-            throw new ArgumentException("Ingest token must not contain control characters.", nameof(ingestToken));
+            throw new ArgumentException("Ingest token must not contain whitespace or control characters.", nameof(ingestToken));
         }
 
         this.client = client;
@@ -107,7 +107,8 @@ public sealed class CollectorClient
             }
 
             using JsonDocument? receipt = await ReadJsonAsync(response.Content, deadline.Token);
-            using JsonDocument sent = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 64 });
+            string sentJson = json.StartsWith('\uFEFF') ? json[1..] : json;
+            using JsonDocument sent = JsonDocument.Parse(sentJson, new JsonDocumentOptions { MaxDepth = 64 });
             if (receipt is null || Text(sent.RootElement, "eventId") is not { Length: > 0 } id
                 || Text(receipt.RootElement, "eventId") != id) return SendOutcome.InvalidReceipt;
             if (refusal)

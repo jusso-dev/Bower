@@ -83,6 +83,18 @@ public static class QueueBackup
         TimeSpan? busyTimeout = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+        if (collectorId is not null && (collectorId.Length > 128 || collectorId.Any(char.IsControl)))
+        {
+            throw new ArgumentException("Collector id must be at most 128 non-control characters.", nameof(collectorId));
+        }
+
+        if (busyTimeout is { } configuredTimeout && configuredTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(busyTimeout), "Busy timeout must be positive.");
+        }
+
         string source = Path.GetFullPath(databasePath);
         string output = Path.GetFullPath(outputPath);
         if (new[] { source, source + "-wal", source + "-shm", source + "-journal" }
@@ -149,6 +161,13 @@ public static class QueueBackup
         TimeSpan? busyTimeout = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(backupPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        if (busyTimeout is { } configuredTimeout && configuredTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(busyTimeout), "Busy timeout must be positive.");
+        }
+
         string backup = Path.GetFullPath(backupPath);
         string target = Path.GetFullPath(databasePath);
         TimeSpan timeout = busyTimeout ?? DefaultBusyTimeout;

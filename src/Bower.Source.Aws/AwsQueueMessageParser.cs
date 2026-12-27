@@ -221,6 +221,7 @@ public sealed class AwsQueueMessageParser
             if (!record.TryGetProperty("s3", out JsonElement s3)
                 || ReadNested(s3, "bucket", "name") is not { } bucket
                 || string.IsNullOrWhiteSpace(bucket)
+                || bucket.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch is '/' or '\\')
                 || ReadNested(s3, "object", "key") is not { } encodedKey
                 || string.IsNullOrWhiteSpace(encodedKey))
             {
@@ -247,7 +248,7 @@ public sealed class AwsQueueMessageParser
                 throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.String);
             }
 
-            if (string.IsNullOrWhiteSpace(decodedKey) || decodedKey.Contains('\0', StringComparison.Ordinal))
+            if (string.IsNullOrWhiteSpace(decodedKey) || decodedKey.Any(char.IsControl))
             {
                 throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.String);
             }

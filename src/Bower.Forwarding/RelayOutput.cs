@@ -64,6 +64,7 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
         IReadOnlyList<QueuedEvent> events,
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(events);
         List<DeliveryFailure> failures = [];
         List<List<(QueuedEvent Event, byte[] Payload)>> batches = [];

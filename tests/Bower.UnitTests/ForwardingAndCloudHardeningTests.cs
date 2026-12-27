@@ -19,6 +19,7 @@ public sealed class ForwardingAndCloudHardeningTests
         CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpClient dummyHttp = new() { BaseAddress = new Uri("http://127.0.0.1:4319/") };
         Assert.Throws<ArgumentException>(() => new CollectorClient(dummyHttp, "token\r\nheader"));
+        Assert.Throws<ArgumentException>(() => new CollectorClient(dummyHttp, "token with spaces"));
 
         // 401 with a broken error body must preserve Unauthorized instead of downgrading to RetryLater.
         using (HttpClient unauthHttp = new(new ThrowingBodyHandler(HttpStatusCode.Unauthorized))
@@ -42,7 +43,7 @@ public sealed class ForwardingAndCloudHardeningTests
             Assert.Equal(SendOutcome.Throttled, outcome);
         }
 
-        // UTF-8 BOM-prefixed JSON receipt is parsed cleanly.
+        // UTF-8 BOM-prefixed JSON receipt AND BOM-prefixed outbound JSON event match cleanly.
         using (HttpClient bomHttp = new(new BomJsonHandler(
             HttpStatusCode.Accepted,
             """{"eventId":"evt-bom","decision":"accept","queued":true}"""))
@@ -51,7 +52,7 @@ public sealed class ForwardingAndCloudHardeningTests
         })
         {
             CollectorClient bomClient = new(bomHttp, "synthetic-token");
-            SendOutcome outcome = await bomClient.SendAsync("""{"eventId":"evt-bom"}""", ct);
+            SendOutcome outcome = await bomClient.SendAsync("\uFEFF" + """{"eventId":"evt-bom"}""", ct);
             Assert.Equal(SendOutcome.Accepted, outcome);
         }
     }
@@ -78,6 +79,50 @@ public sealed class ForwardingAndCloudHardeningTests
         Assert.Empty(result.Failures);
         output.Dispose();
         output.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => output.DeliverAsync([], ct));
+    }
+
+    [Fact]
+    public async Task AwsSources_QueueBackup_AndRecurringJobs_ValidateBoundsAndControlCharacters()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // FirehoseLogObjectReader tolerates null/empty messages safely.
+        Assert.Null(FirehoseLogObjectReader.TryExtractEnvelope(null!));
+        Assert.Null(FirehoseLogObjectReader.TryExtractEnvelope(string.Empty));
+
+        // AwsSourceOptions rejects whitespace/control chars in optional Region.
+        Assert.Throws<ArgumentException>(() => new AwsSourceOptions
+        {
+            SourceId = "aws-1",
+            Kind = AwsTelemetrySourceKind.CloudTrail,
+            Region = "ap-southeast-2\n"
+        }.Validate());
+        Assert.Throws<ArgumentException>(() => new AwsSourceOptions
+        {
+            SourceId = "aws-1",
+            Kind = AwsTelemetrySourceKind.CloudTrail,
+            Region = "ap southeast 2"
+        }.Validate());
+
+        // AwsQueueMessageParser rejects path separators/control chars in S3 bucket and control chars in decoded key.
+        AwsQueueMessageParser parser = new(new AwsQueueOptions { SourceId = "aws-s3" });
+        string badBucketJson = """{"Records":[{"eventSource":"aws:s3","eventName":"ObjectCreated:Put","s3":{"bucket":{"name":"bad/bucket"},"object":{"key":"logs/file.gz"}}}]}""";
+        Assert.Throws<AwsTelemetryMalformedRecordException>(() => parser.Parse(badBucketJson, DateTimeOffset.UtcNow));
+
+        string badKeyJson = """{"Records":[{"eventSource":"aws:s3","eventName":"ObjectCreated:Put","s3":{"bucket":{"name":"valid-bucket"},"object":{"key":"logs%0Afile.gz"}}}]}""";
+        Assert.Throws<AwsTelemetryMalformedRecordException>(() => parser.Parse(badKeyJson, DateTimeOffset.UtcNow));
+
+        // QueueBackup validates non-empty paths, collectorId control chars, and positive busyTimeout.
+        await Assert.ThrowsAsync<ArgumentException>(() => Bower.Persistence.QueueBackup.CreateAsync(" ", "out.db", "col-1", cancellationToken: ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => Bower.Persistence.QueueBackup.CreateAsync("src.db", "out.db", "col\n1", cancellationToken: ct));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Bower.Persistence.QueueBackup.CreateAsync("src.db", "out.db", "col-1", busyTimeout: TimeSpan.Zero, cancellationToken: ct));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Bower.Persistence.QueueBackup.RestoreAsync("bak.db", "dst.db", busyTimeout: TimeSpan.Zero, cancellationToken: ct));
+
+        // RecurringJobRegistry rejects control chars and overlong job IDs.
+        Bower.Jobs.RecurringJobRegistry registry = new();
+        Assert.Throws<ArgumentException>(() => registry.AddOrUpdate<object>("bad\njob", (_, _) => Task.CompletedTask, "*/5 * * * *"));
+        Assert.Throws<ArgumentException>(() => registry.AddOrUpdate<object>(new string('j', 129), (_, _) => Task.CompletedTask, "*/5 * * * *"));
     }
 
     [Fact]

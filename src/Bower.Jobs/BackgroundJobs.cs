@@ -76,6 +76,11 @@ public sealed class RecurringJobRegistry(TimeProvider? clock = null)
         where TJob : notnull
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        if (id.Length > 128 || id.Any(char.IsControl))
+        {
+            throw new ArgumentException("Job id must be at most 128 non-control characters.", nameof(id));
+        }
+
         ArgumentNullException.ThrowIfNull(run);
         ArgumentOutOfRangeException.ThrowIfNegative(retryAttempts);
         CronSchedule schedule = CronSchedule.Parse(cron);
