@@ -147,6 +147,7 @@ export function CustomLogWorkbench() {
     if (!parsedConfiguration) {
       return;
     }
+    setError(null);
     const packageDocument = JSON.stringify(
       { configuration: parsedConfiguration, schema: generation.schema, tests: generation.tests },
       null,
@@ -189,7 +190,11 @@ export function CustomLogWorkbench() {
                   type="radio"
                   name="source-mode"
                   checked={sourceMode === "sample"}
-                  onChange={() => setSourceMode("sample")}
+                  onChange={() => {
+                    setSourceMode("sample");
+                    setError(null);
+                    setStatusMessage(null);
+                  }}
                 />
                 Upload or paste
               </label>
@@ -198,7 +203,11 @@ export function CustomLogWorkbench() {
                   type="radio"
                   name="source-mode"
                   checked={sourceMode === "path"}
-                  onChange={() => setSourceMode("path")}
+                  onChange={() => {
+                    setSourceMode("path");
+                    setError(null);
+                    setStatusMessage(null);
+                  }}
                 />
                 Server path
               </label>
@@ -263,8 +272,8 @@ export function CustomLogWorkbench() {
           {generation ? (
             <div className="sheet-body">
               <ul className="compact-list">
-                {generation.rationale.map((reason) => (
-                  <li key={reason}>{reason}</li>
+                {generation.rationale.map((reason, index) => (
+                  <li key={`${reason}-${index}`}>{reason}</li>
                 ))}
               </ul>
               <div className="responsive-table section-gap">
@@ -363,8 +372,8 @@ export function CustomLogWorkbench() {
             </div>
             <div className="sheet-body">
               <ol className="parser-tests">
-                {generation.tests.map((test) => (
-                  <li key={test.name}>
+                {generation.tests.map((test, index) => (
+                  <li key={`${test.name}-${index}`}>
                     <strong>{test.name}</strong>
                     <span>
                       {test.shouldParse ? "accept" : "reject"}
@@ -398,8 +407,8 @@ export function CustomLogWorkbench() {
             </p>
             {preview.issues.length > 0 && (
               <ul className="preview-issues">
-                {preview.issues.map((issue) => (
-                  <li key={issue}>{issue}</li>
+                {preview.issues.map((issue, index) => (
+                  <li key={`${issue}-${index}`}>{issue}</li>
                 ))}
               </ul>
             )}

@@ -39,7 +39,9 @@ export function SourceSetupApprovals({
       )}
       <ResourceState loading={requests.loading} error={requests.error} data={requests.data} onRetry={() => void requests.reload()}>
         {(items) => {
-          const pending = items.filter((item) => item.status === "pending-review");
+          const pending = Array.isArray(items)
+            ? items.filter((item) => item.status === "pending-review")
+            : [];
           return pending.length ? (
             <div className="approval-list">
               {pending.map((item) => (
@@ -142,7 +144,7 @@ function SourceSetupApproval({
                 <SourcePlanView plan={detail.plan} headingLevel={4} />
               </details>
               <p className="form-help">
-                <Link className="inline-action" to={`/sources?request=${detail.id}`}>Open the request</Link>
+                <Link className="inline-action" to={`/sources?request=${encodeURIComponent(detail.id)}`}>Open the request</Link>
               </p>
             </div>
             {!canApprove ? (
@@ -179,7 +181,12 @@ function SourceSetupApproval({
                   required
                   aria-describedby={`source-reason-help-${detail.id}`}
                   placeholder="Example: matches change BWR-210 and the firewall team's sender list"
-                  onChange={(event) => setReason(event.target.value)}
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    if (error) {
+                      setError(null);
+                    }
+                  }}
                 />
                 <span className="approval-help" id={`source-reason-help-${detail.id}`}>
                   Required. Recorded in the management audit log.

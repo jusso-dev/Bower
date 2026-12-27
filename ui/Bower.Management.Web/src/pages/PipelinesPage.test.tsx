@@ -134,6 +134,10 @@ describe("PipelinesPage visual flow", () => {
 
     expect(await screen.findByText("Sample cannot exceed 256 KiB.")).toBeTruthy();
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/custom-logs/generate"))).toBe(false);
+
+    // Switching sample source mode clears stale validation errors from the previous mode.
+    fireEvent.click(screen.getByLabelText("Server path"));
+    expect(screen.queryByText("Sample cannot exceed 256 KiB.")).toBeNull();
   });
 
   it("refreshes pipeline templates manually and shows a stale notice on failure", async () => {

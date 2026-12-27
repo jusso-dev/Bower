@@ -82,6 +82,31 @@ describe("Local help and real setup progress", () => {
     expect(screen.getByRole("heading", { name: /^Help$/ })).toBeTruthy();
     await screen.findByText(/Viewing only/);
   });
+
+  it("handles unknown setup step IDs without crashing and ignores rapid duplicate refresh clicks", async () => {
+    let resolveSecond!: (value: Response) => void;
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response({
+          canChange: false,
+          steps: [{ id: "future-step", state: "not-started" }],
+          latestRun: null
+        })
+      )
+      .mockImplementationOnce(() => new Promise<Response>((done) => { resolveSecond = done; }));
+    vi.stubGlobal("fetch", fetch);
+
+    show();
+    expect(await screen.findByRole("link", { name: "future-step" })).toBeTruthy();
+
+    const refreshButton = screen.getByRole("button", { name: "Refresh progress" });
+    fireEvent.click(refreshButton);
+    fireEvent.click(refreshButton);
+    await waitFor(() => expect(resolveSecond).toBeTypeOf("function"));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await act(async () => resolveSecond(response(progress())));
+  });
 });
 
 describe("Glossary tooltips", () => {

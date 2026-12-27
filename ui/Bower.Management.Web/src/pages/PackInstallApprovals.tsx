@@ -175,7 +175,12 @@ function PackInstallApprovalCard({
             maxLength={500}
             required
             placeholder="Example: reviewed population diff and signed pack hash"
-            onChange={(event) => setReason(event.target.value)}
+            onChange={(event) => {
+              setReason(event.target.value);
+              if (error) {
+                setError(null);
+              }
+            }}
           />
           <div className="button-row">
             <button className="button button--primary" type="submit" disabled={busy}>

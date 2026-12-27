@@ -9,6 +9,7 @@ import {
   type PropsWithChildren,
   useCallback,
   useContext,
+  useEffect,
   useMemo
 } from "react";
 import { bowerConfig } from "./runtimeConfig";
@@ -68,9 +69,11 @@ function DevelopmentAuth({ children }: PropsWithChildren) {
 function EntraAuth({ children }: PropsWithChildren) {
   const { instance, accounts } = useMsal();
   const account: AccountInfo | undefined = instance.getActiveAccount() ?? accounts[0];
-  if (account && !instance.getActiveAccount()) {
-    instance.setActiveAccount(account);
-  }
+  useEffect(() => {
+    if (account && !instance.getActiveAccount()) {
+      instance.setActiveAccount(account);
+    }
+  }, [account, instance]);
 
   const signInAccount = useCallback(async () => {
     const result = await instance.loginPopup({
@@ -117,14 +120,14 @@ function EntraAuth({ children }: PropsWithChildren) {
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      accountName: account?.name ?? "",
+      accountName: account?.name ?? account?.username ?? "",
       authenticated: Boolean(account),
       development: false,
       getAccessToken,
       signIn,
       signOut
     }),
-    [account?.name, getAccessToken, signIn, signOut]
+    [account, getAccessToken, signIn, signOut]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -34,9 +34,10 @@ function splitLines(value: string): string[] {
  * {@link maxDiffLines} per side.
  */
 export function diffLines(previous: string, next: string, limit = maxDiffLines): LineDiff {
+  const safeLimit = Math.max(0, limit);
   const a = splitLines(previous);
   const b = splitLines(next);
-  if (a.length > limit || b.length > limit) {
+  if (a.length > safeLimit || b.length > safeLimit) {
     return { tooLarge: true };
   }
 
@@ -55,7 +56,10 @@ export function diffLines(previous: string, next: string, limit = maxDiffLines):
   const m = endB - start;
   const width = m + 1;
   // table[i * width + j] = LCS length of a[start + i..endA) and b[start + j..endB).
-  const table = new Uint16Array((n + 1) * width);
+  const table =
+    Math.min(n, m) <= 65535
+      ? new Uint16Array((n + 1) * width)
+      : new Uint32Array((n + 1) * width);
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
       table[i * width + j] =
@@ -111,12 +115,13 @@ export type DiffSegment =
 
 /** Keeps `context` unchanged lines around each change and collapses longer unchanged runs. */
 export function collapseUnchanged(lines: DiffLine[], context = 3): DiffSegment[] {
+  const safeContext = Math.max(0, context);
   const keep = lines.map(() => false);
   lines.forEach((line, index) => {
     if (line.kind !== "same") {
       for (
-        let k = Math.max(0, index - context);
-        k <= Math.min(lines.length - 1, index + context);
+        let k = Math.max(0, index - safeContext);
+        k <= Math.min(lines.length - 1, index + safeContext);
         k++
       ) {
         keep[k] = true;

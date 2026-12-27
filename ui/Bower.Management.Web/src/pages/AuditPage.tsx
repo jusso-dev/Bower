@@ -40,12 +40,30 @@ export function AuditPage() {
         {(records) => {
           if (!records.length) {
             return (
-              <EmptyState
-                icon={<ScrollText aria-hidden="true" />}
-                title="No management actions recorded"
-                detail="Collector registrations and approval decisions appear here. Start with Setup to connect your first collector."
-                action={{ to: "/help#setup-checklist", label: "View setup checklist" }}
-              />
+              <>
+                <div className="fleet-updated">
+                  <p role="status">Showing 0 of 0 audit records</p>
+                  <button
+                    className="button button--secondary"
+                    type="button"
+                    disabled={refreshing}
+                    onClick={() => void handleRefresh()}
+                  >
+                    <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh"}
+                  </button>
+                </div>
+                {refreshError && (
+                  <div className="alert alert--danger" role="alert">
+                    Could not refresh audit records: {refreshError}
+                  </div>
+                )}
+                <EmptyState
+                  icon={<ScrollText aria-hidden="true" />}
+                  title="No management actions recorded"
+                  detail="Collector registrations and approval decisions appear here. Start with Setup to connect your first collector."
+                  action={{ to: "/help#setup-checklist", label: "View setup checklist" }}
+                />
+              </>
             );
           }
 

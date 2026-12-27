@@ -77,8 +77,8 @@ export function SourcePreviewView({ preview }: { preview: SourceSetupPreview }) 
       <CodeBlock label="Example event after redaction" text={pretty(preview.redacted)} />
       {preview.findings.length > 0 && (
         <ul className="source-plan__findings" aria-label="What Bower protected">
-          {preview.findings.map((finding) => (
-            <li key={`${finding.path}-${finding.detectorId}`}>
+          {preview.findings.map((finding, index) => (
+            <li key={`${finding.path}-${finding.detectorId}-${index}`}>
               <code>{finding.path}</code>: {finding.action} ({finding.detectorId})
             </li>
           ))}

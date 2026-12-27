@@ -50,13 +50,36 @@ afterEach(() => {
 });
 
 describe("AuditPage", () => {
-  it("renders an empty state with setup checklist link when no actions exist", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => respond([])));
+  it("renders an empty state with setup checklist link and refresh control when no actions exist", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        return calls === 1 ? respond([]) : respond(sampleRecords);
+      })
+    );
 
     renderAudit();
 
     expect(await screen.findByText("No management actions recorded")).toBeTruthy();
     expect(screen.getByRole("link", { name: "View setup checklist" }).getAttribute("href")).toBe("/help#setup-checklist");
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+    expect(await screen.findByText("Showing 2 of 2 audit records")).toBeTruthy();
+  });
+
+  it("falls back to status text when an error response has an empty or non-string error field", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => respond({ error: { code: "Upstream" }, detail: "Proxy unavailable" }, 502))
+    );
+
+    renderAudit();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Proxy unavailable");
+    expect(alert.textContent).not.toContain("[object Object]");
   });
 
   it("filters audit records by action and search query and clears filters cleanly", async () => {

@@ -75,15 +75,26 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
       return fallback;
     }
     const details = body as {
-      error?: string;
-      title?: string;
+      error?: unknown;
+      detail?: unknown;
+      title?: unknown;
       errors?: Record<string, unknown>;
     };
-    return details.error ?? validationMessages(details.errors) ?? details.title ?? fallback;
+    return (
+      nonEmptyText(details.error) ??
+      validationMessages(details.errors) ??
+      nonEmptyText(details.detail) ??
+      nonEmptyText(details.title) ??
+      fallback
+    );
   } catch {
     // The status is still useful when the response is not JSON.
     return fallback;
   }
+}
+
+function nonEmptyText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
 /** Flattens ASP.NET validation problem details (`errors: { field: string[] }`) into one message. */

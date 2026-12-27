@@ -106,7 +106,7 @@ export function OverviewPage() {
                   />
                   <CoverageRow
                     label="Degraded"
-                    value={overview.sourcesDegraded - unknownSources}
+                    value={Math.max(0, overview.sourcesDegraded - unknownSources)}
                     total={totalSources}
                     tone="warning"
                   />

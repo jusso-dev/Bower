@@ -59,4 +59,14 @@ describe("line diff", () => {
     expect(segments).toHaveLength(1);
     expect(segments[0]?.kind).toBe("lines");
   });
+
+  it("clamps negative context and negative limits safely", () => {
+    const diff = diffLines("a\nb\nc\nd\ne", "a\nb\nC\nd\ne");
+    if (diff.tooLarge) throw new Error("unexpected");
+    const segments = collapseUnchanged(diff.lines, -2);
+    const rendered = segments.flatMap((segment) => (segment.kind === "lines" ? segment.lines : []));
+    expect(rendered.some((line) => line.kind === "remove" && line.text === "c")).toBe(true);
+    expect(rendered.some((line) => line.kind === "add" && line.text === "C")).toBe(true);
+    expect(diffLines("a", "b", -1).tooLarge).toBe(true);
+  });
 });

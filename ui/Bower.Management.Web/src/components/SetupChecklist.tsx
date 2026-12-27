@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useResource } from "../hooks/useResource";
 import { stepCopy } from "../lib/setupSteps";
@@ -10,9 +10,17 @@ import { ResourceState } from "./ui";
 export function SetupChecklist() {
   const setup = useResource<SetupStatus>("/api/setup");
   const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
   const refresh = async () => {
+    if (refreshInFlight.current || setup.loading) {
+      return;
+    }
+    refreshInFlight.current = true;
     setRefreshing(true);
-    try { await setup.revalidate(); } finally { setRefreshing(false); }
+    try { await setup.revalidate(); } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
   };
   return <section className="sheet section-gap" aria-labelledby="setup-checklist">
     <div className="section-heading">
@@ -32,7 +40,7 @@ export function SetupChecklist() {
           {status.steps.map(step => {
             const unproven = step.id === "proof" && status.latestRun?.mode !== "verified";
             return <li key={step.id}>
-              <Link to={`/setup?step=${step.id}`}>{stepCopy[step.id].title}</Link>
+              <Link to={`/setup?step=${encodeURIComponent(step.id)}`}>{stepCopy[step.id]?.title ?? step.id}</Link>
               <PlainStatus state={unproven && step.state === "complete" ? "attention" : step.state}
                 label={step.id === "proof" && status.latestRun?.mode === "simulated" ? "Simulated, not proof" : undefined} />
             </li>;
