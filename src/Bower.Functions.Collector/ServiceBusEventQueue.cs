@@ -227,6 +227,15 @@ public static class ServiceBusEnvelopeCodec
                 {
                     return false;
                 }
+
+                HashSet<string> seenKeys = new(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                {
+                    if (!seenKeys.Add(property.Name))
+                    {
+                        return false;
+                    }
+                }
             }
 
             ServiceBusQueuedEnvelope? parsed = JsonSerializer.Deserialize(
@@ -234,7 +243,10 @@ public static class ServiceBusEnvelopeCodec
             if (parsed is null
                 || string.IsNullOrWhiteSpace(parsed.EventId)
                 || string.IsNullOrWhiteSpace(parsed.Fingerprint)
-                || string.IsNullOrWhiteSpace(parsed.Payload))
+                || string.IsNullOrWhiteSpace(parsed.Payload)
+                || FunctionSettings.HasUnpairedSurrogate(parsed.EventId)
+                || FunctionSettings.HasUnpairedSurrogate(parsed.Fingerprint)
+                || FunctionSettings.HasUnpairedSurrogate(parsed.Payload))
             {
                 return false;
             }
@@ -639,14 +651,40 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         string trimmed = value.Trim();
         StringBuilder cleaned = new(Math.Min(trimmed.Length, maxLength));
         bool lastWasSpace = false;
-        foreach (char character in trimmed)
+        for (int index = 0; index < trimmed.Length; index++)
         {
             if (cleaned.Length >= maxLength)
             {
                 break;
             }
 
-            if (char.IsControl(character))
+            char character = trimmed[index];
+            if (char.IsHighSurrogate(character))
+            {
+                if (index + 1 < trimmed.Length && char.IsLowSurrogate(trimmed[index + 1]))
+                {
+                    if (cleaned.Length + 2 > maxLength)
+                    {
+                        break;
+                    }
+
+                    cleaned.Append(character);
+                    cleaned.Append(trimmed[index + 1]);
+                    index++;
+                    lastWasSpace = false;
+                    continue;
+                }
+
+                if (!lastWasSpace && cleaned.Length > 0)
+                {
+                    cleaned.Append(' ');
+                    lastWasSpace = true;
+                }
+
+                continue;
+            }
+
+            if (char.IsLowSurrogate(character) || char.IsControl(character))
             {
                 if (!lastWasSpace && cleaned.Length > 0)
                 {

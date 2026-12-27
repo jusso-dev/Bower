@@ -207,7 +207,11 @@ public sealed class AlertNotificationOptions
             return null;
         }
 
-        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out Uri? uri)
+        string trimmed = raw.Trim();
+        if (trimmed.Length > 2048
+            || trimmed.Any(char.IsControl)
+            || HttpDurableIngestClient.HasUnpairedSurrogate(trimmed)
+            || !Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
             || !string.IsNullOrEmpty(uri.UserInfo)
             || !string.IsNullOrEmpty(uri.Query)
@@ -271,8 +275,9 @@ public sealed class TeamsWebhookAlertChannel(
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        TimeSpan maxTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
         TimeSpan timeout = client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout > TimeSpan.Zero
-            ? client.Timeout
+            ? (client.Timeout > maxTimeout ? maxTimeout : client.Timeout)
             : TimeSpan.FromSeconds(15);
         deadline.CancelAfter(timeout);
         using HttpResponseMessage response = await client.SendAsync(
@@ -346,10 +351,38 @@ public sealed class SmtpEmailAlertChannel(AlertNotificationOptions options) : IA
         const int maxLength = 200;
         StringBuilder cleaned = new(Math.Min(value.Length, maxLength));
         bool previousSpace = false;
-        foreach (char ch in value)
+        for (int index = 0; index < value.Length; index++)
         {
-            char normalized = char.IsControl(ch) ? ' ' : ch;
-            if (normalized == ' ')
+            if (cleaned.Length >= maxLength)
+            {
+                break;
+            }
+
+            char ch = value[index];
+            if (char.IsHighSurrogate(ch))
+            {
+                if (index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
+                {
+                    if (cleaned.Length + 2 > maxLength)
+                    {
+                        break;
+                    }
+
+                    cleaned.Append(ch);
+                    cleaned.Append(value[index + 1]);
+                    index++;
+                    previousSpace = false;
+                    continue;
+                }
+
+                ch = ' ';
+            }
+            else if (char.IsLowSurrogate(ch) || char.IsControl(ch))
+            {
+                ch = ' ';
+            }
+
+            if (ch == ' ')
             {
                 if (cleaned.Length == 0 || previousSpace)
                 {
@@ -363,12 +396,7 @@ public sealed class SmtpEmailAlertChannel(AlertNotificationOptions options) : IA
                 previousSpace = false;
             }
 
-            if (cleaned.Length >= maxLength)
-            {
-                break;
-            }
-
-            cleaned.Append(normalized);
+            cleaned.Append(ch);
         }
 
         return cleaned.ToString().TrimEnd();

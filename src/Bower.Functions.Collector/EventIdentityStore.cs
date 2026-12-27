@@ -244,9 +244,10 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             throw new ArgumentException("Table name must be 3-63 ASCII alphanumeric characters starting with a letter.", nameof(tableName));
         }
 
-        if (operationTimeout is { } configuredTimeout && configuredTimeout <= TimeSpan.Zero)
+        if (operationTimeout is { } configuredTimeout
+            && (configuredTimeout <= TimeSpan.Zero || configuredTimeout > TimeSpan.FromMilliseconds(int.MaxValue)))
         {
-            throw new ArgumentOutOfRangeException(nameof(operationTimeout), "Operation timeout must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(operationTimeout), "Operation timeout must be positive and within timer bounds.");
         }
 
         baseUri = new Uri(tableEndpoint.GetLeftPart(UriPartial.Authority).TrimEnd('/') + "/");
@@ -602,6 +603,15 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
                     if (document.RootElement.ValueKind != JsonValueKind.Object)
                     {
                         throw new EventIdentityStoreUnavailableException("Identity table record was malformed.");
+                    }
+
+                    HashSet<string> seenKeys = new(StringComparer.OrdinalIgnoreCase);
+                    foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                    {
+                        if (!seenKeys.Add(property.Name))
+                        {
+                            throw new EventIdentityStoreUnavailableException("Identity table record was malformed.");
+                        }
                     }
                 }
 

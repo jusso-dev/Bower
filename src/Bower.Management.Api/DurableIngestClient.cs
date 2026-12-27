@@ -100,6 +100,16 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         if (!string.IsNullOrWhiteSpace(audience))
         {
             string trimmed = audience.Trim().TrimEnd('/');
+            if (trimmed.Length == 0
+                || trimmed.Length > 256
+                || trimmed.Contains('*', StringComparison.Ordinal)
+                || trimmed.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+                || HasUnpairedSurrogate(trimmed))
+            {
+                throw new InvalidOperationException(
+                    $"{AudienceSetting} must be an exact application ID or URI without wildcards, whitespace or control characters.");
+            }
+
             string scopeValue = trimmed.EndsWith("/.default", StringComparison.Ordinal)
                 ? trimmed
                 : $"{trimmed}/.default";
@@ -136,7 +146,11 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             return Unconfigured();
         }
 
-        if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out Uri? uri))
+        string trimmedUrl = rawUrl.Trim();
+        if (trimmedUrl.Length > 2048
+            || trimmedUrl.Any(char.IsControl)
+            || HasUnpairedSurrogate(trimmedUrl)
+            || !Uri.TryCreate(trimmedUrl, UriKind.Absolute, out Uri? uri))
         {
             throw new InvalidOperationException($"{UrlSetting} must be an absolute HTTPS URL.");
         }
@@ -200,7 +214,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
                     json,
                     new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
                 {
-                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    if (document.RootElement.ValueKind != JsonValueKind.Object
+                        || HasCaseInsensitiveDuplicateProperties(document.RootElement))
                     {
                         throw new DurableIngestUnavailableException("Dead-letter response was malformed.");
                     }
@@ -213,9 +228,15 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
                 throw new DurableIngestUnavailableException("Dead-letter response was malformed.");
             }
 
-            if (snapshot is null)
+            if (snapshot is null
+                || string.IsNullOrWhiteSpace(snapshot.QueueName)
+                || snapshot.ActiveMessages < 0
+                || snapshot.DeadLetterMessages < 0
+                || snapshot.ScheduledMessages < 0
+                || snapshot.ReasonCounts is null
+                || snapshot.Items is null)
             {
-                throw new DurableIngestUnavailableException("Dead-letter response was empty.");
+                throw new DurableIngestUnavailableException("Dead-letter response was malformed.");
             }
 
             return new DurableIngestDeadLetterResponse(
@@ -284,7 +305,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
                     json,
                     new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
                 {
-                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    if (document.RootElement.ValueKind != JsonValueKind.Object
+                        || HasCaseInsensitiveDuplicateProperties(document.RootElement))
                     {
                         throw new DurableIngestUnavailableException("Dead-letter replay response was malformed.");
                     }
@@ -297,9 +319,12 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
                 throw new DurableIngestUnavailableException("Dead-letter replay response was malformed.");
             }
 
-            if (result is null)
+            if (result is null
+                || result.Replayed < 0
+                || result.Skipped < 0
+                || result.ReplayedSequenceNumbers is null)
             {
-                throw new DurableIngestUnavailableException("Dead-letter replay response was empty.");
+                throw new DurableIngestUnavailableException("Dead-letter replay response was malformed.");
             }
 
             return new DurableIngestReplayResponse(
@@ -343,6 +368,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
     }
 
+    private static readonly TimeSpan MaximumCancelAfterTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+
     private CancellationTokenSource CreateRequestDeadline(CancellationToken cancellationToken)
     {
         CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -351,8 +378,50 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             && httpClient.Timeout > TimeSpan.Zero
             ? httpClient.Timeout
             : FallbackRequestTimeout;
+        if (timeout > MaximumCancelAfterTimeout)
+        {
+            timeout = MaximumCancelAfterTimeout;
+        }
+
         deadline.CancelAfter(timeout);
         return deadline;
+    }
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasCaseInsensitiveDuplicateProperties(JsonElement root)
+    {
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            if (!seen.Add(property.Name))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task<HttpResponseMessage> SendAsync(

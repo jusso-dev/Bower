@@ -188,18 +188,12 @@ internal static partial class DurableIngestEndpoints
 
     internal static string RedactJustification(string rawJustification)
     {
-        StringBuilder cleaned = new(Math.Min(rawJustification.Length, MaximumJustificationLength));
-        foreach (char ch in rawJustification)
+        if (string.IsNullOrEmpty(rawJustification))
         {
-            if (cleaned.Length >= MaximumJustificationLength)
-            {
-                break;
-            }
-
-            cleaned.Append(char.IsControl(ch) ? ' ' : ch);
+            return "[REDACTED]";
         }
 
-        string bounded = ScrubEmbeddedCredentials(cleaned.ToString().Trim());
+        string bounded = ScrubEmbeddedCredentials(SanitizeBoundedText(rawJustification, MaximumJustificationLength).Trim());
         using MemoryStream stream = new();
         using (Utf8JsonWriter writer = new(stream))
         {
@@ -222,7 +216,7 @@ internal static partial class DurableIngestEndpoints
                 && prop.ValueKind == JsonValueKind.String
                 && prop.GetString() is { Length: > 0 } safe)
             {
-                return safe.Length > MaximumJustificationLength ? safe[..MaximumJustificationLength] : safe;
+                return TruncateSurrogateSafe(safe, MaximumJustificationLength);
             }
         }
         catch (JsonException)
@@ -231,6 +225,64 @@ internal static partial class DurableIngestEndpoints
         }
 
         return "[REDACTED]";
+    }
+
+    internal static string SanitizeBoundedText(string value, int maxLength)
+    {
+        StringBuilder cleaned = new(Math.Min(value.Length, maxLength));
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (cleaned.Length >= maxLength)
+            {
+                break;
+            }
+
+            char ch = value[index];
+            if (char.IsHighSurrogate(ch))
+            {
+                if (index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
+                {
+                    if (cleaned.Length + 2 > maxLength)
+                    {
+                        break;
+                    }
+
+                    cleaned.Append(ch);
+                    cleaned.Append(value[index + 1]);
+                    index++;
+                }
+                else
+                {
+                    cleaned.Append(' ');
+                }
+            }
+            else if (char.IsLowSurrogate(ch) || char.IsControl(ch))
+            {
+                cleaned.Append(' ');
+            }
+            else
+            {
+                cleaned.Append(ch);
+            }
+        }
+
+        return cleaned.ToString();
+    }
+
+    internal static string TruncateSurrogateSafe(string value, int maxLength)
+    {
+        if (value.Length <= maxLength)
+        {
+            return value;
+        }
+
+        int end = maxLength;
+        if (end > 0 && char.IsHighSurrogate(value[end - 1]))
+        {
+            end--;
+        }
+
+        return value[..end];
     }
 
     private static string ScrubEmbeddedCredentials(string text)
@@ -285,6 +337,6 @@ internal static partial class DurableIngestEndpoints
         // Scrub embedded credentials and secrets BEFORE truncating to 64 characters so
         // truncation cannot split a bearer token or key past the scrubber's pattern.
         string scrubbed = RedactJustification(reason.Trim());
-        return scrubbed.Length > 64 ? scrubbed[..64] : scrubbed;
+        return TruncateSurrogateSafe(scrubbed, 64);
     }
 }

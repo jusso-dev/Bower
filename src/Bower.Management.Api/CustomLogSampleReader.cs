@@ -1,4 +1,5 @@
 using System.Text;
+using Bower.Abstractions;
 using Bower.Pipeline;
 
 namespace Bower.Management.Api;
@@ -72,32 +73,44 @@ public static class CustomLogSampleReader
         // check. A swap and swap-back between the checks is still possible; roots should
         // be directories only trusted operators can write to.
         RejectSymbolicLinks(root, fullPath);
-        if (stream.CanSeek && stream.Length > CustomLogParser.MaximumSampleBytes)
+        if (stream.CanSeek && stream.Length > CustomLogParser.MaximumSampleBytes + 3)
         {
             throw new InvalidDataException(
                 $"Sample cannot exceed {CustomLogParser.MaximumSampleBytes} bytes.");
         }
 
-        using StreamReader reader = new(stream, detectEncodingFromByteOrderMarks: true);
-        StringBuilder sample = new();
-        char[] buffer = new char[4096];
-        int totalBytes = 0;
-        while (true)
+        byte[]? rawBytes = await HttpGuardHelpers.ReadBoundedAsync(
+            stream,
+            CustomLogParser.MaximumSampleBytes + 3,
+            cancellationToken,
+            bufferSize: 4096);
+        if (rawBytes is null)
         {
-            int read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken);
-            if (read == 0)
-            {
-                break;
-            }
-            totalBytes += Encoding.UTF8.GetByteCount(buffer, 0, read);
-            if (totalBytes > CustomLogParser.MaximumSampleBytes)
-            {
-                throw new InvalidDataException(
-                    $"Sample cannot exceed {CustomLogParser.MaximumSampleBytes} bytes.");
-            }
-            sample.Append(buffer, 0, read);
+            throw new InvalidDataException(
+                $"Sample cannot exceed {CustomLogParser.MaximumSampleBytes} bytes.");
         }
-        return sample.ToString();
+
+        ReadOnlySpan<byte> payload = rawBytes;
+        if (payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF)
+        {
+            payload = payload[3..];
+        }
+
+        if (payload.Length > CustomLogParser.MaximumSampleBytes)
+        {
+            throw new InvalidDataException(
+                $"Sample cannot exceed {CustomLogParser.MaximumSampleBytes} bytes.");
+        }
+
+        try
+        {
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
+                .GetString(payload);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("Sample file must contain valid UTF-8 text.", exception);
+        }
     }
 
     private static bool IsWithinRoot(string path, string root)

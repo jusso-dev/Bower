@@ -50,7 +50,10 @@ public static class ManagementApplication
         string listenUrl = string.IsNullOrWhiteSpace(builder.Configuration["BOWER_MANAGEMENT_LISTEN_URL"])
             ? "http://127.0.0.1:4320"
             : builder.Configuration["BOWER_MANAGEMENT_LISTEN_URL"]!.Trim();
-        if (!Uri.TryCreate(listenUrl, UriKind.Absolute, out Uri? parsedListenUrl)
+        if (listenUrl.Length > 2048
+            || listenUrl.Any(char.IsControl)
+            || HttpDurableIngestClient.HasUnpairedSurrogate(listenUrl)
+            || !Uri.TryCreate(listenUrl, UriKind.Absolute, out Uri? parsedListenUrl)
             || parsedListenUrl.Scheme is not ("http" or "https")
             || string.IsNullOrEmpty(parsedListenUrl.Host)
             || !string.IsNullOrEmpty(parsedListenUrl.UserInfo)
@@ -481,7 +484,9 @@ public static class ManagementApplication
                     CollectorStatus? parsed = null;
                     if (!string.IsNullOrWhiteSpace(status))
                     {
-                        if (!Enum.TryParse(status, true, out CollectorStatus value)
+                        string trimmedStatus = status.Trim();
+                        if (!trimmedStatus.All(char.IsAsciiLetter)
+                            || !Enum.TryParse(trimmedStatus, true, out CollectorStatus value)
                             || !Enum.IsDefined(value))
                         {
                             return Results.BadRequest(new ErrorResponse("Unknown collector status."));

@@ -43,7 +43,10 @@ public sealed record SetupCanaryOptions
         if (section["CollectorUrl"] is { Length: > 0 } url && !string.IsNullOrWhiteSpace(url))
         {
             string trimmed = url.Trim();
-            if (!Uri.TryCreate(trimmed.EndsWith('/') ? trimmed : trimmed + "/", UriKind.Absolute, out collector)
+            if (trimmed.Length > 2048
+                || trimmed.Any(char.IsControl)
+                || HttpDurableIngestClient.HasUnpairedSurrogate(trimmed)
+                || !Uri.TryCreate(trimmed.EndsWith('/') ? trimmed : trimmed + "/", UriKind.Absolute, out collector)
                 || collector.Scheme is not ("http" or "https"))
             {
                 throw new InvalidOperationException($"{Section}:CollectorUrl must be an absolute http or https URL.");

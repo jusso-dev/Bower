@@ -216,6 +216,7 @@ public sealed record FunctionSettings
 
             if (string.IsNullOrWhiteSpace(EntraAudience) || EntraAudience.Length > 256
                 || EntraAudience.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+                || HasUnpairedSurrogate(EntraAudience)
                 || EntraAudience.Contains('*', StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
@@ -259,7 +260,8 @@ public sealed record FunctionSettings
 
         if (!StreamName.StartsWith("Custom-", StringComparison.Ordinal)
             || StreamName.Length is <= 7 or > 128
-            || StreamName.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+            || StreamName.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+            || HasUnpairedSurrogate(StreamName))
         {
             throw new InvalidOperationException("BOWER_STREAM_NAME must name a Custom- stream.");
         }
@@ -286,7 +288,10 @@ public sealed record FunctionSettings
             throw new InvalidOperationException("BOWER_SERVICEBUS_TIER must be standard or premium.");
         }
 
-        if (string.IsNullOrWhiteSpace(CollectorId) || CollectorId.Length > 128 || CollectorId.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(CollectorId)
+            || CollectorId.Length > 128
+            || CollectorId.Any(char.IsControl)
+            || HasUnpairedSurrogate(CollectorId))
         {
             throw new InvalidOperationException("BOWER_COLLECTOR_ID must be 1-128 non-control characters.");
         }
@@ -299,13 +304,15 @@ public sealed record FunctionSettings
 
         if (string.IsNullOrWhiteSpace(PolicySources.PrivacyHmacKeyId)
             || PolicySources.PrivacyHmacKeyId.Length > 128
-            || PolicySources.PrivacyHmacKeyId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ':'))
+            || PolicySources.PrivacyHmacKeyId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ':')
+            || HasUnpairedSurrogate(PolicySources.PrivacyHmacKeyId))
         {
             throw new InvalidOperationException("BOWER_PRIVACY_HMAC_KEY_ID must be 1-128 characters without colons, whitespace or control characters.");
         }
 
         if (OperatorAudience is not null && (string.IsNullOrWhiteSpace(OperatorAudience) || OperatorAudience.Length > 256
             || OperatorAudience.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+            || HasUnpairedSurrogate(OperatorAudience)
             || OperatorAudience.Contains('*', StringComparison.Ordinal)))
         {
             throw new InvalidOperationException(
@@ -466,10 +473,38 @@ public sealed record FunctionSettings
             ? []
             : value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
+    private const int MaximumUriLength = 2048;
+
     private static Uri ParseUri(string value, string name) =>
-        Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+        value.Length <= MaximumUriLength
+        && !value.Any(char.IsControl)
+        && !HasUnpairedSurrogate(value)
+        && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
             ? uri
             : throw new InvalidOperationException($"{name} must be an absolute HTTPS URL.");
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static int ReadInt(Func<string, string?> read, string name, int fallback)
     {

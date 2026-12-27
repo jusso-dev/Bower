@@ -411,6 +411,158 @@ public sealed class FunctionsHardeningTests
         }
     }
 
+    [Fact]
+    public async Task Case_insensitive_duplicates_string_numbers_strict_key_utf8_and_surrogate_bounds_fail_closed()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // Control characters in configured endpoint URLs fail closed before Uri.TryCreate strips them.
+        Dictionary<string, string?> baseValues = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["AZURE_FUNCTIONS_ENVIRONMENT"] = "Development",
+            ["BOWER_DEVELOPMENT_AUTH"] = "true",
+            ["BOWER_DCE_ENDPOINT"] = "https://dce.example.test",
+            ["BOWER_DCR_ID"] = "dcr-12345678",
+            ["BOWER_STREAM_NAME"] = "Custom-BowerSecurity"
+        };
+        Dictionary<string, string?> badDce = new(baseValues)
+        {
+            ["BOWER_DCE_ENDPOINT"] = "https://dce.ex\r\nample.test"
+        };
+        Assert.Throws<InvalidOperationException>(() => FunctionSettings.FromEnvironment(key => badDce.GetValueOrDefault(key)));
+
+        Dictionary<string, string?> badTable = new(baseValues)
+        {
+            ["BOWER_IDENTITY_TABLE_ENDPOINT"] = "https://acct.table\t.core.windows.net/"
+        };
+        Assert.Throws<InvalidOperationException>(() => FunctionSettings.FromEnvironment(key => badTable.GetValueOrDefault(key)));
+
+        // Unpaired UTF-16 surrogates in settings fail closed.
+        FunctionSettings valid = Harness.Settings();
+        Assert.Throws<InvalidOperationException>(() => (valid with { CollectorId = "col-\uD800" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { StreamName = "Custom-\uD800" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { EntraAudience = "aud-\uD800" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with { OperatorAudience = "op-\uDC00" }).Validate());
+        Assert.Throws<InvalidOperationException>(() =>
+            (valid with { PolicySources = valid.PolicySources with { PrivacyHmacKeyId = "key-\uD800" } }).Validate());
+
+        // Invalid UTF-8 bytes in identity hash key file fail closed instead of silently decoding replacement chars.
+        using TemporaryDirectory directory = new();
+        string badUtf8Key = Path.Combine(directory.Path, "bad-utf8.key");
+        File.WriteAllBytes(badUtf8Key, [0xFF, 0xFE, 0xFD, 0xFC]);
+        Assert.Throws<InvalidOperationException>(() => FunctionCollectorServices.LoadIdentityHashKey(badUtf8Key));
+
+        // ReplayDeadLettersAsync rejects case-insensitive duplicate keys, stringified numbers, and unpaired surrogates.
+        using Harness harness = new(
+            durableQueue: new NoOpDurableBroker(),
+            operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+        foreach (string badBody in new[]
+        {
+            """{"maxCount":1,"MaxCount":200}""",
+            """{"maxCount":"5"}""",
+            """{"reason":"bad\uD800reason","maxCount":5}"""
+        })
+        {
+            using MemoryStream body = new(Encoding.UTF8.GetBytes(badBody));
+            CollectorResponse response = await harness.Collector.ReplayDeadLettersAsync(
+                new IngestRequest(null, "application/json", body.Length, body), ct);
+            Assert.Equal(400, response.StatusCode);
+        }
+
+        // ServiceBusEnvelopeCodec rejects case-insensitive duplicate keys and unpaired surrogates.
+        byte[] ciDupEnvelope = Encoding.UTF8.GetBytes(
+            """{"eventId":"e1","EventId":"e2","fingerprint":"fp","payload":"{}","enqueuedAtUtc":"2026-12-27T00:00:00Z"}""");
+        Assert.False(ServiceBusEnvelopeCodec.TryDecode(
+            BinaryData.FromBytes(ciDupEnvelope), ServiceBusEnvelopeCodec.StandardMaxBodyBytes, out _));
+
+        byte[] surrogateEnvelope = Encoding.UTF8.GetBytes(
+            """{"eventId":"e\uD8001","fingerprint":"fp","payload":"{}","enqueuedAtUtc":"2026-12-27T00:00:00Z"}""");
+        Assert.False(ServiceBusEnvelopeCodec.TryDecode(
+            BinaryData.FromBytes(surrogateEnvelope), ServiceBusEnvelopeCodec.StandardMaxBodyBytes, out _));
+
+        // SanitizeMetadataText strips lone surrogates and never splits valid surrogate pairs when truncating.
+        string sanitizedLone = AzureServiceBusIngestBroker.SanitizeMetadataText("ok\uD800end", 32, "unknown");
+        Assert.False(FunctionSettings.HasUnpairedSurrogate(sanitizedLone));
+        string sanitizedPair = AzureServiceBusIngestBroker.SanitizeMetadataText("abc\U0001F600xyz", 4, "unknown");
+        Assert.Equal("abc", sanitizedPair);
+        Assert.False(FunctionSettings.HasUnpairedSurrogate(sanitizedPair));
+
+        // TableEventIdentityStore rejects out-of-range timeouts and case-insensitive duplicate response properties.
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TableEventIdentityStore(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            operationTimeout: TimeSpan.FromDays(30)));
+
+        using HttpClient ciDupTableClient = new(new CaseInsensitiveDuplicateJsonTableHandler());
+        using TableEventIdentityStore ciDupTableStore = new(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            ciDupTableClient);
+        await Assert.ThrowsAsync<EventIdentityStoreUnavailableException>(() =>
+            ciDupTableStore.CheckAndRecordAsync("evt-cidup-1", "fp-cidup-1", "sha256:abc", DateTimeOffset.UtcNow, ct));
+
+        // ServiceBusDeliveryProcessor clamps huge renewal timers so PeriodicTimer / CancelAfter never throws.
+        ServiceBusDeliveryProcessor processor = new(
+            valid,
+            new StubOutputAdapter(),
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ServiceBusDeliveryProcessor>.Instance,
+            lockRenewalInterval: TimeSpan.FromDays(30),
+            lockRenewalCallTimeout: TimeSpan.FromDays(30));
+        (_, byte[] encoded) = ServiceBusEnvelopeCodec.Encode(
+            new Bower.Abstractions.QueuedEvent("evt-clamp-1", "fp-clamp-1", """{"eventType":"auth.failure"}""", DateTimeOffset.UtcNow));
+        bool completed = false;
+        DeliveryQueueMessage message = new(
+            1,
+            "fp-clamp-1",
+            1,
+            BinaryData.FromBytes(encoded),
+            _ => { completed = true; return Task.CompletedTask; },
+            _ => Task.CompletedTask,
+            (_, _, _) => Task.CompletedTask,
+            _ => Task.CompletedTask);
+        DeliveryBatchSummary summary = await processor.ProcessBatchAsync([message], ct);
+        Assert.Equal(1, summary.Completed);
+        Assert.True(completed);
+    }
+
+    private sealed class StubOutputAdapter : Bower.Abstractions.IOutputAdapter
+    {
+        public string Id => "stub";
+
+        public Task<Bower.Abstractions.DeliveryResult> DeliverAsync(
+            IReadOnlyList<Bower.Abstractions.QueuedEvent> batch,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new Bower.Abstractions.DeliveryResult(
+                [.. batch.Select(item => item.EventId)],
+                [],
+                null));
+    }
+
+    private sealed class CaseInsensitiveDuplicateJsonTableHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
+                {
+                    Content = new StringContent("""{"odata.error":{"code":"EntityAlreadyExists"}}""", Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"Fingerprint":"fp-1","fingerprint":"fp-2","ContentHash":"sha256:abc","Enqueued":true}""",
+                    Encoding.UTF8,
+                    "application/json")
+            });
+        }
+    }
+
     private sealed class DuplicateJsonTableHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

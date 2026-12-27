@@ -82,7 +82,7 @@ internal sealed record TableIdentityMergeEntity(
     [property: JsonPropertyName("Enqueued")] bool Enqueued,
     [property: JsonPropertyName("EnqueuedAtUtc")] string EnqueuedAtUtc);
 
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, NumberHandling = JsonNumberHandling.Strict)]
 [JsonSerializable(typeof(ErrorResponse))]
 [JsonSerializable(typeof(HealthResponse))]
 [JsonSerializable(typeof(IngestResponse))]

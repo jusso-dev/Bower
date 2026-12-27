@@ -56,12 +56,22 @@ public sealed partial class ServiceBusDeliveryProcessor(
     public static readonly TimeSpan DefaultLockRenewalInterval = TimeSpan.FromSeconds(25);
     public static readonly TimeSpan LockRenewalCallTimeout = TimeSpan.FromSeconds(10);
 
+    private static readonly TimeSpan MaximumTimerInterval = TimeSpan.FromMilliseconds(int.MaxValue);
+
     private readonly Func<TimeSpan, CancellationToken, Task> delay =
         delayAsync ?? ((wait, token) => Task.Delay(wait, clock, token));
-    private readonly TimeSpan renewalInterval =
-        lockRenewalInterval is { } interval && interval > TimeSpan.Zero ? interval : DefaultLockRenewalInterval;
-    private readonly TimeSpan renewalCallTimeout =
-        lockRenewalCallTimeout is { } callTimeout && callTimeout > TimeSpan.Zero ? callTimeout : LockRenewalCallTimeout;
+    private readonly TimeSpan renewalInterval = ClampTimerInterval(lockRenewalInterval, DefaultLockRenewalInterval);
+    private readonly TimeSpan renewalCallTimeout = ClampTimerInterval(lockRenewalCallTimeout, LockRenewalCallTimeout);
+
+    private static TimeSpan ClampTimerInterval(TimeSpan? configured, TimeSpan fallback)
+    {
+        if (configured is not { } value || value <= TimeSpan.Zero)
+        {
+            return fallback;
+        }
+
+        return value > MaximumTimerInterval ? MaximumTimerInterval : value;
+    }
 
     public async Task<DeliveryBatchSummary> ProcessBatchAsync(
         IReadOnlyList<DeliveryQueueMessage> messages,
@@ -328,7 +338,9 @@ public sealed partial class ServiceBusDeliveryProcessor(
             requested = MaximumDeferredRetryDelay;
         }
 
-        return now.Add(requested);
+        return now > DateTimeOffset.MaxValue - requested
+            ? DateTimeOffset.MaxValue
+            : now.Add(requested);
     }
 
     private async Task RunLockRenewalLoopAsync(

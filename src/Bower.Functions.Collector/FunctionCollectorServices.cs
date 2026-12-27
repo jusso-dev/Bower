@@ -139,7 +139,13 @@ public static class FunctionCollectorServices
                 span = span[3..];
             }
 
-            raw = System.Text.Encoding.UTF8.GetString(span).Trim();
+            raw = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
+                .GetString(span)
+                .Trim();
+        }
+        catch (System.Text.DecoderFallbackException)
+        {
+            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE must contain valid UTF-8 base64 key material.");
         }
         finally
         {

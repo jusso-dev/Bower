@@ -178,7 +178,9 @@ public static class CollectorEnrolment
         string? collectorId, credentialId, issuedText, expiresText, nonce;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 2 });
+            using JsonDocument document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 2 });
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || root.EnumerateObject().Count() != 6
@@ -200,14 +202,28 @@ public static class CollectorEnrolment
 
         if (collectorId is not { Length: > 0 and <= 128 } || !IsHex(credentialId, 16) || !IsHex(nonce, 32)
             || !TryParseTimestamp(issuedText, out DateTimeOffset issuedAt)
-            || !TryParseTimestamp(expiresText, out DateTimeOffset expiresAt)
-            // Exactly the canonical bytes: no duplicate keys, extra whitespace or other forms.
-            || !payload.AsSpan().SequenceEqual(AssertionBytes(collectorId, credentialId!, issuedText!, expiresText!, nonce!)))
+            || !TryParseTimestamp(expiresText, out DateTimeOffset expiresAt))
         {
             return CredentialRefusals.Malformed;
         }
 
-        if (issuedAt > now + MaximumClockSkew)
+        byte[] canonicalBytes;
+        try
+        {
+            // Exactly the canonical bytes: no duplicate keys, extra whitespace or other forms.
+            canonicalBytes = AssertionBytes(collectorId, credentialId!, issuedText!, expiresText!, nonce!);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or ArgumentException)
+        {
+            return CredentialRefusals.Malformed;
+        }
+
+        if (!payload.AsSpan().SequenceEqual(canonicalBytes))
+        {
+            return CredentialRefusals.Malformed;
+        }
+
+        if (now <= DateTimeOffset.MaxValue - MaximumClockSkew && issuedAt > now + MaximumClockSkew)
         {
             return CredentialRefusals.NotYetValid;
         }

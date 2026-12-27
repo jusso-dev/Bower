@@ -774,6 +774,237 @@ public sealed class ManagementApiHardeningTests
         }
     }
 
+    [Fact]
+    public async Task Assertions_Surrogates_StrictUtf8Samples_NumericStatusAndTimeoutBounds_AreHardened()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = TestEvents.Now;
+
+        // CollectorEnrolment.TryReadAssertion returns Malformed (never unhandled InvalidDataException)
+        // when collectorId contains an unpaired UTF-16 surrogate, and handles DateTimeOffset.MaxValue safely.
+        string issuedText = CollectorEnrolment.FormatTimestamp(now);
+        string expiresText = CollectorEnrolment.FormatTimestamp(now.AddMinutes(2));
+        string surrogatePayloadJson =
+            $$"""{"collectorId":"col-\uD800","credentialId":"0123456789abcdef","expiresAt":"{{expiresText}}","issuedAt":"{{issuedText}}","kind":"bower.collector.assertion/v1","nonce":"0123456789abcdef0123456789abcdef"}""";
+        string surrogateToken = "bwc1."
+            + System.Buffers.Text.Base64Url.EncodeToString(Encoding.UTF8.GetBytes(surrogatePayloadJson))
+            + "."
+            + System.Buffers.Text.Base64Url.EncodeToString(new byte[64]);
+        Assert.Equal(
+            CredentialRefusals.Malformed,
+            CollectorEnrolment.TryReadAssertion(surrogateToken, now, out CollectorAssertion? parsedSurrogate));
+        Assert.Null(parsedSurrogate);
+
+        (string _, _, _) = DetachedSigner.GenerateKeyPair();
+        byte[] validPayload = CollectorEnrolment.AssertionBytes(
+            "col-max-time",
+            "0123456789abcdef",
+            issuedText,
+            expiresText,
+            "0123456789abcdef0123456789abcdef");
+        string validShapeToken = "bwc1."
+            + System.Buffers.Text.Base64Url.EncodeToString(validPayload)
+            + "."
+            + System.Buffers.Text.Base64Url.EncodeToString(new byte[64]);
+        Assert.Equal(
+            CredentialRefusals.Expired,
+            CollectorEnrolment.TryReadAssertion(validShapeToken, DateTimeOffset.MaxValue, out _));
+
+        // SmtpEmailAlertChannel.SanitizeHeaderValue handles unpaired surrogates and never splits valid surrogate pairs.
+        string headerBoundary = SmtpEmailAlertChannel.SanitizeHeaderValue(new string('x', 199) + "\U0001F600tail");
+        Assert.Equal(199, headerBoundary.Length);
+        Assert.False(ContainsUnpairedSurrogate(headerBoundary));
+        string headerLone = SmtpEmailAlertChannel.SanitizeHeaderValue("alert \uD800 offline");
+        Assert.False(ContainsUnpairedSurrogate(headerLone));
+
+        // Control characters in configured URLs and unsafe audiences fail closed.
+        IConfiguration badIngestUrl = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [HttpDurableIngestClient.UrlSetting] = "https://ingest.ex\r\nample.test"
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => HttpDurableIngestClient.FromConfiguration(badIngestUrl, isDevelopment: false));
+
+        foreach (string badAudience in new[] { "api://wild*", "api://bad\naud", "api://bad aud", "api://bad\uD800" })
+        {
+            Assert.Throws<InvalidOperationException>(() =>
+                HttpDurableIngestClient.Create(new Uri("https://ingest.example.test"), badAudience, null));
+        }
+
+        IConfiguration badConsoleUrl = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.ConsoleUrlSetting] = "https://console.ex\tample.test/"
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badConsoleUrl));
+
+        IConfiguration badCanaryUrl = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{SetupCanaryOptions.Section}:CollectorUrl"] = "https://collector.ex\r\nample.test",
+                [$"{SetupCanaryOptions.Section}:IngestTokenFile"] = "/tmp/fake-token"
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => SetupCanaryOptions.FromConfiguration(badCanaryUrl));
+
+        Assert.Throws<InvalidOperationException>(() => ManagementApplication.Build(
+            ["--BOWER_AUTH_MODE=development", "--BOWER_MANAGEMENT_LISTEN_URL=http://127.0.0.1\r\n:4320"],
+            environmentName: "Development"));
+
+        // HttpDurableIngestClient rejects case-insensitive duplicate keys and missing required fields,
+        // and clamps huge HttpClient.Timeout values safely instead of throwing in CancelAfter.
+        foreach (string malformedWire in new[]
+        {
+            """{"queueName":"dlq","QueueName":"dlq2","activeMessages":0,"deadLetterMessages":0,"scheduledMessages":0,"reasonCounts":[],"items":[]}""",
+            """{"activeMessages":0,"deadLetterMessages":0,"scheduledMessages":0}"""
+        })
+        {
+            using HttpClient badWireHttp = new(new StaticJsonHandler(malformedWire, prependBom: false));
+            using HttpDurableIngestClient badWireClient = HttpDurableIngestClient.Create(
+                new Uri("https://ingest.example.test"), null, null, httpClient: badWireHttp);
+            await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => badWireClient.GetDeadLettersAsync(5, ct));
+        }
+
+        using (HttpClient maxTimeoutHttp = new(new StaticJsonHandler(
+            """{"queueName":"dlq","activeMessages":0,"deadLetterMessages":0,"scheduledMessages":0,"reasonCounts":[],"items":[]}""",
+            prependBom: false))
+        { Timeout = TimeSpan.FromMilliseconds(int.MaxValue) })
+        using (HttpDurableIngestClient maxTimeoutClient = HttpDurableIngestClient.Create(
+            new Uri("https://ingest.example.test"), null, null, httpClient: maxTimeoutHttp))
+        {
+            DurableIngestDeadLetterResponse ok = await maxTimeoutClient.GetDeadLettersAsync(5, ct);
+            Assert.Equal("dlq", ok.QueueName);
+        }
+
+        // CustomLogSampleReader rejects invalid UTF-8 bytes and strips UTF-8 BOM without overcounting.
+        using SqliteTemporaryDirectory temp = new();
+        string invalidUtf8Log = Path.Combine(temp.Path, "corrupt.log");
+        File.WriteAllBytes(invalidUtf8Log, [0xFF, 0xFE, 0xFD]);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            CustomLogSampleReader.ReadAsync(new CustomLogInput(null, invalidUtf8Log), temp.Path, ct));
+
+        string bomExactLog = Path.Combine(temp.Path, "bom-exact.log");
+        byte[] bomExactBytes = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(new string('a', CustomLogParser.MaximumSampleBytes))];
+        File.WriteAllBytes(bomExactLog, bomExactBytes);
+        string readBomExact = await CustomLogSampleReader.ReadAsync(new CustomLogInput(null, bomExactLog), temp.Path, ct);
+        Assert.Equal(CustomLogParser.MaximumSampleBytes, readBomExact.Length);
+
+        // PrivacyProfileInspector.Preview handles null and oversized samples without throwing.
+        string validProfile = PrivacyProfileApiTests.Profile("1.0.0");
+        PrivacyProfilePreview nullPreview = PrivacyProfileInspector.Preview(validProfile, null);
+        Assert.False(nullPreview.Valid);
+        Assert.Contains("empty", nullPreview.Errors[0], StringComparison.OrdinalIgnoreCase);
+
+        string hugeSample = "{\"msg\":\"" + new string('x', PrivacyProfileInspector.MaximumSampleBytes) + "\"}";
+        PrivacyProfilePreview oversizedPreview = PrivacyProfileInspector.Preview(validProfile, hugeSample);
+        Assert.False(oversizedPreview.Valid);
+        Assert.Contains("too large", oversizedPreview.Errors[0], StringComparison.OrdinalIgnoreCase);
+
+        // GET /api/collectors rejects numeric enum ordinals (?status=0), accepts named statuses,
+        // and POST /api/durable-ingest/dead-letters/replay handles lone surrogates in justification cleanly.
+        await using WebApplication app = ManagementApplication.Build(
+            [
+                "--BOWER_AUTH_MODE=development",
+                $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(temp.Path, "status-enum.db")}"
+            ],
+            builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.AddSingleton<IDurableIngestClient>(new ConfiguredNoOpDurableIngestClient());
+                builder.Services.AddAuthentication(HardeningAuthHandler.SchemeName)
+                    .AddScheme<AuthenticationSchemeOptions, HardeningAuthHandler>(HardeningAuthHandler.SchemeName, _ => { });
+                builder.Services.PostConfigure<AuthenticationOptions>(options =>
+                {
+                    options.DefaultAuthenticateScheme = HardeningAuthHandler.SchemeName;
+                    options.DefaultChallengeScheme = HardeningAuthHandler.SchemeName;
+                });
+            },
+            environmentName: "Development");
+        await ManagementApplication.InitializeAsync(app, ct);
+        await app.StartAsync(ct);
+
+        using HttpClient apiClient = app.GetTestClient();
+        using HttpRequestMessage numericStatusReq = new(HttpMethod.Get, "/api/collectors?status=0");
+        numericStatusReq.Headers.Add("X-Test-Roles", BowerRoles.Viewer);
+        numericStatusReq.Headers.Add("X-Test-Oid", "viewer-oid");
+        using HttpResponseMessage numericStatusResp = await apiClient.SendAsync(numericStatusReq, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, numericStatusResp.StatusCode);
+
+        using HttpRequestMessage namedStatusReq = new(HttpMethod.Get, "/api/collectors?status=active");
+        namedStatusReq.Headers.Add("X-Test-Roles", BowerRoles.Viewer);
+        namedStatusReq.Headers.Add("X-Test-Oid", "viewer-oid");
+        using HttpResponseMessage namedStatusResp = await apiClient.SendAsync(namedStatusReq, ct);
+        Assert.Equal(HttpStatusCode.OK, namedStatusResp.StatusCode);
+
+        using HttpRequestMessage surrogateReplayReq = new(HttpMethod.Post, "/api/durable-ingest/dead-letters/replay")
+        {
+            Content = new StringContent(
+                """{"sequenceNumbers":[1],"maxCount":1,"justification":"operator \uD800 replay note"}""",
+                Encoding.UTF8,
+                "application/json")
+        };
+        surrogateReplayReq.Headers.Add("X-Test-Roles", BowerRoles.Operator);
+        surrogateReplayReq.Headers.Add("X-Test-Oid", "operator-oid");
+        using HttpResponseMessage surrogateReplayResp = await apiClient.SendAsync(surrogateReplayReq, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, surrogateReplayResp.StatusCode);
+
+        // A valid surrogate pair spanning the 64-char audit reason truncation boundary must not split into a lone surrogate.
+        string boundaryReason = new string('r', 63) + "\U0001F600tail";
+        using HttpRequestMessage boundaryReplayReq = new(HttpMethod.Post, "/api/durable-ingest/dead-letters/replay")
+        {
+            Content = JsonContent.Create(
+                new DurableIngestReplayRequest([1], boundaryReason, 1, "Operator replay after transient outage"),
+                ManagementJsonContext.Default.DurableIngestReplayRequest)
+        };
+        boundaryReplayReq.Headers.Add("X-Test-Roles", BowerRoles.Operator);
+        boundaryReplayReq.Headers.Add("X-Test-Oid", "operator-oid");
+        using HttpResponseMessage boundaryReplayResp = await apiClient.SendAsync(boundaryReplayReq, ct);
+        Assert.Equal(HttpStatusCode.OK, boundaryReplayResp.StatusCode);
+
+        using HttpRequestMessage auditReq = new(HttpMethod.Get, "/api/audit");
+        auditReq.Headers.Add("X-Test-Roles", BowerRoles.Viewer);
+        auditReq.Headers.Add("X-Test-Oid", "viewer-oid");
+        using HttpResponseMessage auditResp = await apiClient.SendAsync(auditReq, ct);
+        Assert.Equal(HttpStatusCode.OK, auditResp.StatusCode);
+        List<AuditRecord>? auditRows = await auditResp.Content.ReadFromJsonAsync(
+            ManagementJsonContext.Default.ListAuditRecord, ct);
+        Assert.NotNull(auditRows);
+        Assert.NotEmpty(auditRows);
+        Assert.All(auditRows, row =>
+        {
+            Assert.False(ContainsUnpairedSurrogate(row.TargetId));
+            if (row.Justification is not null)
+            {
+                Assert.False(ContainsUnpairedSurrogate(row.Justification));
+            }
+        });
+    }
+
+    private static bool ContainsUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private sealed class ConfiguredNoOpDurableIngestClient : IDurableIngestClient
     {
         public bool Configured => true;

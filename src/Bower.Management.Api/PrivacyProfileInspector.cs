@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using Bower.Redaction.Privacy;
 using YamlDotNet.RepresentationModel;
 
@@ -109,7 +110,7 @@ public static class PrivacyProfileInspector
     /// Redacts <paramref name="sample"/> with the candidate profile and a random per-request
     /// HMAC key, so preview pseudonyms never match production values.
     /// </summary>
-    public static PrivacyProfilePreview Preview(string? content, string sample)
+    public static PrivacyProfilePreview Preview(string? content, string? sample)
     {
         LoadedPrivacyProfile loaded;
         try
@@ -121,7 +122,17 @@ public static class PrivacyProfileInspector
             return new PrivacyProfilePreview(false, [exception.Message], null, []);
         }
 
+        if (string.IsNullOrWhiteSpace(sample))
+        {
+            return new PrivacyProfilePreview(false, [SampleError("empty-payload")], null, []);
+        }
+
         string normalizedSample = sample.StartsWith('\uFEFF') ? sample[1..] : sample;
+        if (Encoding.UTF8.GetByteCount(normalizedSample) > MaximumSampleBytes)
+        {
+            return new PrivacyProfilePreview(false, [SampleError("payload-too-large")], null, []);
+        }
+
         PrivacyScanResult result = CreateEngine(loaded.Policy).RedactJson(normalizedSample);
         if (!result.Succeeded)
         {

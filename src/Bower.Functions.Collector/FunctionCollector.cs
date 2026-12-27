@@ -224,6 +224,15 @@ public sealed partial class FunctionCollector(
                 {
                     return Error(400, "Replay request body must be a valid JSON object.");
                 }
+
+                HashSet<string> seenKeys = new(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty property in replayDocument.RootElement.EnumerateObject())
+                {
+                    if (!seenKeys.Add(property.Name))
+                    {
+                        return Error(400, "Replay request body must be a valid JSON object.");
+                    }
+                }
             }
 
             replayRequest = JsonSerializer.Deserialize(
@@ -263,7 +272,8 @@ public sealed partial class FunctionCollector(
             return Error(400, "Reason filter exceeds the 128 character limit.");
         }
 
-        if (replayRequest.Reason is not null && replayRequest.Reason.Any(char.IsControl))
+        if (replayRequest.Reason is not null
+            && (replayRequest.Reason.Any(char.IsControl) || FunctionSettings.HasUnpairedSurrogate(replayRequest.Reason)))
         {
             return Error(400, "Reason filter must not contain control characters.");
         }

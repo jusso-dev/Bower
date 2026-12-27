@@ -305,8 +305,16 @@ public sealed class PackGalleryService
         return loaded.Policy;
     }
 
-    private static string SanitiseReason(string message) =>
-        string.IsNullOrWhiteSpace(message)
+    internal static string SanitiseReason(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return "Pack failed signature or integrity verification.";
+        }
+
+        string cleaned = DurableIngestEndpoints.SanitizeBoundedText(message.Trim(), 300).Trim();
+        return cleaned.Length == 0
             ? "Pack failed signature or integrity verification."
-            : message.Length <= 300 ? message : message[..300];
+            : cleaned;
+    }
 }
