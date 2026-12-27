@@ -76,7 +76,7 @@ public sealed record FileTailCursor(
                 ? cursor
                 : null;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
@@ -111,7 +111,7 @@ public sealed record FileTailCursor(
                 && version.TryGetInt32(out int number)
                 && number != CurrentSchemaVersion;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return false;
         }

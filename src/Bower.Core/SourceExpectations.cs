@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Bower.Abstractions;
@@ -23,23 +24,45 @@ public static class SourceExpectationsLoader
     public const int MaximumSources = 1_000;
     public const int MaximumSilenceMinutesLimit = 10_080;
     private const int MaximumBytes = 262_144;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public static SourceExpectations LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        string? json;
+        byte[]? bytes;
         try
         {
-            json = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumBytes);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes + 3);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             throw new FileNotFoundException("Source expectations file does not exist.", path, exception);
         }
 
-        if (json is null)
+        if (bytes is null)
         {
             throw new InvalidDataException("Source expectations file exceeds 256 KiB.");
+        }
+
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        if (span.Length > MaximumBytes)
+        {
+            throw new InvalidDataException("Source expectations file exceeds 256 KiB.");
+        }
+
+        string json;
+        try
+        {
+            json = StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("Source expectations file must be valid UTF-8.", exception);
         }
 
         return Parse(json);
@@ -73,7 +96,7 @@ public static class SourceExpectationsLoader
 
             expectations = JsonSerializer.Deserialize(json, SourceExpectationsJsonContext.Default.SourceExpectations);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException($"Source expectations are invalid: {exception.Message}", exception);
         }

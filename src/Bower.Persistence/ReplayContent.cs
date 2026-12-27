@@ -126,7 +126,7 @@ public static partial class ReplayContent
             }
             return Encoding.UTF8.GetString(stream.ToArray());
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return payload;
         }
@@ -170,7 +170,7 @@ public static partial class ReplayContent
             }
             return Encoding.UTF8.GetString(stream.ToArray());
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return Normalize(redactedPayload, excludeTimeGenerated);
         }

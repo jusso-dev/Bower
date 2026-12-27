@@ -232,7 +232,7 @@ public sealed class SecurityEventProcessor(
                     ? origin.GetString()
                     : null;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
@@ -294,7 +294,7 @@ public sealed class SecurityEventProcessor(
         {
             candidate = JsonSerializer.Deserialize(redaction.RedactedJson, BowerJson.Envelope);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             // A valid original damaged in a non-ID field by a custom redactor is not a
             // permanent source rejection. Inspect it only in memory and never log it.
@@ -505,7 +505,7 @@ public sealed class SecurityEventProcessor(
         {
             return JsonSerializer.Deserialize(json, BowerJson.Envelope) is not null;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return false;
         }

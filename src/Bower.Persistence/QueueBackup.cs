@@ -301,7 +301,7 @@ public static class QueueBackup
 
             manifest = JsonSerializer.Deserialize(json, QueueBackupJsonContext.Default.QueueBackupManifest);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException("Queue backup manifest is invalid.", exception);
         }

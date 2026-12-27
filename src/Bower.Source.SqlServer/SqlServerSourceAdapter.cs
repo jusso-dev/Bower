@@ -355,7 +355,7 @@ public sealed class SqlServerSourceAdapter
 
             return cursor;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidSourceCursorException(options.SourceId, exception);
         }

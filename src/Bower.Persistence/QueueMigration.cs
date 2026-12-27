@@ -63,7 +63,7 @@ internal static class QueueMigration
             {
                 envelope = JsonSerializer.Deserialize(payload, BowerJson.Envelope);
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
             {
                 continue; // Opaque legacy queue clients retain their explicit fingerprints.
             }

@@ -86,7 +86,7 @@ public static class FileTailSourceConfigurationLoader
         byte[]? bytes;
         try
         {
-            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes + 3);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -102,6 +102,11 @@ public static class FileTailSourceConfigurationLoader
         if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
         {
             span = span[3..];
+        }
+
+        if (span.Length > MaximumBytes)
+        {
+            throw new InvalidDataException("File tail source configuration file exceeds 256 KiB.");
         }
 
         string json;
@@ -137,7 +142,7 @@ public static class FileTailSourceConfigurationLoader
         {
             configuration = JsonSerializer.Deserialize(json, FileTailJsonContext.Default.FileTailSourceConfiguration);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException($"File tail source configuration is invalid: {exception.Message}", exception);
         }

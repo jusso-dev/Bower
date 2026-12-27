@@ -75,11 +75,13 @@ public static class IngestionPreflight
             bool typeOk = column.Type switch
             {
                 "string" => kind == JsonValueKind.String,
-                "datetime" => kind == JsonValueKind.String && DateTimeOffset.TryParse(
-                    ReadString(utf8Record.Slice(member.Start, member.Length)),
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.RoundtripKind,
-                    out _),
+                "datetime" => kind == JsonValueKind.String
+                    && TryReadString(utf8Record.Slice(member.Start, member.Length), out string? timestamp)
+                    && DateTimeOffset.TryParse(
+                        timestamp,
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.RoundtripKind,
+                        out _),
                 "int" => kind == JsonValueKind.Number && IsValidInt32(utf8Record.Slice(member.Start, member.Length)),
                 "long" => kind == JsonValueKind.Number && IsValidInt64(utf8Record.Slice(member.Start, member.Length)),
                 "real" => kind == JsonValueKind.Number && IsFiniteDouble(utf8Record.Slice(member.Start, member.Length)),
@@ -117,7 +119,16 @@ public static class IngestionPreflight
 
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
-            string name = reader.GetString()!;
+            string name;
+            try
+            {
+                name = reader.GetString()!;
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw new JsonException("A record property name contains invalid UTF-16 text.", exception);
+            }
+
             reader.Read();
             JsonTokenType token = reader.TokenType;
             int start = checked((int)reader.TokenStartIndex);
@@ -137,11 +148,25 @@ public static class IngestionPreflight
         return members;
     }
 
-    private static string ReadString(ReadOnlySpan<byte> utf8String)
+    private static bool TryReadString(ReadOnlySpan<byte> utf8String, out string? value)
     {
         Utf8JsonReader reader = new(utf8String);
-        reader.Read();
-        return reader.GetString()!;
+        if (!reader.Read() || reader.TokenType != JsonTokenType.String)
+        {
+            value = null;
+            return false;
+        }
+
+        try
+        {
+            value = reader.GetString();
+            return value is not null;
+        }
+        catch (InvalidOperationException)
+        {
+            value = null;
+            return false;
+        }
     }
 
     private static bool IsValidInt32(ReadOnlySpan<byte> utf8Number)

@@ -736,7 +736,7 @@ public sealed class QueueArchive
                         ArchiveJsonContext.Default.ArchiveManifest)
                     ?? throw new InvalidDataException($"Archive manifest empty: {Path.GetFileName(path)}");
             }
-            catch (Exception exception) when (exception is JsonException or ArgumentException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
                 throw new InvalidDataException($"Archive manifest invalid: {Path.GetFileName(path)}", exception);
             }
@@ -868,7 +868,7 @@ public sealed class QueueArchive
             item = JsonSerializer.Deserialize(line, ArchiveJsonContext.Default.ArchivedEvent)
                 ?? throw new InvalidDataException("Archived line is empty.");
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException("Archived line is not valid JSON.", exception);
         }

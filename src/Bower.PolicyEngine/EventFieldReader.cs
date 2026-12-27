@@ -143,7 +143,19 @@ internal static class EventFieldReader
     private static bool Present(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.Undefined or JsonValueKind.Null => false,
-        JsonValueKind.String => Present(value.GetString()),
+        JsonValueKind.String => Present(SafeGetString(value)),
         _ => true
     };
+
+    private static string? SafeGetString(JsonElement value)
+    {
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 }
