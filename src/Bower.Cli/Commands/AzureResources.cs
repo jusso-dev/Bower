@@ -13,8 +13,8 @@ internal static class AzureResources
     /// <summary>Per-request timeout for ARM reads (the same as <c>evidence run</c>).</summary>
     public static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(30);
 
-    public static ArmReader CreateReader(string? credential) =>
-        new(CliOptions.CreateHttpClient(null, HttpTimeout), VerifierCredential.Create(credential));
+    public static ArmReader CreateReader(HttpClient http, string? credential) =>
+        new(http, VerifierCredential.Create(credential));
 
     /// <summary>A <c>Microsoft.Insights/dataCollectionRules</c> resource.</summary>
     public static Task<JsonObject?> GetRuleAsync(IArmReader arm, string ruleId) =>

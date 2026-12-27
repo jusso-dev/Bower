@@ -134,10 +134,7 @@ public static class AirGappedBundle
             throw new ArgumentException($"Encryption key must be exactly {AesKeyBytes} bytes (AES-256-GCM).", nameof(encryptionKey));
         }
 
-        if (string.IsNullOrWhiteSpace(manifestTemplate.BundleId)
-            || string.IsNullOrWhiteSpace(manifestTemplate.CollectorId)
-            || BoundedResponseReader.ContainsControlCharacter(manifestTemplate.BundleId)
-            || BoundedResponseReader.ContainsControlCharacter(manifestTemplate.CollectorId)
+        if (!HasValidManifestFields(manifestTemplate)
             || manifestTemplate.BundleSequence < 1
             || manifestTemplate.FromLedgerSequence < 0
             || manifestTemplate.ToLedgerSequence < manifestTemplate.FromLedgerSequence
@@ -349,9 +346,9 @@ public static class AirGappedBundle
                     }
                 }
 
-                byte[]? manifestBytes = ReadEntry(zip, ManifestEntry, MaximumMetadataEntryBytes);
-                byte[]? sigBytes = ReadEntry(zip, ManifestSigEntry, MaximumMetadataEntryBytes);
-                byte[]? reportBytes = ReadEntry(zip, StatusReportEntry, MaximumMetadataEntryBytes);
+                byte[]? manifestBytes = ReadEntry(zip, ManifestEntry, MaximumMetadataEntryBytes + 3);
+                byte[]? sigBytes = ReadEntry(zip, ManifestSigEntry, MaximumMetadataEntryBytes + 3);
+                byte[]? reportBytes = ReadEntry(zip, StatusReportEntry, MaximumMetadataEntryBytes + 3);
                 if (manifestBytes is null || sigBytes is null || reportBytes is null)
                 {
                     return Invalid("Bundle is missing manifest.json, manifest.sig or status-report.json.");
@@ -360,6 +357,12 @@ public static class AirGappedBundle
                 ReadOnlyMemory<byte> manifestMemory = TrimUtf8BomMemory(manifestBytes);
                 ReadOnlyMemory<byte> sigMemory = TrimUtf8BomMemory(sigBytes);
                 ReadOnlyMemory<byte> reportMemory = TrimUtf8BomMemory(reportBytes);
+                if (manifestMemory.Length > MaximumMetadataEntryBytes
+                    || sigMemory.Length > MaximumMetadataEntryBytes
+                    || reportMemory.Length > MaximumMetadataEntryBytes)
+                {
+                    return Invalid("Bundle metadata entry exceeds allowed uncompressed size.");
+                }
                 ValidateStrictJsonObject(manifestMemory, ManifestEntry);
                 ValidateStrictJsonObject(sigMemory, ManifestSigEntry);
                 ValidateStrictJsonObject(reportMemory, StatusReportEntry);
@@ -380,10 +383,7 @@ public static class AirGappedBundle
                     return Invalid("Unsupported bundle manifest kind.");
                 }
 
-                if (string.IsNullOrWhiteSpace(manifest.BundleId)
-                    || string.IsNullOrWhiteSpace(manifest.CollectorId)
-                    || BoundedResponseReader.ContainsControlCharacter(manifest.BundleId)
-                    || BoundedResponseReader.ContainsControlCharacter(manifest.CollectorId)
+                if (!HasValidManifestFields(manifest)
                     || manifest.BundleSequence < 1
                     || manifest.EventCount < 0
                     || manifest.FromLedgerSequence < 0
@@ -787,6 +787,39 @@ public static class AirGappedBundle
 
                 break;
         }
+    }
+
+    private static bool HasValidManifestFields(AirGappedBundleManifest manifest)
+    {
+        if (string.IsNullOrWhiteSpace(manifest.BundleId) || string.IsNullOrWhiteSpace(manifest.CollectorId))
+        {
+            return false;
+        }
+
+        string?[] fields =
+        [
+            manifest.BundleId,
+            manifest.CollectorId,
+            manifest.MachineName,
+            manifest.Environment,
+            manifest.Version,
+            manifest.PolicyHash,
+            manifest.PrivacyProfileHash,
+            manifest.PreviousBundleHash,
+            manifest.LedgerHeadHash,
+            manifest.CreatedAt
+        ];
+        foreach (string? value in fields)
+        {
+            if (value is not null
+                && (BoundedResponseReader.ContainsControlCharacter(value)
+                    || BoundedResponseReader.ContainsUnpairedSurrogate(value)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static AirGappedBundleVerification Invalid(string error) =>

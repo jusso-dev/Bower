@@ -275,6 +275,166 @@ public sealed class CliInputAndOutputHardeningTests
         Assert.Throws<ArgumentException>(() => TokenCommands.Generate(["--id", surrogateProducer]));
     }
 
+    [Fact]
+    public async Task CliClockTimeouts_TopOnce_PostBomErrorAndCanary_AndBundleQueueMetadata_EnforceBounds()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string highSurrogate = ((char)0xD800).ToString();
+
+        // 1. CliOptions.ReadBoundedWithTimeoutAsync drives timeouts from injected TimeProvider.
+        ManualTimeProvider clock = new(TestEvents.Now);
+        using StreamContent stalledContent = new(new StalledStream());
+        Task<byte[]?> readTask = CliOptions.ReadBoundedWithTimeoutAsync(stalledContent, 1024, TimeSpan.FromSeconds(10), clock, ct);
+        while (clock.ActiveTimers == 0)
+        {
+            await Task.Delay(1, ct);
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(11));
+        TaskCanceledException readTimeout = await Assert.ThrowsAsync<TaskCanceledException>(() => readTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.IsType<TimeoutException>(readTimeout.InnerException);
+
+        // 2. TapAndTopCommands.TopAsync drives --once interval + rates from TimeProvider and sends token from readEnv.
+        ManualTimeProvider topClock = new(TestEvents.Now);
+        int statusCalls = 0;
+        string? observedAuth = null;
+        TaskCompletionSource firstResponseClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using AsyncStubHttpHandler topHandler = new((request, _) =>
+        {
+            observedAuth = request.Headers.Authorization?.ToString();
+            int call = Interlocked.Increment(ref statusCalls);
+            string json = call == 1
+                ? """{"status":"healthy","intake":{"attemptedRequests":10},"pipeline":{"eventsIn":10,"rows":[]},"activity":[],"queue":{"queued":0,"retrying":0,"uploading":0,"deadLettered":0,"undeliveredBytes":0}}"""
+                : """{"status":"healthy","intake":{"attemptedRequests":30},"pipeline":{"eventsIn":30,"rows":[]},"activity":[],"queue":{"queued":0,"retrying":0,"uploading":0,"deadLettered":0,"undeliveredBytes":0}}""";
+            HttpContent content = call == 1
+                ? new SignalingByteContent(Encoding.UTF8.GetBytes(json), firstResponseClosed)
+                : new StringContent(json, Encoding.UTF8, "application/json");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+
+        using StringWriter topOut = new();
+        using StringWriter topErr = new();
+        Task<int> topTask = TapAndTopCommands.TopAsync(
+            ["--collector", "http://127.0.0.1:4319", "--interval", "2", "--once"],
+            topHandler,
+            topOut,
+            topErr,
+            name => name == "BOWER_INGEST_TOKEN" ? "synthetic-top-token" : null,
+            topClock,
+            ct);
+        await firstResponseClosed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        while (topClock.ActiveTimers == 0 && !topTask.IsCompleted)
+        {
+            await Task.Delay(1, ct);
+        }
+
+        topClock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(0, await topTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.Equal("Bearer synthetic-top-token", observedAuth);
+        Assert.Contains("interval 2.0 s", topOut.ToString(), StringComparison.Ordinal);
+        Assert.Contains("attempts 30 (10.0/s)", topOut.ToString(), StringComparison.Ordinal);
+
+        // 3. TapAndTopCommands.ErrorCodeAsync accepts exact 64 KiB + 3-byte BOM and rejects 1 byte past.
+        const string errorBase = """{"error":"tap-limit","pad":""";
+        const string errorSuffix = "\"}";
+        string exactErrorJson = errorBase + "\"" + new string('x', (64 * 1024) - errorBase.Length - 1 - errorSuffix.Length) + errorSuffix;
+        byte[] exactBomError = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(exactErrorJson)];
+        using (HttpResponseMessage exactResp = new(HttpStatusCode.BadRequest) { Content = new ByteArrayContent(exactBomError) })
+        {
+            Assert.Equal("tap-limit", await TapAndTopCommands.ErrorCodeAsync(exactResp, clock));
+        }
+
+        using (HttpResponseMessage overResp = new(HttpStatusCode.BadRequest) { Content = new ByteArrayContent([.. exactBomError, (byte)' ']) })
+        {
+            Assert.Null(await TapAndTopCommands.ErrorCodeAsync(overResp, clock));
+        }
+
+        // 4. CanaryCommands.EmitAsync accepts exact 256 KiB + 3-byte BOM and rejects 1 byte past.
+        const string canaryBase = """{"decision":"accept","pad":""";
+        string exactCanaryJson = canaryBase + "\"" + new string('a', (256 * 1024) - canaryBase.Length - 1 - errorSuffix.Length) + errorSuffix;
+        byte[] exactBomCanary = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(exactCanaryJson)];
+        using (StubHttpHandler canaryOk = new(_ => new HttpResponseMessage(HttpStatusCode.Accepted) { Content = new ByteArrayContent(exactBomCanary) }))
+        {
+            using StringWriter canaryOut = new();
+            Assert.Equal(0, await CanaryCommands.EmitAsync(["--endpoint", "http://127.0.0.1:4319"], canaryOk, canaryOut, _ => null, clock));
+            Assert.Contains("\"decision\":\"accept\"", canaryOut.ToString(), StringComparison.Ordinal);
+        }
+
+        using (StubHttpHandler canaryOver = new(_ => new HttpResponseMessage(HttpStatusCode.Accepted) { Content = new ByteArrayContent([.. exactBomCanary, (byte)' ']) }))
+        {
+            using StringWriter canaryOut = new();
+            Assert.Equal(2, await CanaryCommands.EmitAsync(["--endpoint", "http://127.0.0.1:4319"], canaryOver, canaryOut, _ => null, clock));
+            Assert.Contains("response-too-large", canaryOut.ToString(), StringComparison.Ordinal);
+        }
+
+        // 5. AirGappedBundle.Create, BundleCommands, and QueueCommands reject control chars and unpaired surrogates.
+        using TemporaryDirectory dir = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string pubPath = Path.Combine(dir.Path, "pub.pem");
+        string privPath = Path.Combine(dir.Path, "priv.pem");
+        File.WriteAllText(pubPath, publicPem);
+        File.WriteAllText(privPath, privatePem);
+
+        Assert.Throws<ArgumentException>(() => AirGappedBundle.Create(
+            Path.Combine(dir.Path, "bad.bowerbundle"),
+            new AirGappedBundleManifest(
+                AirGappedBundleManifest.CurrentKind, "b1", "site-1", "host-1", $"env-{highSurrogate}",
+                "1.0.0", "sha256:p", "default", 1, AirGappedBundleManifest.GenesisBundleHash,
+                0, 0, "sha256:h", 0, 0, 0, string.Empty, false, TestEvents.Now.ToString("O")),
+            [],
+            privatePem));
+
+        string validBundle = Path.Combine(dir.Path, "valid.bowerbundle");
+        AirGappedBundle.Create(
+            validBundle,
+            new AirGappedBundleManifest(
+                AirGappedBundleManifest.CurrentKind, "b2", "site-1", "host-1", "air-gapped",
+                "1.0.0", "sha256:p", "default", 1, AirGappedBundleManifest.GenesisBundleHash,
+                0, 0, "sha256:h", 0, 0, 0, string.Empty, false, TestEvents.Now.ToString("O")),
+            [],
+            privatePem);
+        Assert.Throws<ArgumentException>(() => BundleCommands.Verify(
+            ["--bundle", validBundle, "--trusted-key", pubPath, "--expect-previous-hash", $"sha256:{highSurrogate}"]));
+
+        string dbPath = Path.Combine(dir.Path, "queue.db");
+        Bower.Persistence.SqliteEventStore store = new(dbPath, 1_048_576);
+        await store.InitializeAsync(ct);
+        await Assert.ThrowsAsync<ArgumentException>(() => BundleCommands.ExportAsync(
+            ["--database", dbPath, "--out", Path.Combine(dir.Path, "out.bowerbundle"), "--signing-key", privPath, "--environment", "bad\nenv"]));
+        await Assert.ThrowsAsync<ArgumentException>(() => QueueCommands.ReplayAsync(
+            ["--database", dbPath, "--code", $"err-{highSurrogate}"]));
+        await Assert.ThrowsAsync<ArgumentException>(() => QueueCommands.ReplayAsync(
+            ["--database", dbPath, "--event", "evt\r\n1"]));
+    }
+
+    private sealed class SignalingByteContent(byte[] content, TaskCompletionSource disposed) : ByteArrayContent(content)
+    {
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            disposed.TrySetResult();
+        }
+    }
+
+    private sealed class StalledStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

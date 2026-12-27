@@ -45,11 +45,12 @@ internal static class DcrCommands
         List<DcrFinding> findings = [.. DcrDrift.LintSchema(schema)];
         string? ruleId = CliOptions.Get(args, "--dcr-resource-id");
         string? workspaceId = CliOptions.Get(args, "--workspace-resource-id");
-        IArmReader? arm = armOverride;
-        if (arm is null && (ruleId is not null || workspaceId is not null))
-        {
-            arm = AzureResources.CreateReader(CliOptions.Get(args, "--credential"));
-        }
+        using HttpClient? armHttp = armOverride is null && (ruleId is not null || workspaceId is not null)
+            ? CliOptions.CreateHttpClient(null, AzureResources.HttpTimeout)
+            : null;
+        IArmReader? arm = armOverride ?? (armHttp is null
+            ? null
+            : AzureResources.CreateReader(armHttp, CliOptions.Get(args, "--credential")));
 
         string? ruleJson = CliOptions.Get(args, "--rule") is { } ruleFile
             ? CliOptions.ReadBoundedText(ruleFile, CliOptions.MaximumJsonInputBytes, "DCR rule file")

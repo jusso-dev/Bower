@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -28,7 +27,8 @@ internal static class TapAndTopCommands
         TextWriter output,
         TextWriter error,
         TimeSpan? headerTimeout = null,
-        Func<string, string?>? readEnv = null)
+        Func<string, string?>? readEnv = null,
+        TimeProvider? clock = null)
     {
         string collector = Collector(args);
         string queryString;
@@ -51,7 +51,8 @@ internal static class TapAndTopCommands
         Authorize(request, readEnv);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         TimeSpan timeout = headerTimeout ?? TapHeaderTimeout;
-        using CancellationTokenSource headerCts = new(timeout);
+        TimeProvider time = clock ?? TimeProvider.System;
+        using CancellationTokenSource headerCts = new(timeout, time);
         HttpResponseMessage response;
         try
         {
@@ -66,7 +67,7 @@ internal static class TapAndTopCommands
         {
             if (!response.IsSuccessStatusCode)
             {
-                return Fail(TapRefusal(response.StatusCode, await ErrorCodeAsync(response)), error);
+                return Fail(TapRefusal(response.StatusCode, await ErrorCodeAsync(response, time)), error);
             }
 
             await using Stream body = await response.Content.ReadAsStreamAsync();
@@ -161,12 +162,22 @@ internal static class TapAndTopCommands
         return string.Join('&', query);
     }
 
-    public static async Task<int> TopAsync(string[] args)
+    public static Task<int> TopAsync(string[] args) =>
+        TopAsync(args, handler: null, Console.Out, Console.Error);
+
+    internal static async Task<int> TopAsync(
+        string[] args,
+        HttpMessageHandler? handler,
+        TextWriter output,
+        TextWriter error,
+        Func<string, string?>? readEnv = null,
+        TimeProvider? clock = null,
+        CancellationToken cancellationToken = default)
     {
         string collector = Collector(args);
         if (!TryInteger(CliOptions.Get(args, "--interval"), 2, 1, 60, out int interval))
         {
-            return Fail("--interval must be a whole number of seconds from 1 to 60.");
+            return Fail("--interval must be a whole number of seconds from 1 to 60.", error);
         }
 
         bool once = CliOptions.Has(args, "--once");
@@ -175,7 +186,7 @@ internal static class TapAndTopCommands
         {
             if (!TryInteger(count, 1, 1, int.MaxValue, out int parsed))
             {
-                return Fail("--iterations must be a positive whole number.");
+                return Fail("--iterations must be a positive whole number.", error);
             }
 
             iterations = parsed;
@@ -183,28 +194,33 @@ internal static class TapAndTopCommands
 
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector");
         TimeSpan statusTimeout = TimeSpan.FromSeconds(10);
-        using HttpClient http = CliOptions.CreateHttpClient(collectorUri, statusTimeout);
+        TimeProvider time = clock ?? TimeProvider.System;
+        using HttpClient http = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
+        {
+            BaseAddress = collectorUri,
+            Timeout = statusTimeout
+        };
         JsonDocument? previous = null;
-        Stopwatch watch = Stopwatch.StartNew();
-        long previousAt = 0;
+        DateTimeOffset previousAt = time.GetUtcNow();
         try
         {
             // --once samples twice, an interval apart, so rates are real.
             for (int sample = 0; ; sample++)
             {
-                JsonDocument? current = await StatusAsync(http, statusTimeout);
+                JsonDocument? current = await StatusAsync(http, statusTimeout, readEnv, time, cancellationToken);
                 try
                 {
-                    long at = watch.ElapsedMilliseconds;
+                    DateTimeOffset now = time.GetUtcNow();
+                    long elapsedMilliseconds = previous is null ? 0 : Math.Max(0, (long)(now - previousAt).TotalMilliseconds);
                     if (!once || previous is not null)
                     {
-                        string view = TopView.Render(collector, previous?.RootElement, current.RootElement, at - previousAt, DateTimeOffset.UtcNow);
-                        if (!once && !Console.IsOutputRedirected)
+                        string view = TopView.Render(collector, previous?.RootElement, current.RootElement, elapsedMilliseconds, now);
+                        if (!once && ReferenceEquals(output, Console.Out) && !Console.IsOutputRedirected)
                         {
-                            Console.Write("\u001b[H\u001b[2J");
+                            output.Write("\u001b[H\u001b[2J");
                         }
 
-                        Console.Write(view);
+                        output.Write(view);
                         if (once || (iterations is { } limit && sample + 1 >= limit))
                         {
                             return 0;
@@ -214,14 +230,14 @@ internal static class TapAndTopCommands
                     previous?.Dispose();
                     previous = current;
                     current = null;
-                    previousAt = at;
+                    previousAt = now;
                 }
                 finally
                 {
                     current?.Dispose();
                 }
 
-                await Task.Delay(TimeSpan.FromSeconds(interval));
+                await Task.Delay(TimeSpan.FromSeconds(interval), time, cancellationToken);
             }
         }
         finally
@@ -230,21 +246,28 @@ internal static class TapAndTopCommands
         }
     }
 
-    private static async Task<JsonDocument> StatusAsync(HttpClient http, TimeSpan timeout)
+    private static async Task<JsonDocument> StatusAsync(
+        HttpClient http,
+        TimeSpan timeout,
+        Func<string, string?>? readEnv,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
     {
         using HttpRequestMessage request = new(HttpMethod.Get, "v1/status");
-        Authorize(request);
-        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        Authorize(request, readEnv);
+        using CancellationTokenSource timer = new(timeout, clock);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
+        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
         if (!response.IsSuccessStatusCode)
         {
-            await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, timeout);
+            await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, timeout, clock, cancellationToken);
             throw new InvalidOperationException(response.StatusCode == HttpStatusCode.Unauthorized
                 ? "/v1/status returned HTTP 401: set BOWER_INGEST_TOKEN."
                 : $"/v1/status returned HTTP {(int)response.StatusCode}.");
         }
 
         const int maximumStatusBytes = 2 * 1024 * 1024;
-        byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, maximumStatusBytes + 3, timeout)
+        byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, maximumStatusBytes + 3, timeout, clock, cancellationToken)
             ?? throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
         return ParseStatusJson(bytes, maximumStatusBytes);
     }
@@ -303,18 +326,29 @@ internal static class TapAndTopCommands
         _ => $"Tap refused: HTTP {(int)status}{(error is null ? string.Empty : $" ({error})")}."
     };
 
-    internal static async Task<string?> ErrorCodeAsync(HttpResponseMessage response)
+    internal static async Task<string?> ErrorCodeAsync(HttpResponseMessage response, TimeProvider? clock = null)
     {
         try
         {
-            byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 64 * 1024, TimeSpan.FromSeconds(15));
+            const int maximumErrorBytes = 64 * 1024;
+            byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(
+                response.Content,
+                maximumErrorBytes + 3,
+                TimeSpan.FromSeconds(15),
+                clock: clock);
             if (bytes is null || bytes.Length == 0)
             {
                 return null;
             }
 
+            ReadOnlyMemory<byte> payload = CliOptions.StripUtf8Bom(bytes);
+            if (payload.Length == 0 || payload.Length > maximumErrorBytes)
+            {
+                return null;
+            }
+
             using JsonDocument document = JsonDocument.Parse(
-                CliOptions.StripUtf8Bom(bytes),
+                payload,
                 new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             if (document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("error", out JsonElement error)

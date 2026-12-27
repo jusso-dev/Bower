@@ -48,15 +48,20 @@ internal static class BundleCommands
             DateTimeOffset now = DateTimeOffset.UtcNow;
             string bundleId = $"bundle-{Guid.CreateVersion7():N}";
 
+            string collectorId = ValidateMetadataOption(CliOptions.Get(args, "--collector-id"), "--collector-id", Environment.MachineName);
+            string environment = ValidateMetadataOption(CliOptions.Get(args, "--environment"), "--environment", "air-gapped");
+            string policyHash = ValidateMetadataOption(CliOptions.Get(args, "--policy-hash"), "--policy-hash", "local");
+            string privacyProfileHash = ValidateMetadataOption(CliOptions.Get(args, "--privacy-profile-hash"), "--privacy-profile-hash", "default");
+
             AirGappedBundleManifest manifest = new(
                 AirGappedBundleManifest.CurrentKind,
                 bundleId,
-                CliOptions.Get(args, "--collector-id") ?? Environment.MachineName,
+                collectorId,
                 Environment.MachineName,
-                CliOptions.Get(args, "--environment") ?? "air-gapped",
+                environment,
                 BowerVersion.Current,
-                CliOptions.Get(args, "--policy-hash") ?? "local",
-                CliOptions.Get(args, "--privacy-profile-hash") ?? "default",
+                policyHash,
+                privacyProfileHash,
                 nextBundleSequence,
                 previousBundleHash,
                 fromSequence,
@@ -133,9 +138,12 @@ internal static class BundleCommands
             expectedSeq = parsedSeq;
         }
         string? expectedPrev = CliOptions.Get(args, "--expect-previous-hash");
-        if (expectedPrev is not null && string.IsNullOrWhiteSpace(expectedPrev))
+        if (expectedPrev is not null
+            && (string.IsNullOrWhiteSpace(expectedPrev)
+                || CliOptions.ContainsControlCharacter(expectedPrev)
+                || CliOptions.ContainsUnpairedSurrogate(expectedPrev)))
         {
-            throw new ArgumentException("--expect-previous-hash must not be blank.");
+            throw new ArgumentException("--expect-previous-hash must not be blank or contain control or invalid surrogate characters.");
         }
         byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
             ? AirGappedBundle.ReadEncryptionKeyFile(decFile)
@@ -325,6 +333,24 @@ internal static class BundleCommands
                 managementStatus),
             CliJsonContext.Default.BundleImportOutput));
         return anyHttpFailure ? 1 : 0;
+    }
+
+    private static string ValidateMetadataOption(string? value, string optionName, string fallback)
+    {
+        if (value is null)
+        {
+            return fallback;
+        }
+
+        if (string.IsNullOrWhiteSpace(value)
+            || value.Length > 128
+            || CliOptions.ContainsControlCharacter(value)
+            || CliOptions.ContainsUnpairedSurrogate(value))
+        {
+            throw new ArgumentException($"{optionName} must be 1 to 128 valid characters without control characters.");
+        }
+
+        return value;
     }
 
     private static bool IsCollectorStopOutcome(string code) =>

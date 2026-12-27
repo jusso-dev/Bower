@@ -61,7 +61,10 @@ internal static class EvidenceCommands
         File.WriteAllText(output, json);
 
         Console.WriteLine($"Mode:     {bundle.Mode}");
-        Console.WriteLine($"Canary:   {bundle.Canary.EventId} -> collector HTTP {bundle.Canary.CollectorStatus} ({bundle.Canary.CollectorDecision ?? "no decision"})");
+        string decisionText = string.IsNullOrEmpty(bundle.Canary.CollectorDecision)
+            ? "no decision"
+            : CliOptions.SanitiseStatusText(bundle.Canary.CollectorDecision);
+        Console.WriteLine($"Canary:   {bundle.Canary.EventId} -> collector HTTP {bundle.Canary.CollectorStatus} ({decisionText})");
         if (bundle.Probe is { } probe)
         {
             Console.WriteLine($"Probe:    {probe.Profile} pack {probe.PackVersion ?? "unknown"} ({probe.ParserStatus ?? "unknown"}) -> {probe.Outcome}");
@@ -73,7 +76,10 @@ internal static class EvidenceCommands
         }
         else
         {
-            Console.WriteLine($"Arrival:  not proven ({bundle.Arrival.QueryError ?? bundle.Mode})");
+            string queryError = string.IsNullOrEmpty(bundle.Arrival.QueryError)
+                ? bundle.Mode
+                : CliOptions.SanitiseStatusText(bundle.Arrival.QueryError);
+            Console.WriteLine($"Arrival:  not proven ({queryError})");
         }
 
         foreach (ControlRecord control in bundle.Controls)
@@ -147,14 +153,19 @@ internal static class QueueCommands
     {
         string? code = CliOptions.Get(args, "--code");
         IReadOnlyList<string> events = CliOptions.All(args, "--event");
-        if (code is not null && string.IsNullOrWhiteSpace(code))
+        if (code is not null
+            && (string.IsNullOrWhiteSpace(code)
+                || CliOptions.ContainsControlCharacter(code)
+                || CliOptions.ContainsUnpairedSurrogate(code)))
         {
-            throw new ArgumentException("--code must not be blank.");
+            throw new ArgumentException("--code must not be blank or contain control or invalid surrogate characters.");
         }
 
-        if (events.Any(string.IsNullOrWhiteSpace))
+        if (events.Any(item => string.IsNullOrWhiteSpace(item)
+                || CliOptions.ContainsControlCharacter(item)
+                || CliOptions.ContainsUnpairedSurrogate(item)))
         {
-            throw new ArgumentException("--event must not be blank.");
+            throw new ArgumentException("--event must not be blank or contain control or invalid surrogate characters.");
         }
 
         if (code is null && events.Count == 0)
@@ -312,7 +323,8 @@ internal static class CanaryCommands
         string[] args,
         HttpMessageHandler? handler,
         TextWriter output,
-        Func<string, string?>? readEnv)
+        Func<string, string?>? readEnv,
+        TimeProvider? clock = null)
     {
         string endpoint = CliOptions.Get(args, "--endpoint") ?? "http://127.0.0.1:4319";
         string canaryId = $"bower-canary-{Guid.CreateVersion7()}";
@@ -357,11 +369,15 @@ internal static class CanaryCommands
         }
 
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        const int maximumCanaryResponseBytes = 256 * 1024;
         byte[]? responseBytes = null;
         try
         {
             responseBytes = await CliOptions.ReadBoundedWithTimeoutAsync(
-                response.Content, 256 * 1024, TimeSpan.FromSeconds(30));
+                response.Content,
+                maximumCanaryResponseBytes + 3,
+                TimeSpan.FromSeconds(30),
+                clock: clock);
         }
         catch (Exception exception) when (!response.IsSuccessStatusCode
             && (exception is IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception)))
@@ -369,7 +385,7 @@ internal static class CanaryCommands
             // Preserve non-2xx exit code if the error body stalls or resets.
         }
 
-        if (responseBytes is null)
+        if (responseBytes is null || CliOptions.StripUtf8Bom(responseBytes).Length > maximumCanaryResponseBytes)
         {
             output.WriteLine(response.IsSuccessStatusCode
                 ? "{\"error\":\"response-too-large\"}"

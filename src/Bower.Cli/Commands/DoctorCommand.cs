@@ -292,7 +292,8 @@ internal static class DoctorCommand
         {
             try
             {
-                ArmReader arm = AzureResources.CreateReader(CliOptions.Get(args, "--credential"));
+                using HttpClient armHttp = CliOptions.CreateHttpClient(null, AzureResources.HttpTimeout);
+                ArmReader arm = AzureResources.CreateReader(armHttp, CliOptions.Get(args, "--credential"));
                 if (ruleId is not null)
                 {
                     JsonObject? rule = await AzureResources.GetRuleAsync(arm, ruleId);

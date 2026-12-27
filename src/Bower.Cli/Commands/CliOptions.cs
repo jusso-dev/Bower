@@ -286,15 +286,16 @@ internal static partial class CliOptions
         HttpContent content,
         int maximumBytes,
         TimeSpan timeout,
+        TimeProvider? clock = null,
         CancellationToken cancellationToken = default)
     {
-        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        linked.CancelAfter(timeout);
+        using CancellationTokenSource timer = new(timeout, clock ?? TimeProvider.System);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
         try
         {
             return await HttpGuardHelpers.ReadBoundedAsync(content, maximumBytes, linked.Token);
         }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && linked.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timer.IsCancellationRequested)
         {
             throw CreateBodyTimeoutException(timeout, exception);
         }
@@ -305,15 +306,16 @@ internal static partial class CliOptions
         HttpContent content,
         int maximumBytes,
         TimeSpan timeout,
+        TimeProvider? clock = null,
         CancellationToken cancellationToken = default)
     {
-        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        linked.CancelAfter(timeout);
+        using CancellationTokenSource timer = new(timeout, clock ?? TimeProvider.System);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
         try
         {
             await HttpGuardHelpers.DrainBoundedAsync(content, maximumBytes, linked.Token);
         }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && linked.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timer.IsCancellationRequested)
         {
             throw CreateBodyTimeoutException(timeout, exception);
         }
@@ -327,11 +329,12 @@ internal static partial class CliOptions
         HttpContent content,
         int maximumBytes,
         TimeSpan timeout,
+        TimeProvider? clock = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            await DrainBoundedWithTimeoutAsync(content, maximumBytes, timeout, cancellationToken);
+            await DrainBoundedWithTimeoutAsync(content, maximumBytes, timeout, clock, cancellationToken);
         }
         catch (Exception exception) when ((exception is IOException or HttpRequestException && !cancellationToken.IsCancellationRequested)
             || CliFailures.IsHttpTimeout(exception))
