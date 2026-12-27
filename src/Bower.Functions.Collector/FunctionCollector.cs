@@ -196,6 +196,11 @@ public sealed partial class FunctionCollector(
             return Error(415, "Content-Type must be application/json.");
         }
 
+        if (request.ContentLength is < 0)
+        {
+            return Error(400, "Content-Length header is invalid.");
+        }
+
         if (request.ContentLength is > MaximumReplayRequestBytes + 3)
         {
             return Error(413, "Replay request exceeds the 64 KiB limit.");
@@ -313,6 +318,11 @@ public sealed partial class FunctionCollector(
         if (!IsJsonContentType(request.ContentType))
         {
             return Error(415, "Content-Type must be application/json.");
+        }
+
+        if (request.ContentLength is < 0)
+        {
+            return Error(400, "Content-Length header is invalid.");
         }
 
         if (request.ContentLength is > MaximumPayloadBytes)
@@ -812,7 +822,9 @@ public sealed partial class FunctionCollector(
         new(statusCode, JsonSerializer.Serialize(value, type), NoHeaders);
 
     private static bool IsJsonContentType(string? value) =>
-        MediaTypeHeaderValue.TryParse(value, out MediaTypeHeaderValue? media)
+        value is not null
+        && !FunctionSettings.HasUnpairedSurrogate(value)
+        && MediaTypeHeaderValue.TryParse(value, out MediaTypeHeaderValue? media)
         && string.Equals(media.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
         && (media.CharSet is null || string.Equals(media.CharSet.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase));
 

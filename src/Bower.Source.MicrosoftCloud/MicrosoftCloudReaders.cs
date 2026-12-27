@@ -60,10 +60,26 @@ internal abstract class MicrosoftCloudReader
         string? page,
         CancellationToken cancellationToken)
     {
-        Uri uri = page is null ? FirstPage(input, span) : new Uri(page, UriKind.Absolute);
+        Uri uri = ResolvePageUri(page, input, span);
         using MicrosoftCloudResponse response = await http.SendAsync(
             HttpMethod.Get, uri, input, Scope(input), Host(input), cancellationToken, ExtraHeaders);
         return Checked(input, Read(input, span, response));
+    }
+
+    protected Uri ResolvePageUri(string? page, MicrosoftCloudInputOptions input, MicrosoftCloudSpan span)
+    {
+        if (page is null)
+        {
+            return FirstPage(input, span);
+        }
+
+        if (!Uri.TryCreate(page, UriKind.Absolute, out Uri? uri)
+            || !MicrosoftCloudHttp.IsAllowed(uri, Host(input)))
+        {
+            throw new MicrosoftCloudException(MicrosoftCloudFailures.HostRefused);
+        }
+
+        return uri;
     }
 
     public static MicrosoftCloudReader For(string kind) => kind switch
@@ -478,7 +494,7 @@ internal sealed class PowerPlatformActivityReader : MicrosoftCloudReader
         string? page,
         CancellationToken cancellationToken)
     {
-        Uri uri = page is null ? FirstPage(input, span) : new Uri(page, UriKind.Absolute);
+        Uri uri = ResolvePageUri(page, input, span);
         using MicrosoftCloudResponse response = await http.SendAsync(
             HttpMethod.Get, uri, input, Scope(input), ManageOfficeHost, cancellationToken);
         JsonElement root = response.Document.RootElement;

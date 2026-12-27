@@ -88,6 +88,7 @@ public sealed class MicrosoftCloudHttp(
 {
     public const int DefaultMaximumResponseBytes = 16 * 1024 * 1024;
     public const int MaximumUriLength = 4_096;
+    private static readonly TimeSpan MaximumRequestTimeout = TimeSpan.FromDays(1);
 
     private readonly Func<double> jitter = jitter ?? Random.Shared.NextDouble;
 
@@ -263,9 +264,12 @@ public sealed class MicrosoftCloudHttp(
                         }
                         else
                         {
-                            string? nextPage = response.Headers.TryGetValues("NextPageUri", out IEnumerable<string>? values)
-                                ? values.FirstOrDefault()
-                                : null;
+                            if (!TryReadSingleHeader(response.Headers, "NextPageUri", out string? nextPage))
+                            {
+                                await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
+                                throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseInvalid, status);
+                            }
+
                             try
                             {
                                 // Headers arrived; the body can still fail or stall in transit. Retry that the same way.
@@ -294,10 +298,40 @@ public sealed class MicrosoftCloudHttp(
         }
     }
 
-    private TimeSpan ResolveRequestTimeout() =>
-        client.Timeout is { } configured && configured > TimeSpan.Zero && configured != Timeout.InfiniteTimeSpan
-            ? configured
-            : TimeSpan.FromSeconds(100);
+    private TimeSpan ResolveRequestTimeout()
+    {
+        TimeSpan configured = client.Timeout;
+        if (configured <= TimeSpan.Zero || configured == Timeout.InfiniteTimeSpan)
+        {
+            return TimeSpan.FromSeconds(100);
+        }
+
+        return configured > MaximumRequestTimeout ? MaximumRequestTimeout : configured;
+    }
+
+    private static bool TryReadSingleHeader(HttpResponseHeaders headers, string name, out string? value)
+    {
+        value = null;
+        if (!headers.TryGetValues(name, out IEnumerable<string>? values))
+        {
+            return true;
+        }
+
+        using IEnumerator<string> enumerator = values.GetEnumerator();
+        if (!enumerator.MoveNext())
+        {
+            return true;
+        }
+
+        string first = enumerator.Current;
+        if (enumerator.MoveNext())
+        {
+            return false;
+        }
+
+        value = first;
+        return true;
+    }
 
     private static async Task TryDrainAsync(HttpContent content, CancellationToken attemptToken, CancellationToken callerToken)
     {

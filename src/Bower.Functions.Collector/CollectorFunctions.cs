@@ -22,14 +22,16 @@ public sealed class CollectorFunctions(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        long? length = long.TryParse(Header(request, "Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out long value)
-            ? value
-            : null;
+        long? length = ReadSingleContentLength(HeaderValues(request, "Content-Length"));
         CollectorResponse response = await collector.IngestAsync(
-            new IngestRequest(AuthorizationHeader(request), Header(request, "Content-Type"), length, request.Body),
+            new IngestRequest(
+                AuthorizationHeader(request),
+                ReadSingleHeader(HeaderValues(request, "Content-Type")),
+                length,
+                request.Body),
             cancellationToken);
         HttpResponseData result = await WriteAsync(request, response, cancellationToken);
-        string? correlation = Header(request, IngestReceipt.Header);
+        string? correlation = ReadSingleHeader(HeaderValues(request, IngestReceipt.Header));
         if (response.StatusCode is 400 or 413 or 422 && IngestReceipt.IsValid(correlation))
             result.Headers.Add(IngestReceipt.Header, correlation!);
         return result;
@@ -142,17 +144,61 @@ public sealed class CollectorFunctions(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        long? length = long.TryParse(Header(request, "Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out long value)
-            ? value
-            : null;
+        long? length = ReadSingleContentLength(HeaderValues(request, "Content-Length"));
         CollectorResponse response = await collector.ReplayDeadLettersAsync(
-            new IngestRequest(AuthorizationHeader(request), Header(request, "Content-Type"), length, request.Body),
+            new IngestRequest(
+                AuthorizationHeader(request),
+                ReadSingleHeader(HeaderValues(request, "Content-Type")),
+                length,
+                request.Body),
             cancellationToken);
         return await WriteAsync(request, response, cancellationToken);
     }
 
-    private static string? Header(HttpRequestData request, string name) =>
-        request.Headers.TryGetValues(name, out IEnumerable<string>? values) ? values.FirstOrDefault() : null;
+    private static IEnumerable<string>? HeaderValues(HttpRequestData request, string name) =>
+        request.Headers.TryGetValues(name, out IEnumerable<string>? values) ? values : null;
+
+    internal static string? ReadSingleHeader(IEnumerable<string>? values)
+    {
+        if (values is null)
+        {
+            return null;
+        }
+
+        using IEnumerator<string> enumerator = values.GetEnumerator();
+        if (!enumerator.MoveNext())
+        {
+            return null;
+        }
+
+        string first = enumerator.Current;
+        // Reject duplicate headers so proxy/worker disagreement cannot confuse content framing or correlation.
+        return enumerator.MoveNext() ? null : first;
+    }
+
+    internal static long? ReadSingleContentLength(IEnumerable<string>? values)
+    {
+        if (values is null)
+        {
+            return null;
+        }
+
+        using IEnumerator<string> enumerator = values.GetEnumerator();
+        if (!enumerator.MoveNext())
+        {
+            return null;
+        }
+
+        string first = enumerator.Current;
+        if (enumerator.MoveNext())
+        {
+            return -1;
+        }
+
+        return long.TryParse(first.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long parsed)
+            ? parsed
+            : -1;
+    }
 
     private static string? AuthorizationHeader(HttpRequestData request) =>
         request.Headers.TryGetValues("Authorization", out IEnumerable<string>? values)

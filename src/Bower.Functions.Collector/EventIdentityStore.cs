@@ -232,6 +232,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         ArgumentNullException.ThrowIfNull(credential);
         if (!tableEndpoint.IsAbsoluteUri
             || tableEndpoint.Scheme != Uri.UriSchemeHttps
+            || string.IsNullOrEmpty(tableEndpoint.Host)
             || tableEndpoint.OriginalString.Any(char.IsControl)
             || FunctionSettings.HasUnpairedSurrogate(tableEndpoint.OriginalString)
             || !string.IsNullOrEmpty(tableEndpoint.UserInfo)

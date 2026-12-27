@@ -68,6 +68,96 @@ public sealed class MicrosoftCloudCollectorAndCliHardeningTests
     }
 
     [Fact]
+    public async Task MicrosoftCloudHttpAndReaders_ClampHugeTimeoutRejectDuplicateNextPageAndMalformedPageUri()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        MicrosoftCloudInputOptions graphInput = new(
+            "intune-1",
+            MicrosoftCloudKinds.IntuneAudit,
+            "11111111-1111-1111-1111-111111111111",
+            new MicrosoftCloudRoute("microsoft-intune", 0));
+
+        // 1. Multi-day HttpClient.Timeout is clamped to 1 day and driven from the injected TimeProvider.
+        ManualTimeProvider clock = new(DateTimeOffset.UtcNow);
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (HttpClient longTimeoutClient = new(new HangingHandler(entered))
+        {
+            Timeout = TimeSpan.FromDays(20)
+        })
+        {
+            MicrosoftCloudHttp http = new(longTimeoutClient, new FixedTokenProvider("synthetic-ms-token"), clock)
+            {
+                MaximumAttempts = 1
+            };
+            Task<MicrosoftCloudResponse> pending = http.SendAsync(
+                HttpMethod.Get,
+                new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                graphInput,
+                "https://graph.microsoft.com/.default",
+                "graph.microsoft.com",
+                ct);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+            clock.Advance(TimeSpan.FromHours(23));
+            Assert.False(pending.IsCompleted);
+
+            clock.Advance(TimeSpan.FromHours(1));
+            MicrosoftCloudException timedOut = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+                pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
+            Assert.Equal(MicrosoftCloudFailures.Unavailable, timedOut.Code);
+        }
+
+        // 2. Duplicate NextPageUri headers fail closed with ResponseInvalid.
+        using (HttpClient dupHeaderClient = new(new DelegateHandler(_ =>
+        {
+            HttpResponseMessage message = new(HttpStatusCode.OK)
+            {
+                Content = new StringContent("[]", Encoding.UTF8, "application/json")
+            };
+            message.Headers.TryAddWithoutValidation("NextPageUri", "https://manage.office.com/api/v1.0/p1");
+            message.Headers.TryAddWithoutValidation("NextPageUri", "https://manage.office.com/api/v1.0/p2");
+            return message;
+        })))
+        {
+            MicrosoftCloudHttp http = new(dupHeaderClient, new FixedTokenProvider("synthetic-ms-token"), TimeProvider.System);
+            MicrosoftCloudException error = await Assert.ThrowsAsync<MicrosoftCloudException>(() => http.SendAsync(
+                HttpMethod.Get,
+                new Uri("https://manage.office.com/api/v1.0/11111111-1111-1111-1111-111111111111/activity/feed/subscriptions/content"),
+                graphInput,
+                "https://manage.office.com/.default",
+                "manage.office.com",
+                ct));
+            Assert.Equal(MicrosoftCloudFailures.ResponseInvalid, error.Code);
+        }
+
+        // 3. Malformed or off-host stored page links fail closed with HostRefused (never raw UriFormatException).
+        using HttpClient neverCalledClient = new(new DelegateHandler(_ => throw new InvalidOperationException("Should not be called.")));
+        MicrosoftCloudHttp guardedHttp = new(neverCalledClient, new FixedTokenProvider("synthetic-ms-token"), TimeProvider.System);
+        MicrosoftCloudSpan span = new(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+
+        MicrosoftCloudReader intuneReader = MicrosoftCloudReader.For(MicrosoftCloudKinds.IntuneAudit);
+        foreach (string badPage in new[] { "not a uri", "https://evil.example.test/v1.0/audit" })
+        {
+            MicrosoftCloudException error = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+                intuneReader.ReadPageAsync(guardedHttp, graphInput, span, badPage, ct));
+            Assert.Equal(MicrosoftCloudFailures.HostRefused, error.Code);
+        }
+
+        MicrosoftCloudInputOptions ppInput = new(
+            "pp-1",
+            MicrosoftCloudKinds.PowerPlatformActivity,
+            "11111111-1111-1111-1111-111111111111",
+            new MicrosoftCloudRoute("microsoft-power-platform", 0));
+        PowerPlatformActivityReader ppReader = new();
+        foreach (string badPage in new[] { "not a uri", "https://evil.example.test/api/v1.0/next" })
+        {
+            MicrosoftCloudException error = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+                ppReader.ReadListingPageAsync(guardedHttp, ppInput, span, badPage, ct));
+            Assert.Equal(MicrosoftCloudFailures.HostRefused, error.Code);
+        }
+    }
+
+    [Fact]
     public void MicrosoftCloudConfigAndCursor_RejectUnpairedSurrogates()
     {
         string certPath = OperatingSystem.IsWindows() ? @"C:\\certs\\app\\uD800.pem" : "/etc/certs/app\\uD800.pem";
@@ -175,5 +265,15 @@ public sealed class MicrosoftCloudCollectorAndCliHardeningTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(respond(request));
+    }
+
+    private sealed class HangingHandler(TaskCompletionSource entered) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable.");
+        }
     }
 }

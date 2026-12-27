@@ -76,6 +76,16 @@ internal sealed class EntraJwtValidator
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(audience);
+        if (audience.Length > 256
+            || audience.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+            || FunctionSettings.HasUnpairedSurrogate(audience)
+            || audience.Contains('*', StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "Audience must be an exact application (client) ID or URI without wildcards, whitespace or control characters.",
+                nameof(audience));
+        }
+
         this.tenantId = tenant.ToString("D");
         this.audience = audience;
         Issuer = $"https://login.microsoftonline.com/{this.tenantId}/v2.0";

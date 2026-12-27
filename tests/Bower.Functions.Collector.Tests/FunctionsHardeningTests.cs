@@ -847,6 +847,79 @@ public sealed class FunctionsHardeningTests
             pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
     }
 
+    [Fact]
+    public async Task Duplicate_framing_headers_negative_content_length_and_invalid_audiences_fail_closed()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string highSurrogate = ((char)0xD800).ToString();
+
+        // Single-value header helpers reject duplicate Content-Type, receipt and Content-Length headers.
+        Assert.Null(CollectorFunctions.ReadSingleHeader(null));
+        Assert.Null(CollectorFunctions.ReadSingleHeader([]));
+        Assert.Equal("application/json", CollectorFunctions.ReadSingleHeader(["application/json"]));
+        Assert.Null(CollectorFunctions.ReadSingleHeader(["application/json", "text/plain"]));
+
+        Assert.Null(CollectorFunctions.ReadSingleContentLength(null));
+        Assert.Null(CollectorFunctions.ReadSingleContentLength([]));
+        Assert.Equal(42L, CollectorFunctions.ReadSingleContentLength([" 42 "]));
+        Assert.Equal(-1L, CollectorFunctions.ReadSingleContentLength(["10", "20"]));
+        Assert.Equal(-1L, CollectorFunctions.ReadSingleContentLength(["10", "10"]));
+        Assert.Equal(-1L, CollectorFunctions.ReadSingleContentLength(["-5"]));
+        Assert.Equal(-1L, CollectorFunctions.ReadSingleContentLength(["not-a-number"]));
+        Assert.Equal(-1L, CollectorFunctions.ReadSingleContentLength(["99999999999999999999999999"]));
+
+        // IngestAsync and ReplayDeadLettersAsync fail closed on invalid Content-Length and surrogate Content-Type,
+        // while keeping unauthenticated requests at 401 before inspecting headers.
+        using Harness harness = new(
+            durableQueue: new NoOpDurableBroker(),
+            operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+        string producerToken = $"Bearer {harness.Entra.Token()}";
+        byte[] sampleEvent = Encoding.UTF8.GetBytes(Harness.Event(eventId: "evt-hdr-1", secret: false));
+
+        using (MemoryStream unauthBody = new(sampleEvent))
+        {
+            CollectorResponse unauth = await harness.Collector.IngestAsync(
+                new IngestRequest(null, "application/json", -1, unauthBody), ct);
+            Assert.Equal(401, unauth.StatusCode);
+        }
+
+        using (MemoryStream badLengthBody = new(sampleEvent))
+        {
+            CollectorResponse badLength = await harness.Collector.IngestAsync(
+                new IngestRequest(producerToken, "application/json", -1, badLengthBody), ct);
+            Assert.Equal(400, badLength.StatusCode);
+        }
+
+        using (MemoryStream badTypeBody = new(sampleEvent))
+        {
+            CollectorResponse badType = await harness.Collector.IngestAsync(
+                new IngestRequest(producerToken, $"application/json; charset=\"{highSurrogate}\"", badTypeBody.Length, badTypeBody), ct);
+            Assert.Equal(415, badType.StatusCode);
+        }
+
+        using (MemoryStream badReplayLengthBody = new(Encoding.UTF8.GetBytes("""{"maxCount":1}""")))
+        {
+            CollectorResponse badReplayLength = await harness.Collector.ReplayDeadLettersAsync(
+                new IngestRequest(null, "application/json", -1, badReplayLengthBody), ct);
+            Assert.Equal(400, badReplayLength.StatusCode);
+        }
+
+        // Direct authenticator constructors enforce the same audience guards as FunctionSettings.Validate.
+        const string tenant = "11111111-1111-1111-1111-111111111111";
+        foreach (string badAudience in new[]
+        {
+            "api://bower-*",
+            "api://bower bad",
+            "api://bower\nbad",
+            $"api://bower-{highSurrogate}",
+            new string('a', 257)
+        })
+        {
+            Assert.Throws<ArgumentException>(() => new EntraProducerAuthenticator(tenant, badAudience, "oid"));
+            Assert.Throws<ArgumentException>(() => new EntraOperatorAuthenticator(tenant, badAudience));
+        }
+    }
+
     private sealed class HangingTableHandler(TaskCompletionSource entered) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
