@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Bower.Abstractions;
+using Bower.Contracts;
 using Bower.Core;
 
 namespace Bower.UnitTests;
@@ -150,5 +151,103 @@ public sealed class CoreAndAbstractionsHardeningTests
 
         Assert.Empty(telemetry.TakeChangedSources());
         Assert.Throws<ArgumentOutOfRangeException>(() => telemetry.BusiestSources(-1));
+    }
+
+    [Fact]
+    public async Task CoreAndPersistence_HardenDuplicateJsonKeysBomManifestsSurrogatesAndTimeoutClamping()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // SourceExpectationsLoader rejects duplicate keys, unpaired UTF-16 surrogates, and >128-char names.
+        const string dupExpectations = """
+            {
+              "apiVersion": "bower.security/v1",
+              "apiVersion": "bower.security/v1",
+              "kind": "SourceExpectations",
+              "sources": [
+                { "application": "payroll", "environment": "production", "maximumSilenceMinutes": 30 }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => SourceExpectationsLoader.Parse(dupExpectations));
+        Assert.Throws<InvalidDataException>(() => SourceExpectationsLoader.Parse("{\"apiVersion\":\"\uD800\"}"));
+        string longNameExpectations = $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SourceExpectations",
+              "sources": [
+                { "application": "{{new string('a', 129)}}", "environment": "production", "maximumSilenceMinutes": 30 }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => SourceExpectationsLoader.Parse(longNameExpectations));
+
+        // ProducerAuthorization.FromJson wraps unpaired UTF-16 surrogates into FormatException cleanly.
+        Assert.Throws<FormatException>(() => ProducerAuthorization.FromJson("[{\"producer\":\"\uD800\"}]"));
+
+        // SecurityEventProcessor handles unpaired UTF-16 surrogates (including archive-replay markers) without throwing.
+        Assert.Null(SecurityEventProcessor.ArchiveReplayOrigin("{\"labels\":{\"bowerReplay\":\"archive\",\"bowerReplayCollectorId\":\"\uD800\"}}"));
+        FakeClock clock = new(TestEvents.Now);
+        SecurityEventProcessor processor = new(
+            new Bower.Redaction.JsonEventRedactor(),
+            new Bower.PolicyEngine.DeterministicPolicyEvaluator([]),
+            new RequestEventBuffer(),
+            clock);
+        ProcessingResult surrogateResult = await processor.ProcessAsync(
+            "{\"labels\":{\"bowerReplay\":\"archive\"},\"eventId\":\"\uD800\"}",
+            new CollectorIdentity("col-1", "1.0.0", "test", "sha256:cfg"),
+            ct);
+        Assert.Equal(DecisionAction.Quarantine, surrogateResult.Action);
+
+        // ReplayContent handles unpaired UTF-16 surrogates safely without throwing ArgumentException.
+        string surrogatePayload = "{\"eventId\":\"\uD800\"}";
+        string hash = Bower.Persistence.ReplayContent.ComputeHash(surrogatePayload);
+        Assert.StartsWith(Bower.Persistence.ReplayContent.ExactHashPrefix, hash, StringComparison.Ordinal);
+        string keyedHash = Bower.Persistence.ReplayContent.ComputeRotationSafeHash(
+            surrogatePayload, surrogatePayload, "evt-1", new byte[32]);
+        Assert.StartsWith(Bower.Persistence.ReplayContent.KeyedHashPrefix, keyedHash, StringComparison.Ordinal);
+
+        // QueueBackup accepts UTF-8 BOM manifest, rejects duplicate-key manifests, and clamps huge busyTimeout.
+        using TemporaryDirectory temp = new();
+        string dbPath = Path.Combine(temp.Path, "queue.db");
+        Bower.Persistence.SqliteEventStore store = new(dbPath, 16 * 1_048_576, clock);
+        await store.InitializeAsync(ct);
+
+        string backupPath = Path.Combine(temp.Path, "queue.backup.db");
+        Bower.Persistence.QueueBackupManifest manifest = await Bower.Persistence.QueueBackup.CreateAsync(
+            dbPath,
+            backupPath,
+            "col-1",
+            clock,
+            busyTimeout: TimeSpan.FromDays(30),
+            cancellationToken: ct);
+        Assert.Equal("col-1", manifest.CollectorId);
+
+        string manifestPath = backupPath + Bower.Persistence.QueueBackup.ManifestSuffix;
+        string manifestJson = File.ReadAllText(manifestPath);
+        string bomManifestPath = Path.Combine(temp.Path, "bom.manifest.json");
+        File.WriteAllText(bomManifestPath, "\uFEFF" + manifestJson);
+        Bower.Persistence.QueueBackupManifest bomRead = await Bower.Persistence.QueueBackup.ReadManifestAsync(bomManifestPath, ct);
+        Assert.Equal("col-1", bomRead.CollectorId);
+
+        string dupManifestPath = Path.Combine(temp.Path, "dup.manifest.json");
+        File.WriteAllText(dupManifestPath, manifestJson.Insert(1, "\"apiVersion\":\"bower.security/v1\","));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Bower.Persistence.QueueBackup.ReadManifestAsync(dupManifestPath, ct));
+
+        // QueueArchive rejects duplicate-key manifests and handles UTF-8 BOM manifests cleanly.
+        string archiveDir = Path.Combine(temp.Path, "archive");
+        await store.EnqueueAsync(new QueuedEvent("evt-arch-1", "fp-arch-1", """{"eventId":"evt-arch-1"}""", TestEvents.Now), ct);
+        Bower.Persistence.QueueArchive archive = new(archiveDir, "col-1", clock);
+        await archive.ArchiveAsync(store, ct);
+        string archManifestPath = Directory.EnumerateFiles(archiveDir, "segment-*.manifest.json").Single();
+        string archManifestJson = File.ReadAllText(archManifestPath);
+
+        File.WriteAllText(archManifestPath, "\uFEFF" + archManifestJson);
+        Assert.True((await archive.VerifyAsync(cancellationToken: ct)).Intact);
+
+        File.WriteAllText(archManifestPath, archManifestJson.Insert(1, "\"apiVersion\":\"bower.security/v1\","));
+        Bower.Persistence.ArchiveVerification broken = await archive.VerifyAsync(cancellationToken: ct);
+        Assert.False(broken.Intact);
+        Assert.Equal("manifest-invalid", broken.BreakReason);
     }
 }

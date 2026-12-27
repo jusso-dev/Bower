@@ -281,12 +281,27 @@ public static class QueueBackup
             throw new InvalidDataException("Queue backup manifest is missing or too large.");
         }
 
+        if (json.StartsWith('\uFEFF'))
+        {
+            json = json[1..];
+        }
+
         QueueBackupManifest? manifest;
         try
         {
+            using (JsonDocument document = JsonDocument.Parse(
+                json,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new InvalidDataException("Queue backup manifest is invalid.");
+                }
+            }
+
             manifest = JsonSerializer.Deserialize(json, QueueBackupJsonContext.Default.QueueBackupManifest);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidDataException("Queue backup manifest is invalid.", exception);
         }
@@ -454,7 +469,7 @@ public static class QueueBackup
             Mode = mode,
             Cache = SqliteCacheMode.Private,
             Pooling = false,
-            DefaultTimeout = Math.Max(1, (int)Math.Ceiling(timeout.TotalSeconds))
+            DefaultTimeout = (int)Math.Clamp(Math.Ceiling(timeout.TotalSeconds), 1, 3600)
         }.ToString());
         connection.Open();
         using SqliteCommand pragma = connection.CreateCommand();

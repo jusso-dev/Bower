@@ -34,7 +34,7 @@ public sealed class ProducerAuthorization
         {
             Load(ReadBoundedScopesText(path));
         }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
+        catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or KeyNotFoundException or ArgumentException)
         {
             // Never echo configuration or candidate values in diagnostics.
             throw new FormatException("Invalid producer scopes file.");
@@ -73,7 +73,7 @@ public sealed class ProducerAuthorization
             authorization.Load(json);
             return authorization;
         }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
+        catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or KeyNotFoundException or ArgumentException)
         {
             throw new FormatException("Invalid producer scopes document.");
         }

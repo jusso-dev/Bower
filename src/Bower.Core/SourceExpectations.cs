@@ -61,9 +61,19 @@ public static class SourceExpectationsLoader
         SourceExpectations? expectations;
         try
         {
+            using (JsonDocument document = JsonDocument.Parse(
+                json,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new InvalidDataException("Source expectations must be a JSON object.");
+                }
+            }
+
             expectations = JsonSerializer.Deserialize(json, SourceExpectationsJsonContext.Default.SourceExpectations);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidDataException($"Source expectations are invalid: {exception.Message}", exception);
         }
@@ -86,10 +96,12 @@ public static class SourceExpectationsLoader
             if (source is null
                 || string.IsNullOrWhiteSpace(source.Application)
                 || string.IsNullOrWhiteSpace(source.Environment)
+                || source.Application.Length > 128
+                || source.Environment.Length > 128
                 || source.Application.Any(char.IsControl)
                 || source.Environment.Any(char.IsControl))
             {
-                throw new InvalidDataException("Each expected source needs an application and an environment without control characters.");
+                throw new InvalidDataException("Each expected source needs an application and an environment (1-128 characters) without control characters.");
             }
 
             if (source.MaximumSilenceMinutes is < 1 or > MaximumSilenceMinutesLimit)

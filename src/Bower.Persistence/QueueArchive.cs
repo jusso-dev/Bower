@@ -713,11 +713,33 @@ public sealed class QueueArchive
         {
             string manifestJson = HttpGuardHelpers.ReadBoundedFileUtf8(path, (int)MaximumManifestBytes)
                 ?? throw new InvalidDataException($"Archive manifest too large: {Path.GetFileName(path)}");
+            if (manifestJson.StartsWith('\uFEFF'))
+            {
+                manifestJson = manifestJson[1..];
+            }
 
-            ArchiveManifest manifest = JsonSerializer.Deserialize(
+            ArchiveManifest manifest;
+            try
+            {
+                using (JsonDocument document = JsonDocument.Parse(
                     manifestJson,
-                    ArchiveJsonContext.Default.ArchiveManifest)
-                ?? throw new InvalidDataException($"Archive manifest empty: {Path.GetFileName(path)}");
+                    new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
+                {
+                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        throw new InvalidDataException($"Archive manifest invalid: {Path.GetFileName(path)}");
+                    }
+                }
+
+                manifest = JsonSerializer.Deserialize(
+                        manifestJson,
+                        ArchiveJsonContext.Default.ArchiveManifest)
+                    ?? throw new InvalidDataException($"Archive manifest empty: {Path.GetFileName(path)}");
+            }
+            catch (Exception exception) when (exception is JsonException or ArgumentException)
+            {
+                throw new InvalidDataException($"Archive manifest invalid: {Path.GetFileName(path)}", exception);
+            }
             if (!string.Equals(manifest.ApiVersion, "bower.security/v1", StringComparison.Ordinal)
                 || !string.Equals(manifest.Kind, ManifestKind, StringComparison.Ordinal)
                 || !IsSafeSegmentFileName(manifest.SegmentFile)
@@ -830,8 +852,26 @@ public sealed class QueueArchive
 
     private static ArchivedEvent DeserializeArchivedEvent(string line)
     {
-        ArchivedEvent item = JsonSerializer.Deserialize(line, ArchiveJsonContext.Default.ArchivedEvent)
-            ?? throw new InvalidDataException("Archived line is empty.");
+        ArchivedEvent item;
+        try
+        {
+            using (JsonDocument document = JsonDocument.Parse(
+                line,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new InvalidDataException("Archived line must be a JSON object.");
+                }
+            }
+
+            item = JsonSerializer.Deserialize(line, ArchiveJsonContext.Default.ArchivedEvent)
+                ?? throw new InvalidDataException("Archived line is empty.");
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        {
+            throw new InvalidDataException("Archived line is not valid JSON.", exception);
+        }
         if (item.Sequence < 1
             || item.EventId is null
             || item.ReceivedAt is null
