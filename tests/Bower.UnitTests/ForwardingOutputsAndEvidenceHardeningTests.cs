@@ -3,12 +3,16 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Azure.Core;
 using Bower.Abstractions;
+using Bower.Core;
 using Bower.Evidence;
 using Bower.Forwarding;
+using Bower.Integrity;
 using Bower.Output.AmaSpool;
 using Bower.Output.AmaSyslog;
+using Bower.Output.AzureLogsIngestion;
 using Bower.Output.Http;
 using Bower.Output.S3;
+using Bower.Packs;
 
 namespace Bower.UnitTests;
 
@@ -157,6 +161,166 @@ public sealed class ForwardingOutputsAndEvidenceHardeningTests
         ArmReader arm = new(http, credential);
         await Assert.ThrowsAsync<ArgumentException>(() => arm.GetAsync("/subscriptions/sub-1/resourceGroups/rg-\uD800", "2025-07-01", cancellationToken));
         await Assert.ThrowsAsync<ArgumentException>(() => arm.GetAsync("/subscriptions/sub-1/resourceGroups/rg", "2025-\uD800", cancellationToken));
+    }
+
+    [Fact]
+    public async Task Outputs_ForwardingClock_EvidenceSurrogateCode_AndStrictUtf8Loaders_EnforceBounds()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory temp = new();
+
+        // 1. AzureLogsIngestionOptions rejects non-HTTPS, relative, and surrogate endpoints.
+        Assert.Throws<ArgumentException>(() => new AzureLogsIngestionOutput(
+            new AzureLogsIngestionOptions
+            {
+                Id = "sentinel",
+                Endpoint = new Uri("https://ingest.example.test/\uD800"),
+                DcrImmutableId = "dcr-00000000000000000000000000000000",
+                StreamName = "Custom-BowerSecurity_CL"
+            },
+            new StaticTokenCredential()));
+        Assert.Throws<ArgumentException>(() => new AzureLogsIngestionOutput(
+            new AzureLogsIngestionOptions
+            {
+                Id = "sentinel",
+                Endpoint = new Uri("/ingest", UriKind.Relative),
+                DcrImmutableId = "dcr-00000000000000000000000000000000",
+                StreamName = "Custom-BowerSecurity_CL"
+            },
+            new StaticTokenCredential()));
+
+        // 2. HttpOutputOptions rejects unpaired surrogates in Endpoint.OriginalString, and S3OutputOptions rejects surrogate Id.
+        Assert.False(HttpOutputOptions.IsValidEndpoint(new Uri("https://splunk.example.test:8088/\uD800"), allowInsecureLoopback: false));
+        Assert.Throws<ArgumentException>(() => new S3OutputOptions
+        {
+            Id = "s3-\uD800",
+            Bucket = "bower-audit-logs",
+            Region = "ap-southeast-2",
+            CollectorId = "collector-01"
+        }.Validate());
+
+        // 3. LogAnalyticsQueryClient ignores escaped lone-surrogate error codes and falls back to http-400.
+        using HttpClient badCodeHttp = new(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("""{"error":{"code":"Bad\uD800Code"}}""", Encoding.UTF8, "application/json")
+        }));
+        LogAnalyticsQueryClient queryClient = new(badCodeHttp, new StaticTokenCredential());
+        QueryRows badCodeRows = await queryClient.QueryAsync("ws-1", "BowerSecurity_CL | take 1", TimeSpan.FromMinutes(5), cancellationToken);
+        Assert.Equal("http-400", badCodeRows.Error);
+
+        // 4. CollectorClient drives both SendAsync and IsReachableAsync deadlines from injected TimeProvider.
+        ManualTimeProvider clock = new(TestEvents.Now);
+        HangingRequestHandler hanging = new();
+        using HttpClient hangingHttp = new(hanging)
+        {
+            BaseAddress = new Uri("https://collector.example.test/"),
+            Timeout = TimeSpan.FromSeconds(10)
+        };
+        CollectorClient client = new(hangingHttp, "synthetic-token", clock);
+
+        Task<SendOutcome> sendTask = client.SendAsync("""{"eventId":"evt-1"}""", cancellationToken);
+        await hanging.WaitForRequestAsync(1, cancellationToken);
+        clock.Advance(TimeSpan.FromSeconds(11));
+        Assert.Equal(SendOutcome.RetryLater, await sendTask.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken));
+
+        Task<bool> reachTask = client.IsReachableAsync(cancellationToken);
+        await hanging.WaitForRequestAsync(2, cancellationToken);
+        clock.Advance(TimeSpan.FromSeconds(11));
+        Assert.False(await reachTask.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken));
+
+        // 5. ProducerAuthorization file loader rejects invalid UTF-8 and accepts exact MaximumScopesBytes + 3-byte BOM.
+        string badScopesPath = Path.Combine(temp.Path, "bad-utf8-scopes.json");
+        await File.WriteAllBytesAsync(badScopesPath, [0x5B, 0xFF, 0x5D], cancellationToken);
+        Assert.Throws<FormatException>(() => new ProducerAuthorization(badScopesPath));
+
+        string exactScopesPath = Path.Combine(temp.Path, "exact-bom-scopes.json");
+        const string validScopeJson = """[{"producer":"p1","application":{"name":"app","environment":"prod"}}]""";
+        byte[] exactBomScopes =
+        [
+            0xEF, 0xBB, 0xBF,
+            .. Encoding.UTF8.GetBytes(validScopeJson),
+            .. Enumerable.Repeat((byte)' ', ProducerAuthorization.MaximumScopesBytes - Encoding.UTF8.GetByteCount(validScopeJson))
+        ];
+        await File.WriteAllBytesAsync(exactScopesPath, exactBomScopes, cancellationToken);
+        Assert.Equal(1, new ProducerAuthorization(exactScopesPath).ScopeCount);
+
+        // 6. PolicyBundle.Load rejects invalid UTF-8 privacy profiles and accepts exact 256 KiB + 3-byte BOM.
+        string policyDir = Path.Combine(AppContext.BaseDirectory, "policies", "default");
+        string badPrivacyPath = Path.Combine(temp.Path, "bad-privacy.yaml");
+        await File.WriteAllBytesAsync(
+            badPrivacyPath,
+            [.. Encoding.UTF8.GetBytes("apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: p1\n  version: 1.0.0\n  description: bad-"), 0xFF],
+            cancellationToken);
+        Assert.Throws<InvalidDataException>(() => PolicyBundle.Load(new PolicyBundleSources
+        {
+            PolicyDirectory = policyDir,
+            PrivacyProfilePath = badPrivacyPath
+        }));
+
+        string exactPrivacyPath = Path.Combine(temp.Path, "exact-bom-privacy.yaml");
+        const string privacyBase = "apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: p-exact\n  version: 1.0.0\n#";
+        byte[] exactBomPrivacy =
+        [
+            0xEF, 0xBB, 0xBF,
+            .. Encoding.UTF8.GetBytes(privacyBase),
+            .. Enumerable.Repeat((byte)'a', 262_144 - Encoding.UTF8.GetByteCount(privacyBase))
+        ];
+        await File.WriteAllBytesAsync(exactPrivacyPath, exactBomPrivacy, cancellationToken);
+        PolicyBundle exactBundle = PolicyBundle.Load(new PolicyBundleSources
+        {
+            PolicyDirectory = policyDir,
+            PrivacyProfilePath = exactPrivacyPath
+        });
+        Assert.Equal("p-exact", exactBundle.PrivacyProfile);
+
+        // 7. PackArchive.Build fails closed on invalid UTF-8 in pack.yaml.
+        string badPackDir = Path.Combine(temp.Path, "bad-pack");
+        Directory.CreateDirectory(badPackDir);
+        await File.WriteAllBytesAsync(
+            Path.Combine(badPackDir, "pack.yaml"),
+            [.. Encoding.UTF8.GetBytes("apiVersion: bower.security/v1\nkind: Pack\nmetadata:\n  id: bad-pack\n  version: 1.0.0\n  name: bad-"), 0xFF],
+            cancellationToken);
+        (string privatePem, _, _) = DetachedSigner.GenerateKeyPair();
+        Assert.Throws<InvalidDataException>(() => PackArchive.Build(badPackDir, privatePem, Path.Combine(temp.Path, "out")));
+    }
+
+    private sealed class HangingRequestHandler : HttpMessageHandler
+    {
+        private readonly Lock gate = new();
+        private readonly List<TaskCompletionSource> waiters = [];
+        private int count;
+
+        public Task WaitForRequestAsync(int expected, CancellationToken cancellationToken)
+        {
+            lock (gate)
+            {
+                if (count >= expected)
+                {
+                    return Task.CompletedTask;
+                }
+
+                TaskCompletionSource tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                waiters.Add(tcs);
+                return tcs.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            }
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            lock (gate)
+            {
+                count++;
+                foreach (TaskCompletionSource waiter in waiters)
+                {
+                    waiter.TrySetResult();
+                }
+
+                waiters.Clear();
+            }
+
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

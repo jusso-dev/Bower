@@ -104,8 +104,7 @@ public sealed record PolicyBundle(
 
         string? profileYaml = settings.PrivacyProfilePath is null
             ? null
-            : HttpGuardHelpers.ReadBoundedFileUtf8(settings.PrivacyProfilePath, 262_144)
-                ?? throw new InvalidDataException("Privacy profile exceeds 256 KiB.");
+            : ReadStrictPrivacyProfileFile(settings.PrivacyProfilePath);
         string[] packProfiles = packs.Where(pack => pack.PrivacyProfileYaml is not null).Select(pack => pack.PrivacyProfileYaml!).ToArray();
         if (packProfiles.Length + (profileYaml is null ? 0 : 1) > 1)
         {
@@ -160,6 +159,34 @@ public sealed record PolicyBundle(
             {
                 CryptographicOperations.ZeroMemory(key);
             }
+        }
+    }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private static string ReadStrictPrivacyProfileFile(string path)
+    {
+        const int maximumBytes = 262_144;
+        byte[] bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, maximumBytes + 3)
+            ?? throw new InvalidDataException("Privacy profile exceeds 256 KiB.");
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        if (span.Length > maximumBytes)
+        {
+            throw new InvalidDataException("Privacy profile exceeds 256 KiB.");
+        }
+
+        try
+        {
+            return StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("Privacy profile is not valid UTF-8.", exception);
         }
     }
 }

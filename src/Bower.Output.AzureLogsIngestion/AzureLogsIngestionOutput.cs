@@ -547,9 +547,10 @@ public sealed record AzureLogsIngestionOptions
         }
 
         if (!Endpoint.IsAbsoluteUri
-            || !string.Equals(Endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
+            || !string.Equals(Endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
+            || string.IsNullOrEmpty(Endpoint.Host))
         {
-            throw new ArgumentException("Azure ingestion endpoint must use HTTPS.");
+            throw new ArgumentException("Azure ingestion endpoint must use HTTPS with a non-empty host.");
         }
 
         if (!string.IsNullOrEmpty(Endpoint.UserInfo)

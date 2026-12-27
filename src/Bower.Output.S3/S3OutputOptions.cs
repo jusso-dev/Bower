@@ -184,10 +184,33 @@ public sealed partial record S3OutputOptions
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(Id);
-        if (Id.Any(char.IsControl))
+        if (Id.Any(char.IsControl) || HasUnpairedSurrogate(Id))
         {
-            throw new ArgumentException("Output id must not contain control characters.", nameof(Id));
+            throw new ArgumentException("Output id must not contain control or unpaired surrogate characters.", nameof(Id));
         }
+    }
+
+    private static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

@@ -144,6 +144,7 @@ public sealed record HttpOutputOptions
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         if (endpoint.OriginalString.Any(char.IsControl)
+            || HasUnpairedSurrogate(endpoint.OriginalString)
             || !endpoint.IsAbsoluteUri || string.IsNullOrEmpty(endpoint.Host) || !string.IsNullOrEmpty(endpoint.UserInfo)
             || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
         {
@@ -254,6 +255,29 @@ public sealed record HttpOutputOptions
     }
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static void RequireMetadata(string value, string name)
     {

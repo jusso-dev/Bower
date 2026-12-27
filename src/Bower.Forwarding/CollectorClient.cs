@@ -39,8 +39,9 @@ public sealed class CollectorClient
     private static readonly TimeSpan MaximumRequestTimeout = TimeSpan.FromDays(1);
     private readonly HttpClient client;
     private readonly string? ingestToken;
+    private readonly TimeProvider time;
 
-    public CollectorClient(HttpClient client, string? ingestToken)
+    public CollectorClient(HttpClient client, string? ingestToken, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(client);
         if (ingestToken is not null
@@ -54,6 +55,7 @@ public sealed class CollectorClient
 
         this.client = client;
         this.ingestToken = ingestToken;
+        time = clock ?? TimeProvider.System;
     }
 
     public Task<SendOutcome> SendAsync(string json, CancellationToken cancellationToken) =>
@@ -89,8 +91,9 @@ public sealed class CollectorClient
 
         try
         {
-            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(ResolveRequestTimeout());
+            using CancellationTokenSource timer = new(ResolveRequestTimeout(), time);
+            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, timer.Token);
             using HttpResponseMessage response = await client.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
@@ -137,8 +140,9 @@ public sealed class CollectorClient
         {
             using HttpRequestMessage probe = new(HttpMethod.Get, "health/intake");
             if (!string.IsNullOrEmpty(ingestToken)) probe.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ingestToken);
-            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(ResolveRequestTimeout());
+            using CancellationTokenSource timer = new(ResolveRequestTimeout(), time);
+            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, timer.Token);
             using HttpResponseMessage response = await client.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.StatusCode != HttpStatusCode.OK)
             {

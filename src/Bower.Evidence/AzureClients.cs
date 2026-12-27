@@ -139,7 +139,8 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
                 && code.TryGetValue(out string? text)
                 && !string.IsNullOrWhiteSpace(text)
                 && text.Length <= 128
-                && !BoundedResponseReader.ContainsControlCharacter(text))
+                && !BoundedResponseReader.ContainsControlCharacter(text)
+                && !BoundedResponseReader.ContainsUnpairedSurrogate(text))
             {
                 return text;
             }

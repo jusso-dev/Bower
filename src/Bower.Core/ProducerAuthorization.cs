@@ -170,8 +170,30 @@ public sealed class ProducerAuthorization
             parsedPort);
     }
 
-    private static string ReadBoundedScopesText(string path) =>
-        HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumScopesBytes) ?? throw new FormatException();
+    private static string ReadBoundedScopesText(string path)
+    {
+        byte[] bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumScopesBytes + 3)
+            ?? throw new FormatException();
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        if (span.Length > MaximumScopesBytes)
+        {
+            throw new FormatException();
+        }
+
+        try
+        {
+            return StrictUtf8.GetString(span);
+        }
+        catch (System.Text.DecoderFallbackException exception)
+        {
+            throw new FormatException("Invalid producer scopes file.", exception);
+        }
+    }
 
     private static void CheckObject(JsonElement value, string[]? allowed = null)
     {

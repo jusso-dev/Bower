@@ -618,19 +618,40 @@ public static partial class PackArchive
 
     private static PackSource ReadSource(string path)
     {
-        string? yaml;
+        byte[]? bytes;
         try
         {
-            yaml = HttpGuardHelpers.ReadBoundedFileUtf8(path, (int)MaximumFileBytes);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, (int)MaximumFileBytes + 3);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             throw new FileNotFoundException("pack.yaml not found.", path, exception);
         }
 
-        if (yaml is null)
+        if (bytes is null)
         {
             throw new InvalidDataException("pack.yaml exceeds 1 MiB.");
+        }
+
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        if (span.Length > MaximumFileBytes)
+        {
+            throw new InvalidDataException("pack.yaml exceeds 1 MiB.");
+        }
+
+        string yaml;
+        try
+        {
+            yaml = StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("pack.yaml is not valid UTF-8.", exception);
         }
 
         try
