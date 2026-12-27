@@ -64,6 +64,8 @@ safe() { [[ "$1" =~ ^[A-Za-z0-9._:/@%+=,~-]*$ ]]; }
 declare -A settings=()
 if [ -f "$seed/settings.env" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    line="${line#$'\xEF\xBB\xBF'}"
     case "$line" in ''|'#'*) continue ;; esac
     key="${line%%=*}"
     value="${line#*=}"
@@ -85,6 +87,7 @@ token=""
 if [ -f "$token_file" ]; then
   [ "$(stat -c %s "$token_file")" -le 1024 ] || die "enrolment token file is too large" 2
   token="$(tr -d '[:space:]' <"$token_file")"
+  token="${token#$'\xEF\xBB\xBF'}"
   [[ "$token" =~ ^bwe1\.[A-Za-z0-9]+\.[A-Za-z0-9_-]+$ ]] || die "enrolment token file does not hold a bwe1 token" 2
   [ -n "${settings[BOWER_MANAGEMENT_ENDPOINT]:-}" ] || die "an enrolment token needs --endpoint or BOWER_MANAGEMENT_ENDPOINT" 2
 fi
@@ -135,7 +138,7 @@ select_verified_package() {
   [ "${#disk_matches[@]}" -eq 1 ] || die "unexpected extra .$ext package in packages/ (found ${#disk_matches[@]})"
   [ "${disk_matches[0]}" = "$here/${manifest_matches[0]}" ] || die "selected .$ext package does not match verified SHA256SUMS manifest"
 
-  (cd "$here" && grep -F "  ${manifest_matches[0]}" SHA256SUMS | sha256sum --check --strict --quiet) \
+  (cd "$here" && awk -v target="${manifest_matches[0]}" '$2 == target || $2 == "*" target { print }' SHA256SUMS | sha256sum --check --strict --quiet) \
     || die "selected package checksum mismatch"
   printf '%s' "$here/${manifest_matches[0]}"
 }

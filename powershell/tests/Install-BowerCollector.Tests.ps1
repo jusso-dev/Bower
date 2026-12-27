@@ -10,6 +10,11 @@ Describe 'Install-BowerCollector.ps1 (Windows offline installer)' {
         Set-Content -LiteralPath $file -Value "$script:Token`n" -NoNewline
         Read-BowerEnrolmentToken -Path $file | Should -Be $script:Token
 
+        $bomFile = Join-Path $TestDrive 'token-bom'
+        $bomBytes = [byte[]](0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::UTF8.GetBytes("$script:Token`r`n")
+        [System.IO.File]::WriteAllBytes($bomFile, $bomBytes)
+        Read-BowerEnrolmentToken -Path $bomFile | Should -Be $script:Token
+
         Set-Content -LiteralPath $file -Value 'not-a-token'
         { Read-BowerEnrolmentToken -Path $file } | Should -Throw '*bwe1*'
         Set-Content -LiteralPath $file -Value ('bwe1.ab.' + ('A' * 2000))
@@ -37,18 +42,22 @@ Describe 'Install-BowerCollector.ps1 (Windows offline installer)' {
         }
     }
 
-    It 'refuses quotes or newlines in MSI or log paths' {
+    It 'refuses quotes or control characters in MSI or log paths' {
         { Get-BowerMsiArgument -Msi 'x.msi" TRANSFORMS=evil.mst' -Log 'x.log' -Property @{} } | Should -Throw '*MSI path*'
+        { Get-BowerMsiArgument -Msi "x`t.msi" -Log 'x.log' -Property @{} } | Should -Throw '*MSI path*'
         { Get-BowerMsiArgument -Msi 'x.msi' -Log 'x.log" BOWERALLOWDOWNGRADE=1' -Property @{} } | Should -Throw '*log path*'
+        { Get-BowerMsiArgument -Msi 'x.msi' -Log "x`a.log" -Property @{} } | Should -Throw '*log path*'
     }
 
-    It 'accepts HTTPS endpoints and HTTP only to loopback, without credentials, a query or a fragment' {
+    It 'accepts HTTPS endpoints and HTTP only to loopback, without credentials, a query, fragment or control characters' {
         Test-BowerManagementEndpoint -Endpoint 'https://bower-management.example.com/' | Should -BeTrue
         Test-BowerManagementEndpoint -Endpoint 'http://127.0.0.1:4320/' | Should -BeTrue
         Test-BowerManagementEndpoint -Endpoint 'http://bower-management.example.com/' | Should -BeFalse
         Test-BowerManagementEndpoint -Endpoint 'https://user:pass@bower-management.example.com/' | Should -BeFalse
         Test-BowerManagementEndpoint -Endpoint 'https://bower-management.example.com/?key=1' | Should -BeFalse
         Test-BowerManagementEndpoint -Endpoint 'https://bower-management.example.com/#frag' | Should -BeFalse
+        Test-BowerManagementEndpoint -Endpoint 'https:///' | Should -BeFalse
+        Test-BowerManagementEndpoint -Endpoint "https://bower-management.example.com/`t" | Should -BeFalse
         Test-BowerManagementEndpoint -Endpoint 'not a url' | Should -BeFalse
     }
 

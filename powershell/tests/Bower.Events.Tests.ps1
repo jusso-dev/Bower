@@ -463,6 +463,20 @@ Describe 'Input validation and error sanitisation hardening' {
         $thrown | Should -Match 'control characters'
         $thrown | Should -Not -Match 'synthetic-secret-canary'
 
+        $spacedThrown = $null
+        try {
+            InModuleScope Bower.Events {
+                Resolve-BowerToken -Result 'synthetic-spaced token' -Source 'UnitTestProvider'
+            }
+        }
+        catch {
+            $spacedThrown = $_.Exception.Message
+        }
+        $spacedThrown | Should -Match 'whitespace or control characters'
+        $spacedThrown | Should -Not -Match 'synthetic-spaced'
+
+        { InModuleScope Bower.Events { Assert-BowerTransportUri -Uri ([uri]'https:///') -Name 'CollectorUri' } } | Should -Throw '*host*'
+
         $sanitised = InModuleScope Bower.Events {
             Get-BowerApiErrorMessage -StatusCode 400 -Body '{"error":"bad\u0007input\r\nline"}'
         }

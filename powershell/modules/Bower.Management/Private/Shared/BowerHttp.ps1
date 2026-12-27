@@ -26,8 +26,8 @@ function Assert-BowerTransportUri {
         [string] $Name = 'Uri'
     )
 
-    if ($null -eq $Uri -or -not $Uri.IsAbsoluteUri) {
-        throw [System.ArgumentException]::new("$Name must be an absolute http(s) URI.")
+    if ($null -eq $Uri -or -not $Uri.IsAbsoluteUri -or [string]::IsNullOrWhiteSpace($Uri.Host)) {
+        throw [System.ArgumentException]::new("$Name must be an absolute http(s) URI with a host.")
     }
     if ($Uri.OriginalString -match '[\x00-\x1F\x7F]') {
         throw [System.ArgumentException]::new("$Name must not contain control characters.")

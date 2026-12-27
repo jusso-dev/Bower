@@ -75,7 +75,7 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 
 $script:MaximumTokenBytes = 1024
-$script:TokenPattern = '^bwe1\.[A-Za-z0-9]+\.[A-Za-z0-9_-]+$'
+$script:TokenPattern = '^bwe1\.[A-Za-z0-9]+\.[A-Za-z0-9_-]+\z'
 # Property values go on the msiexec command line: no quotes, spaces or MSI brackets.
 # Must match the ReadOnly SDDL in Bower.wxs (the last SID is NT SERVICE\Bower).
 $script:DataFolderSddl = 'D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;S-1-5-80-3437565569-4244630927-521338199-147183979-3886342086)'
@@ -97,7 +97,7 @@ function Read-BowerEnrolmentToken {
     if ($item.Length -eq 0 -or $item.Length -gt $script:MaximumTokenBytes) {
         throw 'The enrolment token file is empty or too large.'
     }
-    $token = ([System.IO.File]::ReadAllText($item.FullName)).Trim()
+    $token = ([System.IO.File]::ReadAllText($item.FullName)).TrimStart([char]0xFEFF).Trim()
     if ($token -notmatch $script:TokenPattern) {
         throw 'The enrolment token file does not hold a bwe1 token.'
     }
@@ -108,11 +108,14 @@ function Test-BowerManagementEndpoint {
     [CmdletBinding()]
     [OutputType([bool])]
     param([Parameter(Mandatory)][string] $Endpoint)
+    if ($Endpoint -match '[\x00-\x1F\x7F]') {
+        return $false
+    }
     $uri = $null
     if (-not [System.Uri]::TryCreate($Endpoint, [System.UriKind]::Absolute, [ref] $uri)) {
         return $false
     }
-    if ($uri.UserInfo -or $uri.Query -or $uri.Fragment) {
+    if ([string]::IsNullOrWhiteSpace($uri.Host) -or $uri.UserInfo -or $uri.Query -or $uri.Fragment) {
         return $false
     }
     if ($uri.Scheme -eq 'https') {
@@ -144,10 +147,10 @@ function Get-BowerMsiArgument {
         [Parameter(Mandatory)][string] $Log,
         [Parameter(Mandatory)][System.Collections.IDictionary] $Property
     )
-    if ($Msi -match '["\r\n\0]') {
+    if ($Msi -match '["\x00-\x1F\x7F]') {
         throw 'Unsupported characters in MSI path.'
     }
-    if ($Log -match '["\r\n\0]') {
+    if ($Log -match '["\x00-\x1F\x7F]') {
         throw 'Unsupported characters in MSI log path.'
     }
     $arguments = @('/i', ('"{0}"' -f $Msi), '/qn', '/norestart', '/l*v', ('"{0}"' -f $Log))
