@@ -368,7 +368,8 @@ public sealed partial class PrivacyEngine : IEventRedactor
                     MaxDepth = 32
                 });
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or EncoderFallbackException
+            || (exception is ArgumentException && exception.InnerException is EncoderFallbackException))
         {
             return PrivacyScanResult.Fail("invalid-json", RedactionFailureOrigin.InvalidInput);
         }
@@ -1308,6 +1309,13 @@ public sealed partial class PrivacyEngine : IEventRedactor
     private bool TryFastCleanJson(string json, RedactionContext context, out string? result)
     {
         result = null;
+        // Delegate surrogate-bearing inputs to JsonNode.Parse so valid pairs and unpaired
+        // UTF-16 surrogates behave identically across fast and slow paths.
+        if (json.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
+        {
+            return false;
+        }
+
         int byteCount = Encoding.UTF8.GetByteCount(json);
         byte[]? rented = byteCount <= 4_096 ? null : ArrayPool<byte>.Shared.Rent(byteCount);
         Span<byte> utf8 = rented is null ? stackalloc byte[4_096] : rented;

@@ -44,6 +44,7 @@ public sealed class ChecksumAlgorithmsTests
     [Theory]
     [InlineData("51824753556", true)]
     [InlineData("51824753557", false)]
+    [InlineData("02110000000", false)]
     public void Abn_Checksum(string digits, bool expected)
     {
         Assert.Equal(expected, ChecksumAlgorithms.IsValidAbn(digits));
@@ -356,5 +357,73 @@ public sealed class PrivacyEngineTests
         Assert.Contains(detectors, d => d.Id == DetectorIds.Tfn);
         Assert.Contains(detectors, d => d.Id == DetectorIds.ApiKey);
         Assert.Contains(detectors, d => d.Id == DetectorIds.CryptoMaterial);
+    }
+
+    [Theory]
+    [InlineData("passport number PA1234567", "PA1234567")]
+    [InlineData("Australian passport number PB7654321", "PB7654321")]
+    [InlineData("passport no. PC1122334", "PC1122334")]
+    [InlineData("passport no N1234567", "N1234567")]
+    public void RedactJson_DetectsTwoLetterAustralianPassportsWithPassportNumberLabel(string note, string rawNumber)
+    {
+        PrivacyEngine engine = new();
+        PrivacyScanResult result = engine.RedactJson(JsonSerializer.Serialize(new { note }));
+
+        Assert.True(result.Succeeded);
+        Assert.Contains(result.Findings, f => f.DetectorId == DetectorIds.Passport);
+        Assert.DoesNotContain(rawNumber, result.RedactedJson!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RedactJson_RejectsRawUnpairedSurrogatesConsistentlyAcrossFastAndSlowPaths()
+    {
+        string unpaired = "{\"eventId\":\"evt-surr\",\"note\":\"bad\uD800char\"}";
+        PrivacyEngine fastPathEngine = new();
+        PrivacyEngine slowPathEngine = new(new PrivacyPolicy
+        {
+            FieldRules = [new PrivacyFieldRule("actor.username", PrivacyAction.Mask)]
+        });
+
+        PrivacyScanResult fastResult = fastPathEngine.RedactJson(unpaired);
+        PrivacyScanResult slowResult = slowPathEngine.RedactJson(unpaired);
+
+        Assert.False(fastResult.Succeeded);
+        Assert.False(slowResult.Succeeded);
+        Assert.Equal("invalid-json", fastResult.FailureCode);
+        Assert.Equal("invalid-json", slowResult.FailureCode);
+        Assert.Equal(Bower.Abstractions.RedactionFailureOrigin.InvalidInput, fastResult.FailureOrigin);
+        Assert.Equal(Bower.Abstractions.RedactionFailureOrigin.InvalidInput, slowResult.FailureOrigin);
+    }
+
+    [Fact]
+    public void PrivacyPolicy_AndProfileLoader_RejectNullFieldRulePathOverlongHmacKeyIdAndControlCharsInMetadata()
+    {
+        Assert.Throws<ArgumentException>(() => new PrivacyEngine(new PrivacyPolicy
+        {
+            FieldRules = [new PrivacyFieldRule(null!, PrivacyAction.Remove)]
+        }));
+
+        Assert.Throws<ArgumentException>(() => new PrivacyEngine(new PrivacyPolicy
+        {
+            HmacKeyId = new string('k', 129)
+        }));
+
+        const string badIdYaml = """
+            apiVersion: bower.security/v1
+            kind: PrivacyProfile
+            metadata:
+              id: "profile\twith-tab"
+              version: "1.0.0"
+            """;
+        Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(badIdYaml));
+
+        const string badVersionYaml = """
+            apiVersion: bower.security/v1
+            kind: PrivacyProfile
+            metadata:
+              id: "valid-profile"
+              version: "1.0.0\n2"
+            """;
+        Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(badVersionYaml));
     }
 }

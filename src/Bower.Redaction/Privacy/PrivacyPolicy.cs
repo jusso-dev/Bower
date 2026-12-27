@@ -111,9 +111,9 @@ public sealed class PrivacyPolicy
             throw new ArgumentException("Privacy policy DetectorActions contains an invalid PrivacyAction.");
         }
 
-        if (HmacKeyId is null || HmacKeyId.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == ':'))
+        if (HmacKeyId is null || HmacKeyId.Length > 128 || HmacKeyId.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == ':'))
         {
-            throw new ArgumentException("Privacy policy HmacKeyId must not contain colons, whitespace or control characters.");
+            throw new ArgumentException("Privacy policy HmacKeyId must be at most 128 characters and must not contain colons, whitespace or control characters.");
         }
 
         if (ReplacementText is null)
@@ -248,5 +248,5 @@ public sealed class PrivacyPolicy
 /// </summary>
 public sealed record PrivacyFieldRule(string Path, PrivacyAction Action, int? MaxLength = null)
 {
-    public string[] Segments { get; } = Path.Split('.', StringSplitOptions.RemoveEmptyEntries);
+    public string[] Segments { get; } = (Path ?? string.Empty).Split('.', StringSplitOptions.RemoveEmptyEntries);
 }

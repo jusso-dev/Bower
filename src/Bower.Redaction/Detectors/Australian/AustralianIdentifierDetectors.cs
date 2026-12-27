@@ -104,7 +104,7 @@ public sealed partial class PassportDetector : RegexDetectorBase
 
     // Common AU passport: letter + 7 digits, or 1–2 letters + 7 digits.
     [GeneratedRegex(
-        @"\b(?:passport(?:\s*no(?:\.|mber)?)?|australian\s*passport)[:\s#-]*([A-Z]{1,2}\d{7})\b|\b([A-Z]\d{7})\b",
+        @"\b(?:passport(?:\s*n(?:o\.?|umber))?|australian\s*passport)[:\s#-]*([A-Z]{1,2}\d{7})\b|\b([A-Z]\d{7})\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PassportRegex();
 

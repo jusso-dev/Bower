@@ -88,7 +88,7 @@ public static class ChecksumAlgorithms
         }
 
         int first = digits[0] - '0';
-        if (first is < 0 or > 9)
+        if (first is < 1 or > 9)
         {
             return false;
         }
