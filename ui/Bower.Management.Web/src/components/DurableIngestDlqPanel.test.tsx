@@ -414,5 +414,17 @@ describe("DurableIngestDlqPanel", () => {
     await waitFor(() => {
       expect(filter.disabled).toBe(false);
     });
+
+    // Submitting a too-short justification clears the prior replay success banner, and
+    // changing the reason filter clears the validation error.
+    fireEvent.change(screen.getByLabelText("Audit justification"), {
+      target: { value: "no" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Replay matching dead letters/i }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/at least 3 characters/i);
+    expect(screen.queryByText(/Replay audited/i)).toBeNull();
+
+    fireEvent.change(filter, { target: { value: "azure-http-400-isolated" } });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

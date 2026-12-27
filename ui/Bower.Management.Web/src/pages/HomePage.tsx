@@ -39,6 +39,21 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
   const muteInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setMutingId(null);
+    setMuteReason("");
+    setMuteError(null);
+    setMuteStatus(null);
+  }, [view]);
 
   useEffect(() => {
     const timer = window.setInterval(() => void revalidate(), refreshMilliseconds);
@@ -55,7 +70,9 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
       await revalidate();
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -81,15 +98,22 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
           reason: muteReason.trim()
         })
       });
+      if (!mounted.current) {
+        return;
+      }
       setMutingId(null);
       setMuteReason("");
       setMuteStatus("Alert muted. Notifications are paused for the selected window.");
       await revalidate();
     } catch (err) {
-      setMuteError(err instanceof Error ? err.message : "Could not mute alert.");
+      if (mounted.current) {
+        setMuteError(err instanceof Error ? err.message : "Could not mute alert.");
+      }
     } finally {
       muteInFlight.current = false;
-      setMuteBusy(false);
+      if (mounted.current) {
+        setMuteBusy(false);
+      }
     }
   }
 
@@ -105,13 +129,20 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
       await api(`/api/alerts/mutes/${encodeURIComponent(item.muteId)}/unmute`, {
         method: "POST"
       });
+      if (!mounted.current) {
+        return;
+      }
       setMuteStatus("Notifications unmuted.");
       await revalidate();
     } catch (err) {
-      setMuteError(err instanceof Error ? err.message : "Could not unmute alert.");
+      if (mounted.current) {
+        setMuteError(err instanceof Error ? err.message : "Could not unmute alert.");
+      }
     } finally {
       muteInFlight.current = false;
-      setMuteBusy(false);
+      if (mounted.current) {
+        setMuteBusy(false);
+      }
     }
   }
 
@@ -273,7 +304,11 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                                     className="button button--secondary"
                                     type="button"
                                     disabled={muteBusy}
-                                    onClick={() => setMutingId(null)}
+                                    onClick={() => {
+                                      setMutingId(null);
+                                      setMuteReason("");
+                                      setMuteError(null);
+                                    }}
                                   >
                                     Cancel
                                   </button>

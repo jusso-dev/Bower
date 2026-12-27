@@ -112,5 +112,89 @@ describe("Alerts page mute controls", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Mute alert" })).toBeTruthy();
     });
+    expect(screen.getByText("Notifications unmuted.")).toBeTruthy();
+
+    // Navigating away from /alerts to Home clears stale mute feedback and open form state.
+    fireEvent.click(screen.getByRole("link", { name: "Home" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Home" })).toBeTruthy();
+    });
+    expect(screen.queryByText("Notifications unmuted.")).toBeNull();
+  });
+
+  it("clears mute validation errors when cancelling the mute form", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return new Response(
+            JSON.stringify({
+              objectId: "op-1",
+              displayName: "Alex Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: true
+            }),
+            { status: 200 }
+          );
+        }
+        if (path === "/api/home") {
+          const home: Home = {
+            generatedAt: "2026-11-22T00:00:00Z",
+            state: "red",
+            flow: {
+              state: "red",
+              summary: "No. Your collector is not sending events right now.",
+              sending: 0,
+              enrolled: 1,
+              lastAcceptedAt: null,
+              proof: { state: "verified", message: "Proven.", at: "2026-11-22T00:00:00Z", fix: null }
+            },
+            protection: {
+              since: "2026-11-16T00:00:00Z",
+              summary: "Bower removed sensitive details.",
+              byType: [],
+              collectorsReporting: 1,
+              collectorsNotReporting: 0
+            },
+            attention: [
+              {
+                id: "offline",
+                state: "red",
+                message: "1 collector has not checked in for more than 15 minutes.",
+                fix: { action: "Check the collector.", page: "/collectors" },
+                count: 1,
+                muted: false,
+                muteId: null,
+                mutedUntil: null,
+                muteReason: null
+              }
+            ],
+            groups: [],
+            groupsTotal: 0
+          };
+          return new Response(JSON.stringify(home), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/alerts"]}>
+          <App />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Mute alert" }));
+    fireEvent.change(screen.getByLabelText("Reason for muting (audited)"), {
+      target: { value: "   " }
+    });
+    fireEvent.submit(screen.getByLabelText("Reason for muting (audited)").closest("form")!);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { FilePlus2, KeyRound, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api";
 import {
@@ -60,12 +60,20 @@ export function PrivacyProfilesPage() {
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
   const openInFlight = useRef(false);
+  const mounted = useRef(true);
   const [guided, setGuided] = useState(false);
   const Editor = guided ? GuidedPrivacyEditor : PrivacyProfileEditor;
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
   const canAuthor = access.canOperate;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function handleRefresh() {
     if (refreshInFlight.current || refreshing || versions.loading || collectors.loading || assignments.loading) {
@@ -77,7 +85,9 @@ export function PrivacyProfilesPage() {
       await Promise.all([versions.revalidate(), collectors.revalidate(), assignments.revalidate()]);
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -103,15 +113,21 @@ export function PrivacyProfilesPage() {
       const source = await api<PrivacyProfileVersionDetail>(
         `/api/privacy-profiles/versions/${encodeURIComponent(sourceId)}`
       );
-      setEditor({ content: source.content, basedOn: `${source.profileId}@${source.version}` });
+      if (mounted.current) {
+        setEditor({ content: source.content, basedOn: `${source.profileId}@${source.version}` });
+      }
     } catch (error) {
-      setMessage({
-        tone: "danger",
-        text: error instanceof Error ? error.message : "Could not load the version to prefill."
-      });
+      if (mounted.current) {
+        setMessage({
+          tone: "danger",
+          text: error instanceof Error ? error.message : "Could not load the version to prefill."
+        });
+      }
     } finally {
       openInFlight.current = false;
-      setOpening(false);
+      if (mounted.current) {
+        setOpening(false);
+      }
     }
   }
 
@@ -148,6 +164,15 @@ export function PrivacyProfilesPage() {
           role={message.tone === "danger" ? "alert" : "status"}
         >
           {message.text}
+        </div>
+      )}
+
+      {access.error && (
+        <div className="alert alert--danger" role="alert">
+          Could not check your permissions. Editing is unavailable until this check succeeds.{" "}
+          <button className="button button--secondary" type="button" onClick={() => void access.reload()}>
+            Retry permission check
+          </button>
         </div>
       )}
 

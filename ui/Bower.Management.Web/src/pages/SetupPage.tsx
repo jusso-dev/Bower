@@ -30,9 +30,17 @@ export function SetupPage() {
   const [polls, setPolls] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
+  const mounted = useRef(true);
   const running = setup.data?.latestRun?.state === "running";
   const announcement = useAnnouncement(setup.data);
   const pollDelay = Math.min(POLL_MILLISECONDS * 2 ** failures, MAX_POLL_MILLISECONDS);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function handleRefresh() {
     if (refreshInFlight.current || setup.loading) {
@@ -44,7 +52,9 @@ export function SetupPage() {
       await revalidate();
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -60,15 +70,23 @@ export function SetupPage() {
   // Every attempt re-arms the timer (polls changes), so one failed request never stops polling.
   useEffect(() => {
     if (!running) {
+      setFailures(0);
       return undefined;
     }
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       void revalidate().then((ok) => {
+        if (cancelled) {
+          return;
+        }
         setFailures((count) => (ok ? 0 : count + 1));
         setPolls((count) => count + 1);
       });
     }, pollDelay);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [running, revalidate, pollDelay, polls]);
 
   return (

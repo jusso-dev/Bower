@@ -1,5 +1,5 @@
 import { RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, useApi } from "../api";
 import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
@@ -22,6 +22,14 @@ export function DurableIngestDlqPanel() {
   const [replayError, setReplayError] = useState<string | null>(null);
   const replayInFlight = useRef(false);
   const refreshInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const toggleSequence = useCallback((sequenceNumber: number) => {
     setSelected((current) =>
@@ -53,7 +61,9 @@ export function DurableIngestDlqPanel() {
       await dlq.revalidate();
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -64,6 +74,7 @@ export function DurableIngestDlqPanel() {
     }
     const trimmed = justification.trim();
     if (trimmed.length < 3) {
+      setFeedback(null);
       setReplayError("Enter a short justification (at least 3 characters) for the audit log.");
       return;
     }
@@ -82,6 +93,9 @@ export function DurableIngestDlqPanel() {
           justification: trimmed
         })
       });
+      if (!mounted.current) {
+        return;
+      }
       setSelected([]);
       setJustification("");
       if (result.outcomeAuditRecorded === false) {
@@ -97,10 +111,14 @@ export function DurableIngestDlqPanel() {
       }
       await dlq.revalidate();
     } catch (caught) {
-      setReplayError(caught instanceof ApiError ? caught.message : "Could not replay dead-letter messages.");
+      if (mounted.current) {
+        setReplayError(caught instanceof ApiError ? caught.message : "Could not replay dead-letter messages.");
+      }
     } finally {
       replayInFlight.current = false;
-      setReplaying(false);
+      if (mounted.current) {
+        setReplaying(false);
+      }
     }
   }
 
@@ -149,6 +167,7 @@ export function DurableIngestDlqPanel() {
               onChange={(event) => {
                 setReasonFilter(event.target.value);
                 setSelected([]);
+                setReplayError(null);
               }}
             >
               <option value="">All reasons ({snapshot.items.length})</option>

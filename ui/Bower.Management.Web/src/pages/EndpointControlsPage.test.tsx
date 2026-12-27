@@ -275,5 +275,20 @@ describe("EndpointControlsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Assign policy" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Enter a policy hash before assigning.");
     expect(screen.queryByText("Issued bulk command 'pause-intake' to production.")).toBeNull();
+
+    // Switching tabs clears stale validation banners and supports keyboard arrow navigation.
+    const bulkTab = screen.getByRole("tab", { name: "Fleet bulk actions" });
+    fireEvent.keyDown(bulkTab, { key: "ArrowRight" });
+    const scopesTab = screen.getByRole("tab", { name: "Producer scopes & onboarding" });
+    expect(scopesTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(scopesTab);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.keyDown(scopesTab, { key: "End" });
+    expect(screen.getByRole("tab", { name: "Fleet bulk actions" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Fleet bulk actions" }), { key: "ArrowLeft" });
+    expect(screen.getByRole("tab", { name: "Collector endpoint & AMA config" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Collector endpoint & AMA config" }), { key: "Home" });
+    expect(screen.getByRole("tab", { name: "Producer scopes & onboarding" }).getAttribute("aria-selected")).toBe("true");
   });
 });

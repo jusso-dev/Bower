@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { AuthenticationProvider } from "../auth";
+import { PrivacyProfilesPage } from "./PrivacyProfilesPage";
 
 const approvedContent = `apiVersion: bower.security/v1
 kind: PrivacyProfile
@@ -723,6 +724,41 @@ describe("Privacy profiles page", () => {
       expect((screen.getByRole("button", { name: "Validate" }) as HTMLButtonElement).disabled).toBe(false);
     });
     expect(screen.queryByText("Validation passed")).toBeNull();
+  });
+
+  it("shows a retryable permission error banner when /api/access/me fails", async () => {
+    let meCalls = 0;
+    stubApi({
+      roles: ["Bower.Operator"],
+      handler: (path) => {
+        if (path === "/api/access/me") {
+          meCalls += 1;
+          if (meCalls === 1) {
+            return new Response(JSON.stringify({ error: "Access lookup failed." }), { status: 503 });
+          }
+          return json({
+            objectId: "viewer-oid",
+            displayName: "Morgan Lee",
+            roles: ["Bower.Operator"],
+            developmentAuthentication: false
+          });
+        }
+        return undefined;
+      }
+    });
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/privacy-profiles"]}>
+          <PrivacyProfilesPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/Could not check your permissions/i);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
+    expect(await screen.findByRole("button", { name: "Edit with forms" })).toBeTruthy();
   });
 });
 

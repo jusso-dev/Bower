@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import { Page, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
@@ -69,6 +69,26 @@ export function EndpointControlsPage() {
   const [bulkResult, setBulkResult] = useState<FleetBulkActionResult | null>(null);
   const refreshInFlight = useRef(false);
   const actionInFlight = useRef(false);
+  const mounted = useRef(true);
+  const tabRefs = useRef<Partial<Record<ControlTab, HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  function selectTab(next: ControlTab, focusTab = false) {
+    if (next !== tab) {
+      setTab(next);
+      setMessage(null);
+      setError(null);
+    }
+    if (focusTab) {
+      tabRefs.current[next]?.focus();
+    }
+  }
 
   async function refreshAll() {
     if (refreshInFlight.current) {
@@ -80,7 +100,9 @@ export function EndpointControlsPage() {
       await Promise.all([scopes.revalidate(), configs.revalidate()]);
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -111,12 +133,18 @@ export function EndpointControlsPage() {
     setMessage(null);
     try {
       await action();
-      setMessage(successText);
+      if (mounted.current) {
+        setMessage(successText);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed.");
+      if (mounted.current) {
+        setError(err instanceof Error ? err.message : "Action failed.");
+      }
     } finally {
       actionInFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -148,16 +176,36 @@ export function EndpointControlsPage() {
             ["configs", "Collector endpoint & AMA config"],
             ["bulk", "Fleet bulk actions"]
           ] as const
-        ).map(([id, label]) => (
+        ).map(([id, label], index, allTabs) => (
           <button
             key={id}
+            ref={(element) => {
+              tabRefs.current[id] = element;
+            }}
             id={`endpoint-tab-${id}`}
             role="tab"
+            tabIndex={tab === id ? 0 : -1}
             aria-selected={tab === id}
             aria-controls={`endpoint-panel-${id}`}
             type="button"
             className={`button ${tab === id ? "button--primary" : "button--secondary"}`}
-            onClick={() => setTab(id)}
+            onClick={() => selectTab(id)}
+            onKeyDown={(event) => {
+              let nextIndex: number | null = null;
+              if (event.key === "ArrowRight") {
+                nextIndex = (index + 1) % allTabs.length;
+              } else if (event.key === "ArrowLeft") {
+                nextIndex = (index - 1 + allTabs.length) % allTabs.length;
+              } else if (event.key === "Home") {
+                nextIndex = 0;
+              } else if (event.key === "End") {
+                nextIndex = allTabs.length - 1;
+              }
+              if (nextIndex !== null) {
+                event.preventDefault();
+                selectTab(allTabs[nextIndex]![0], true);
+              }
+            }}
           >
             {label}
           </button>
