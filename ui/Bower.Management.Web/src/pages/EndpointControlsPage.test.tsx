@@ -330,4 +330,84 @@ describe("EndpointControlsPage", () => {
       expect(screen.queryByText(/Could not check your permissions\./)).toBeNull();
     });
   });
+
+  it("clears stale validation errors when editing inputs and guards state on unmount during in-flight actions", async () => {
+    let resolveRevoke!: (response: Response) => void;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/access/me")) {
+        return Promise.resolve(
+          json({
+            objectId: "admin-1",
+            displayName: "Admin",
+            roles: ["Bower.Administrator"],
+            developmentAuthentication: true
+          })
+        );
+      }
+      if (url.includes("/api/producer-scopes/scope-1/revoke")) {
+        return new Promise<Response>((resolve) => {
+          resolveRevoke = resolve;
+        });
+      }
+      if (url.includes("/api/producer-scopes")) {
+        return Promise.resolve(
+          json([
+            {
+              id: "scope-1",
+              collectorId: null,
+              environment: "production",
+              producer: "default",
+              applicationName: "checkout-api",
+              applicationEnvironment: "production",
+              tenantId: null,
+              instance: null,
+              sourceHostname: null,
+              sourceIpAddress: null,
+              sourcePort: null,
+              packId: "owasp-asvs-app-logging",
+              reason: "Onboard checkout",
+              status: "Approved",
+              authorObjectId: "author-1",
+              authorName: "Alice",
+              createdAt: "2026-11-29T08:00:00Z",
+              reviewerName: "Bob",
+              reviewedAt: "2026-11-29T08:05:00Z",
+              reviewReason: "Approved"
+            }
+          ])
+        );
+      }
+      return Promise.resolve(json([]));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const view = render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <EndpointControlsPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    const revokeButton = await screen.findByRole("button", { name: "Revoke" });
+    fireEvent.click(revokeButton);
+    const alert = await screen.findByRole("alert");
+    expect(alert.id).toBe("endpoint-controls-error");
+
+    const reasonInput = screen.getByLabelText("Decision reason (required for approve, reject, or revoke)");
+    expect(reasonInput.getAttribute("aria-invalid")).toBe("true");
+    expect(reasonInput.getAttribute("aria-describedby")).toBe("endpoint-controls-error");
+
+    fireEvent.change(reasonInput, { target: { value: "CHG-9999" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(reasonInput.getAttribute("aria-invalid")).toBeNull();
+
+    // Unmount while revoke POST is still in flight; resolving afterwards must not throw.
+    fireEvent.click(revokeButton);
+    await waitFor(() => expect(resolveRevoke).toBeTypeOf("function"));
+    view.unmount();
+    resolveRevoke(json({ id: "scope-1", status: "Revoked" }));
+    await Promise.resolve();
+  });
 });

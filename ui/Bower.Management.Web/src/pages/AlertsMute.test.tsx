@@ -188,10 +188,23 @@ describe("Alerts page mute controls", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "Mute alert" }));
-    fireEvent.change(screen.getByLabelText("Reason for muting (audited)"), {
+    const muteInput = screen.getByLabelText("Reason for muting (audited)");
+    fireEvent.change(muteInput, {
       target: { value: "   " }
     });
-    fireEvent.submit(screen.getByLabelText("Reason for muting (audited)").closest("form")!);
+    fireEvent.submit(muteInput.closest("form")!);
+    const alert = await screen.findByRole("alert");
+    expect(alert.id).toBe("alert-mute-error");
+    expect(muteInput.getAttribute("aria-invalid")).toBe("true");
+    expect(muteInput.getAttribute("aria-describedby")).toBe("alert-mute-error");
+
+    // Typing clears stale validation errors immediately.
+    fireEvent.change(muteInput, { target: { value: "CHG-500" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(muteInput.getAttribute("aria-invalid")).toBeNull();
+
+    fireEvent.change(muteInput, { target: { value: "   " } });
+    fireEvent.submit(muteInput.closest("form")!);
     expect(await screen.findByRole("alert")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

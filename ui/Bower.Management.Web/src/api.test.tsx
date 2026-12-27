@@ -158,4 +158,60 @@ describe("API client error handling", () => {
       message: "schema-invalid, missing-field"
     });
   });
+
+  it("strips ANSI CSI sequences, C1 controls, unpaired surrogates, truncates surrogate pairs safely, and ignores oversized error bodies", async () => {
+    const rocket = "\u{1F680}";
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: `\x1B[31mred\x9B0m\u0085${"a".repeat(495)}${rocket}\uD800tail`
+          }),
+          {
+            status: 400,
+            headers: { "Content-Type": "application/json" }
+          }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: `ok ${rocket} \uD800\uDC00_bad_\uD800`
+          }),
+          {
+            status: 400,
+            headers: { "Content-Type": "application/json" }
+          }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(`{"error":"${"z".repeat(70_000)}"}`, {
+          status: 502,
+          headers: { "Content-Type": "application/json" }
+        })
+      );
+
+    const { result } = renderHook(() => useApi());
+    let caught: unknown;
+    try {
+      await result.current("/api/ansi-surrogate");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    const msg = (caught as ApiError).message;
+    expect(msg).toBe(`red ${"a".repeat(495)}...`);
+    expect(msg).not.toMatch(/[\x00-\x1F\x7F-\x9F\uD800-\uDFFF]/);
+
+    await expect(result.current("/api/valid-pair")).rejects.toMatchObject({
+      status: 400,
+      message: `ok ${rocket} \uD800\uDC00_bad_`
+    });
+
+    // Oversized error bodies (>64 KiB) fall back cleanly without JSON parsing.
+    await expect(result.current("/api/huge-error")).rejects.toMatchObject({
+      status: 502,
+      message: "Request failed with status 502."
+    });
+  });
 });

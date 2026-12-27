@@ -51,12 +51,13 @@ export function CustomLogWorkbench() {
       return;
     }
     if (sourceMode === "sample") {
-      if (!sample.trim()) {
+      const normalizedSample = sample.replace(/^\uFEFF/, "");
+      if (!normalizedSample.trim()) {
         setStatusMessage(null);
         setError("Paste or upload sample records before inferring.");
         return;
       }
-      if (new TextEncoder().encode(sample).length > 256 * 1024) {
+      if (new TextEncoder().encode(normalizedSample).length > 256 * 1024) {
         setStatusMessage(null);
         setError("Sample cannot exceed 256 KiB.");
         return;
@@ -146,7 +147,7 @@ export function CustomLogWorkbench() {
     if (!file) {
       return;
     }
-    if (file.size > 256 * 1024) {
+    if (file.size > 256 * 1024 + 3) {
       setStatusMessage(null);
       setError("Sample file cannot exceed 256 KiB.");
       fileInput.value = "";
@@ -155,10 +156,16 @@ export function CustomLogWorkbench() {
     setError(null);
     setStatusMessage(null);
     try {
-      const contents = await file.text();
-      if (mounted.current) {
-        setSample(contents);
+      const contents = (await file.text()).replace(/^\uFEFF/, "");
+      if (!mounted.current) {
+        return;
       }
+      if (new TextEncoder().encode(contents).length > 256 * 1024) {
+        setError("Sample file cannot exceed 256 KiB.");
+        fileInput.value = "";
+        return;
+      }
+      setSample(contents);
     } catch {
       if (mounted.current) {
         setError("Could not read the selected sample file.");

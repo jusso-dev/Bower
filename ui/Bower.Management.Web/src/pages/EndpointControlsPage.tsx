@@ -124,6 +124,12 @@ export function EndpointControlsPage() {
     setError(text);
   }
 
+  function clearErrorIfPresent() {
+    if (error) {
+      setError(null);
+    }
+  }
+
   async function runAction(action: () => Promise<void>, successText: string) {
     if (actionInFlight.current) {
       return;
@@ -227,7 +233,7 @@ export function EndpointControlsPage() {
         </div>
       )}
       {error && (
-        <div className="alert alert--danger section-gap" role="alert">
+        <div id="endpoint-controls-error" className="alert alert--danger section-gap" role="alert">
           {error}
         </div>
       )}
@@ -272,6 +278,9 @@ export function EndpointControlsPage() {
                     reason
                   })
                 });
+                if (!mounted.current) {
+                  return;
+                }
                 setScopeApp("");
                 setScopeReason("");
                 void scopes.reload();
@@ -280,30 +289,30 @@ export function EndpointControlsPage() {
           >
             <label>
               Target environment
-              <input value={scopeEnv} onChange={(e) => setScopeEnv(e.target.value)} required />
+              <input value={scopeEnv} onChange={(e) => { setScopeEnv(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Producer ID
-              <input value={scopeProducer} onChange={(e) => setScopeProducer(e.target.value)} required />
+              <input value={scopeProducer} onChange={(e) => { setScopeProducer(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Application name
               <input
                 value={scopeApp}
-                onChange={(e) => setScopeApp(e.target.value)}
+                onChange={(e) => { setScopeApp(e.target.value); clearErrorIfPresent(); }}
                 placeholder="checkout-api"
                 required
               />
             </label>
             <label>
               Application environment
-              <input value={scopeAppEnv} onChange={(e) => setScopeAppEnv(e.target.value)} required />
+              <input value={scopeAppEnv} onChange={(e) => { setScopeAppEnv(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Collector ID (optional; blank = whole environment)
               <input
                 value={scopeCollectorId}
-                onChange={(e) => setScopeCollectorId(e.target.value)}
+                onChange={(e) => { setScopeCollectorId(e.target.value); clearErrorIfPresent(); }}
                 placeholder="edge-prod-01"
               />
             </label>
@@ -311,7 +320,8 @@ export function EndpointControlsPage() {
               Reason
               <input
                 value={scopeReason}
-                onChange={(e) => setScopeReason(e.target.value)}
+                maxLength={500}
+                onChange={(e) => { setScopeReason(e.target.value); clearErrorIfPresent(); }}
                 placeholder="Onboard checkout-api to OWASP ASVS pack"
                 required
               />
@@ -328,7 +338,9 @@ export function EndpointControlsPage() {
                 Decision reason (required for approve, reject, or revoke)
                 <input
                   value={scopeDecisionReason}
-                  onChange={(e) => setScopeDecisionReason(e.target.value)}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "endpoint-controls-error" : undefined}
+                  onChange={(e) => { setScopeDecisionReason(e.target.value); clearErrorIfPresent(); }}
                   placeholder="Reviewed ticket / change reference"
                   maxLength={500}
                 />
@@ -385,6 +397,9 @@ export function EndpointControlsPage() {
                                         method: "POST",
                                         body: JSON.stringify({ reason })
                                       });
+                                      if (!mounted.current) {
+                                        return;
+                                      }
                                       setScopeDecisionReason("");
                                       void scopes.reload();
                                     }, `Approved scope for ${item.applicationName}.`);
@@ -410,6 +425,9 @@ export function EndpointControlsPage() {
                                         method: "POST",
                                         body: JSON.stringify({ reason })
                                       });
+                                      if (!mounted.current) {
+                                        return;
+                                      }
                                       setScopeDecisionReason("");
                                       void scopes.reload();
                                     }, `Rejected scope for ${item.applicationName}.`);
@@ -438,6 +456,9 @@ export function EndpointControlsPage() {
                                       method: "POST",
                                       body: JSON.stringify({ reason })
                                     });
+                                    if (!mounted.current) {
+                                      return;
+                                    }
                                     setScopeDecisionReason("");
                                     void scopes.reload();
                                   }, `Revoked scope for ${item.applicationName}.`);
@@ -455,6 +476,9 @@ export function EndpointControlsPage() {
                                   const kit = await api<ProducerScopeOnboardingKit>(
                                     `/api/producer-scopes/${encodeURIComponent(item.id)}/onboarding`
                                   );
+                                  if (!mounted.current) {
+                                    return;
+                                  }
                                   setOnboarding(kit);
                                 }, `Loaded dev onboarding kit for ${item.applicationName}.`)
                               }
@@ -546,6 +570,9 @@ export function EndpointControlsPage() {
                     reason
                   })
                 });
+                if (!mounted.current) {
+                  return;
+                }
                 setCfgReason("");
                 void configs.reload();
               }, "Endpoint configuration submitted for four-eyes approval.");
@@ -553,19 +580,19 @@ export function EndpointControlsPage() {
           >
             <label>
               Environment
-              <input value={cfgEnv} onChange={(e) => setCfgEnv(e.target.value)} required />
+              <input value={cfgEnv} onChange={(e) => { setCfgEnv(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Collector ID (optional)
               <input
                 value={cfgCollectorId}
-                onChange={(e) => setCfgCollectorId(e.target.value)}
+                onChange={(e) => { setCfgCollectorId(e.target.value); clearErrorIfPresent(); }}
                 placeholder="Leave blank for environment default"
               />
             </label>
             <label>
               Output mode
-              <select value={cfgOutput} onChange={(e) => setCfgOutput(e.target.value)}>
+              <select value={cfgOutput} onChange={(e) => { setCfgOutput(e.target.value); clearErrorIfPresent(); }}>
                 <option value="ama-syslog">ama-syslog (Linux AMA via /dev/log)</option>
                 <option value="ama-spool">ama-spool (AMA custom log spool)</option>
                 <option value="azure-logs-ingestion">azure-logs-ingestion (Direct DCE/DCR)</option>
@@ -593,7 +620,7 @@ export function EndpointControlsPage() {
                     min={1024}
                     max={65507}
                     value={cfgMaxBytes}
-                    onChange={(e) => setCfgMaxBytes(e.target.value)}
+                    onChange={(e) => { setCfgMaxBytes(e.target.value); clearErrorIfPresent(); }}
                   />
                 </label>
               </>
@@ -605,14 +632,14 @@ export function EndpointControlsPage() {
                 min={1}
                 max={100000}
                 value={cfgRate}
-                onChange={(e) => setCfgRate(e.target.value)}
+                onChange={(e) => { setCfgRate(e.target.value); clearErrorIfPresent(); }}
               />
             </label>
             <label>
               <input
                 type="checkbox"
                 checked={cfgPaused}
-                onChange={(e) => setCfgPaused(e.target.checked)}
+                onChange={(e) => { setCfgPaused(e.target.checked); clearErrorIfPresent(); }}
               />{" "}
               Pause HTTP intake on target collectors
             </label>
@@ -620,7 +647,8 @@ export function EndpointControlsPage() {
               Reason
               <input
                 value={cfgReason}
-                onChange={(e) => setCfgReason(e.target.value)}
+                maxLength={500}
+                onChange={(e) => { setCfgReason(e.target.value); clearErrorIfPresent(); }}
                 placeholder="Standardise production AMA syslog local4"
                 required
               />
@@ -637,7 +665,9 @@ export function EndpointControlsPage() {
                 Config decision reason (required for approve or reject)
                 <input
                   value={cfgDecisionReason}
-                  onChange={(e) => setCfgDecisionReason(e.target.value)}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "endpoint-controls-error" : undefined}
+                  onChange={(e) => { setCfgDecisionReason(e.target.value); clearErrorIfPresent(); }}
                   placeholder="Reviewed ticket / change reference"
                   maxLength={500}
                 />
@@ -690,6 +720,9 @@ export function EndpointControlsPage() {
                                       method: "POST",
                                       body: JSON.stringify({ reason })
                                     });
+                                    if (!mounted.current) {
+                                      return;
+                                    }
                                     setCfgDecisionReason("");
                                     void configs.reload();
                                   }, `Approved endpoint config ${item.id}.`);
@@ -715,6 +748,9 @@ export function EndpointControlsPage() {
                                       method: "POST",
                                       body: JSON.stringify({ reason })
                                     });
+                                    if (!mounted.current) {
+                                      return;
+                                    }
                                     setCfgDecisionReason("");
                                     void configs.reload();
                                   }, `Rejected endpoint config ${item.id}.`);
@@ -733,6 +769,9 @@ export function EndpointControlsPage() {
                                 const preview = await api<CollectorEndpointConfigEnvPreview>(
                                   `/api/endpoint-configs/${encodeURIComponent(item.id)}/env`
                                 );
+                                if (!mounted.current) {
+                                  return;
+                                }
                                 setEnvPreview(preview);
                               }, `Loaded bower.env preview for ${item.id}.`)
                             }
@@ -773,7 +812,7 @@ export function EndpointControlsPage() {
           <div className="parser-form">
             <label>
               Target environment
-              <input value={bulkEnv} onChange={(e) => setBulkEnv(e.target.value)} required />
+              <input value={bulkEnv} onChange={(e) => { setBulkEnv(e.target.value); clearErrorIfPresent(); }} required />
             </label>
             <label>
               Max collectors (canary batch cap, 1 to 100)
@@ -782,14 +821,15 @@ export function EndpointControlsPage() {
                 min={1}
                 max={100}
                 value={bulkMaxCollectors}
-                onChange={(e) => setBulkMaxCollectors(e.target.value)}
+                onChange={(e) => { setBulkMaxCollectors(e.target.value); clearErrorIfPresent(); }}
               />
             </label>
             <label>
               Audit reason
               <input
                 value={bulkReason}
-                onChange={(e) => setBulkReason(e.target.value)}
+                maxLength={500}
+                onChange={(e) => { setBulkReason(e.target.value); clearErrorIfPresent(); }}
                 placeholder="Maintenance window / rollout"
                 required
               />
@@ -837,6 +877,9 @@ export function EndpointControlsPage() {
                       reason: bulkReason.trim() || `Bulk ${bulkCommand}`
                     })
                   });
+                  if (!mounted.current) {
+                    return;
+                  }
                   setBulkResult(res);
                 }, `Issued bulk command '${bulkCommand}' to ${env}.`);
               }}
@@ -850,7 +893,7 @@ export function EndpointControlsPage() {
             <input
               aria-label="Bulk policy hash"
               value={bulkPolicyHash}
-              onChange={(e) => setBulkPolicyHash(e.target.value)}
+              onChange={(e) => { setBulkPolicyHash(e.target.value); clearErrorIfPresent(); }}
               placeholder="sha256:..."
             />
             <button
@@ -886,6 +929,9 @@ export function EndpointControlsPage() {
                       reason: bulkReason.trim() || "Bulk policy rollout"
                     })
                   });
+                  if (!mounted.current) {
+                    return;
+                  }
                   setBulkResult(res);
                 }, `Assigned policy hash across ${env}.`);
               }}
@@ -899,7 +945,7 @@ export function EndpointControlsPage() {
             <input
               aria-label="Bulk privacy profile version ID"
               value={bulkProfileVersionId}
-              onChange={(e) => setBulkProfileVersionId(e.target.value)}
+              onChange={(e) => { setBulkProfileVersionId(e.target.value); clearErrorIfPresent(); }}
               placeholder="Approved privacy profile version ID"
             />
             <button
@@ -935,6 +981,9 @@ export function EndpointControlsPage() {
                       reason: bulkReason.trim() || "Bulk privacy profile rollout"
                     })
                   });
+                  if (!mounted.current) {
+                    return;
+                  }
                   setBulkResult(res);
                 }, `Assigned privacy profile across ${env}.`);
               }}

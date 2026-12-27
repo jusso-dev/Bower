@@ -238,7 +238,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                 </div>
               )}
               {muteError && (
-                <div className="alert alert--danger" role="alert">
+                <div id="alert-mute-error" className="alert alert--danger" role="alert">
                   {muteError}
                 </div>
               )}
@@ -302,8 +302,15 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                                   required
                                   autoFocus
                                   value={muteReason}
+                                  aria-invalid={muteError ? true : undefined}
+                                  aria-describedby={muteError ? "alert-mute-error" : undefined}
                                   placeholder="Example: scheduled maintenance window CHG-412"
-                                  onChange={(event) => setMuteReason(event.target.value)}
+                                  onChange={(event) => {
+                                    setMuteReason(event.target.value);
+                                    if (muteError) {
+                                      setMuteError(null);
+                                    }
+                                  }}
                                 />
                                 <div className="button-row">
                                   <button className="button button--primary" type="submit" disabled={muteBusy}>

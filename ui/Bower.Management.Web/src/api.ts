@@ -65,10 +65,12 @@ export function useApi() {
   );
 }
 
+const MAX_ERROR_BODY_LENGTH = 65_536;
+
 async function readErrorMessage(response: Response, fallback: string): Promise<string> {
   try {
     const raw = (await response.text()).replace(/^\uFEFF/, "");
-    if (!raw.trim()) {
+    if (!raw.trim() || raw.length > MAX_ERROR_BODY_LENGTH) {
       return fallback;
     }
     const body = JSON.parse(raw) as unknown;
@@ -98,12 +100,35 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
 
 const MAX_ERROR_MESSAGE_LENGTH = 500;
 
+function stripUnpairedSurrogates(value: string): string {
+  let result = "";
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        result += value.slice(index, index + 2);
+        index++;
+      }
+    } else if (code < 0xdc00 || code > 0xdfff) {
+      result += value.charAt(index);
+    }
+  }
+  return result;
+}
+
 function sanitiseMessage(value: string): string {
-  const cleaned = value.replace(/[\x00-\x1F\x7F]+/g, " ").trim();
+  const withoutAnsi = value.replace(/(?:\x1B\[|\x9B)[0-9;?]*[ -/]*[@-~]/g, "");
+  const cleaned = stripUnpairedSurrogates(withoutAnsi.replace(/[\x00-\x1F\x7F-\x9F]+/g, " ")).trim();
   if (cleaned.length <= MAX_ERROR_MESSAGE_LENGTH) {
     return cleaned;
   }
-  return `${cleaned.slice(0, MAX_ERROR_MESSAGE_LENGTH)}...`;
+  let cut = MAX_ERROR_MESSAGE_LENGTH;
+  const lastCode = cleaned.charCodeAt(cut - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    cut--;
+  }
+  return `${cleaned.slice(0, cut)}...`;
 }
 
 function nonEmptyText(value: unknown): string | undefined {
