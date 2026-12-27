@@ -700,6 +700,12 @@ public sealed class AzureLogsIngestionOutputTests
         Assert.Throws<ArgumentException>(() => new AzureLogsIngestionOutput(
             baseOptions with { Endpoint = new Uri("/relative/path", UriKind.Relative) },
             new ThrowingCredential(null)));
+        Assert.Throws<ArgumentException>(() => new AzureLogsIngestionOutput(
+            baseOptions with { DcrImmutableId = "dcr-has space" },
+            new ThrowingCredential(null)));
+        Assert.Throws<ArgumentException>(() => new AzureLogsIngestionOutput(
+            baseOptions with { StreamName = "Custom-Bower Security" },
+            new ThrowingCredential(null)));
 
         using RecordingHandler handler = new(_ => HttpStatusCode.NoContent);
         using HttpClient httpClient = new(handler);
@@ -717,6 +723,9 @@ public sealed class AzureLogsIngestionOutputTests
         Assert.Equal(2, result.AcknowledgedEventIds.Count);
         Assert.Empty(result.Failures);
         Assert.Equal("azure-logs-ingestion:accepted:owned-batches", result.DestinationAcknowledgement);
+
+        output.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => output.DeliverAsync([duplicateA], cancellationToken));
     }
 
     private sealed class ThrowingHandler : HttpMessageHandler

@@ -52,13 +52,13 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(kql);
-        if (BoundedResponseReader.ContainsControlCharacter(workspaceId))
+        if (BoundedResponseReader.ContainsControlOrWhitespaceCharacter(workspaceId))
         {
-            throw new ArgumentException("Workspace ID contains invalid control characters.", nameof(workspaceId));
+            throw new ArgumentException("Workspace ID contains invalid whitespace or control characters.", nameof(workspaceId));
         }
 
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
-        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsControlCharacter(token.Token))
+        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsControlOrWhitespaceCharacter(token.Token))
         {
             throw new InvalidOperationException("Log Analytics credential returned an invalid bearer token.");
         }
@@ -239,9 +239,9 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(apiVersion);
-        if (BoundedResponseReader.ContainsControlCharacter(apiVersion))
+        if (BoundedResponseReader.ContainsControlOrWhitespaceCharacter(apiVersion))
         {
-            throw new ArgumentException("API version contains invalid control characters.", nameof(apiVersion));
+            throw new ArgumentException("API version contains invalid whitespace or control characters.", nameof(apiVersion));
         }
 
         if (!IsSafeResourceId(resourceId))
@@ -250,7 +250,7 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
         }
 
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
-        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsControlCharacter(token.Token))
+        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsControlOrWhitespaceCharacter(token.Token))
         {
             throw new InvalidOperationException("ARM credential returned an invalid bearer token.");
         }
@@ -342,6 +342,24 @@ internal static class BoundedResponseReader
         foreach (char character in value)
         {
             if (char.IsControl(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool ContainsControlOrWhitespaceCharacter(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        foreach (char character in value)
+        {
+            if (char.IsControl(character) || char.IsWhiteSpace(character))
             {
                 return true;
             }

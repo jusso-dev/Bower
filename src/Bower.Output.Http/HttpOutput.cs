@@ -140,6 +140,7 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(events);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         List<DeliveryFailure> failures = [];
         List<(int Lineage, List<Record> Batch)> pending = [];
         List<Record> current = [];

@@ -63,6 +63,12 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
 
     private static Uri ResolveRelative(Uri collector, string relativePath)
     {
+        ArgumentNullException.ThrowIfNull(collector);
+        if (!collector.IsAbsoluteUri)
+        {
+            throw new ArgumentException("Collector URL must be an absolute URI.", nameof(collector));
+        }
+
         string text = collector.AbsoluteUri;
         Uri baseUri = text.EndsWith('/') ? collector : new Uri(text + "/");
         return new Uri(baseUri, relativePath);
@@ -80,9 +86,9 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
 
         if (!string.IsNullOrEmpty(token))
         {
-            if (BoundedResponseReader.ContainsControlCharacter(token))
+            if (BoundedResponseReader.ContainsControlOrWhitespaceCharacter(token))
             {
-                throw new ArgumentException("Ingest token contains invalid control characters.", nameof(token));
+                throw new ArgumentException("Ingest token contains invalid whitespace or control characters.", nameof(token));
             }
 
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -170,9 +176,10 @@ public sealed partial class EvidenceRunner(
 
         if (BoundedResponseReader.ContainsControlCharacter(options.ApplicationName)
             || BoundedResponseReader.ContainsControlCharacter(options.Environment)
-            || (options.WorkspaceId is not null && BoundedResponseReader.ContainsControlCharacter(options.WorkspaceId)))
+            || (options.WorkspaceId is not null && BoundedResponseReader.ContainsControlOrWhitespaceCharacter(options.WorkspaceId))
+            || (!string.IsNullOrEmpty(options.IngestToken) && BoundedResponseReader.ContainsControlOrWhitespaceCharacter(options.IngestToken)))
         {
-            throw new ArgumentException("Evidence options contain invalid control characters.", nameof(options));
+            throw new ArgumentException("Evidence options contain invalid whitespace or control characters.", nameof(options));
         }
 
         if (!string.Equals(options.ProbeProfile ?? ProbeProfiles.Generic, ProbeProfiles.Generic, StringComparison.Ordinal))

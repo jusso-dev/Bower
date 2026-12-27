@@ -515,6 +515,9 @@ public sealed class S3OutputTests
         Assert.Equal(2, s3.Puts.Count);
         QueueSnapshot snapshot = await store.GetSnapshotAsync(cancellationToken);
         Assert.Equal((0, 4), (snapshot.Delivered, snapshot.Uploading));
+
+        output.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => output.DeliverAsync(Events(1), cancellationToken));
     }
 
     [Theory]

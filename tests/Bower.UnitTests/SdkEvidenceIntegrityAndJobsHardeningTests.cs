@@ -10,6 +10,7 @@ using Bower.Detection;
 using Bower.Evidence;
 using Bower.Integrity;
 using Bower.Jobs;
+using Bower.Output.Http;
 using Bower.Packs;
 using Bower.Sdk;
 using Microsoft.AspNetCore.Builder;
@@ -888,6 +889,57 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
                 ActorUsername = "dba",
                 Result = (EventResult)999
             }, ct));
+    }
+
+    [Fact]
+    public async Task EvidenceClientsAndHttpOutput_RejectWhitespaceTokensRelativeUrisAndDisposedDeliveries()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using HttpClient http = new(new StalledBodyHandler()) { Timeout = TimeSpan.FromSeconds(1) };
+
+        LogAnalyticsQueryClient queryClient = new(http, new LiteralTokenCredential("token with space"));
+        await Assert.ThrowsAsync<ArgumentException>(() => queryClient.QueryAsync("ws id", "BowerSecurity_CL | take 1", TimeSpan.FromMinutes(5), ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => queryClient.QueryAsync("11111111-1111-1111-1111-111111111111", "BowerSecurity_CL | take 1", TimeSpan.FromMinutes(5), ct));
+
+        ArmReader armReader = new(http, new LiteralTokenCredential("token with space"));
+        await Assert.ThrowsAsync<ArgumentException>(() => armReader.GetAsync("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg", "2025 07 01", ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => armReader.GetAsync("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg", "2025-07-01", ct));
+
+        HttpCanarySender sender = new(http);
+        await Assert.ThrowsAsync<ArgumentException>(() => sender.SendAsync(new Uri("/relative", UriKind.Relative), null, "{}", ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => sender.SendAsync(new Uri("https://collector.example.test"), "token with space", "{}", ct));
+
+        EvidenceRunner runner = new(sender, queryClient, armReader);
+        await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri("https://collector.example.test"),
+            WorkspaceId = "ws with space"
+        }, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri("https://collector.example.test"),
+            IngestToken = "token with space"
+        }, ct));
+
+        HttpOutput httpOutput = new(
+            new HttpOutputOptions
+            {
+                Endpoint = new Uri("https://hec.example.test:8088/services/collector/event"),
+                HecHost = "collector-1"
+            },
+            "synthetic-hec-token-123456",
+            handler: new StalledBodyHandler());
+        httpOutput.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => httpOutput.DeliverAsync([], ct));
+    }
+
+    private sealed class LiteralTokenCredential(string token) : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new(token, DateTimeOffset.UtcNow.AddHours(1));
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }
 
     private sealed class StalledBodyHandler : HttpMessageHandler

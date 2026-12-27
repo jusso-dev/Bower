@@ -92,6 +92,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(events);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         if (events.Count == 0)
         {
             return new DeliveryResult([], [], null);
@@ -511,9 +512,11 @@ public sealed record AzureLogsIngestionOptions
         ArgumentNullException.ThrowIfNull(Endpoint);
         ArgumentException.ThrowIfNullOrWhiteSpace(DcrImmutableId);
         ArgumentException.ThrowIfNullOrWhiteSpace(StreamName);
-        if (Id.Any(char.IsControl) || DcrImmutableId.Any(char.IsControl) || StreamName.Any(char.IsControl))
+        if (Id.Any(char.IsControl)
+            || DcrImmutableId.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch))
+            || StreamName.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
         {
-            throw new ArgumentException("Azure ingestion identifiers must not contain control characters.");
+            throw new ArgumentException("Azure ingestion identifiers must not contain invalid whitespace or control characters.");
         }
         if (!Endpoint.IsAbsoluteUri
             || !string.Equals(Endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))

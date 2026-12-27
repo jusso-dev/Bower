@@ -47,6 +47,7 @@ public sealed class S3Output : IOutputAdapter, IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(events);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         if (events.Count == 0)
         {
             return new DeliveryResult([], [], null);
