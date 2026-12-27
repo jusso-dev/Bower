@@ -237,6 +237,8 @@ public static partial class DcrDrift
 
     private static string Normalise(string kql) => Whitespace().Replace(kql, " ").Trim();
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private static JsonObject ParseObject(string json, string what)
     {
         if (json.StartsWith('\uFEFF'))
@@ -251,13 +253,52 @@ public static partial class DcrDrift
 
         try
         {
-            return JsonNode.Parse(json, documentOptions: StrictJson) as JsonObject
+            // Validate strict UTF-16 encoding and reject escaped lone surrogates before lazy JsonNode parsing.
+            byte[] utf8 = StrictUtf8.GetBytes(json);
+            Utf8JsonReader reader = new(utf8, new JsonReaderOptions { MaxDepth = StrictJson.MaxDepth });
+            while (reader.Read())
+            {
+                if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+                {
+                    string decoded = reader.GetString()!;
+                    if (ContainsUnpairedSurrogate(decoded))
+                    {
+                        throw new InvalidDataException($"Deployed {what} JSON contains an unpaired UTF-16 surrogate.");
+                    }
+                }
+            }
+
+            return JsonNode.Parse(utf8, documentOptions: StrictJson) as JsonObject
                 ?? throw new InvalidDataException($"Deployed {what} JSON must be an object.");
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException($"Deployed {what} JSON is invalid.", exception);
         }
+    }
+
+    private static bool ContainsUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (!char.IsSurrogate(current))
+            {
+                continue;
+            }
+
+            if (char.IsHighSurrogate(current)
+                && index + 1 < value.Length
+                && char.IsLowSurrogate(value[index + 1]))
+            {
+                index++;
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]

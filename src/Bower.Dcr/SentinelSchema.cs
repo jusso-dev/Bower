@@ -84,6 +84,7 @@ public sealed record SentinelSchema(
     /// <summary>The KQL transformation that maps the stream onto the table.</summary>
     public string TransformKql()
     {
+        ValidateSyslogKqlLiteral(SchemaVersionFilter, nameof(SchemaVersionFilter), forbidBackslash: true);
         IEnumerable<string> projections = TableColumns.Select(column => $"    {column.Name} = {column.Expression}");
         return $"source\n| where schemaVersion == \"{SchemaVersionFilter}\"\n| project\n{string.Join(",\n", projections)}";
     }
@@ -101,6 +102,7 @@ public sealed record SentinelSchema(
     {
         ValidateSyslogKqlLiteral(marker, nameof(marker), forbidBackslash: false);
         ValidateSyslogKqlLiteral(processName, nameof(processName), forbidBackslash: true);
+        ValidateSyslogKqlLiteral(SchemaVersionFilter, nameof(SchemaVersionFilter), forbidBackslash: true);
         HashSet<string> stream = [.. StreamColumns.Select(column => column.Name)];
         HashSet<string> datetimes = [.. StreamColumns.Where(column => column.Type == "datetime").Select(column => column.Name)];
         IEnumerable<string> projections = TableColumns.Select(column =>
@@ -148,6 +150,7 @@ public sealed record SentinelSchema(
     {
         ValidateSyslogKqlLiteral(marker, nameof(marker), forbidBackslash: false);
         ValidateSyslogKqlLiteral(processName, nameof(processName), forbidBackslash: true);
+        ValidateSyslogKqlLiteral(SchemaVersionFilter, nameof(SchemaVersionFilter), forbidBackslash: true);
         string quotedMarker = System.Text.RegularExpressions.Regex.Escape(marker);
         return string.Join('\n',
             "source",
@@ -191,10 +194,17 @@ public static class DcrTemplateGenerator
     public static JsonObject Generate(DcrTemplateOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(options.Schema);
         if (string.IsNullOrWhiteSpace(options.RuleName)
-            || options.RuleName.Any(ch => ch == '\'' || char.IsControl(ch)))
+            || options.RuleName.StartsWith('[')
+            || options.RuleName.Any(ch => ch is '\'' or '"' or '\\' || char.IsControl(ch)))
         {
-            throw new ArgumentException("RuleName must be non-empty and must not contain single quotes or control characters.");
+            throw new ArgumentException("RuleName must be non-empty and must not contain quotes, backslashes, leading brackets or control characters.");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.Plan) || options.Plan.Any(char.IsControl))
+        {
+            throw new ArgumentException("Plan must be non-empty and must not contain control characters.");
         }
 
         if (options.RetentionInDays <= 0)
@@ -208,6 +218,14 @@ public static class DcrTemplateGenerator
         }
 
         SentinelSchema schema = options.Schema;
+        if (string.IsNullOrWhiteSpace(schema.TableName)
+            || schema.TableName.StartsWith('[')
+            || schema.TableName.Any(ch => ch is '\'' or '"' or '\\' || char.IsControl(ch))
+            || string.IsNullOrWhiteSpace(schema.StreamName)
+            || schema.StreamName.Any(ch => ch is '\'' or '"' or '\\' || char.IsControl(ch)))
+        {
+            throw new ArgumentException("Schema TableName and StreamName must be non-empty and free of quotes, backslashes and control characters.");
+        }
         JsonArray tableColumns = new(schema.TableColumns
             .Select(column => (JsonNode)new JsonObject
             {

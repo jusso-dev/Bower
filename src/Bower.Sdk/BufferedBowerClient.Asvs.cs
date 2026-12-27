@@ -212,7 +212,7 @@ internal sealed partial class BufferedBowerClient
             action,
             securityEvent.Result,
             null,
-            securityEvent.ActorUserId is null && securityEvent.ActorUsername is null
+            string.IsNullOrWhiteSpace(securityEvent.ActorUserId) && string.IsNullOrWhiteSpace(securityEvent.ActorUsername)
                 ? null
                 : new ActorContext { UserId = securityEvent.ActorUserId, Username = securityEvent.ActorUsername, Type = ActorType.Human },
             securityEvent.TargetId is null ? null : new TargetContext { Type = "session", Id = securityEvent.TargetId },
@@ -265,7 +265,7 @@ internal sealed partial class BufferedBowerClient
             action,
             securityEvent.Result,
             securityEvent.Reason,
-            securityEvent.ActorUserId is null && securityEvent.ActorUsername is null
+            string.IsNullOrWhiteSpace(securityEvent.ActorUserId) && string.IsNullOrWhiteSpace(securityEvent.ActorUsername)
                 ? null
                 : new ActorContext
                 {
@@ -422,7 +422,7 @@ internal sealed partial class BufferedBowerClient
             securityEvent.Action,
             securityEvent.Result,
             securityEvent.Reason,
-            securityEvent.ActorUserId is null && securityEvent.ActorUsername is null
+            string.IsNullOrWhiteSpace(securityEvent.ActorUserId) && string.IsNullOrWhiteSpace(securityEvent.ActorUsername)
                 ? null
                 : new ActorContext { UserId = securityEvent.ActorUserId, Username = securityEvent.ActorUsername, Type = ActorType.Human },
             null,

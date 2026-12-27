@@ -34,8 +34,9 @@ internal sealed class LocalCollectorTransport : IDisposable
     {
         SocketsHttpHandler handler = new()
         {
-            // Never route cleartext loopback traffic (and IngestToken) through HTTP_PROXY.
-            UseProxy = string.Equals(baseAddress.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase),
+            // Never route cleartext or loopback traffic (and IngestToken) through HTTP_PROXY.
+            UseProxy = string.Equals(baseAddress.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                && !baseAddress.IsLoopback,
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
@@ -60,8 +61,8 @@ internal sealed class LocalCollectorTransport : IDisposable
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ingestToken);
         }
 
-        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        attemptCts.CancelAfter(requestTimeout);
+        using CancellationTokenSource timeoutCts = new(requestTimeout, clock);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
         if (!response.IsSuccessStatusCode)
         {
@@ -107,6 +108,11 @@ internal sealed class LocalCollectorTransport : IDisposable
 
     private static async Task DrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
     {
+        if (content.Headers.ContentLength is > MaximumDrainBytes)
+        {
+            return;
+        }
+
         await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
         byte[] buffer = new byte[4096];
         int drained = 0;

@@ -88,7 +88,7 @@ public sealed record AirGappedBundleVerification(
     string? BundleHash,
     SignedOfflineSiteReport? OfflineReport);
 
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, WriteIndented = true)]
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, WriteIndented = true, NumberHandling = JsonNumberHandling.Strict)]
 [JsonSerializable(typeof(AirGappedBundleManifest))]
 [JsonSerializable(typeof(DetachedSignature))]
 [JsonSerializable(typeof(OfflineSiteReportDocument))]
@@ -109,6 +109,14 @@ public static class AirGappedBundle
     private const int NonceBytes = 12;
     private const int TagBytes = 16;
     private const int AesKeyBytes = 32;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly JsonDocumentOptions StrictMetadataJsonOptions = new()
+    {
+        AllowDuplicateProperties = false,
+        AllowTrailingCommas = false,
+        CommentHandling = JsonCommentHandling.Disallow,
+        MaxDepth = 32
+    };
 
     public static AirGappedExportResult Create(
         string outputPath,
@@ -132,7 +140,9 @@ public static class AirGappedBundle
             || BoundedResponseReader.ContainsControlCharacter(manifestTemplate.CollectorId)
             || manifestTemplate.BundleSequence < 1
             || manifestTemplate.FromLedgerSequence < 0
-            || manifestTemplate.ToLedgerSequence < manifestTemplate.FromLedgerSequence)
+            || manifestTemplate.ToLedgerSequence < manifestTemplate.FromLedgerSequence
+            || manifestTemplate.QueueDepth < 0
+            || manifestTemplate.DeadLettered < 0)
         {
             throw new ArgumentException("Bundle manifest contains invalid identity or sequence bounds.", nameof(manifestTemplate));
         }
@@ -152,7 +162,7 @@ public static class AirGappedBundle
             count++;
         }
 
-        byte[] plainBytes = Encoding.UTF8.GetBytes(ndjson.ToString());
+        byte[] plainBytes = StrictUtf8.GetBytes(ndjson.ToString());
         try
         {
             string eventsSha256 = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(plainBytes));
@@ -347,12 +357,19 @@ public static class AirGappedBundle
                     return Invalid("Bundle is missing manifest.json, manifest.sig or status-report.json.");
                 }
 
+                ReadOnlyMemory<byte> manifestMemory = TrimUtf8BomMemory(manifestBytes);
+                ReadOnlyMemory<byte> sigMemory = TrimUtf8BomMemory(sigBytes);
+                ReadOnlyMemory<byte> reportMemory = TrimUtf8BomMemory(reportBytes);
+                ValidateStrictJsonObject(manifestMemory, ManifestEntry);
+                ValidateStrictJsonObject(sigMemory, ManifestSigEntry);
+                ValidateStrictJsonObject(reportMemory, StatusReportEntry);
+
                 AirGappedBundleManifest? manifest = JsonSerializer.Deserialize(
-                    TrimUtf8Bom(manifestBytes), AirGappedBundleJsonContext.Default.AirGappedBundleManifest);
+                    manifestMemory.Span, AirGappedBundleJsonContext.Default.AirGappedBundleManifest);
                 DetachedSignature? signature = JsonSerializer.Deserialize(
-                    TrimUtf8Bom(sigBytes), AirGappedBundleJsonContext.Default.DetachedSignature);
+                    sigMemory.Span, AirGappedBundleJsonContext.Default.DetachedSignature);
                 SignedOfflineSiteReport? signedReport = JsonSerializer.Deserialize(
-                    TrimUtf8Bom(reportBytes), AirGappedBundleJsonContext.Default.SignedOfflineSiteReport);
+                    reportMemory.Span, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport);
                 if (manifest is null || signature is null || signedReport is null)
                 {
                     return Invalid("Bundle metadata could not be parsed.");
@@ -370,7 +387,9 @@ public static class AirGappedBundle
                     || manifest.BundleSequence < 1
                     || manifest.EventCount < 0
                     || manifest.FromLedgerSequence < 0
-                    || manifest.ToLedgerSequence < manifest.FromLedgerSequence)
+                    || manifest.ToLedgerSequence < manifest.FromLedgerSequence
+                    || manifest.QueueDepth < 0
+                    || manifest.DeadLettered < 0)
                 {
                     return Invalid("Bundle manifest contains invalid identity or sequence bounds.");
                 }
@@ -462,7 +481,7 @@ public static class AirGappedBundle
                 }
             }
         }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or CryptographicException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or CryptographicException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
             return Invalid($"Bundle verification failed ({exception.GetType().Name}).");
         }
@@ -510,7 +529,7 @@ public static class AirGappedBundle
         try
         {
             using MemoryStream stream = new(plain);
-            using StreamReader reader = new(stream, Encoding.UTF8);
+            using StreamReader reader = new(stream, StrictUtf8);
             while (reader.ReadLine() is { } line)
             {
                 if (!string.IsNullOrWhiteSpace(line))
@@ -540,9 +559,16 @@ public static class AirGappedBundle
             return false;
         }
 
-        byte[] canonical = CanonicalJson.Bytes(
-            JsonSerializer.SerializeToNode(signedReport.Report, AirGappedBundleJsonContext.Default.OfflineSiteReportDocument)!);
-        return DetachedSigner.Verify(canonical, signedReport.Signature, trustedPublicKeyPems);
+        try
+        {
+            byte[] canonical = CanonicalJson.Bytes(
+                JsonSerializer.SerializeToNode(signedReport.Report, AirGappedBundleJsonContext.Default.OfflineSiteReportDocument)!);
+            return DetachedSigner.Verify(canonical, signedReport.Signature, trustedPublicKeyPems);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     public static byte[] ReadEncryptionKeyFile(string path)
@@ -587,7 +613,15 @@ public static class AirGappedBundle
             ReadOnlySpan<byte> textSpan = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
                 ? bytes.AsSpan(3)
                 : bytes;
-            string text = Encoding.UTF8.GetString(textSpan).Trim();
+            string text;
+            try
+            {
+                text = StrictUtf8.GetString(textSpan).Trim();
+            }
+            catch (DecoderFallbackException exception)
+            {
+                throw new ArgumentException("Encryption key file must contain 32 raw bytes, 64 hex chars, or 32-byte base64.", exception);
+            }
             if (text.Length == 64 && text.All(char.IsAsciiHexDigit))
             {
                 return Convert.FromHexString(text);
@@ -692,7 +726,7 @@ public static class AirGappedBundle
     {
         long count = 0;
         using MemoryStream stream = new(utf8Bytes);
-        using StreamReader reader = new(stream, Encoding.UTF8);
+        using StreamReader reader = new(stream, StrictUtf8);
         while (reader.ReadLine() is { } line)
         {
             if (!string.IsNullOrWhiteSpace(line))
@@ -704,10 +738,67 @@ public static class AirGappedBundle
         return count;
     }
 
-    private static ReadOnlySpan<byte> TrimUtf8Bom(byte[] bytes) =>
+    private static ReadOnlyMemory<byte> TrimUtf8BomMemory(byte[] bytes) =>
         bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
-            ? bytes.AsSpan(3)
-            : bytes;
+            ? bytes.AsMemory(3)
+            : bytes.AsMemory();
+
+    private static void ValidateStrictJsonObject(ReadOnlyMemory<byte> utf8Bytes, string entryName)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(utf8Bytes, StrictMetadataJsonOptions);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidDataException($"Bundle entry '{entryName}' must be a JSON object.");
+            }
+
+            ValidateElementCaseInsensitiveAndSurrogates(document.RootElement, entryName);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
+        {
+            throw new InvalidDataException($"Bundle entry '{entryName}' is not valid JSON.", exception);
+        }
+    }
+
+    private static void ValidateElementCaseInsensitiveAndSurrogates(JsonElement element, string entryName)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    if (BoundedResponseReader.ContainsUnpairedSurrogate(property.Name))
+                    {
+                        throw new InvalidDataException($"Bundle entry '{entryName}' contains an unpaired UTF-16 surrogate.");
+                    }
+
+                    if (!keys.Add(property.Name))
+                    {
+                        throw new InvalidDataException($"Bundle entry '{entryName}' contains duplicate keys.");
+                    }
+
+                    ValidateElementCaseInsensitiveAndSurrogates(property.Value, entryName);
+                }
+
+                break;
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    ValidateElementCaseInsensitiveAndSurrogates(item, entryName);
+                }
+
+                break;
+            case JsonValueKind.String:
+                if (BoundedResponseReader.ContainsUnpairedSurrogate(element.GetString()))
+                {
+                    throw new InvalidDataException($"Bundle entry '{entryName}' contains an unpaired UTF-16 surrogate.");
+                }
+
+                break;
+        }
+    }
 
     private static AirGappedBundleVerification Invalid(string error) =>
         new(false, error, null, null, null);

@@ -41,6 +41,7 @@ public static class CanonicalJson
                 writer.WriteStartObject();
                 foreach (KeyValuePair<string, JsonNode?> property in obj.OrderBy(item => item.Key, StringComparer.Ordinal))
                 {
+                    RequireWellFormedUtf16(property.Key);
                     writer.WritePropertyName(property.Key);
                     Write(writer, property.Value, depth + 1);
                 }
@@ -56,9 +57,41 @@ public static class CanonicalJson
 
                 writer.WriteEndArray();
                 break;
+            case JsonValue value:
+                if (value.GetValueKind() == JsonValueKind.String
+                    && value.TryGetValue(out string? text)
+                    && text is not null)
+                {
+                    RequireWellFormedUtf16(text);
+                }
+
+                value.WriteTo(writer);
+                break;
             default:
                 node.WriteTo(writer);
                 break;
+        }
+    }
+
+    private static void RequireWellFormedUtf16(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (!char.IsSurrogate(current))
+            {
+                continue;
+            }
+
+            if (char.IsHighSurrogate(current)
+                && index + 1 < value.Length
+                && char.IsLowSurrogate(value[index + 1]))
+            {
+                index++;
+                continue;
+            }
+
+            throw new InvalidDataException("Canonical JSON cannot contain unpaired UTF-16 surrogates.");
         }
     }
 }

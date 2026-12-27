@@ -45,6 +45,13 @@ public interface ICanarySender
 public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserProbeSender
 {
     private const int MaximumResponseBytes = 1024 * 1024;
+    private static readonly JsonDocumentOptions CollectorResponseJsonOptions = new()
+    {
+        AllowDuplicateProperties = false,
+        AllowTrailingCommas = false,
+        CommentHandling = JsonCommentHandling.Disallow,
+        MaxDepth = 64
+    };
 
     public Task<(int Status, JsonObject? Body)> SendAsync(Uri collector, string? token, string json, CancellationToken cancellationToken) =>
         SendAsync(HttpMethod.Post, ResolveRelative(collector, "v1/events"), token, json, cancellationToken);
@@ -106,7 +113,7 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
                 string? raw = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, attemptCts.Token);
                 if (!string.IsNullOrWhiteSpace(raw))
                 {
-                    body = JsonSerializer.Deserialize(raw, EvidenceWebJsonContext.Default.JsonObject);
+                    body = ParseStrictJsonObject(raw);
                 }
             }
             catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException or ArgumentException)
@@ -126,6 +133,22 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
             throw BoundedResponseReader.CreateTimeoutException(timeout, exception);
         }
     }
+
+    private static JsonObject? ParseStrictJsonObject(string raw)
+    {
+        byte[] utf8 = BoundedResponseReader.StrictUtf8.GetBytes(raw);
+        Utf8JsonReader reader = new(utf8, new JsonReaderOptions { MaxDepth = CollectorResponseJsonOptions.MaxDepth });
+        while (reader.Read())
+        {
+            if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName
+                && BoundedResponseReader.ContainsUnpairedSurrogate(reader.GetString()))
+            {
+                return null;
+            }
+        }
+
+        return JsonNode.Parse(utf8, documentOptions: CollectorResponseJsonOptions) as JsonObject;
+    }
 }
 
 /// <summary>
@@ -142,6 +165,15 @@ public sealed partial class EvidenceRunner(
 {
     // Microsoft.OperationalInsights api-version; keep equal to Bower.Dcr.AzureApiVersions.LogAnalytics.
     private const string TableApiVersion = "2025-07-01";
+    public const int MaximumEvidenceBundleBytes = 4 * 1024 * 1024;
+    private static readonly TimeSpan MaximumPollInterval = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+    private static readonly JsonDocumentOptions StrictEvidenceJsonOptions = new()
+    {
+        AllowDuplicateProperties = false,
+        AllowTrailingCommas = false,
+        CommentHandling = JsonCommentHandling.Disallow,
+        MaxDepth = 64
+    };
     private readonly TimeProvider clock = clock ?? TimeProvider.System;
 
     public async Task<EvidenceBundle> RunAsync(EvidenceOptions options, CancellationToken cancellationToken)
@@ -165,9 +197,9 @@ public sealed partial class EvidenceRunner(
             throw new ArgumentOutOfRangeException(nameof(options), "Timeout cannot be negative.");
         }
 
-        if (options.PollInterval < TimeSpan.Zero)
+        if (options.PollInterval < TimeSpan.Zero || options.PollInterval > MaximumPollInterval)
         {
-            throw new ArgumentOutOfRangeException(nameof(options), "PollInterval cannot be negative.");
+            throw new ArgumentOutOfRangeException(nameof(options), "PollInterval must be non-negative and within timer limits.");
         }
 
         if (!TableName().IsMatch(options.Table))
@@ -177,7 +209,8 @@ public sealed partial class EvidenceRunner(
 
         if (BoundedResponseReader.ContainsControlCharacter(options.ApplicationName)
             || BoundedResponseReader.ContainsControlCharacter(options.Environment)
-            || (options.WorkspaceId is not null && BoundedResponseReader.ContainsControlOrWhitespaceCharacter(options.WorkspaceId))
+            || (options.WorkspaceId is not null
+                && (options.WorkspaceId.Length == 0 || BoundedResponseReader.ContainsControlOrWhitespaceCharacter(options.WorkspaceId)))
             || (!string.IsNullOrEmpty(options.IngestToken)
                 && (options.IngestToken.Length > 4096 || BoundedResponseReader.ContainsInvalidTokenCharacter(options.IngestToken))))
         {
@@ -498,7 +531,7 @@ public sealed partial class EvidenceRunner(
             }
 
             answered |= error is null;
-            if (deadline - clock.GetUtcNow() < options.PollInterval)
+            if (options.Timeout == TimeSpan.Zero || deadline - clock.GetUtcNow() < options.PollInterval)
             {
                 // Any answered query means the destination was reachable and the row absent;
                 // timeout or failure only when no query was ever answered. A partial or
@@ -535,9 +568,33 @@ public sealed partial class EvidenceRunner(
             json = json[1..];
         }
 
+        if (string.IsNullOrWhiteSpace(json) || System.Text.Encoding.UTF8.GetByteCount(json) > MaximumEvidenceBundleBytes)
+        {
+            throw new InvalidDataException("Evidence bundle is unreadable.");
+        }
+
         try
         {
-            SignedEvidence? evidence = JsonSerializer.Deserialize(json!, EvidenceJsonContext.Default.SignedEvidence);
+            byte[] utf8 = BoundedResponseReader.StrictUtf8.GetBytes(json);
+            Utf8JsonReader reader = new(utf8, new JsonReaderOptions { MaxDepth = StrictEvidenceJsonOptions.MaxDepth });
+            while (reader.Read())
+            {
+                if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName
+                    && BoundedResponseReader.ContainsUnpairedSurrogate(reader.GetString()))
+                {
+                    throw new InvalidDataException("Evidence bundle is unreadable.");
+                }
+            }
+
+            using (JsonDocument document = JsonDocument.Parse(utf8, StrictEvidenceJsonOptions))
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new InvalidDataException("Evidence bundle is unreadable.");
+                }
+            }
+
+            SignedEvidence? evidence = JsonSerializer.Deserialize(utf8, EvidenceJsonContext.Default.SignedEvidence);
             if (evidence?.Bundle is not null)
             {
                 return evidence;
@@ -561,9 +618,19 @@ public sealed partial class EvidenceRunner(
     {
         ArgumentNullException.ThrowIfNull(evidence);
         ArgumentNullException.ThrowIfNull(trustedPublicKeyPems);
-        return evidence.Bundle is not null
-            && evidence.Signature is not null
-            && DetachedSigner.Verify(CanonicalJson.Bytes(evidence.Bundle), evidence.Signature, trustedPublicKeyPems);
+        if (evidence.Bundle is null || evidence.Signature is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return DetachedSigner.Verify(CanonicalJson.Bytes(evidence.Bundle), evidence.Signature, trustedPublicKeyPems);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     private async Task<ArrivalRecord> PollAsync(EvidenceOptions options, string eventId, DateTimeOffset sentAt, CancellationToken cancellationToken)
@@ -616,7 +683,7 @@ public sealed partial class EvidenceRunner(
                     null);
             }
 
-            if (deadline - clock.GetUtcNow() < options.PollInterval)
+            if (options.Timeout == TimeSpan.Zero || deadline - clock.GetUtcNow() < options.PollInterval)
             {
                 return new ArrivalRecord(false, options.WorkspaceId, options.Table, kql, attempts, null, null, null, null, lastError ?? "not-found-before-timeout");
             }

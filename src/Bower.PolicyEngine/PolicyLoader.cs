@@ -11,6 +11,7 @@ namespace Bower.PolicyEngine;
 public static class PolicyLoader
 {
     private const int MaximumPolicyBytes = 1_048_576;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public static IReadOnlyList<LoadedPolicy> LoadDirectory(string directory)
     {
@@ -30,19 +31,35 @@ public static class PolicyLoader
 
     public static LoadedPolicy LoadFile(string path)
     {
-        string? yaml;
+        byte[]? bytes;
         try
         {
-            yaml = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumPolicyBytes);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumPolicyBytes);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             throw new FileNotFoundException("Policy file does not exist.", path, exception);
         }
 
-        if (yaml is null)
+        if (bytes is null)
         {
             throw new InvalidDataException("Policy exceeds maximum size.");
+        }
+
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        string yaml;
+        try
+        {
+            yaml = StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException($"Policy '{Path.GetFileName(path)}' is not valid UTF-8.", exception);
         }
 
         return LoadYaml(yaml, path);
@@ -55,6 +72,11 @@ public static class PolicyLoader
         if (yaml.StartsWith('\uFEFF'))
         {
             yaml = yaml[1..];
+        }
+
+        if (ContainsUnpairedSurrogate(yaml))
+        {
+            throw new InvalidDataException($"Policy '{Path.GetFileName(sourceName ?? string.Empty)}' contains an unpaired UTF-16 surrogate.");
         }
 
         if (Encoding.UTF8.GetByteCount(yaml) > MaximumPolicyBytes)
@@ -236,6 +258,11 @@ public static class PolicyLoader
         HashSet<string> ids = new(StringComparer.Ordinal);
         foreach (LoadedPolicy item in policies)
         {
+            if (item is null || item.Policy is null || item.Policy.Metadata is null)
+            {
+                throw new ArgumentException("Policy set must not contain null policies.", nameof(policies));
+            }
+
             string id = item.Policy.Metadata.Id;
             if (!ids.Add(id))
             {
@@ -292,6 +319,30 @@ public static class PolicyLoader
             {
                 return true;
             }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (!char.IsSurrogate(current))
+            {
+                continue;
+            }
+
+            if (char.IsHighSurrogate(current)
+                && index + 1 < value.Length
+                && char.IsLowSurrogate(value[index + 1]))
+            {
+                index++;
+                continue;
+            }
+
+            return true;
         }
 
         return false;

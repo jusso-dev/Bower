@@ -18,6 +18,8 @@ public static class DetachedSigner
     private const int MaximumPemFileBytes = 64 * 1024;
     private const int P256SignatureBytes = 64;
     private const int MaximumSignatureBase64Length = 128;
+    private const int KeyIdLength = 16;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     public static DetachedSignature Sign(ReadOnlySpan<byte> content, string privateKeyPem)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(privateKeyPem);
@@ -41,7 +43,14 @@ public static class DetachedSigner
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(signature.Value) || signature.Value.Length > MaximumSignatureBase64Length)
+        if (string.IsNullOrWhiteSpace(signature.KeyId) || signature.KeyId.Length != KeyIdLength)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(signature.Value)
+            || signature.Value.Length > MaximumSignatureBase64Length
+            || signature.Value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
         {
             return false;
         }
@@ -63,6 +72,11 @@ public static class DetachedSigner
 
         foreach (string pem in trustedPublicKeyPems)
         {
+            if (string.IsNullOrWhiteSpace(pem) || pem.Length > MaximumPemFileBytes)
+            {
+                continue;
+            }
+
             using ECDsa key = ECDsa.Create();
             try
             {
@@ -198,7 +212,14 @@ public static class DetachedSigner
             }
 
             int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
-            return Encoding.UTF8.GetString(buffer, offset, total - offset);
+            try
+            {
+                return StrictUtf8.GetString(buffer, offset, total - offset);
+            }
+            catch (DecoderFallbackException exception)
+            {
+                throw new InvalidDataException("PEM key file is not valid UTF-8.", exception);
+            }
         }
         finally
         {

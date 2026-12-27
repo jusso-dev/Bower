@@ -5,7 +5,11 @@ namespace Bower.Sdk;
 
 internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTelemetry, IBowerTelemetryDiagnostics, IAsyncDisposable
 {
-    private readonly BowerOptions options;
+    private readonly ApplicationContext application;
+    private readonly bool failApplicationOnTelemetryFailure;
+    private readonly TimeSpan shutdownFlushTimeout;
+    private readonly int maximumSendAttempts;
+    private readonly TimeSpan retryDelay;
     private readonly Channel<SecurityEventEnvelope> channel;
     private readonly LocalCollectorTransport transport;
     private readonly CancellationTokenSource shutdown = new();
@@ -30,8 +34,20 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
 
     public BufferedBowerClient(BowerOptions options, TimeProvider? clock = null)
     {
+        ArgumentNullException.ThrowIfNull(options);
         options.Validate();
-        this.options = options;
+        application = new ApplicationContext
+        {
+            Name = options.Application.Name,
+            Version = options.Application.Version,
+            Environment = options.Application.Environment,
+            Instance = options.Application.Instance,
+            TenantId = options.Application.TenantId
+        };
+        failApplicationOnTelemetryFailure = options.FailApplicationOnTelemetryFailure;
+        shutdownFlushTimeout = options.ShutdownFlushTimeout;
+        maximumSendAttempts = options.MaximumSendAttempts;
+        retryDelay = options.RetryDelay;
         this.clock = clock ?? TimeProvider.System;
         channel = Channel.CreateBounded<SecurityEventEnvelope>(
             new BoundedChannelOptions(options.BufferCapacity)
@@ -169,7 +185,7 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
         }
         try
         {
-            await sender.WaitAsync(options.ShutdownFlushTimeout, clock);
+            await sender.WaitAsync(shutdownFlushTimeout, clock);
         }
         catch (TimeoutException)
         {
@@ -201,7 +217,7 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
             rejected++;
             code = stoppedCode ?? "bounded-buffer-full";
         }
-        if (options.FailApplicationOnTelemetryFailure) throw new BowerDeliveryException(code);
+        if (failApplicationOnTelemetryFailure) throw new BowerDeliveryException(code);
         return ValueTask.FromResult(new EmitResult(false, envelope.EventId, code));
     }
 
@@ -212,7 +228,7 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
             await foreach (SecurityEventEnvelope envelope in channel.Reader.ReadAllAsync(cancellationToken))
             {
                 bool sent = false;
-                for (int attempt = 1; attempt <= options.MaximumSendAttempts; attempt++)
+                for (int attempt = 1; attempt <= maximumSendAttempts; attempt++)
                 {
                     try
                     {
@@ -225,11 +241,11 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
                         cancellationToken.ThrowIfCancellationRequested();
                         int status = exception is HttpRequestException { StatusCode: { } code } ? (int)code : 0;
                         lock (stateLock) lastFailureCode = status == 0 ? "collector-unavailable" : $"collector-http-{status}";
-                        if (attempt == options.MaximumSendAttempts || status is > 0 and not (408 or 429 or >= 500)) break;
+                        if (attempt == maximumSendAttempts || status is > 0 and not (408 or 429 or >= 500)) break;
                         lock (stateLock) retries++;
-                        TimeSpan delay = exception is CollectorHttpException { RetryAfter: { } retryAfter } && retryAfter > options.RetryDelay
+                        TimeSpan delay = exception is CollectorHttpException { RetryAfter: { } retryAfter } && retryAfter > retryDelay
                             ? retryAfter
-                            : options.RetryDelay;
+                            : retryDelay;
                         await Task.Delay(delay, clock, cancellationToken);
                     }
                 }
@@ -237,13 +253,13 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
                 {
                     if (sent) delivered++;
                     else failed++;
-                    if (!sent && options.FailApplicationOnTelemetryFailure)
+                    if (!sent && failApplicationOnTelemetryFailure)
                     {
                         stoppedCode = "sender-faulted";
                         channel.Writer.TryComplete();
                     }
                 }
-                if (!sent && options.FailApplicationOnTelemetryFailure) return;
+                if (!sent && failApplicationOnTelemetryFailure) return;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -295,14 +311,7 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
             EventAction = action,
             EventResult = result,
             EventOutcomeReason = reason,
-            Application = new ApplicationContext
-            {
-                Name = options.Application.Name,
-                Version = options.Application.Version,
-                Environment = options.Application.Environment,
-                Instance = options.Application.Instance,
-                TenantId = options.Application.TenantId
-            },
+            Application = application,
             Actor = actor,
             Target = target,
             Source = source,

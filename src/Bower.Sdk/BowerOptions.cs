@@ -22,13 +22,18 @@ public sealed class BowerOptions
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Application.Name);
         ArgumentException.ThrowIfNullOrWhiteSpace(Application.Environment);
-        if (Application.Name.Any(char.IsControl)
+        if (Application.Name.Length > 256
+            || Application.Environment.Length > 256
+            || (Application.Version is not null && Application.Version.Length > 256)
+            || (Application.Instance is not null && Application.Instance.Length > 256)
+            || (Application.TenantId is not null && Application.TenantId.Length > 256)
+            || Application.Name.Any(char.IsControl)
             || Application.Environment.Any(char.IsControl)
             || (Application.Version is not null && Application.Version.Any(char.IsControl))
             || (Application.Instance is not null && Application.Instance.Any(char.IsControl))
             || (Application.TenantId is not null && Application.TenantId.Any(char.IsControl)))
         {
-            throw new ArgumentException("Application metadata fields must not contain control characters.");
+            throw new ArgumentException("Application metadata fields must be at most 256 characters and must not contain control characters.");
         }
         if (BufferCapacity is < 1 or > 1_000_000)
         {
@@ -47,6 +52,8 @@ public sealed class BowerOptions
         }
 
         if (string.IsNullOrWhiteSpace(LocalCollector.Endpoint)
+            || LocalCollector.Endpoint.Length > 2048
+            || LocalCollector.Endpoint.Any(char.IsControl)
             || !Uri.TryCreate(LocalCollector.Endpoint.Trim(), UriKind.Absolute, out Uri? endpoint)
             || endpoint.Scheme is not ("http" or "https")
             || string.IsNullOrWhiteSpace(endpoint.Host))

@@ -359,16 +359,27 @@ public sealed partial class PrivacyEngine : IEventRedactor
         JsonNode? root;
         try
         {
+            // Eagerly decode every string and property name before JsonNode parsing so escaped
+            // unpaired UTF-16 surrogates (\uD800) fail closed as invalid-json (InvalidInput)
+            // instead of throwing InvalidOperationException mid-walk as an Operational failure.
+            ValidateUtf16JsonStrings(json);
             root = JsonNode.Parse(
                 json,
                 documentOptions: new JsonDocumentOptions
                 {
+                    AllowDuplicateProperties = false,
                     AllowTrailingCommas = false,
                     CommentHandling = JsonCommentHandling.Disallow,
                     MaxDepth = 32
                 });
         }
-        catch (Exception exception) when (exception is JsonException or EncoderFallbackException
+        catch (JsonException)
+        {
+            return IsSyntacticallyValidWithDuplicates(json)
+                ? PrivacyScanResult.Fail("redaction-failed", RedactionFailureOrigin.InvalidInput)
+                : PrivacyScanResult.Fail("invalid-json", RedactionFailureOrigin.InvalidInput);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or EncoderFallbackException
             || (exception is ArgumentException && exception.InnerException is EncoderFallbackException))
         {
             return PrivacyScanResult.Fail("invalid-json", RedactionFailureOrigin.InvalidInput);
@@ -534,18 +545,16 @@ public sealed partial class PrivacyEngine : IEventRedactor
             }
 
             // Property names are attacker-controlled too: scan them with value detectors and
-            // rename the property when a key carries sensitive data.
-            string redactedName = ApplyDetectorsToValue(
+            // rename the property when a key carries sensitive data. Always normalise unpaired
+            // surrogates before comparing so distinct escaped lone surrogates cannot serialise
+            // as duplicate U+FFFD keys even when no detector matched them.
+            string redactedName = ReplaceUnpairedSurrogates(ApplyDetectorsToValue(
                 propertyName,
                 keyPath,
                 findings,
-                budget);
+                budget));
             if (!string.Equals(redactedName, propertyName, StringComparison.Ordinal))
             {
-                // Compare names as they will be written: System.Text.Json writes every
-                // unpaired surrogate as U+FFFD, so two names differing only there would
-                // otherwise both survive and serialise as duplicate keys.
-                redactedName = ReplaceUnpairedSurrogates(redactedName);
                 value.Remove(propertyName);
                 do
                 {
@@ -1358,7 +1367,14 @@ public sealed partial class PrivacyEngine : IEventRedactor
                 {
                     case JsonTokenType.PropertyName:
                         consecutiveSplitElements = 0;
-                        currentProp = reader.GetString()!;
+                        try
+                        {
+                            currentProp = reader.GetString()!;
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            return false;
+                        }
                         if (!seenKeys.Peek().Add(currentProp))
                         {
                             return false;
@@ -1416,7 +1432,15 @@ public sealed partial class PrivacyEngine : IEventRedactor
 
                     case JsonTokenType.String:
                         {
-                            string text = reader.GetString()!;
+                            string text;
+                            try
+                            {
+                                text = reader.GetString()!;
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                return false;
+                            }
                             if (text.Length > policy.MaximumFieldLength
                                 || text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
                             {
@@ -1493,7 +1517,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
             result = Encoding.UTF8.GetString(outputBuffer.WrittenSpan);
             return true;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return false;
         }
@@ -1630,6 +1654,49 @@ public sealed partial class PrivacyEngine : IEventRedactor
         value.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF')
             ? Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(value))
             : value;
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private static void ValidateUtf16JsonStrings(string json)
+    {
+        byte[] utf8 = StrictUtf8.GetBytes(json);
+        Utf8JsonReader reader = new(
+            utf8,
+            new JsonReaderOptions
+            {
+                AllowTrailingCommas = false,
+                CommentHandling = JsonCommentHandling.Disallow,
+                MaxDepth = 32
+            });
+        while (reader.Read())
+        {
+            if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+            {
+                _ = reader.GetString();
+            }
+        }
+    }
+
+    private static bool IsSyntacticallyValidWithDuplicates(string json)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(
+                json,
+                new JsonDocumentOptions
+                {
+                    AllowDuplicateProperties = true,
+                    AllowTrailingCommas = false,
+                    CommentHandling = JsonCommentHandling.Disallow,
+                    MaxDepth = 32
+                });
+            return document.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        {
+            return false;
+        }
+    }
 
     private static string NormalizeFieldName(string value) => FieldNameNormalizer.Normalize(value);
 }

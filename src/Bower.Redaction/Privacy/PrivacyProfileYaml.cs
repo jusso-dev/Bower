@@ -45,7 +45,12 @@ internal static class PrivacyProfileYamlReader
     }
 
     private static void RequireBoundedAliases(string yaml) =>
-        Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, MaximumAliases, MaximumExpandedBytes, MaximumExpandedEvents);
+        Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(
+            yaml,
+            MaximumAliases,
+            MaximumExpandedBytes,
+            MaximumExpandedEvents,
+            rejectDuplicateKeys: true);
 }
 
 /// <summary>YamlDotNet static context for privacy profiles. Infrastructure only.</summary>

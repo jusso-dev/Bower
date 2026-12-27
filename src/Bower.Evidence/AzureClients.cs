@@ -57,8 +57,15 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
             throw new ArgumentException("Workspace ID contains invalid whitespace or control characters.", nameof(workspaceId));
         }
 
+        if (timespan <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timespan), "Query timespan must be greater than zero.");
+        }
+
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
-        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
+        if (string.IsNullOrWhiteSpace(token.Token)
+            || token.Token.Length > BoundedResponseReader.MaximumBearerTokenLength
+            || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
         {
             throw new InvalidOperationException("Log Analytics credential returned an invalid bearer token.");
         }
@@ -201,22 +208,31 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
 
     private static JsonObject? ParseObject(string body)
     {
+        if (body.StartsWith('\uFEFF'))
+        {
+            body = body[1..];
+        }
+
         try
         {
             // An escaped lone surrogate parses but throws when the string is read, so every
             // string and property name is decoded here first.
-            Utf8JsonReader reader = new(Encoding.UTF8.GetBytes(body), new JsonReaderOptions { MaxDepth = QueryDocumentOptions.MaxDepth });
+            byte[] utf8 = BoundedResponseReader.StrictUtf8.GetBytes(body);
+            Utf8JsonReader reader = new(utf8, new JsonReaderOptions { MaxDepth = QueryDocumentOptions.MaxDepth });
             while (reader.Read())
             {
                 if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
                 {
-                    _ = reader.GetString();
+                    if (BoundedResponseReader.ContainsUnpairedSurrogate(reader.GetString()))
+                    {
+                        return null;
+                    }
                 }
             }
 
             // Rejecting duplicate keys here means no later read can throw an exception whose
             // message names a key.
-            return JsonNode.Parse(body, documentOptions: QueryDocumentOptions) as JsonObject;
+            return JsonNode.Parse(utf8, documentOptions: QueryDocumentOptions) as JsonObject;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
         {
@@ -250,7 +266,9 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
         }
 
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
-        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
+        if (string.IsNullOrWhiteSpace(token.Token)
+            || token.Token.Length > BoundedResponseReader.MaximumBearerTokenLength
+            || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
         {
             throw new InvalidOperationException("ARM credential returned an invalid bearer token.");
         }
@@ -286,7 +304,20 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
 
         try
         {
-            return JsonNode.Parse(body, documentOptions: ArmDocumentOptions) as JsonObject;
+            byte[] utf8 = BoundedResponseReader.StrictUtf8.GetBytes(body);
+            Utf8JsonReader reader = new(utf8, new JsonReaderOptions { MaxDepth = ArmDocumentOptions.MaxDepth });
+            while (reader.Read())
+            {
+                if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+                {
+                    if (BoundedResponseReader.ContainsUnpairedSurrogate(reader.GetString()))
+                    {
+                        return null;
+                    }
+                }
+            }
+
+            return JsonNode.Parse(utf8, documentOptions: ArmDocumentOptions) as JsonObject;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
         {
@@ -322,6 +353,10 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
 
 internal static class BoundedResponseReader
 {
+    public const int MaximumBearerTokenLength = 16 * 1024;
+
+    public static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     public static TimeSpan ResolveTimeout(HttpClient http) =>
         http.Timeout is { } configured && configured > TimeSpan.Zero && configured != Timeout.InfiniteTimeSpan
             ? configured
@@ -386,6 +421,35 @@ internal static class BoundedResponseReader
         return false;
     }
 
+    public static bool ContainsUnpairedSurrogate(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (!char.IsSurrogate(current))
+            {
+                continue;
+            }
+
+            if (char.IsHighSurrogate(current)
+                && index + 1 < value.Length
+                && char.IsLowSurrogate(value[index + 1]))
+            {
+                index++;
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
     public static async Task<string?> ReadStringAsync(HttpContent content, int maxBytes, CancellationToken cancellationToken)
     {
         if (content.Headers.ContentLength is { } length && length > maxBytes)
@@ -415,7 +479,14 @@ internal static class BoundedResponseReader
             span = span[3..];
         }
 
-        return Encoding.UTF8.GetString(span);
+        try
+        {
+            return StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException)
+        {
+            return null;
+        }
     }
 
     public static async Task DrainBoundedAsync(

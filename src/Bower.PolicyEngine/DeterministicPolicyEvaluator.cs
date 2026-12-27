@@ -36,7 +36,16 @@ public sealed class DeterministicPolicyEvaluator : ITelemetryPolicyEvaluator
     public DeterministicPolicyEvaluator(IEnumerable<LoadedPolicy> policies)
     {
         ArgumentNullException.ThrowIfNull(policies);
-        CompiledPolicy[] ordered = policies
+        LoadedPolicy[] materialized = policies.ToArray();
+        foreach (LoadedPolicy item in materialized)
+        {
+            if (item is null || item.Policy is null || item.Policy.Metadata is null || item.Policy.Match is null || item.Policy.Requirements is null || item.Policy.Decision is null)
+            {
+                throw new ArgumentException("Policies must not contain null entries or incomplete policy sections.", nameof(policies));
+            }
+        }
+
+        CompiledPolicy[] ordered = materialized
             .OrderBy(item => item.Policy.Metadata.Id, StringComparer.Ordinal)
             .Select(Compile)
             .ToArray();

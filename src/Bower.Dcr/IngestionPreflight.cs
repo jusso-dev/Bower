@@ -80,7 +80,9 @@ public static class IngestionPreflight
                     CultureInfo.InvariantCulture,
                     DateTimeStyles.RoundtripKind,
                     out _),
-                "int" or "long" or "real" => kind == JsonValueKind.Number,
+                "int" => kind == JsonValueKind.Number && IsValidInt32(utf8Record.Slice(member.Start, member.Length)),
+                "long" => kind == JsonValueKind.Number && IsValidInt64(utf8Record.Slice(member.Start, member.Length)),
+                "real" => kind == JsonValueKind.Number && IsFiniteDouble(utf8Record.Slice(member.Start, member.Length)),
                 "boolean" => kind is JsonValueKind.True or JsonValueKind.False,
                 // The transform reads members of dynamic columns (labels, application.name,
                 // ...); a scalar there would land as text and every derived column would
@@ -140,6 +142,24 @@ public static class IngestionPreflight
         Utf8JsonReader reader = new(utf8String);
         reader.Read();
         return reader.GetString()!;
+    }
+
+    private static bool IsValidInt32(ReadOnlySpan<byte> utf8Number)
+    {
+        Utf8JsonReader reader = new(utf8Number);
+        return reader.Read() && reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out _);
+    }
+
+    private static bool IsValidInt64(ReadOnlySpan<byte> utf8Number)
+    {
+        Utf8JsonReader reader = new(utf8Number);
+        return reader.Read() && reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out _);
+    }
+
+    private static bool IsFiniteDouble(ReadOnlySpan<byte> utf8Number)
+    {
+        Utf8JsonReader reader = new(utf8Number);
+        return reader.Read() && reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out double value) && double.IsFinite(value);
     }
 
     private static JsonValueKind Kind(JsonTokenType token) => token switch

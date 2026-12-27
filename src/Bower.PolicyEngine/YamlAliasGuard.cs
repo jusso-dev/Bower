@@ -17,10 +17,12 @@ internal static class YamlAliasGuard
         string yaml,
         int maximumAliases,
         long maximumExpandedBytes,
-        int maximumExpandedEvents)
+        int maximumExpandedEvents,
+        bool rejectDuplicateKeys = false)
     {
         Parser parser = new(new StringReader(yaml));
         Dictionary<string, (long Bytes, long Events)> anchors = new(StringComparer.Ordinal);
+        Dictionary<string, string> scalarAnchors = new(StringComparer.Ordinal);
         Stack<AnchorFrame> frames = new();
         int aliases = 0;
         long totalEvents = 0;
@@ -32,7 +34,12 @@ internal static class YamlAliasGuard
             switch (current)
             {
                 case MappingStart map:
-                    frames.Push(new AnchorFrame(map.Anchor.IsEmpty ? null : map.Anchor.Value, 0, 1));
+                    frames.Push(new AnchorFrame(
+                        map.Anchor.IsEmpty ? null : map.Anchor.Value,
+                        0,
+                        1,
+                        isMapping: true,
+                        rejectDuplicateKeys ? new HashSet<string>(StringComparer.Ordinal) : null));
                     if (frames.Count > MaximumNestingDepth)
                     {
                         throw new YamlException(map.Start, map.End, "YAML nesting depth exceeds allowed bounds.");
@@ -41,7 +48,12 @@ internal static class YamlAliasGuard
                     totalEvents++;
                     break;
                 case SequenceStart seq:
-                    frames.Push(new AnchorFrame(seq.Anchor.IsEmpty ? null : seq.Anchor.Value, 0, 1));
+                    frames.Push(new AnchorFrame(
+                        seq.Anchor.IsEmpty ? null : seq.Anchor.Value,
+                        0,
+                        1,
+                        isMapping: false,
+                        keys: null));
                     if (frames.Count > MaximumNestingDepth)
                     {
                         throw new YamlException(seq.Start, seq.End, "YAML nesting depth exceeds allowed bounds.");
@@ -65,6 +77,10 @@ internal static class YamlAliasGuard
                             AnchorFrame parent = frames.Peek();
                             parent.Bytes += completed.Bytes;
                             parent.Events += completed.Events;
+                            if (parent.IsMapping)
+                            {
+                                parent.ExpectingKey = !parent.ExpectingKey;
+                            }
                         }
                     }
 
@@ -76,6 +92,7 @@ internal static class YamlAliasGuard
                     if (!scalar.Anchor.IsEmpty)
                     {
                         anchors[scalar.Anchor.Value] = (bytes, 1);
+                        scalarAnchors[scalar.Anchor.Value] = scalar.Value;
                     }
 
                     if (frames.Count > 0)
@@ -83,6 +100,15 @@ internal static class YamlAliasGuard
                         AnchorFrame parent = frames.Peek();
                         parent.Bytes += bytes;
                         parent.Events += 1;
+                        if (parent.IsMapping)
+                        {
+                            if (parent.ExpectingKey && parent.Keys is not null && !parent.Keys.Add(scalar.Value))
+                            {
+                                throw new YamlException(scalar.Start, scalar.End, $"Duplicate YAML key '{scalar.Value}'.");
+                            }
+
+                            parent.ExpectingKey = !parent.ExpectingKey;
+                        }
                     }
 
                     break;
@@ -98,6 +124,18 @@ internal static class YamlAliasGuard
                         AnchorFrame parent = frames.Peek();
                         parent.Bytes += aliasBytes;
                         parent.Events += aliasEvents;
+                        if (parent.IsMapping)
+                        {
+                            if (parent.ExpectingKey
+                                && parent.Keys is not null
+                                && scalarAnchors.TryGetValue(alias.Value.Value, out string? resolvedKey)
+                                && !parent.Keys.Add(resolvedKey))
+                            {
+                                throw new YamlException(alias.Start, alias.End, $"Duplicate YAML key '{resolvedKey}'.");
+                            }
+
+                            parent.ExpectingKey = !parent.ExpectingKey;
+                        }
                     }
 
                     if (aliases > maximumAliases || totalBytes > maximumExpandedBytes || totalEvents > maximumExpandedEvents)
@@ -118,10 +156,13 @@ internal static class YamlAliasGuard
         }
     }
 
-    private sealed class AnchorFrame(string? anchor, long bytes, long events)
+    private sealed class AnchorFrame(string? anchor, long bytes, long events, bool isMapping, HashSet<string>? keys)
     {
         public string? Anchor { get; } = anchor;
         public long Bytes { get; set; } = bytes;
         public long Events { get; set; } = events;
+        public bool IsMapping { get; } = isMapping;
+        public bool ExpectingKey { get; set; } = isMapping;
+        public HashSet<string>? Keys { get; } = keys;
     }
 }

@@ -104,6 +104,16 @@ public static class PrivacyProfileLoader
     public static LoadedPrivacyProfile Load(string yaml, byte[]? hmacKey = null, string? hmacKeyId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(yaml);
+        if (yaml.StartsWith('\uFEFF'))
+        {
+            yaml = yaml[1..];
+        }
+
+        if (string.IsNullOrWhiteSpace(yaml))
+        {
+            throw new InvalidDataException("Privacy profile is empty.");
+        }
+
         if (Encoding.UTF8.GetByteCount(yaml) > MaximumProfileBytes)
         {
             throw new InvalidDataException("Privacy profile exceeds 256 KiB.");
@@ -185,7 +195,7 @@ public static class PrivacyProfileLoader
 
             string[] segments = string.IsNullOrWhiteSpace(rule.Path) ? [] : rule.Path.Split('.');
             if (segments.Length is 0 or > MaximumFieldPathSegments
-                || segments.Any(segment => segment.Length == 0 || segment.Length > 64))
+                || segments.Any(segment => string.IsNullOrWhiteSpace(segment) || segment.Length > 64 || segment.Any(char.IsControl)))
             {
                 throw new InvalidDataException($"Field rule path '{rule.Path}' is invalid.");
             }

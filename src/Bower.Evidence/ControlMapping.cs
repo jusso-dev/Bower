@@ -11,6 +11,7 @@ public static class ControlMapping
 
     public static IReadOnlyList<ControlRecord> Map(string mode, ArrivalRecord arrival, RetentionRecord? retention)
     {
+        ArgumentNullException.ThrowIfNull(arrival);
         bool verified = mode == EvidenceModes.Verified && arrival.Found;
         string delivery = verified
             ? $"Canary {arrival.Table} row found by KQL after {arrival.LatencySeconds?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?"} s."

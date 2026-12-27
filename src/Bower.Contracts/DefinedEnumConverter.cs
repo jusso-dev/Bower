@@ -15,6 +15,7 @@ public sealed class DefinedEnumConverter<TEnum> : JsonConverterFactory
     where TEnum : struct, Enum
 {
     private readonly JsonStringEnumConverter<TEnum> inner;
+    private readonly JsonNamingPolicy? namingPolicy;
 
     /// <summary>Enum member names as declared (the <c>[JsonConverter]</c> attribute form).</summary>
     public DefinedEnumConverter()
@@ -24,15 +25,16 @@ public sealed class DefinedEnumConverter<TEnum> : JsonConverterFactory
 
     public DefinedEnumConverter(JsonNamingPolicy? namingPolicy)
     {
+        this.namingPolicy = namingPolicy;
         inner = new JsonStringEnumConverter<TEnum>(namingPolicy);
     }
 
     public override bool CanConvert(Type typeToConvert) => typeToConvert == typeof(TEnum);
 
     public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
-        new Strict((JsonConverter<TEnum>)inner.CreateConverter(typeToConvert, options)!);
+        new Strict((JsonConverter<TEnum>)inner.CreateConverter(typeToConvert, options)!, namingPolicy);
 
-    private sealed class Strict(JsonConverter<TEnum> converter) : JsonConverter<TEnum>
+    private sealed class Strict(JsonConverter<TEnum> converter, JsonNamingPolicy? namingPolicy) : JsonConverter<TEnum>
     {
         public override TEnum Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
@@ -56,14 +58,30 @@ public sealed class DefinedEnumConverter<TEnum> : JsonConverterFactory
             converter.WriteAsPropertyName(writer, Defined(value, null), options);
 
         /// <summary>
-        /// The value must be declared, and text must be that member's name (any case): the
-        /// numeric strings ("2") and comma-joined names ("success, failure" reads as
-        /// Denied) that JsonStringEnumConverter also accepts are rejected.
+        /// The value must be declared, and text must be that member's declared or naming-policy
+        /// name (any case): the numeric strings ("2") and comma-joined names ("success, failure"
+        /// reads as Denied) that JsonStringEnumConverter also accepts are rejected.
         /// </summary>
-        private static TEnum Defined(TEnum value, string? name) =>
-            Enum.IsDefined(value)
-            && (name is null || string.Equals(name, Enum.GetName(value), StringComparison.OrdinalIgnoreCase))
-                ? value
-                : throw new JsonException($"The value is not a defined {typeof(TEnum).Name} member.");
+        private TEnum Defined(TEnum value, string? name)
+        {
+            if (Enum.IsDefined(value))
+            {
+                if (name is null)
+                {
+                    return value;
+                }
+
+                string? declared = Enum.GetName(value);
+                if (declared is not null
+                    && (string.Equals(name, declared, StringComparison.OrdinalIgnoreCase)
+                        || (namingPolicy is not null
+                            && string.Equals(name, namingPolicy.ConvertName(declared), StringComparison.OrdinalIgnoreCase))))
+                {
+                    return value;
+                }
+            }
+
+            throw new JsonException($"The value is not a defined {typeof(TEnum).Name} member.");
+        }
     }
 }

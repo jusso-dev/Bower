@@ -29,6 +29,8 @@ public static class BackgroundJobServiceCollectionExtensions
     /// reporting tasks whose durable state lives in Bower's own stores, so scheduler state is
     /// rebuilt on every start. Nothing is exposed over HTTP except through Bower APIs.
     /// </summary>
+    public const int MaximumWorkerCount = 256;
+
     public static IServiceCollection AddBowerBackgroundJobs(
         this IServiceCollection services,
         string serverName,
@@ -36,7 +38,13 @@ public static class BackgroundJobServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
+        if (serverName.Length > 128 || serverName.Any(char.IsControl))
+        {
+            throw new ArgumentException("Server name must be at most 128 non-control characters.", nameof(serverName));
+        }
+
         ArgumentOutOfRangeException.ThrowIfLessThan(workerCount, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(workerCount, MaximumWorkerCount);
 
         services.AddSingleton(new BackgroundJobOptions(serverName, workerCount));
         services.AddSingleton<RecurringJobRegistry>();
@@ -59,6 +67,8 @@ public sealed record BackgroundJobOptions(string ServerName, int WorkerCount)
 /// </summary>
 public sealed class RecurringJobRegistry(TimeProvider? clock = null)
 {
+    public const int MaximumRetryAttempts = 100;
+
     private readonly TimeProvider clock = clock ?? TimeProvider.System;
     private readonly Lock gate = new();
     private readonly SortedDictionary<string, RecurringJob> jobs = new(StringComparer.Ordinal);
@@ -83,6 +93,7 @@ public sealed class RecurringJobRegistry(TimeProvider? clock = null)
 
         ArgumentNullException.ThrowIfNull(run);
         ArgumentOutOfRangeException.ThrowIfNegative(retryAttempts);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(retryAttempts, MaximumRetryAttempts);
         CronSchedule schedule = CronSchedule.Parse(cron);
 
         lock (gate)
@@ -142,6 +153,19 @@ public sealed class RecurringJobRegistry(TimeProvider? clock = null)
         }
     }
 
+    public bool Exists(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        lock (gate)
+        {
+            return jobs.ContainsKey(id);
+        }
+    }
+
     /// <summary>Claims every due or triggered job that is not already running.</summary>
     internal IReadOnlyList<RecurringJob> ClaimDue(DateTimeOffset now)
     {
@@ -155,16 +179,27 @@ public sealed class RecurringJobRegistry(TimeProvider? clock = null)
                     continue;
                 }
 
+                // Compute next occurrence before mutating running state so a schedule
+                // exception near DateTime.MaxValue never leaves the job permanently stuck.
+                DateTimeOffset nextRun = job.Schedule.GetNextOccurrence(now);
                 job.Running = true;
                 job.Triggered = false;
                 job.LastRunAt = now;
                 job.LastState = BackgroundJobStates.Enqueued;
                 // Missed occurrences are coalesced into this run, never replayed.
-                job.NextRunAt = job.Schedule.GetNextOccurrence(now);
+                job.NextRunAt = nextRun;
                 due.Add(job);
             }
 
             return due;
+        }
+    }
+
+    internal (Func<IServiceProvider, CancellationToken, Task> Run, int RetryAttempts) SnapshotExecution(RecurringJob job)
+    {
+        lock (gate)
+        {
+            return (job.Run, job.RetryAttempts);
         }
     }
 
@@ -216,8 +251,7 @@ public sealed class BackgroundJobCatalog(RecurringJobRegistry registry)
 {
     public IReadOnlyList<BackgroundJobStatus> List() => registry.List();
 
-    public bool Exists(string id) =>
-        List().Any(job => string.Equals(job.Id, id, StringComparison.Ordinal));
+    public bool Exists(string id) => registry.Exists(id);
 }
 
 /// <summary>
@@ -227,6 +261,8 @@ public sealed class BackgroundJobCatalog(RecurringJobRegistry registry)
 /// </summary>
 internal sealed partial class RecurringJobScheduler : BackgroundService
 {
+    internal static readonly TimeSpan MaximumPollingInterval = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
     private readonly RecurringJobRegistry registry;
     private readonly BackgroundJobOptions options;
     private readonly IServiceScopeFactory scopes;
@@ -249,10 +285,17 @@ internal sealed partial class RecurringJobScheduler : BackgroundService
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(logger);
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.WorkerCount, 1, nameof(options));
-        if (options.PollingInterval <= TimeSpan.Zero)
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.ServerName, nameof(options));
+        if (options.ServerName.Length > 128 || options.ServerName.Any(char.IsControl))
         {
-            throw new ArgumentOutOfRangeException(nameof(options), "Polling interval must be greater than zero.");
+            throw new ArgumentException("Server name must be at most 128 non-control characters.", nameof(options));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.WorkerCount, 1, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.WorkerCount, BackgroundJobServiceCollectionExtensions.MaximumWorkerCount, nameof(options));
+        if (options.PollingInterval <= TimeSpan.Zero || options.PollingInterval > MaximumPollingInterval)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Polling interval must be greater than zero and within PeriodicTimer limits.");
         }
 
         this.registry = registry;
@@ -295,13 +338,14 @@ internal sealed partial class RecurringJobScheduler : BackgroundService
         {
             await workers.WaitAsync(stoppingToken);
             acquired = true;
+            (Func<IServiceProvider, CancellationToken, Task> run, int retryAttempts) = registry.SnapshotExecution(job);
             for (int attempt = 0; ; attempt++)
             {
                 registry.SetState(job, BackgroundJobStates.Processing);
                 try
                 {
                     await using AsyncServiceScope scope = scopes.CreateAsyncScope();
-                    await job.Run(scope.ServiceProvider, stoppingToken);
+                    await run(scope.ServiceProvider, stoppingToken);
                     state = BackgroundJobStates.Succeeded;
                     return;
                 }
@@ -310,7 +354,7 @@ internal sealed partial class RecurringJobScheduler : BackgroundService
                 {
                     // Exception type only: job exceptions can carry paths or remote detail.
                     LogJobFailed(logger, job.Id, attempt + 1, exception.GetType().Name);
-                    if (attempt >= job.RetryAttempts)
+                    if (attempt >= retryAttempts)
                     {
                         return;
                     }
@@ -336,8 +380,11 @@ internal sealed partial class RecurringJobScheduler : BackgroundService
     }
 
     /// <summary>15 s, 30 s, 60 s ... capped at 10 minutes.</summary>
-    internal static TimeSpan RetryDelay(int retry) =>
-        TimeSpan.FromSeconds(Math.Min(600, 15 * Math.Pow(2, Math.Max(1, retry) - 1)));
+    internal static TimeSpan RetryDelay(int retry)
+    {
+        int shift = Math.Clamp(retry, 1, 7) - 1;
+        return TimeSpan.FromSeconds(Math.Min(600, 15 << shift));
+    }
 
     [LoggerMessage(
         EventId = 3001,
