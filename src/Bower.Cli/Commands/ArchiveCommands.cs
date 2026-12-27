@@ -100,17 +100,17 @@ internal static class ArchiveCommands
             }
 
             if (envelope["timeGenerated"] is not JsonValue timeNode
-                || !timeNode.TryGetValue(out string? timeText)
+                || !TryGetString(timeNode, out string? timeText)
                 || !DateTimeOffset.TryParse(timeText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset generated))
             {
                 throw new InvalidDataException($"Archived event {item.Sequence} is missing a valid timeGenerated timestamp.");
             }
 
-            string eventType = envelope["eventType"] is JsonValue typeNode && typeNode.TryGetValue(out string? parsedType)
+            string eventType = envelope["eventType"] is JsonValue typeNode && TryGetString(typeNode, out string? parsedType)
                 ? parsedType
                 : string.Empty;
             string? origin = (envelope["collector"] as JsonObject)?["id"] is JsonValue stamped
-                && stamped.TryGetValue(out string? stampedId) && stampedId.Length > 0 ? stampedId : null;
+                && TryGetString(stamped, out string? stampedId) && stampedId.Length > 0 ? stampedId : null;
             if ((from is not null && generated < from)
                 || (to is not null && generated >= to)
                 || (eventTypes.Count > 0 && !eventTypes.Contains(eventType))
@@ -213,6 +213,19 @@ internal static class ArchiveCommands
             && parts[1].All(char.IsAsciiHexDigitLower)
                 ? new LedgerHead(sequence, parts[1])
                 : throw new ArgumentException("--anchor must be SEQUENCE:HASH (64 lower-case hex digits).");
+    }
+
+    private static bool TryGetString(JsonValue node, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value)
+    {
+        try
+        {
+            return node.TryGetValue(out value) && value is not null;
+        }
+        catch (InvalidOperationException)
+        {
+            value = null;
+            return false;
+        }
     }
 }
 

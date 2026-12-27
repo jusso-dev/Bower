@@ -110,7 +110,8 @@ internal static class TopView
         text.Append('\n');
         JsonElement queue = Property(current, "queue");
         string oldest = Property(queue, "oldestUndelivered") is { ValueKind: JsonValueKind.String } value
-            && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out DateTimeOffset at)
+            && SafeGetString(value) is { } oldestText
+            && DateTimeOffset.TryParse(oldestText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out DateTimeOffset at)
             ? $"{Math.Max(0, (long)Math.Floor((now - at).TotalSeconds))} s"
             : "-";
         Line(text, $"Queue     queued {Number(queue, "queued")}  retrying {Number(queue, "retrying")}"
@@ -215,8 +216,28 @@ internal static class TopView
             ? property
             : default;
 
-    private static string Text(JsonElement element, string name) =>
-        Property(element, name) is { ValueKind: JsonValueKind.String } value ? value.GetString()! : "-";
+    private static string Text(JsonElement element, string name)
+    {
+        if (Property(element, name) is not { ValueKind: JsonValueKind.String } value
+            || SafeGetString(value) is not { } raw)
+        {
+            return "-";
+        }
+
+        return string.IsNullOrEmpty(raw) ? raw : CliOptions.SanitiseStatusText(raw);
+    }
+
+    private static string? SafeGetString(JsonElement element)
+    {
+        try
+        {
+            return element.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     private static long Number(JsonElement element, string name) =>
         Property(element, name) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out long number)

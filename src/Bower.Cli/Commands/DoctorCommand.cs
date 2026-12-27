@@ -150,7 +150,7 @@ internal static class DoctorCommand
                         sample.RedactedJson,
                         documentOptions: new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false }) as JsonObject;
                 }
-                catch (Exception exception) when (exception is JsonException or ArgumentException)
+                catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
                 {
                     Fail("preflight", "Representative event could not be parsed after redaction.");
                 }
@@ -187,7 +187,8 @@ internal static class DoctorCommand
         // Region placement (sovereignty).
         foreach (string endpoint in CliOptions.All(args, "--ingestion-endpoint"))
         {
-            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri)
+            if (CliOptions.ContainsControlCharacter(endpoint)
+                || !Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri)
                 || uri.Scheme != Uri.UriSchemeHttps
                 || string.IsNullOrEmpty(uri.Host)
                 || !string.IsNullOrEmpty(uri.UserInfo)
@@ -451,7 +452,7 @@ internal static class DoctorCommand
             {
                 status = JsonNode.Parse(statusBody, documentOptions: new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false }) as JsonObject;
             }
-            catch (Exception exception) when (exception is JsonException or ArgumentException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
                 warn("collector", "/v1/status returned unreadable JSON.");
                 return;
@@ -587,7 +588,7 @@ internal static class DoctorCommand
                 ? TryGetString(obj["status"])
                 : null;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
@@ -657,8 +658,22 @@ internal static class DoctorCommand
         return trimmedDirect;
     }
 
-    private static string? TryGetString(JsonNode? node) =>
-        node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+    private static string? TryGetString(JsonNode? node)
+    {
+        if (node is not JsonValue value)
+        {
+            return null;
+        }
+
+        try
+        {
+            return value.TryGetValue(out string? text) ? text : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     private static bool? TryGetBool(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue(out bool flag) ? flag : null;

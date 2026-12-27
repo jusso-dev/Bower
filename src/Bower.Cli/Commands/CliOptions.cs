@@ -177,7 +177,7 @@ internal static partial class CliOptions
         byte[]? bytes;
         try
         {
-            bytes = ReadBoundedFileBytes(path, maximumBytes, clearBuffer);
+            bytes = ReadBoundedFileBytes(path, maximumBytes <= int.MaxValue - 3 ? maximumBytes + 3 : int.MaxValue, clearBuffer);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -191,6 +191,11 @@ internal static partial class CliOptions
 
         try
         {
+            if (StripUtf8Bom(bytes).Length > maximumBytes)
+            {
+                throw new InvalidDataException($"{label} exceeds the maximum size of {maximumBytes} bytes.");
+            }
+
             return DecodeStrictUtf8WithoutBom(bytes, label);
         }
         finally
@@ -236,6 +241,7 @@ internal static partial class CliOptions
     public static Uri ValidateEndpointUrl(string raw, string optionName)
     {
         if (string.IsNullOrWhiteSpace(raw)
+            || ContainsControlCharacter(raw)
             || !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out Uri? uri)
             || uri.Scheme is not ("http" or "https")
             || string.IsNullOrEmpty(uri.Host)

@@ -234,7 +234,8 @@ internal static partial class InitCommands
             return null;
         }
 
-        if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? uri)
+        if (CliOptions.ContainsControlCharacter(value)
+            || !Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? uri)
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
             || string.IsNullOrWhiteSpace(uri.Host)
             || !string.IsNullOrEmpty(uri.UserInfo)
