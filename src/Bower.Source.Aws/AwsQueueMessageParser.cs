@@ -113,25 +113,35 @@ public sealed class AwsQueueMessageParser
         }
 
         using JsonDocument document = ParseDocument(body);
-        JsonElement root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
+        try
         {
-            throw new AwsTelemetryMalformedRecordException(options.SourceId, root.ValueKind);
-        }
-
-        // SNS fan-out wraps the original event as a JSON string in "Message".
-        if (ReadString(root, "Type") == "Notification" && ReadString(root, "Message") is { } inner)
-        {
-            using JsonDocument unwrapped = ParseDocument(inner);
-            if (unwrapped.RootElement.ValueKind != JsonValueKind.Object)
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
             {
-                throw new AwsTelemetryMalformedRecordException(options.SourceId, unwrapped.RootElement.ValueKind);
+                throw new AwsTelemetryMalformedRecordException(options.SourceId, root.ValueKind);
             }
 
-            return ParseEvent(unwrapped.RootElement, observedAt);
-        }
+            // SNS fan-out wraps the original event as a JSON string in "Message".
+            if (ReadString(root, "Type") == "Notification" && ReadString(root, "Message") is { } inner)
+            {
+                using JsonDocument unwrapped = ParseDocument(inner);
+                if (unwrapped.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new AwsTelemetryMalformedRecordException(options.SourceId, unwrapped.RootElement.ValueKind);
+                }
 
-        return ParseEvent(root, observedAt);
+                return ParseEvent(unwrapped.RootElement, observedAt);
+            }
+
+            return ParseEvent(root, observedAt);
+        }
+        catch (InvalidOperationException exception) when (exception is not AwsTelemetryMalformedRecordException
+            and not AwsTelemetryPayloadTooLargeException
+            and not AwsTelemetryBatchTooLargeException
+            and not AwsTelemetryPermissionContextException)
+        {
+            throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.Undefined);
+        }
     }
 
     private AwsQueueMessage ParseEvent(JsonElement root, DateTimeOffset observedAt)
@@ -282,7 +292,7 @@ public sealed class AwsQueueMessageParser
         {
             return JsonDocument.Parse(json, DocumentOptions);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.Undefined);
         }

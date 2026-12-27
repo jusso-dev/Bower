@@ -110,7 +110,7 @@ public sealed partial class DockerLogEventMapper
             envelope["labels"] = labels;
             return envelope.ToJsonString();
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }

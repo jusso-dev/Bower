@@ -109,7 +109,7 @@ public sealed partial class GcpSecurityEventMapper
         {
             document = JsonDocument.Parse(data.ToArray(), DocumentOptions);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new GcpTelemetryMalformedException(options.SourceId, "invalid JSON");
         }

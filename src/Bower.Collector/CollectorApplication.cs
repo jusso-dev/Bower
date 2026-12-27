@@ -701,7 +701,7 @@ public static partial class CollectorApplication
                         {
                             document = JsonDocument.Parse(utf8Body, new JsonDocumentOptions { MaxDepth = 64 });
                         }
-                        catch (JsonException)
+                        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
                         {
                             EchoCorrelation(context);
                             return Results.Json(

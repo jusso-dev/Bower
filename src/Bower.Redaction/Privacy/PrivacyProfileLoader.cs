@@ -438,6 +438,11 @@ public static class PrivacyProfileLoader
         {
             CryptographicOperations.ZeroMemory(raw);
         }
+        else if (raw.Length > MaximumKeyFileBytes)
+        {
+            CryptographicOperations.ZeroMemory(raw);
+            throw new InvalidDataException($"HMAC key file exceeds {MaximumKeyFileBytes} bytes.");
+        }
 
         if (key.Length < 32)
         {
@@ -450,7 +455,7 @@ public static class PrivacyProfileLoader
 
     private static byte[] ReadBoundedKeyFile(string path)
     {
-        byte[] buffer = new byte[MaximumKeyFileBytes + 1];
+        byte[] buffer = new byte[MaximumKeyFileBytes + 3 + 1];
         try
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -466,7 +471,8 @@ public static class PrivacyProfileLoader
                 total += read;
             }
 
-            if (total > MaximumKeyFileBytes)
+            int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            if (total - offset > MaximumKeyFileBytes)
             {
                 throw new InvalidDataException($"HMAC key file exceeds {MaximumKeyFileBytes} bytes.");
             }

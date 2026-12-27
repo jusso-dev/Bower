@@ -102,7 +102,10 @@ public sealed partial class AwsSecurityEventMapper
                 ReadTrustPolicy(parsed.RootElement, entries, allowString: false);
                 return;
             }
-            catch (Exception exception) when (exception is JsonException or UriFormatException or ArgumentException)
+            catch (Exception exception) when (exception is JsonException
+                or UriFormatException
+                or ArgumentException
+                or (InvalidOperationException and not AwsTelemetryPermissionContextException))
             {
                 throw PermissionContextError();
             }

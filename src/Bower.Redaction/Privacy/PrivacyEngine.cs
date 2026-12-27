@@ -1517,7 +1517,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
             result = Encoding.UTF8.GetString(outputBuffer.WrittenSpan);
             return true;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return false;
         }
@@ -1692,7 +1692,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
                 });
             return document.RootElement.ValueKind == JsonValueKind.Object;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return false;
         }

@@ -108,69 +108,77 @@ public static class DockerContainerCatalog
             return null;
         }
 
-        Dictionary<string, string> labels = new(StringComparer.Ordinal);
-        if (root.TryGetProperty("Config", out JsonElement settings)
-            && settings.ValueKind == JsonValueKind.Object
-            && settings.TryGetProperty("Labels", out JsonElement labelElement)
-            && labelElement.ValueKind == JsonValueKind.Object)
+        try
         {
-            foreach (JsonProperty label in labelElement.EnumerateObject())
+            Dictionary<string, string> labels = new(StringComparer.Ordinal);
+            if (root.TryGetProperty("Config", out JsonElement settings)
+                && settings.ValueKind == JsonValueKind.Object
+                && settings.TryGetProperty("Labels", out JsonElement labelElement)
+                && labelElement.ValueKind == JsonValueKind.Object)
             {
-                if (label.Value.ValueKind == JsonValueKind.String && labels.Count < 256)
+                foreach (JsonProperty label in labelElement.EnumerateObject())
                 {
-                    if (SafeGetString(label.Value) is { } labelValue)
+                    if (label.Value.ValueKind == JsonValueKind.String && labels.Count < 256)
                     {
-                        labels[label.Name] = labelValue;
+                        if (SafeGetString(label.Value) is { } labelValue)
+                        {
+                            labels[label.Name] = labelValue;
+                        }
                     }
                 }
             }
-        }
 
-        if (!labels.TryGetValue(optInLabel, out string? optIn)
-            || !string.Equals(optIn, "true", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        // Only the json-file driver writes files Bower can tail.
-        JsonElement? hostConfig = ReadJson(Path.Combine(directory, "hostconfig.json"));
-        string? driver = hostConfig is { ValueKind: JsonValueKind.Object } host
-            && host.TryGetProperty("LogConfig", out JsonElement logConfig)
-            && logConfig.ValueKind == JsonValueKind.Object
-            && logConfig.TryGetProperty("Type", out JsonElement type)
-            && type.ValueKind == JsonValueKind.String
-                ? SafeGetString(type)
-                : null;
-        if (driver is not null && !string.Equals(driver, "json-file", StringComparison.Ordinal))
-        {
-            unsupported = true;
-            return null;
-        }
-
-        string? rawName = ReadString(root, "Name")?.TrimStart('/').Trim();
-        string name = string.IsNullOrWhiteSpace(rawName) || rawName.Any(char.IsControl)
-            ? id[..12]
-            : rawName;
-        string? rawImage = settings.ValueKind == JsonValueKind.Object
-            ? ReadString(settings, "Image")?.Trim()
-            : null;
-        string image = string.IsNullOrWhiteSpace(rawImage) || rawImage.Any(char.IsControl)
-            ? "unknown"
-            : rawImage;
-        return new DockerContainer(id, Bound(name, 128), Bound(image, 256), directory, labels);
-    }
-
-    private static JsonElement? ReadJson(string path)
-    {
-        try
-        {
-            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.CanSeek && stream.Length > MaximumMetadataBytes)
+            if (!labels.TryGetValue(optInLabel, out string? optIn)
+                || !string.Equals(optIn, "true", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }
 
-            byte[]? bytes = ReadBoundedBytes(stream, MaximumMetadataBytes);
+            // Only the json-file driver writes files Bower can tail.
+            JsonElement? hostConfig = ReadJson(Path.Combine(directory, "hostconfig.json"));
+            string? driver = hostConfig is { ValueKind: JsonValueKind.Object } host
+                && host.TryGetProperty("LogConfig", out JsonElement logConfig)
+                && logConfig.ValueKind == JsonValueKind.Object
+                && logConfig.TryGetProperty("Type", out JsonElement type)
+                && type.ValueKind == JsonValueKind.String
+                    ? SafeGetString(type)
+                    : null;
+            if (driver is not null && !string.Equals(driver, "json-file", StringComparison.Ordinal))
+            {
+                unsupported = true;
+                return null;
+            }
+
+            string? rawName = ReadString(root, "Name")?.TrimStart('/').Trim();
+            string name = string.IsNullOrWhiteSpace(rawName) || rawName.Any(char.IsControl)
+                ? id[..12]
+                : rawName;
+            string? rawImage = settings.ValueKind == JsonValueKind.Object
+                ? ReadString(settings, "Image")?.Trim()
+                : null;
+            string image = string.IsNullOrWhiteSpace(rawImage) || rawImage.Any(char.IsControl)
+                ? "unknown"
+                : rawImage;
+            return new DockerContainer(id, Bound(name, 128), Bound(image, 256), directory, labels);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static JsonElement? ReadJson(string path)
+    {
+        const int maximumRawBytes = MaximumMetadataBytes + 3;
+        try
+        {
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.CanSeek && stream.Length > maximumRawBytes)
+            {
+                return null;
+            }
+
+            byte[]? bytes = ReadBoundedBytes(stream, maximumRawBytes);
             if (bytes is null)
             {
                 return null;
@@ -179,10 +187,15 @@ public static class DockerContainerCatalog
             ReadOnlyMemory<byte> payload = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
                 ? bytes.AsMemory(3)
                 : bytes;
+            if (payload.Length > MaximumMetadataBytes)
+            {
+                return null;
+            }
+
             using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
             return document.RootElement.Clone();
         }
-        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             // Docker rewrites metadata atomically, but tolerate a racing, missing or unreadable file.
             return null;

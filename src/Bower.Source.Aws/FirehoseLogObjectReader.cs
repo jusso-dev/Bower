@@ -125,15 +125,22 @@ public static class FirehoseLogObjectReader
 
         using (document)
         {
-            JsonElement root = document.RootElement;
-            if (IsEnvelope(root))
+            try
             {
-                return root.GetRawText();
-            }
+                JsonElement root = document.RootElement;
+                if (IsEnvelope(root))
+                {
+                    return root.GetRawText();
+                }
 
-            return root.TryGetProperty("message", out JsonElement inner) && IsEnvelope(inner)
-                ? inner.GetRawText()
-                : null;
+                return root.TryGetProperty("message", out JsonElement inner) && IsEnvelope(inner)
+                    ? inner.GetRawText()
+                    : null;
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
         }
     }
 
@@ -164,7 +171,7 @@ public static class FirehoseLogObjectReader
 
             return document;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }

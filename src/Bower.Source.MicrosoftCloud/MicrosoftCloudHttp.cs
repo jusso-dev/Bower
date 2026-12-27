@@ -370,7 +370,7 @@ public sealed class MicrosoftCloudHttp(
                 : bytes;
             return JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseInvalid, response.StatusCode);
         }

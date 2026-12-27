@@ -88,7 +88,7 @@ internal static class DoctorCommand
                 packProfile ??= loaded.PrivacyProfileYaml;
                 Pass("pack", $"{loaded.Manifest.Id}@{loaded.Manifest.Version} signature and hashes verified (key {loaded.SignedByKeyId}).");
             }
-            catch (Exception exception) when (exception is PackVerificationException or InvalidDataException or IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+            catch (Exception exception) when (exception is PackVerificationException or InvalidDataException or IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException)
             {
                 Fail("pack", $"{Path.GetFileName(pack)}: {exception.Message}");
             }
@@ -729,7 +729,7 @@ internal static class DoctorCommand
         {
             configuration = WindowsEventLogSourceConfigurationLoader.LoadFile(path);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException or InvalidOperationException)
         {
             fail("wef", $"Native WEF config {Path.GetFileName(path)} is invalid: {exception.Message}");
             return;
