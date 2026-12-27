@@ -68,7 +68,10 @@ internal sealed record GoogleCredentialFile
     {
         try
         {
-            return JsonSerializer.Deserialize(json, GoogleAuthJsonContext.Default.GoogleCredentialFile)
+            ReadOnlySpan<byte> payload = json.Length >= 3 && json[0] == 0xEF && json[1] == 0xBB && json[2] == 0xBF
+                ? json[3..]
+                : json;
+            return JsonSerializer.Deserialize(payload, GoogleAuthJsonContext.Default.GoogleCredentialFile)
                 ?? throw new InvalidOperationException("The Google credential file is empty.");
         }
         catch (JsonException)

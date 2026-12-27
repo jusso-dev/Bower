@@ -129,14 +129,19 @@ public sealed partial record CloudAgentSettings
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(AgentId);
-        if (AgentId.Length > 128)
+        if (AgentId.Length > 128 || AgentId.Any(char.IsControl))
         {
-            throw new InvalidOperationException("BOWER_AGENT_ID cannot exceed 128 characters.");
+            throw new InvalidOperationException("BOWER_AGENT_ID cannot exceed 128 characters or contain control characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(Environment))
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl))
         {
-            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty.");
+            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty or contain control characters.");
+        }
+
+        if (IngestToken is not null && IngestToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new InvalidOperationException("BOWER_INGEST_TOKEN cannot contain whitespace or control characters.");
         }
 
         if (string.IsNullOrWhiteSpace(HeartbeatDirectory))
@@ -144,7 +149,9 @@ public sealed partial record CloudAgentSettings
             throw new InvalidOperationException("BOWER_CLOUD_HEARTBEAT_DIR cannot be empty.");
         }
 
-        if (CollectorUrl.Scheme is not ("http" or "https")
+        if (CollectorUrl is null
+            || !CollectorUrl.IsAbsoluteUri
+            || CollectorUrl.Scheme is not ("http" or "https")
             || !string.IsNullOrEmpty(CollectorUrl.UserInfo)
             || !string.IsNullOrEmpty(CollectorUrl.Query)
             || !string.IsNullOrEmpty(CollectorUrl.Fragment))
@@ -188,6 +195,16 @@ public sealed partial record CloudAgentSettings
 
         if (Aws is not null)
         {
+            if (Aws.QueueUrl is null
+                || !Aws.QueueUrl.IsAbsoluteUri
+                || Aws.QueueUrl.Scheme != Uri.UriSchemeHttps
+                || !string.IsNullOrEmpty(Aws.QueueUrl.UserInfo)
+                || !string.IsNullOrEmpty(Aws.QueueUrl.Query)
+                || !string.IsNullOrEmpty(Aws.QueueUrl.Fragment))
+            {
+                throw new InvalidOperationException("BOWER_AWS_SQS_QUEUE_URL must be an HTTPS SQS queue URL without credentials, query or fragment.");
+            }
+
             if (Aws.MaximumObjectBytes is < 1024 * 1024 or > 512L * 1024 * 1024)
             {
                 throw new InvalidOperationException("BOWER_AWS_S3_MAX_OBJECT_MB must be between 1 and 512.");
@@ -208,7 +225,9 @@ public sealed partial record CloudAgentSettings
                     "BOWER_GCP_SUBSCRIPTION must be projects/{project}/subscriptions/{subscription}.");
             }
 
-            if (Gcp.Endpoint.Scheme != Uri.UriSchemeHttps
+            if (Gcp.Endpoint is null
+                || !Gcp.Endpoint.IsAbsoluteUri
+                || Gcp.Endpoint.Scheme != Uri.UriSchemeHttps
                 || !string.IsNullOrEmpty(Gcp.Endpoint.UserInfo)
                 || !string.IsNullOrEmpty(Gcp.Endpoint.Query)
                 || !string.IsNullOrEmpty(Gcp.Endpoint.Fragment))

@@ -70,6 +70,7 @@ internal sealed partial class AwsSubjectTokenSource
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? target)
             || target.Scheme != Uri.UriSchemeHttps
             || !string.IsNullOrEmpty(target.UserInfo)
+            || !string.IsNullOrEmpty(target.Fragment)
             || !target.IsDefaultPort
             || !(target.Host.EndsWith(".amazonaws.com", StringComparison.OrdinalIgnoreCase)
                 || target.Host.EndsWith(".amazonaws.com.cn", StringComparison.OrdinalIgnoreCase)))
@@ -111,7 +112,9 @@ internal sealed partial class AwsSubjectTokenSource
         using HttpRequestMessage request = new(HttpMethod.Put, sessionTokenUrl);
         request.Headers.Add(ImdsTokenTtlHeader, "300");
         string token = await GetTextAsync(request, "AWS IMDSv2 session token request", cancellationToken);
-        return token.Length == 0 ? throw new InvalidOperationException("AWS IMDSv2 returned an empty session token.") : token;
+        return token.Length == 0 || token.Any(char.IsControl)
+            ? throw new InvalidOperationException("AWS IMDSv2 returned an invalid session token.")
+            : token;
     }
 
     private async Task<string> RegionAsync(string? session, CancellationToken cancellationToken)
@@ -166,7 +169,13 @@ internal sealed partial class AwsSubjectTokenSource
     private async Task<string> GetTextAsync(HttpRequestMessage request, string operation, CancellationToken cancellationToken)
     {
         HttpResult result = await http.SendAsync(request, operation, GoogleAuthHttp.MaximumResponseBytes, cancellationToken);
-        return Encoding.UTF8.GetString(result.Body).Trim();
+        ReadOnlySpan<byte> payload = result.Body.Length >= 3
+            && result.Body[0] == 0xEF
+            && result.Body[1] == 0xBB
+            && result.Body[2] == 0xBF
+                ? result.Body.AsSpan(3)
+                : result.Body;
+        return Encoding.UTF8.GetString(payload).Trim();
     }
 
     private static HttpRequestMessage Metadata(Uri url, string? session)

@@ -20,7 +20,12 @@ internal sealed class ServiceAccountKeyCredential : IGoogleCredential, IDisposab
     private readonly Uri tokenUri;
     private readonly RSA key;
 
-    public ServiceAccountKeyCredential(GoogleCredentialFile file, IReadOnlyList<string> scopes, GoogleAuthHttp http, TimeProvider time)
+    public ServiceAccountKeyCredential(
+        GoogleCredentialFile file,
+        IReadOnlyList<string> scopes,
+        GoogleAuthHttp http,
+        TimeProvider time,
+        Func<string, string?>? environment = null)
     {
         this.http = http;
         this.time = time;
@@ -32,7 +37,7 @@ internal sealed class ServiceAccountKeyCredential : IGoogleCredential, IDisposab
         tokenUri = GoogleOAuth.RequireGoogleEndpoint(
             file.TokenUri ?? "https://oauth2.googleapis.com/token",
             "token_uri",
-            GoogleOAuth.UniverseDomain(file));
+            GoogleOAuth.UniverseDomain(file, environment));
         if (string.IsNullOrEmpty(file.PrivateKey))
         {
             throw new InvalidOperationException("The service account key file has no private_key.");
@@ -93,13 +98,17 @@ internal sealed class ServiceAccountKeyCredential : IGoogleCredential, IDisposab
 /// gcloud user credentials (<c>authorized_user</c>, lab only): a long-lived refresh token
 /// exchanged at the OAuth token endpoint. Refused unless <c>BOWER_GCP_ALLOW_KEY_FILE=true</c>.
 /// </summary>
-internal sealed class AuthorizedUserCredential(GoogleCredentialFile file, GoogleAuthHttp http, TimeProvider time)
+internal sealed class AuthorizedUserCredential(
+    GoogleCredentialFile file,
+    GoogleAuthHttp http,
+    TimeProvider time,
+    Func<string, string?>? environment = null)
     : IGoogleCredential
 {
     private readonly Uri tokenUri = GoogleOAuth.RequireGoogleEndpoint(
         file.TokenUri ?? "https://oauth2.googleapis.com/token",
         "token_uri",
-        GoogleOAuth.UniverseDomain(file));
+        GoogleOAuth.UniverseDomain(file, environment));
 
     private readonly string refreshToken = string.IsNullOrEmpty(file.RefreshToken) || string.IsNullOrEmpty(file.ClientId)
         ? throw new InvalidOperationException("The authorized_user credential needs client_id and refresh_token.")

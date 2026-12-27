@@ -55,12 +55,19 @@ public sealed record SidecarSettings
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(SidecarId);
-        if (SidecarId.Length > 128)
+        if (SidecarId.Length > 128 || SidecarId.Any(char.IsControl))
         {
-            throw new InvalidOperationException("BOWER_SIDECAR_ID cannot exceed 128 characters.");
+            throw new InvalidOperationException("BOWER_SIDECAR_ID cannot exceed 128 characters or contain control characters.");
         }
 
-        if (CollectorUrl.Scheme is not ("http" or "https")
+        if (IngestToken is not null && IngestToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new InvalidOperationException("BOWER_INGEST_TOKEN cannot contain whitespace or control characters.");
+        }
+
+        if (CollectorUrl is null
+            || !CollectorUrl.IsAbsoluteUri
+            || CollectorUrl.Scheme is not ("http" or "https")
             || !string.IsNullOrEmpty(CollectorUrl.UserInfo)
             || !string.IsNullOrEmpty(CollectorUrl.Query)
             || !string.IsNullOrEmpty(CollectorUrl.Fragment))
@@ -106,9 +113,9 @@ public sealed record SidecarSettings
             throw new InvalidOperationException("BOWER_SIDECAR_HEARTBEAT cannot be empty.");
         }
 
-        if (string.IsNullOrWhiteSpace(Environment))
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl))
         {
-            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty.");
+            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty or contain control characters.");
         }
     }
 

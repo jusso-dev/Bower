@@ -87,6 +87,7 @@ internal sealed class MetadataServerCredential(GoogleAuthHttp http, Uri root, IR
             || root.AbsolutePath != "/"
             || !string.IsNullOrEmpty(root.UserInfo)
             || !string.IsNullOrEmpty(root.Query)
+            || !string.IsNullOrEmpty(root.Fragment)
             || !GoogleAuthHttp.IsMetadataOrLoopback(root))
         {
             throw new InvalidOperationException(

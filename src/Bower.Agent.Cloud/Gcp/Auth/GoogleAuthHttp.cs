@@ -72,28 +72,33 @@ internal sealed partial class GoogleAuthHttp : IDisposable
             throw new InvalidOperationException($"{operation}: HTTPS is required for {url.Host}.");
         }
 
+        HttpClient client = local ? metadata : web;
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (timeout is { } bound)
+        TimeSpan effectiveTimeout = timeout ?? client.Timeout;
+        if (effectiveTimeout != Timeout.InfiniteTimeSpan && effectiveTimeout > TimeSpan.Zero)
         {
-            limit.CancelAfter(bound);
+            limit.CancelAfter(effectiveTimeout);
         }
 
-        HttpClient client = local ? metadata : web;
         using HttpResponseMessage response = await client.SendAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,
             limit.Token);
-        byte[] body = await ReadBoundedAsync(response.Content, maximumBytes, operation, limit.Token);
         if (!response.IsSuccessStatusCode)
         {
             // Never echo the body: OAuth errors can quote subject tokens or assertions.
-            string? code = ErrorCode(body);
+            string? code = await TryReadErrorCodeAsync(
+                response.Content,
+                Math.Min(maximumBytes, MaximumResponseBytes),
+                limit.Token,
+                cancellationToken);
             throw new HttpRequestException(
                 $"{operation} returned {(int)response.StatusCode}{(code is null ? string.Empty : $" ({code})")}.",
                 null,
                 response.StatusCode);
         }
 
+        byte[] body = await ReadBoundedAsync(response.Content, maximumBytes, operation, limit.Token);
         return new HttpResult(response.Headers, body);
     }
 
@@ -121,12 +126,36 @@ internal sealed partial class GoogleAuthHttp : IDisposable
         await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, maximumBytes, cancellationToken)
             ?? throw new InvalidOperationException($"{operation}: response exceeds {maximumBytes} bytes.");
 
+    private static async Task<string?> TryReadErrorCodeAsync(
+        HttpContent content,
+        int maximumBytes,
+        CancellationToken requestToken,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            byte[]? errorBody = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+                content,
+                maximumBytes,
+                requestToken);
+            return errorBody is null ? null : ErrorCode(errorBody);
+        }
+        catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException
+            && !callerToken.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The RFC 6749 <c>error</c> code only, when it is a short token.</summary>
     private static string? ErrorCode(byte[] body)
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 8 });
+            ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+                ? body.AsMemory(3)
+                : body;
+            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 8 });
             JsonElement root = document.RootElement;
             JsonElement error = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out JsonElement value)
                 ? value

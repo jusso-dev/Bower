@@ -79,21 +79,44 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
         {
             Content = JsonContent.Create(body, requestType)
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue(
-            "Bearer",
-            await tokens.GetAccessTokenAsync(cancellationToken));
+        string token = await tokens.GetAccessTokenAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(token) || token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new InvalidOperationException("Google access token source returned an invalid bearer token.");
+        }
+
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using CancellationTokenSource requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        TimeSpan timeout = http.Timeout == Timeout.InfiniteTimeSpan ? TimeSpan.FromSeconds(100) : http.Timeout;
+        if (timeout > TimeSpan.Zero)
+        {
+            requestTimeout.CancelAfter(timeout);
+        }
+
         using HttpResponseMessage response = await http.SendAsync(
-            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            request, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token);
         if (!response.IsSuccessStatusCode)
         {
-            await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, cancellationToken);
+            try
+            {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, requestTimeout.Token);
+            }
+            catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException
+                && !cancellationToken.IsCancellationRequested)
+            {
+                // Preserve the HTTP status code when the error body fails or stalls.
+            }
+
             // Status only: error bodies can echo resource names but never need logging.
             throw new HttpRequestException($"Pub/Sub {verb} returned {(int)response.StatusCode}.", null, response.StatusCode);
         }
 
-        byte[]? payload = await HttpGuardHelpers.ReadBoundedAsync(response.Content, MaximumResponseBytes, cancellationToken)
+        byte[]? payload = await HttpGuardHelpers.ReadBoundedAsync(response.Content, MaximumResponseBytes, requestTimeout.Token)
             ?? throw new InvalidDataException($"Pub/Sub {verb} response exceeded the {MaximumResponseBytes} byte limit.");
-        return JsonSerializer.Deserialize(payload, responseType);
+        ReadOnlySpan<byte> span = payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF
+            ? payload.AsSpan(3)
+            : payload;
+        return JsonSerializer.Deserialize(span, responseType);
     }
 
     private static byte[] Decode(string? data)

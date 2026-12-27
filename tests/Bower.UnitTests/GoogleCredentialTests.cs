@@ -796,6 +796,83 @@ public sealed class GoogleCredentialTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => tokens.InitializeAsync(TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task AuthHardening_ParsesBomCredentialsAndResponses_PreservesStatusOnOversizedError_AndRejectsControlTokensAndFragments()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+
+        // UTF-8 BOM-prefixed ADC credential file + UTF-8 BOM-prefixed STS token response.
+        string subjectPath = Write(directory, "subject.txt", "subject-jwt");
+        Dictionary<string, object?> config = ExternalAccount(new Dictionary<string, object?> { ["file"] = subjectPath });
+        string adcPath = Path.Combine(directory.Path, "bom-adc.json");
+        File.WriteAllBytes(adcPath, [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(JsonSerializer.Serialize(config, TestJson.Default.DictionaryStringObject))]);
+        FakeHttp bomHttp = new(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(StsToken("bom-sts-token"))])
+        });
+        using (GoogleAccessTokenSource bomTokens = Source(
+            bomHttp,
+            new FakeClock(Now),
+            new Dictionary<string, string> { ["GOOGLE_APPLICATION_CREDENTIALS"] = adcPath }))
+        {
+            Assert.Equal("bom-sts-token", await bomTokens.GetAccessTokenAsync(ct));
+        }
+
+        // Oversized non-2xx error response preserves the real HTTP status code instead of throwing an oversize error.
+        string oversizedError = """{"error":"invalid_grant","pad":""" + "\"" + new string('x', 80_000) + "\"}";
+        using (GoogleAccessTokenSource errTokens = FileSource(
+            directory,
+            config,
+            new FakeHttp(_ => Json(HttpStatusCode.BadGateway, oversizedError))))
+        {
+            HttpRequestException error = await Assert.ThrowsAsync<HttpRequestException>(() => errTokens.GetAccessTokenAsync(ct));
+            Assert.Equal(HttpStatusCode.BadGateway, error.StatusCode);
+        }
+
+        // UTF-8 BOM-prefixed error response still extracts the OAuth error code.
+        using (GoogleAccessTokenSource bomErrTokens = FileSource(
+            directory,
+            config,
+            new FakeHttp(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new ByteArrayContent([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"error":"invalid_grant"}""")])
+            })))
+        {
+            HttpRequestException error = await Assert.ThrowsAsync<HttpRequestException>(() => bomErrTokens.GetAccessTokenAsync(ct));
+            Assert.Contains("400 (invalid_grant)", error.Message, StringComparison.Ordinal);
+        }
+
+        // Access tokens containing whitespace or control characters are rejected.
+        using (GoogleAccessTokenSource badToken = FileSource(
+            directory,
+            config,
+            new FakeHttp(_ => Json(HttpStatusCode.OK, """{"access_token":"tok\r\n","token_type":"Bearer","expires_in":3600}"""))))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => badToken.GetAccessTokenAsync(ct));
+        }
+
+        // Metadata host override with fragment is rejected.
+        using (GoogleAccessTokenSource badMetadata = Source(
+            new FakeHttp(_ => Metadata(HttpStatusCode.OK, string.Empty)),
+            new FakeClock(Now),
+            new Dictionary<string, string> { ["GCE_METADATA_HOST"] = "127.0.0.1#frag" }))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => badMetadata.InitializeAsync(ct));
+        }
+
+        // AWS IMDSv2 session token with control characters is rejected before header insertion.
+        Dictionary<string, object?> awsConfig = ExternalAccount(AwsSource(imdsv2: true));
+        awsConfig["subject_token_type"] = "urn:ietf:params:aws:token-type:aws4_request";
+        using (GoogleAccessTokenSource badImds = FileSource(
+            directory,
+            awsConfig,
+            new FakeHttp(_ => Text("bad\r\nsession"))))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => badImds.GetAccessTokenAsync(ct));
+        }
+    }
+
     // ---- Helpers.
 
     private static GoogleAccessTokenSource Source(

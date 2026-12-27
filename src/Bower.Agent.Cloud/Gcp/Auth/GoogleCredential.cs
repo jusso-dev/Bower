@@ -32,9 +32,10 @@ internal static class GoogleOAuth
     public static GoogleAccessToken ReadTokenResponse(byte[] body, string operation, DateTimeOffset now, string? expectedIssuedTokenType = null)
     {
         OAuthTokenResponse response = Deserialize(body, GoogleAuthJsonContext.Default.OAuthTokenResponse, operation);
-        if (string.IsNullOrEmpty(response.AccessToken))
+        if (string.IsNullOrWhiteSpace(response.AccessToken)
+            || response.AccessToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
         {
-            throw new InvalidOperationException($"{operation} returned no access token.");
+            throw new InvalidOperationException($"{operation} returned no valid access token.");
         }
 
         if (!string.Equals(response.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase))
@@ -61,7 +62,10 @@ internal static class GoogleOAuth
     {
         try
         {
-            return JsonSerializer.Deserialize(body, type)
+            ReadOnlySpan<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+                ? body.AsSpan(3)
+                : body;
+            return JsonSerializer.Deserialize(payload, type)
                 ?? throw new InvalidOperationException($"{operation} returned an empty response.");
         }
         catch (JsonException)

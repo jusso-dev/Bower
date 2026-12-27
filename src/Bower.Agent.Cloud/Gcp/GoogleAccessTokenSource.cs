@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Bower.Agent.Cloud.Gcp.Auth;
 
 namespace Bower.Agent.Cloud.Gcp;
@@ -145,16 +146,25 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
                 $"The Google credential file from {origin} could not be read ({exception.GetType().Name}).");
         }
 
-        GoogleCredentialFile file = GoogleCredentialFile.Parse(json);
+        GoogleCredentialFile file;
+        try
+        {
+            file = GoogleCredentialFile.Parse(json);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(json);
+        }
+
         return file.Type switch
         {
             "external_account" => new ExternalAccountCredential(file, Scopes, http, environment, time),
-            "service_account" when allowServiceAccountKey => new ServiceAccountKeyCredential(file, Scopes, http, time),
+            "service_account" when allowServiceAccountKey => new ServiceAccountKeyCredential(file, Scopes, http, time, environment),
             "service_account" => throw new InvalidOperationException(
                 "A Google service account key was found through Application Default Credentials. "
                 + "Use Workload Identity (GKE), the attached service account (Compute/Cloud Run) or "
                 + "Workload Identity Federation, or set BOWER_GCP_ALLOW_KEY_FILE=true for a lab."),
-            "authorized_user" when allowServiceAccountKey => new AuthorizedUserCredential(file, http, time),
+            "authorized_user" when allowServiceAccountKey => new AuthorizedUserCredential(file, http, time, environment),
             "authorized_user" => throw new InvalidOperationException(
                 "gcloud user credentials (a long-lived refresh token) were found through Application Default "
                 + "Credentials. Use Workload Identity, an attached service account or Workload Identity "

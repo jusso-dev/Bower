@@ -186,9 +186,10 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
             result.Body,
             GoogleAuthJsonContext.Default.GenerateAccessTokenResponse,
             "IAM Credentials generateAccessToken");
-        if (string.IsNullOrEmpty(response.AccessToken))
+        if (string.IsNullOrWhiteSpace(response.AccessToken)
+            || response.AccessToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
         {
-            throw new InvalidOperationException("IAM Credentials generateAccessToken returned no access token.");
+            throw new InvalidOperationException("IAM Credentials generateAccessToken returned no valid access token.");
         }
 
         return new GoogleAccessToken(

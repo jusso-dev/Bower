@@ -2,6 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using Bower.Abstractions;
+using Bower.Agent.Cloud;
+using Bower.Agent.Cloud.Gcp;
+using Bower.Agent.Docker;
 using Bower.Forwarding;
 using Bower.Source.Aws;
 using Bower.Source.MicrosoftCloud;
@@ -119,6 +122,149 @@ public sealed class ForwardingAndCloudHardeningTests
             "graph.microsoft.com",
             ct);
         Assert.Equal("rec-1", response.Document.RootElement.GetProperty("value")[0].GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task PubSubMessageSource_RejectsInvalidToken_PreservesErrorStatus_ParsesBom_AndBoundsBodyTimeout()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        const string subscription = "projects/bower-prod/subscriptions/audit";
+
+        using (HttpClient http = new(new BomJsonHandler(HttpStatusCode.OK, """{"receivedMessages":[]}"""))
+        {
+            BaseAddress = new Uri("https://pubsub.googleapis.com/")
+        })
+        {
+            PubSubMessageSource badTokenSource = new(http, new StaticGoogleTokenSource("bad\r\ntoken"), subscription);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => badTokenSource.ReceiveAsync(5, ct));
+        }
+
+        // Non-2xx with a broken body must still report the HTTP status code.
+        using (HttpClient errorHttp = new(new ThrowingBodyHandler(HttpStatusCode.ServiceUnavailable))
+        {
+            BaseAddress = new Uri("https://pubsub.googleapis.com/")
+        })
+        {
+            PubSubMessageSource errorSource = new(errorHttp, new StaticGoogleTokenSource("synthetic-gcp-token"), subscription);
+            HttpRequestException error = await Assert.ThrowsAsync<HttpRequestException>(() => errorSource.ReceiveAsync(5, ct));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+        }
+
+        // UTF-8 BOM-prefixed pull response decodes messages cleanly.
+        string data = Convert.ToBase64String("""{"hello":"world"}"""u8);
+        using (HttpClient bomHttp = new(new BomJsonHandler(
+            HttpStatusCode.OK,
+            $$$"""{"receivedMessages":[{"ackId":"ack-1","deliveryAttempt":1,"message":{"messageId":"msg-1","data":"{{{data}}}"}}]}"""))
+        {
+            BaseAddress = new Uri("https://pubsub.googleapis.com/")
+        })
+        {
+            PubSubMessageSource bomSource = new(bomHttp, new StaticGoogleTokenSource("synthetic-gcp-token"), subscription);
+            IReadOnlyList<CloudMessage> messages = await bomSource.ReceiveAsync(5, ct);
+            CloudMessage message = Assert.Single(messages);
+            Assert.Equal("msg-1", message.Id);
+            Assert.Equal("ack-1", message.Handle);
+        }
+
+        // Stalled response body after headers must abort within HttpClient.Timeout.
+        using (HttpClient stalledHttp = new(new StalledBodyHandler())
+        {
+            BaseAddress = new Uri("https://pubsub.googleapis.com/"),
+            Timeout = TimeSpan.FromMilliseconds(100)
+        })
+        {
+            PubSubMessageSource stalledSource = new(stalledHttp, new StaticGoogleTokenSource("synthetic-gcp-token"), subscription);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stalledSource.ReceiveAsync(5, ct));
+        }
+    }
+
+    [Fact]
+    public void CloudAndSidecarSettings_RejectRelativeUrisAndControlCharacters()
+    {
+        CloudAgentSettings validCloud = new()
+        {
+            AgentId = "cloud-01",
+            CollectorUrl = new Uri("https://collector.example.test/"),
+            IngestToken = "synthetic-token-0123456789",
+            Aws = new AwsQueueSettings
+            {
+                QueueUrl = new Uri("https://sqs.ap-southeast-2.amazonaws.com/123456789012/bower"),
+                Region = "ap-southeast-2",
+                AccountId = "123456789012"
+            },
+            Gcp = new GcpSubscriptionSettings
+            {
+                Subscription = "projects/bower-prod/subscriptions/audit",
+                Endpoint = new Uri("https://pubsub.googleapis.com/")
+            }
+        };
+        validCloud.Validate();
+
+        InvalidOperationException relCollector = Assert.Throws<InvalidOperationException>(
+            () => (validCloud with { CollectorUrl = new Uri("/relative", UriKind.Relative) }).Validate());
+        Assert.Contains("BOWER_COLLECTOR_URL", relCollector.Message, StringComparison.Ordinal);
+
+        InvalidOperationException relGcp = Assert.Throws<InvalidOperationException>(
+            () => (validCloud with { Gcp = validCloud.Gcp! with { Endpoint = new Uri("/pubsub", UriKind.Relative) } }).Validate());
+        Assert.Contains("BOWER_GCP_PUBSUB_ENDPOINT", relGcp.Message, StringComparison.Ordinal);
+
+        InvalidOperationException relAws = Assert.Throws<InvalidOperationException>(
+            () => (validCloud with { Aws = validCloud.Aws! with { QueueUrl = new Uri("/sqs", UriKind.Relative) } }).Validate());
+        Assert.Contains("BOWER_AWS_SQS_QUEUE_URL", relAws.Message, StringComparison.Ordinal);
+
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { AgentId = "cloud\r\n01" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { Environment = "prod\0" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { IngestToken = "tok en" }).Validate());
+
+        SidecarSettings validSidecar = new()
+        {
+            SidecarId = "sidecar-01",
+            CollectorUrl = new Uri("https://collector.example.test/"),
+            IngestToken = "synthetic-token-0123456789"
+        };
+        validSidecar.Validate();
+
+        InvalidOperationException relSidecar = Assert.Throws<InvalidOperationException>(
+            () => (validSidecar with { CollectorUrl = new Uri("/relative", UriKind.Relative) }).Validate());
+        Assert.Contains("BOWER_COLLECTOR_URL", relSidecar.Message, StringComparison.Ordinal);
+
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { SidecarId = "sidecar\n01" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { Environment = "prod\t" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { IngestToken = "tok\r\nen" }).Validate());
+    }
+
+    private sealed class StaticGoogleTokenSource(string token) : IGoogleAccessTokenSource
+    {
+        public Task<string> GetAccessTokenAsync(CancellationToken cancellationToken) => Task.FromResult(token);
+    }
+
+    private sealed class StalledBodyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StalledReadStream())
+            });
+    }
+
+    private sealed class StalledReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class StaticCloudTokenProvider(string token) : IMicrosoftCloudTokenProvider
