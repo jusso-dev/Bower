@@ -15,8 +15,8 @@ target="$2"
 [ "$build" = "$target" ] && exit 0
 
 case "$target" in
-  arm64) gcc=gcc-aarch64-linux-gnu; uri=http://ports.ubuntu.com/ubuntu-ports/ ;;
-  amd64) gcc=gcc-x86-64-linux-gnu; uri=http://archive.ubuntu.com/ubuntu/ ;;
+  arm64) gcc="gcc-aarch64-linux-gnu"; uri="http://ports.ubuntu.com/ubuntu-ports/" ;;
+  amd64) gcc="gcc-x86-64-linux-gnu"; uri="http://archive.ubuntu.com/ubuntu/" ;;
   *) echo "Unsupported Native AOT target architecture: $target" >&2; exit 1 ;;
 esac
 

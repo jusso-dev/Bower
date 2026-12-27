@@ -133,7 +133,9 @@ def main(argv=None):
             raise ValueError("response-too-large")
         fleet = json.loads(body)
     except urllib.error.HTTPError as error:
-        print(f"UNKNOWN: management API returned HTTP {error.code}")
+        code = error.code
+        error.close()
+        print(f"UNKNOWN: management API returned HTTP {code}")
         return UNKNOWN
     except (urllib.error.URLError, OSError, ValueError, RecursionError):
         print("UNKNOWN: management API unreachable or returned an invalid document")

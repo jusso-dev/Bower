@@ -139,7 +139,10 @@ class Uploader:
                 with urllib.request.urlopen(request, timeout=60) as response:
                     status, wait = response.status, 0
             except urllib.error.HTTPError as error:
-                status, wait = error.code, retry_after(error.headers.get("Retry-After"), 2 ** attempt)
+                try:
+                    status, wait = error.code, retry_after(error.headers.get("Retry-After"), 2 ** attempt)
+                finally:
+                    error.close()
             except (urllib.error.URLError, TimeoutError):
                 status, wait = "network-error", 2 ** attempt
             with self.lock:

@@ -30,7 +30,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$overlay" || "$overlay" == /* || "$overlay" == *".."* || ! -d "$here/$overlay" ]]; then
+if [[ -n "$context" && ( "$context" == -* || "$context" =~ [[:space:]] ) ]]; then
+  echo "ERROR: --context must be a valid kubeconfig context name." >&2
+  exit 2
+fi
+
+if [[ -z "$overlay" || "$overlay" == -* || "$overlay" == /* || "$overlay" == *".."* || ! -d "$here/$overlay" ]]; then
   echo "ERROR: --overlay must name an existing relative overlay directory under deploy/on-prem/vmware-tanzu." >&2
   exit 2
 fi
@@ -44,7 +49,7 @@ echo "[1/3] Rendering Kustomize overlay '$overlay'..."
 kubectl kustomize "$here/$overlay" > "$rendered"
 
 echo "[2/3] Checking rendered manifests for forbidden :latest tags..."
-if grep -E 'image:[[:space:]]*[^#]*:latest([[:space:]]|$)' "$rendered" >/dev/null 2>&1; then
+if grep -E 'image:[[:space:]]*[^#]*:latest(["'\''[:space:]]|$)' "$rendered" >/dev/null 2>&1; then
   echo "FAIL: Floating ':latest' image tag detected. Pin immutable Harbor @sha256 digests." >&2
   exit 1
 fi

@@ -75,7 +75,8 @@ if [ -n "$key_file" ]; then
   # Produce a detached GPG signature over SHA256SUMS in an isolated keyring so offline
   # installers can verify bundle integrity with --require-signature before installing.
   gnupghome="$stage/gnupg"
-  mkdir -m 0700 -p "$gnupghome"
+  mkdir -p "$gnupghome"
+  chmod 0700 "$gnupghome"
   gpg --homedir "$gnupghome" --batch --import "$key_file" >/dev/null 2>&1
   if [ -n "${NFPM_PASSPHRASE:-}" ]; then
     printf '%s' "$NFPM_PASSPHRASE" | gpg --homedir "$gnupghome" --batch --yes --pinentry-mode loopback \

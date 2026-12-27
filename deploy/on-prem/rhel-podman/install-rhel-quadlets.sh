@@ -65,9 +65,8 @@ install -d -m 0750 -o root -g "$svc_user" /etc/bower /etc/bower/tls
 install -d -m 0700 -o "$svc_user" -g "$svc_user" "$quadlet_dir"
 
 if [[ ! -f /etc/bower/producer-scopes.json ]]; then
+  install -m 0640 -o root -g "$svc_user" /dev/null /etc/bower/producer-scopes.json
   printf '[]\n' > /etc/bower/producer-scopes.json
-  chown "root:${svc_user}" /etc/bower/producer-scopes.json
-  chmod 0640 /etc/bower/producer-scopes.json
 fi
 
 for env_example in bower-collector.env.example bower-management.env.example bower-web.env.example; do

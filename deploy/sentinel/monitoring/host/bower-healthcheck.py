@@ -22,7 +22,6 @@ import time
 import urllib.error
 import urllib.request
 import urllib.parse
-import re
 from datetime import datetime, timezone
 
 OK, WARNING, CRITICAL, UNKNOWN = 0, 1, 2, 3
@@ -37,6 +36,13 @@ WINDOWS_ERRORS = ("readErrors", "gaps", "resets", "submitFailures", "parserError
 # The destination refused this collector's identity (credential or role), not an outage.
 CREDENTIAL_FAILURES = ("destination-azure-credential-failed", "destination-azure-http-401", "destination-azure-http-403")
 MAX_BODY = 4 * 1024 * 1024
+MAX_TOKEN_BYTES = 16 * 1024
+
+
+def prometheus_label(value):
+    text = str(value)
+    text = "".join(char if ord(char) >= 32 and ord(char) != 127 or char == "\n" else "?" for char in text)
+    return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 def safe_base_url(value):
@@ -122,8 +128,15 @@ def parse_time(value):
 def read_token(path):
     if not path:
         return None
-    with open(path, encoding="utf-8") as source:
-        token = source.read().strip()
+    with open(path, "rb") as source:
+        raw = source.read(MAX_TOKEN_BYTES + 4)
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    if len(raw) > MAX_TOKEN_BYTES:
+        raise ValueError("token-too-large")
+    token = raw.decode("utf-8").strip()
+    if any(ord(char) <= 32 or ord(char) == 127 for char in token):
+        raise ValueError("token-invalid")
     return token or None
 
 
@@ -142,9 +155,16 @@ def save_state(path, state):
         return
     directory = os.path.dirname(os.path.abspath(path))
     descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".bower-healthcheck-")
-    with os.fdopen(descriptor, "w", encoding="utf-8") as target:
-        json.dump(state, target)
-    os.replace(temporary, path)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as target:
+            json.dump(state, target)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
 
 
 def worst(levels):
@@ -254,12 +274,13 @@ def evaluate(health, status, disk, options, previous, now):
         same_process = previous.get("startedAt") == started and started is not None
         for listener in status.get("syslog") or []:
             key = str(listener.get("id"))
+            escaped_key = prometheus_label(key)
             errors = sum(int(listener.get(name) or 0) for name in SYSLOG_ERRORS)
             accepted = int(listener.get("connectionsAccepted") or 0)
             state["syslog"][key] = {"errors": errors, "accepted": accepted}
-            metrics[f'bower_syslog_errors_total{{listener="{key}"}}'] = errors
-            metrics[f'bower_syslog_connections_accepted_total{{listener="{key}"}}'] = accepted
-            metrics[f'bower_syslog_active_connections{{listener="{key}"}}'] = int(listener.get("activeConnections") or 0)
+            metrics[f'bower_syslog_errors_total{{listener="{escaped_key}"}}'] = errors
+            metrics[f'bower_syslog_connections_accepted_total{{listener="{escaped_key}"}}'] = accepted
+            metrics[f'bower_syslog_active_connections{{listener="{escaped_key}"}}'] = int(listener.get("activeConnections") or 0)
             before = previous.get("syslog", {}).get(key) if same_process else None
             if before is None and errors > 0:
                 find(WARNING, "syslog-errors", f"Listener {key}: {errors} existing error(s); baseline unavailable.")
@@ -273,7 +294,7 @@ def evaluate(health, status, disk, options, previous, now):
                 if expires is None:
                     continue
                 days = (expires - now).total_seconds() / 86400
-                metrics[f'bower_syslog_certificate_days_left{{listener="{key}",certificate="{field}"}}'] = round(days, 2)
+                metrics[f'bower_syslog_certificate_days_left{{listener="{escaped_key}",certificate="{field}"}}'] = round(days, 2)
                 if days <= options.certificate_critical_days:
                     find(CRITICAL, "syslog-certificate", f"Listener {key}: {label} expires in {days:.1f} days.")
                 elif days <= options.certificate_warning_days:
@@ -287,9 +308,10 @@ def evaluate(health, status, disk, options, previous, now):
                     find(WARNING, "syslog-crl", f"Listener {key}: the revocation list must be refreshed within {hours:.1f} hours.")
         for subscription in status.get("windowsEventLog") or []:
             key = str(subscription.get("id"))
+            escaped_key = prometheus_label(key)
             errors = sum(int(subscription.get(name) or 0) for name in WINDOWS_ERRORS)
             state["windowsEventLog"][key] = {"errors": errors}
-            metrics[f'bower_windows_event_log_errors_total{{subscription="{key}"}}'] = errors
+            metrics[f'bower_windows_event_log_errors_total{{subscription="{escaped_key}"}}'] = errors
             if subscription.get("state") not in ("starting", "running", "backpressure"):
                 find(CRITICAL, "windows-event-log", f"Subscription {key} is {subscription.get('state')}.")
             before = previous.get("windowsEventLog", {}).get(key) if same_process else None
@@ -338,10 +360,17 @@ def prometheus(metrics):
 def write_atomic(path, text):
     directory = os.path.dirname(os.path.abspath(path))
     descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".bower-healthcheck-", suffix=".prom")
-    with os.fdopen(descriptor, "w", encoding="utf-8") as target:
-        target.write(text)
-    os.chmod(temporary, 0o644)
-    os.replace(temporary, path)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as target:
+            target.write(text)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
 
 
 def main(argv=None):
@@ -353,12 +382,15 @@ def main(argv=None):
     base = options.url.rstrip("/")
     try:
         token = read_token(options.token_file)
-    except OSError:
+    except (OSError, ValueError):
         print("UNKNOWN: token file unreadable")
         return UNKNOWN
     health = status = None
     try:
         health = fetch(base + "/health", None, options.timeout)
+    except urllib.error.HTTPError as error:
+        error.close()
+        health = None
     except (urllib.error.URLError, OSError):
         health = None
     except (ValueError, RecursionError):
@@ -366,6 +398,9 @@ def main(argv=None):
     if health is not None and token:
         try:
             status = fetch(base + "/v1/status", token, options.timeout)
+        except urllib.error.HTTPError as error:
+            error.close()
+            status = None
         except (urllib.error.URLError, OSError):
             status = None
         except (ValueError, RecursionError):

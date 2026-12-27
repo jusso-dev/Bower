@@ -38,7 +38,8 @@ def main(argv):
     parser.add_argument("--subscription", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
-    state = json.load(open(args.state, encoding="utf-8"))
+    with open(args.state, encoding="utf-8") as state_file:
+        state = json.load(state_file)
     sub = args.subscription
     checks = []
 

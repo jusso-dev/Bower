@@ -24,6 +24,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$context" ]] || { echo "ERROR: --context <tkg-context> is required." >&2; exit 2; }
+if [[ "$context" == -* || "$context" =~ [[:space:]] ]]; then
+  echo "ERROR: --context must be a valid kubeconfig context name." >&2
+  exit 2
+fi
+if [[ ! "$namespace" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+  echo "ERROR: --namespace must be a valid Kubernetes DNS label." >&2
+  exit 2
+fi
 
 pass() { printf '[PASS] %s\n' "$1"; }
 fail() { printf '[FAIL] %s\n' "$1" >&2; failures=$((failures + 1)); }

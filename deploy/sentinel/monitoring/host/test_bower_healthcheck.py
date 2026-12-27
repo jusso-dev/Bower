@@ -402,8 +402,9 @@ class MainTests(unittest.TestCase):
         source = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
         threading.Thread(target=source.serve_forever, daemon=True).start()
         try:
-            with self.assertRaises(healthcheck.urllib.error.HTTPError):
+            with self.assertRaises(healthcheck.urllib.error.HTTPError) as raised:
                 healthcheck.fetch(f"http://127.0.0.1:{source.server_port}/v1/status", TOKEN, 2)
+            raised.exception.close()
             self.assertEqual(0, Sink.requests)
             handler = healthcheck.NoRedirect()
             request = healthcheck.urllib.request.Request("https://collector.example/v1/status")
@@ -423,6 +424,38 @@ class MainTests(unittest.TestCase):
                                      "--timeout", "1"])
         self.assertEqual(healthcheck.CRITICAL, code)
         self.assertTrue(output.getvalue().startswith("CRITICAL: collector-unreachable"))
+
+    def test_prometheus_labels_are_escaped_for_untrusted_ids(self):
+        _, _, metrics, _ = healthcheck.evaluate(
+            {"status": "healthy"},
+            status(
+                syslog=[{"id": 'fw"\\x\ninjected', "tlsHandshakeFailures": 1, "connectionsAccepted": 2}],
+                windowsEventLog=[{"id": 'sub"\ninjected', "state": "running", "readErrors": 1}],
+            ),
+            {"total": 100, "free": 80},
+            options(),
+            {},
+            NOW,
+        )
+        keys = " ".join(metrics)
+        self.assertIn('listener="fw\\"\\\\x\\ninjected"', keys)
+        self.assertIn('subscription="sub\\"\\ninjected"', keys)
+        self.assertNotIn("\n", keys)
+
+    def test_read_token_accepts_bom_and_rejects_oversized_or_control_chars(self):
+        bom_path = Path(self.directory.name) / "bom.token"
+        bom_path.write_bytes(b"\xef\xbb\xbf" + TOKEN.encode("utf-8") + b"\n")
+        self.assertEqual(TOKEN, healthcheck.read_token(str(bom_path)))
+
+        bad_path = Path(self.directory.name) / "bad.token"
+        bad_path.write_text("tok\r\nen", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            healthcheck.read_token(str(bad_path))
+
+        oversized_path = Path(self.directory.name) / "huge.token"
+        oversized_path.write_bytes(b"a" * (healthcheck.MAX_TOKEN_BYTES + 1))
+        with self.assertRaises(ValueError):
+            healthcheck.read_token(str(oversized_path))
 
 
 if __name__ == "__main__":
