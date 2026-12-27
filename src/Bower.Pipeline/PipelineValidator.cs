@@ -63,24 +63,24 @@ public static class PipelineValidator
         IReadOnlyList<PipelineNode> nodeList = pipeline.Nodes ?? [];
         IReadOnlyList<PipelineEdge> edgeList = pipeline.Edges ?? [];
 
-        if (string.IsNullOrWhiteSpace(pipeline.Id) || pipeline.Id.Length > 128 || pipeline.Id.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(pipeline.Id) || pipeline.Id.Length > 128 || pipeline.Id.Any(char.IsControl) || HasUnpairedSurrogate(pipeline.Id))
         {
             issues.Add(new PipelineValidationIssue("pipeline-id", "Pipeline id is required, must be <= 128 chars and cannot contain control characters."));
         }
 
-        if (string.IsNullOrWhiteSpace(pipeline.Name) || pipeline.Name.Length > 256 || pipeline.Name.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(pipeline.Name) || pipeline.Name.Length > 256 || pipeline.Name.Any(char.IsControl) || HasUnpairedSurrogate(pipeline.Name))
         {
             issues.Add(new PipelineValidationIssue("pipeline-name", "Pipeline name is required, must be <= 256 chars and cannot contain control characters."));
         }
 
-        if (string.IsNullOrWhiteSpace(pipeline.Version) || pipeline.Version.Length > 64 || pipeline.Version.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(pipeline.Version) || pipeline.Version.Length > 64 || pipeline.Version.Any(char.IsControl) || HasUnpairedSurrogate(pipeline.Version))
         {
             issues.Add(new PipelineValidationIssue("pipeline-version", "Pipeline version is required, must be <= 64 chars and cannot contain control characters."));
         }
 
-        if (pipeline.Description is { } description && (description.Length > 2048 || description.Contains('\0')))
+        if (pipeline.Description is { } description && (description.Length > 2048 || description.Contains('\0') || HasUnpairedSurrogate(description)))
         {
-            issues.Add(new PipelineValidationIssue("pipeline-description", "Pipeline description must be <= 2048 chars and cannot contain NUL bytes."));
+            issues.Add(new PipelineValidationIssue("pipeline-description", "Pipeline description must be <= 2048 chars and cannot contain NUL bytes or unpaired surrogates."));
         }
 
         if (pipeline.Tags is { } tags)
@@ -90,7 +90,7 @@ public static class PipelineValidator
                 issues.Add(new PipelineValidationIssue("pipeline-tags", "Pipeline cannot exceed 32 tags."));
             }
 
-            if (tags.Any(tag => string.IsNullOrWhiteSpace(tag) || tag.Length > 64 || tag.Any(char.IsControl)))
+            if (tags.Any(tag => string.IsNullOrWhiteSpace(tag) || tag.Length > 64 || tag.Any(char.IsControl) || HasUnpairedSurrogate(tag)))
             {
                 issues.Add(new PipelineValidationIssue("pipeline-tags", "Pipeline tags must be non-empty, <= 64 chars and cannot contain control characters."));
             }
@@ -114,7 +114,7 @@ public static class PipelineValidator
         Dictionary<string, PipelineNode> nodes = new(StringComparer.Ordinal);
         foreach (PipelineNode node in nodeList)
         {
-            if (node is null || string.IsNullOrWhiteSpace(node.Id) || node.Id.Length > 128 || node.Id.Any(char.IsControl) || !nodes.TryAdd(node.Id, node))
+            if (node is null || string.IsNullOrWhiteSpace(node.Id) || node.Id.Length > 128 || node.Id.Any(char.IsControl) || HasUnpairedSurrogate(node.Id) || !nodes.TryAdd(node.Id, node))
             {
                 issues.Add(new PipelineValidationIssue("node-id", "Node ids must be unique, non-empty, <= 128 chars and cannot contain control characters.", node?.Id));
                 continue;
@@ -381,7 +381,7 @@ public static class PipelineValidator
 
         foreach ((string key, string value) in node.Config)
         {
-            if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl))
+            if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl) || HasUnpairedSurrogate(key))
             {
                 issues.Add(new PipelineValidationIssue(
                     "config-key-empty",
@@ -421,15 +421,38 @@ public static class PipelineValidator
                         node.Id));
             }
 
-            if (value is not null && value.Contains('\0'))
+            if (value is not null && (value.Contains('\0') || HasUnpairedSurrogate(value)))
             {
                 issues.Add(
                     new PipelineValidationIssue(
                         "config-invalid-value",
-                        $"Config value for '{key}' cannot contain NUL bytes.",
+                        $"Config value for '{key}' cannot contain NUL bytes or unpaired surrogates.",
                         node.Id));
             }
         }
+    }
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool TryTopologicalSort(

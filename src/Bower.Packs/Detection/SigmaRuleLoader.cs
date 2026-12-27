@@ -10,12 +10,13 @@ namespace Bower.Detection;
 public static class SigmaRuleLoader
 {
     private const int MaximumRuleBytes = 256 * 1024;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public static DetectionRule LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        byte[] buffer = new byte[MaximumRuleBytes + 1];
+        byte[] buffer = new byte[MaximumRuleBytes + 4];
         int total = 0;
         while (total < buffer.Length)
         {
@@ -28,12 +29,27 @@ public static class SigmaRuleLoader
             total += read;
         }
 
-        if (total > MaximumRuleBytes)
+        ReadOnlySpan<byte> payload = buffer.AsSpan(0, total);
+        if (payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF)
+        {
+            payload = payload[3..];
+        }
+
+        if (payload.Length > MaximumRuleBytes)
         {
             throw new InvalidDataException("Sigma rule exceeds 256 KiB limit.");
         }
 
-        string yaml = Encoding.UTF8.GetString(buffer, 0, total);
+        string yaml;
+        try
+        {
+            yaml = StrictUtf8.GetString(payload);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException($"Sigma rule '{path}' is not valid UTF-8.", exception);
+        }
+
         return LoadYaml(yaml, path);
     }
 
@@ -59,6 +75,12 @@ public static class SigmaRuleLoader
         {
             yaml = yaml[1..];
             ArgumentException.ThrowIfNullOrWhiteSpace(yaml);
+        }
+
+        if (HasUnpairedSurrogate(yaml))
+        {
+            throw new InvalidDataException(
+                $"Sigma rule{(sourceName is null ? string.Empty : $" '{sourceName}'")} contains invalid Unicode surrogate characters.");
         }
 
         if (Encoding.UTF8.GetByteCount(yaml) > 256 * 1024)
@@ -192,6 +214,29 @@ public static class SigmaRuleLoader
             techniques,
             falsePositives,
             hash);
+    }
+
+    private static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string EncodeSelection(YamlNode node)

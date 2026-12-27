@@ -42,6 +42,8 @@ public static partial class PackArchive
     private const long MaximumArchiveBytes = 50L * 1_048_576;
 
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     /// <summary>Validates a source directory and writes a signed archive. Returns its path.</summary>
     public static string Build(
         string sourceDirectory,
@@ -291,16 +293,44 @@ public static partial class PackArchive
                 }
             }
 
+            using (JsonDocument manifestDoc = JsonDocument.Parse(
+                manifestBytes,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 }))
+            {
+                if (manifestDoc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new PackVerificationException("Pack manifest is unreadable.");
+                }
+
+                HashSet<string> manifestKeys = new(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty property in manifestDoc.RootElement.EnumerateObject())
+                {
+                    if (!manifestKeys.Add(property.Name))
+                    {
+                        throw new PackVerificationException("Pack manifest or signature is not valid JSON.");
+                    }
+                }
+            }
+
             signature = JsonSerializer.Deserialize(signatureBytes, PackJsonContext.Default.DetachedSignature)
                 ?? throw new PackVerificationException("Pack signature is unreadable.");
             manifest = JsonSerializer.Deserialize(manifestBytes, PackJsonContext.Default.PackManifest)
                 ?? throw new PackVerificationException("Pack manifest is unreadable.");
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             throw new PackVerificationException("Pack manifest or signature is not valid JSON.");
         }
-        byte[] canonical = CanonicalJson.Bytes(JsonSerializer.SerializeToNode(manifest, PackJsonContext.Default.PackManifest));
+
+        byte[] canonical;
+        try
+        {
+            canonical = CanonicalJson.Bytes(JsonSerializer.SerializeToNode(manifest, PackJsonContext.Default.PackManifest));
+        }
+        catch (Exception exception) when (exception is InvalidDataException or ArgumentException)
+        {
+            throw new PackVerificationException("Pack manifest or signature is not valid JSON.");
+        }
         if (!canonical.AsSpan().SequenceEqual(manifestBytes)
             || !DetachedSigner.Verify(canonical, signature, trustedPublicKeyPems))
         {
@@ -426,10 +456,20 @@ public static partial class PackArchive
         string? dcr = null;
         foreach ((string path, string role, byte[] content) in files)
         {
-            string text = Encoding.UTF8.GetString(content);
-            if (text.StartsWith('\uFEFF'))
+            ReadOnlySpan<byte> contentSpan = content;
+            if (contentSpan.Length >= 3 && contentSpan[0] == 0xEF && contentSpan[1] == 0xBB && contentSpan[2] == 0xBF)
             {
-                text = text[1..];
+                contentSpan = contentSpan[3..];
+            }
+
+            string text;
+            try
+            {
+                text = StrictUtf8.GetString(contentSpan);
+            }
+            catch (DecoderFallbackException exception)
+            {
+                throw new InvalidDataException($"Pack file '{path}' is not valid UTF-8.", exception);
             }
 
             switch (role)
@@ -454,17 +494,30 @@ public static partial class PackArchive
                     CustomLogParserConfiguration configuration;
                     try
                     {
-                        using (JsonDocument _ = JsonDocument.Parse(
+                        using (JsonDocument parserDoc = JsonDocument.Parse(
                             text,
                             new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 }))
                         {
+                            if (parserDoc.RootElement.ValueKind != JsonValueKind.Object)
+                            {
+                                throw new InvalidDataException($"Parser '{path}' must be a JSON object.");
+                            }
+
+                            HashSet<string> parserKeys = new(StringComparer.OrdinalIgnoreCase);
+                            foreach (JsonProperty property in parserDoc.RootElement.EnumerateObject())
+                            {
+                                if (!parserKeys.Add(property.Name))
+                                {
+                                    throw new InvalidDataException($"Parser '{path}' contains duplicate JSON properties.");
+                                }
+                            }
                         }
 
                         configuration =
                             JsonSerializer.Deserialize(text, PackJsonContext.Default.CustomLogParserConfiguration)
                             ?? throw new InvalidDataException($"Parser '{path}' is empty.");
                     }
-                    catch (Exception exception) when (exception is JsonException or ArgumentException)
+                    catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
                     {
                         throw new InvalidDataException($"Parser '{path}' is not valid JSON.", exception);
                     }
@@ -613,19 +666,24 @@ public static partial class PackArchive
             throw new InvalidDataException("Pack version must be semantic (for example 1.2.0).");
         }
 
-        if (string.IsNullOrWhiteSpace(source.Metadata.Name) || source.Metadata.Name.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(source.Metadata.Name)
+            || source.Metadata.Name.Any(char.IsControl)
+            || HasUnpairedSurrogate(source.Metadata.Name))
         {
             throw new InvalidDataException("Pack metadata.name is required and cannot contain control characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(source.Metadata.Owner) || source.Metadata.Owner.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(source.Metadata.Owner)
+            || source.Metadata.Owner.Any(char.IsControl)
+            || HasUnpairedSurrogate(source.Metadata.Owner))
         {
             throw new InvalidDataException("Pack metadata.owner is required and cannot contain control characters.");
         }
 
-        if (source.Metadata.Description is not null && source.Metadata.Description.Contains('\0'))
+        if (source.Metadata.Description is not null
+            && (source.Metadata.Description.Contains('\0') || HasUnpairedSurrogate(source.Metadata.Description)))
         {
-            throw new InvalidDataException("Pack metadata.description cannot contain NUL bytes.");
+            throw new InvalidDataException("Pack metadata.description cannot contain NUL bytes or unpaired surrogates.");
         }
 
         ValidateFilePathList(source.Policies, "policies");
@@ -681,6 +739,29 @@ public static partial class PackArchive
         entry.LastWriteTime = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
         using Stream stream = entry.Open();
         stream.Write(content);
+    }
+
+    private static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]\z", RegexOptions.CultureInvariant)]

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -785,6 +786,138 @@ public sealed class PipelineAndPackHardeningTests
         InvalidDataException runtimeError = Assert.Throws<InvalidDataException>(() =>
             PackRuntime.Parse(runtimeParser, "{\"id\":\"\uD800\",\"ts\":\"2026-12-27T00:00:00Z\",\"kind\":\"login\"}", TestEvents.Now));
         Assert.Equal("pack-record-invalid", runtimeError.Message);
+
+        // JSON unicode-escaped lone surrogate in a mapped field also converts cleanly to InvalidDataException("pack-field-invalid").
+        InvalidDataException escapedSurrogateError = Assert.Throws<InvalidDataException>(() =>
+            PackRuntime.Parse(runtimeParser, """{"id":"\uD800","ts":"2026-12-27T00:00:00Z","kind":"login"}""", TestEvents.Now));
+        Assert.Equal("pack-field-invalid", escapedSurrogateError.Message);
+    }
+
+    [Fact]
+    public void PackArchive_SigmaRuleLoader_AndPipeline_EnforceStrictUtf8DuplicateKeysAndSurrogates()
+    {
+        using TemporaryDirectory temp = new();
+
+        // SigmaRuleLoader.LoadFile rejects invalid UTF-8 bytes and LoadYaml rejects lone UTF-16 surrogates.
+        string badUtf8Rule = Path.Combine(temp.Path, "corrupt.yml");
+        File.WriteAllBytes(badUtf8Rule, [0xFF, 0xFE, 0xFD]);
+        InvalidDataException utf8RuleError = Assert.Throws<InvalidDataException>(() => SigmaRuleLoader.LoadFile(badUtf8Rule));
+        Assert.Contains("UTF-8", utf8RuleError.Message, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Throws<InvalidDataException>(() => SigmaRuleLoader.LoadYaml(
+            "title: Bad\nid: bad-\uD800\ndetection:\n  selection:\n    EventType: auth\n  condition: selection\n"));
+
+        // PackArchive.Build rejects non-UTF-8 content files and case-insensitive duplicate keys in parser JSON.
+        (string privateKey, string publicKey, _) = DetachedSigner.GenerateKeyPair();
+        string badUtf8PackDir = Path.Combine(temp.Path, "bad-utf8-pack");
+        Directory.CreateDirectory(Path.Combine(badUtf8PackDir, "policies"));
+        File.WriteAllText(Path.Combine(badUtf8PackDir, "pack.yaml"), """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: bad-utf8-pack
+              version: 1.0.0
+              name: Bad UTF-8 Pack
+              owner: Security
+            policies:
+              - policies/bad.yaml
+            """);
+        File.WriteAllBytes(Path.Combine(badUtf8PackDir, "policies", "bad.yaml"), [0xFF, 0xFE, 0xFD]);
+        InvalidDataException packUtf8Error = Assert.Throws<InvalidDataException>(() =>
+            PackArchive.Build(badUtf8PackDir, privateKey, temp.Path));
+        Assert.Contains("UTF-8", packUtf8Error.Message, StringComparison.OrdinalIgnoreCase);
+
+        string dupParserPackDir = Path.Combine(temp.Path, "dup-parser-pack");
+        Directory.CreateDirectory(Path.Combine(dupParserPackDir, "policies"));
+        Directory.CreateDirectory(Path.Combine(dupParserPackDir, "parsers"));
+        File.WriteAllText(Path.Combine(dupParserPackDir, "pack.yaml"), """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: dup-parser-pack
+              version: 1.0.0
+              name: Duplicate Parser Key Pack
+              owner: Security
+            policies:
+              - policies/base.yaml
+            parsers:
+              - parsers/dup.json
+            """);
+        File.WriteAllText(Path.Combine(dupParserPackDir, "policies", "base.yaml"), """
+            apiVersion: bower.security/v1
+            kind: TelemetryPolicy
+            metadata:
+              id: BWR-POL-DUP-PARSER
+              name: Duplicate parser test
+              version: 1.0.0
+              owner: Security Operations
+              reviewDate: 2027-01-01
+            match:
+              eventCategories:
+                - authentication
+              eventTypes:
+                - authentication_failure
+            requirements:
+              requiredFields:
+                - timeGenerated
+                - eventType
+                - eventResult
+                - application.name
+            decision:
+              action: accept
+              minimumValueScore: 50
+            """);
+        File.WriteAllText(Path.Combine(dupParserPackDir, "parsers", "dup.json"), """
+            {"version":"1.0","Version":"1.0","format":"Json","fields":[]}
+            """);
+        InvalidDataException dupParserError = Assert.Throws<InvalidDataException>(() =>
+            PackArchive.Build(dupParserPackDir, privateKey, temp.Path));
+        Assert.Contains("duplicate JSON properties", dupParserError.Message, StringComparison.OrdinalIgnoreCase);
+
+        // PackArchive.Load reports invalid JSON (never "not a valid ZIP file") for duplicate-key manifest.json.
+        string dupManifestZip = Path.Combine(temp.Path, "dup-manifest.bowerpack");
+        using (ZipArchive zip = ZipFile.Open(dupManifestZip, ZipArchiveMode.Create))
+        {
+            using (StreamWriter w = new(zip.CreateEntry(PackArchive.ManifestEntry).Open()))
+            {
+                w.Write("""{"apiVersion":"bower.security/v1","ApiVersion":"bower.security/v1","kind":"BowerPack"}""");
+            }
+
+            using (StreamWriter w = new(zip.CreateEntry(PackArchive.SignatureEntry).Open()))
+            {
+                w.Write("""{"algorithm":"ECDSA-P256-SHA256","keyId":"k1","signature":"AA==","signedAt":"2026-12-27T00:00:00Z"}""");
+            }
+        }
+
+        PackVerificationException dupManifestError = Assert.Throws<PackVerificationException>(() =>
+            PackArchive.Load(dupManifestZip, [publicKey]));
+        Assert.Contains("not valid JSON", dupManifestError.Message, StringComparison.OrdinalIgnoreCase);
+
+        // PipelineDocument.ParseYaml and PipelineValidator.Validate fail closed on unpaired UTF-16 surrogates.
+        Assert.Throws<InvalidDataException>(() => PipelineDocument.ParseYaml("id: bad-\uD800\nname: Test\nversion: 1.0.0\n"));
+
+        TelemetryPipeline badPipeline = new(
+            "pipe-\uD800",
+            "Name \uDC00",
+            "1.0.0-\uD800",
+            "Desc \uD800",
+            [
+                new PipelineNode("src-\uD800", PipelineNodeKind.Source, "http-collector"),
+                new PipelineNode("src-cfg", PipelineNodeKind.Source, "http-collector", new Dictionary<string, string> { ["k\uD800"] = "v", ["ok"] = "v\uD800" }),
+                new PipelineNode("out", PipelineNodeKind.Output, "azure-logs-ingestion")
+            ],
+            [new PipelineEdge("src-cfg", "out")],
+            ["tag-\uD800"]);
+        PipelineValidationResult validation = PipelineValidator.Validate(badPipeline);
+        Assert.False(validation.IsValid);
+        Assert.Contains(validation.Issues, i => i.Code == "pipeline-id");
+        Assert.Contains(validation.Issues, i => i.Code == "pipeline-name");
+        Assert.Contains(validation.Issues, i => i.Code == "pipeline-version");
+        Assert.Contains(validation.Issues, i => i.Code == "pipeline-description");
+        Assert.Contains(validation.Issues, i => i.Code == "pipeline-tags");
+        Assert.Contains(validation.Issues, i => i.Code == "node-id");
+        Assert.Contains(validation.Issues, i => i.Code == "config-key-empty");
+        Assert.Contains(validation.Issues, i => i.Code == "config-invalid-value");
     }
 
     private sealed class FixedOutputRedactor(string output) : Bower.Abstractions.IEventRedactor

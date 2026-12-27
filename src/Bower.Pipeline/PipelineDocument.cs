@@ -28,6 +28,11 @@ public static class PipelineDocument
             ArgumentException.ThrowIfNullOrWhiteSpace(yaml);
         }
 
+        if (PipelineValidator.HasUnpairedSurrogate(yaml))
+        {
+            throw new InvalidDataException("Pipeline document contains invalid Unicode surrogate characters.");
+        }
+
         if (Encoding.UTF8.GetByteCount(yaml) > 512 * 1024)
         {
             throw new InvalidDataException("Pipeline document exceeds 512 KiB.");

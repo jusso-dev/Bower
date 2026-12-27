@@ -80,8 +80,22 @@ public static class PackRuntime
 
         string Read(string name)
         {
-            if (!root.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String
-                || value.GetString() is not { } text || string.IsNullOrWhiteSpace(text) || text.Length > 2048)
+            if (!root.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
+            {
+                throw new InvalidDataException("pack-field-invalid");
+            }
+
+            string? text;
+            try
+            {
+                text = value.GetString();
+            }
+            catch (InvalidOperationException)
+            {
+                throw new InvalidDataException("pack-field-invalid");
+            }
+
+            if (text is null || string.IsNullOrWhiteSpace(text) || text.Length > 2048)
             {
                 throw new InvalidDataException("pack-field-invalid");
             }
