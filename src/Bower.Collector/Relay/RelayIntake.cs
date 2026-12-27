@@ -28,7 +28,7 @@ public sealed class RelayIntake(
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(downstreamId);
-        if (body.Length > RelayProtocol.MaximumRequestBytes)
+        if (body.Length > RelayProtocol.MaximumRequestBytes + 3)
         {
             return RelayIntakeOutcome.Error(StatusCodes.Status413PayloadTooLarge, "Relay batch is too large.");
         }
@@ -43,6 +43,10 @@ public sealed class RelayIntake(
             && body.Span[0] == 0xEF && body.Span[1] == 0xBB && body.Span[2] == 0xBF
                 ? body[3..]
                 : body;
+        if (jsonBody.Length > RelayProtocol.MaximumRequestBytes)
+        {
+            return RelayIntakeOutcome.Error(StatusCodes.Status413PayloadTooLarge, "Relay batch is too large.");
+        }
 
         JsonDocument document;
         try

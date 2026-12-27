@@ -1,0 +1,246 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Bower.Collector;
+using Bower.Collector.Relay;
+using Bower.Contracts;
+using Bower.Evidence;
+using Bower.Forwarding;
+using Bower.Persistence;
+
+namespace Bower.UnitTests;
+
+public sealed class RelayAndEvidenceClockAndBomHardeningTests
+{
+    private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task RelayListener_SpliceAsync_HonoursClockDrivenIdleAndLifetimeTimeouts()
+    {
+        // Idle timeout (10 s) driven by the injected clock.
+        MonotonicManualTimeProvider idleClock = new(TestEvents.Now);
+        await using (HangingStream first = new())
+        await using (HangingStream second = new())
+        {
+            Task splice = RelayListener.SpliceAsync(
+                first,
+                second,
+                idle: TimeSpan.FromSeconds(10),
+                lifetime: TimeSpan.FromSeconds(60),
+                Cancellation,
+                idleClock);
+
+            await Polling.UntilAsync(() => idleClock.ActiveTimers >= 2, Cancellation);
+            idleClock.Advance(TimeSpan.FromSeconds(9));
+            await Task.Delay(20, Cancellation);
+            Assert.False(splice.IsCompleted);
+
+            idleClock.Advance(TimeSpan.FromSeconds(2));
+            await splice.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+        }
+
+        // Lifetime timeout (15 s) driven by the injected clock.
+        MonotonicManualTimeProvider lifetimeClock = new(TestEvents.Now);
+        await using (HangingStream first = new())
+        await using (HangingStream second = new())
+        {
+            Task splice = RelayListener.SpliceAsync(
+                first,
+                second,
+                idle: TimeSpan.FromSeconds(120),
+                lifetime: TimeSpan.FromSeconds(15),
+                Cancellation,
+                lifetimeClock);
+
+            await Polling.UntilAsync(() => lifetimeClock.ActiveTimers >= 2, Cancellation);
+            lifetimeClock.Advance(TimeSpan.FromSeconds(14));
+            await Task.Delay(20, Cancellation);
+            Assert.False(splice.IsCompleted);
+
+            lifetimeClock.Advance(TimeSpan.FromSeconds(1));
+            await splice.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+        }
+    }
+
+    [Fact]
+    public async Task RelayIntake_AcceptsExactLimitBomBatchAndRejectsOneByteOver()
+    {
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(TestEvents.Now);
+        SqliteEventStore store = new(Path.Combine(directory.Path, "relay.db"), 32L * 1024 * 1024, clock);
+        await store.InitializeAsync(Cancellation);
+        CollectorSettings settings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "relay.db"),
+            PolicyDirectory = directory.Path,
+            CollectorId = "relay-01"
+        };
+        RelayIntake intake = new(store, settings, new RelayTelemetry(["edge-01"]), clock);
+
+        SecurityEventEnvelope envelope = TestEvents.AuthenticationFailure(TestEvents.Now, "relay-bom-1") with
+        {
+            Collector = new CollectorContext
+            {
+                Id = "edge-01",
+                Version = "1.0.0",
+                SourceAdapter = "http",
+                ConfigurationHash = "sha256:test",
+                ReceivedAt = TestEvents.Now
+            },
+            Security = new SecurityDecisionContext
+            {
+                Decision = DecisionAction.Accept,
+                PolicyId = "BWR-POL-AUTH-FAILURE",
+                PolicyVersion = "1.0.0",
+                PolicyHash = "sha256:test",
+                ValueScore = 90,
+                ClassificationReasons = ["policy-match"]
+            }
+        };
+        string payload = JsonSerializer.Serialize(envelope, BowerJson.Envelope);
+        string fingerprint = EventIdentity.Create(envelope);
+        string baseBatch = $$"""{"schemaVersion":1,"collectorId":"edge-01","events":[{"eventId":"relay-bom-1","fingerprint":"{{fingerprint}}","payload":{{payload}}}]}""";
+        byte[] baseBytes = Encoding.UTF8.GetBytes(baseBatch);
+        int padding = RelayProtocol.MaximumRequestBytes - baseBytes.Length;
+        Assert.True(padding > 0);
+
+        byte[] exactPayload = new byte[RelayProtocol.MaximumRequestBytes];
+        baseBytes.CopyTo(exactPayload, 0);
+        Array.Fill(exactPayload, (byte)' ', baseBytes.Length, padding);
+
+        byte[] bomExact = new byte[exactPayload.Length + 3];
+        bomExact[0] = 0xEF;
+        bomExact[1] = 0xBB;
+        bomExact[2] = 0xBF;
+        exactPayload.CopyTo(bomExact, 3);
+
+        RelayIntakeOutcome ok = await intake.AcceptAsync("edge-01", bomExact, Cancellation);
+        Assert.Equal(200, ok.StatusCode);
+        Assert.Equal(RelayEventStatuses.Accepted, Assert.Single(ok.Response!.Results).Status);
+
+        byte[] bomOver = new byte[bomExact.Length + 1];
+        bomExact.CopyTo(bomOver, 0);
+        bomOver[^1] = (byte)' ';
+        RelayIntakeOutcome overBom = await intake.AcceptAsync("edge-01", bomOver, Cancellation);
+        Assert.Equal(413, overBom.StatusCode);
+
+        byte[] plainOver = new byte[exactPayload.Length + 1];
+        exactPayload.CopyTo(plainOver, 0);
+        plainOver[^1] = (byte)' ';
+        RelayIntakeOutcome overPlain = await intake.AcceptAsync("edge-01", plainOver, Cancellation);
+        Assert.Equal(413, overPlain.StatusCode);
+    }
+
+    [Fact]
+    public async Task EvidenceRunnerAndClients_RejectSurrogateCollectorUrlAndUseClockTimeouts()
+    {
+        // EvidenceRunner rejects unpaired UTF-16 surrogates in CollectorUrl.
+        EvidenceRunner runner = new(new StubCanarySender(), query: null, arm: null, new FakeClock(TestEvents.Now));
+        await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri($"https://collector.example.test/{(char)0xD800}")
+        }, Cancellation));
+
+        // HttpCanarySender, LogAnalyticsQueryClient and ArmReader all honour the injected clock timeout.
+        await AssertClockTimeoutAsync((client, clock) =>
+            new HttpCanarySender(client, clock).SendAsync(
+                new Uri("https://collector.example.test/"),
+                "synthetic-token",
+                "{}",
+                Cancellation));
+
+        await AssertClockTimeoutAsync((client, clock) =>
+            new LogAnalyticsQueryClient(client, new StaticCredential("synthetic-token"), clock).QueryAsync(
+                "00000000-0000-0000-0000-000000000001",
+                "BowerSecurity_CL | take 1",
+                TimeSpan.FromHours(1),
+                Cancellation));
+
+        await AssertClockTimeoutAsync((client, clock) =>
+            new ArmReader(client, new StaticCredential("synthetic-token"), clock).GetAsync(
+                "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws",
+                "2025-07-01",
+                Cancellation));
+    }
+
+    private static async Task AssertClockTimeoutAsync(Func<HttpClient, TimeProvider, Task> invoke)
+    {
+        ManualTimeProvider clock = new(TestEvents.Now);
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using HttpClient client = new(new HangingHandler(entered))
+        {
+            Timeout = TimeSpan.FromSeconds(20)
+        };
+
+        Task pending = invoke(client, clock);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+        await Polling.UntilAsync(() => clock.ActiveTimers == 1, Cancellation);
+
+        clock.Advance(TimeSpan.FromSeconds(19));
+        await Task.Delay(20, Cancellation);
+        Assert.False(pending.IsCompleted);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        TaskCanceledException timeout = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            pending.WaitAsync(TimeSpan.FromSeconds(5), Cancellation));
+        Assert.IsType<TimeoutException>(timeout.InnerException);
+    }
+
+    private sealed class StubCanarySender : ICanarySender
+    {
+        public Task<(int Status, JsonObject? Body)> SendAsync(
+            Uri collector,
+            string? token,
+            string json,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<(int, JsonObject?)>((202, null));
+    }
+
+    private sealed class HangingHandler(TaskCompletionSource entered) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable.");
+        }
+    }
+
+    private sealed class HangingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) { }
+    }
+
+    private sealed class MonotonicManualTimeProvider(DateTimeOffset start) : TimeProvider
+    {
+        private readonly ManualTimeProvider inner = new(start);
+
+        public int ActiveTimers => inner.ActiveTimers;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => inner.GetUtcNow().UtcTicks;
+
+        public override DateTimeOffset GetUtcNow() => inner.GetUtcNow();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            inner.CreateTimer(callback, state, dueTime, period);
+
+        public void Advance(TimeSpan duration) => inner.Advance(duration);
+    }
+}

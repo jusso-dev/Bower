@@ -38,10 +38,11 @@ public static class VerifierCredential
 }
 
 /// <summary>Log Analytics query REST API (read-only).</summary>
-public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential credential) : ILogAnalyticsQuery
+public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential credential, TimeProvider? clock = null) : ILogAnalyticsQuery
 {
     private const int MaximumResponseBytes = 4 * 1024 * 1024;
     private static readonly string[] Scopes = ["https://api.loganalytics.io/.default"];
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
 
     // Duplicate keys fail the parse; MaxDepth is the reader default.
     private static readonly JsonDocumentOptions QueryDocumentOptions = new() { AllowDuplicateProperties = false, MaxDepth = 64 };
@@ -92,8 +93,8 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
         // destination state rather than repeatedly receiving a cached empty result.
         request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
         TimeSpan timeout = BoundedResponseReader.ResolveTimeout(http);
-        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        attemptCts.CancelAfter(timeout);
+        using CancellationTokenSource timeoutCts = new(timeout, clock);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         try
         {
             using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
@@ -108,7 +109,7 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
             string? body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, attemptCts.Token);
             return body is null ? Invalid : Parse(body);
         }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && attemptCts.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
         {
             throw BoundedResponseReader.CreateTimeoutException(timeout, exception);
         }
@@ -248,12 +249,13 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
 }
 
 /// <summary>Azure Resource Manager GET (read-only).</summary>
-public sealed class ArmReader(HttpClient http, TokenCredential credential) : IArmReader
+public sealed class ArmReader(HttpClient http, TokenCredential credential, TimeProvider? clock = null) : IArmReader
 {
     private const int MaximumResponseBytes = 4 * 1024 * 1024;
     private const int MaximumErrorDrainBytes = 64 * 1024;
     private static readonly string[] Scopes = ["https://management.azure.com/.default"];
     private static readonly JsonDocumentOptions ArmDocumentOptions = new() { AllowDuplicateProperties = false, MaxDepth = 64 };
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
 
     public async Task<JsonObject?> GetAsync(string resourceId, string apiVersion, CancellationToken cancellationToken)
     {
@@ -285,8 +287,8 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
             new Uri($"https://management.azure.com{resourceId}?api-version={Uri.EscapeDataString(apiVersion)}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
         TimeSpan timeout = BoundedResponseReader.ResolveTimeout(http);
-        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        attemptCts.CancelAfter(timeout);
+        using CancellationTokenSource timeoutCts = new(timeout, clock);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         string? body;
         try
         {
@@ -299,7 +301,7 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
 
             body = await BoundedResponseReader.ReadStringAsync(response.Content, MaximumResponseBytes, attemptCts.Token);
         }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && attemptCts.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
         {
             throw BoundedResponseReader.CreateTimeoutException(timeout, exception);
         }

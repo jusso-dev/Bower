@@ -42,9 +42,10 @@ public interface ICanarySender
     Task<(int Status, JsonObject? Body)> SendAsync(Uri collector, string? token, string json, CancellationToken cancellationToken);
 }
 
-public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserProbeSender
+public sealed class HttpCanarySender(HttpClient http, TimeProvider? clock = null) : ICanarySender, IParserProbeSender
 {
     private const int MaximumResponseBytes = 1024 * 1024;
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
     private static readonly JsonDocumentOptions CollectorResponseJsonOptions = new()
     {
         AllowDuplicateProperties = false,
@@ -102,8 +103,8 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
         }
 
         TimeSpan timeout = BoundedResponseReader.ResolveTimeout(http);
-        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        attemptCts.CancelAfter(timeout);
+        using CancellationTokenSource timeoutCts = new(timeout, clock);
+        using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         try
         {
             using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
@@ -128,7 +129,7 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
 
             return ((int)response.StatusCode, body);
         }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && attemptCts.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
         {
             throw BoundedResponseReader.CreateTimeoutException(timeout, exception);
         }
@@ -181,6 +182,7 @@ public sealed partial class EvidenceRunner(
         ArgumentNullException.ThrowIfNull(options);
         if (options.CollectorUrl is null
             || BoundedResponseReader.ContainsControlCharacter(options.CollectorUrl.OriginalString)
+            || BoundedResponseReader.ContainsUnpairedSurrogate(options.CollectorUrl.OriginalString)
             || !options.CollectorUrl.IsAbsoluteUri
             || options.CollectorUrl.Scheme is not ("http" or "https")
             || string.IsNullOrWhiteSpace(options.CollectorUrl.Host)

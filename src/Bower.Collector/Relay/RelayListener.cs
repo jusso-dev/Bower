@@ -50,8 +50,9 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
     private readonly SemaphoreSlim batchSlots = new(MaximumConcurrentBatches, MaximumConcurrentBatches);
     private readonly ConcurrentDictionary<string, int> tunnelsByDownstream = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource stopping = new();
+    private readonly Lock disposeGate = new();
+    private Task? disposeTask;
     private int tunnels;
-    private int disposed;
     private WebApplication? app;
 
     public RelayListener(
@@ -92,7 +93,7 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.AddServerHeader = false;
-            options.Limits.MaxRequestBodySize = RelayProtocol.MaximumRequestBytes;
+            options.Limits.MaxRequestBodySize = RelayProtocol.MaximumRequestBytes + 3;
             options.Limits.MaxConcurrentConnections = 512;
             options.Limits.MaxConcurrentUpgradedConnections = MaximumTunnels;
             options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
@@ -162,23 +163,35 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        Task pending;
+        lock (disposeGate)
         {
-            return;
+            disposeTask ??= DisposeCoreAsync();
+            pending = disposeTask;
         }
 
-        await stopping.CancelAsync();
-        if (app is not null)
-        {
-            await app.DisposeAsync();
-            app = null;
-        }
+        return new ValueTask(pending);
+    }
 
-        certificate.Dispose();
-        // batchSlots is not disposed: a request still running after a forced shutdown releases it.
-        stopping.Dispose();
+    private async Task DisposeCoreAsync()
+    {
+        try
+        {
+            await stopping.CancelAsync();
+            if (app is not null)
+            {
+                await app.DisposeAsync();
+                app = null;
+            }
+        }
+        finally
+        {
+            certificate.Dispose();
+            // batchSlots is not disposed: a request still running after a forced shutdown releases it.
+            stopping.Dispose();
+        }
     }
 
     private string? Identify(HttpContext context) =>
@@ -210,14 +223,14 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         try
         {
             byte[]? body;
-            using (CancellationTokenSource readTimeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted))
+            using (CancellationTokenSource readTimer = new(BatchReadTimeout, clock))
+            using (CancellationTokenSource readTimeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, readTimer.Token))
             {
-                readTimeout.CancelAfter(BatchReadTimeout);
                 try
                 {
                     body = await HttpGuardHelpers.ReadBoundedAsync(
                         context.Request.Body,
-                        RelayProtocol.MaximumRequestBytes,
+                        RelayProtocol.MaximumRequestBytes + 3,
                         readTimeout.Token);
                 }
                 catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)
@@ -225,7 +238,7 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
                     await WriteErrorAsync(context, exception.StatusCode, "Relay batch could not be read.");
                     return;
                 }
-                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested && readTimeout.IsCancellationRequested)
+                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested && readTimer.IsCancellationRequested)
                 {
                     await WriteErrorAsync(context, StatusCodes.Status408RequestTimeout, "Relay batch request body timed out.");
                     return;
@@ -324,7 +337,7 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
             telemetry.RecordTunnelOpened();
             try
             {
-                await SpliceAsync(client, server, TunnelIdleTimeout, TunnelLifetime, stopping.Token);
+                await SpliceAsync(client, server, TunnelIdleTimeout, TunnelLifetime, stopping.Token, clock);
             }
             finally
             {
@@ -340,8 +353,8 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
     private async Task<Socket?> ConnectAsync(Uri management, CancellationToken cancellationToken)
     {
         Socket socket = new(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stopping.Token);
-        timeout.CancelAfter(TunnelConnectTimeout);
+        using CancellationTokenSource connectTimer = new(TunnelConnectTimeout, clock);
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stopping.Token, connectTimer.Token);
         try
         {
             await socket.ConnectAsync(RelayCertificates.ConnectHost(management), management.Port, timeout.Token);
@@ -399,14 +412,16 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         Stream second,
         TimeSpan idle,
         TimeSpan lifetime,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null)
     {
-        using CancellationTokenSource done = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        done.CancelAfter(lifetime);
-        Activity activity = new();
+        TimeProvider time = clock ?? TimeProvider.System;
+        using CancellationTokenSource lifetimeTimer = new(lifetime, time);
+        using CancellationTokenSource done = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetimeTimer.Token);
+        Activity activity = new(time);
         Task forward = PumpAsync(first, second, activity, done.Token);
         Task backward = PumpAsync(second, first, activity, done.Token);
-        Task watchdog = WatchAsync(activity, idle, done.Token);
+        Task watchdog = WatchAsync(activity, idle, time, done.Token);
         await Task.WhenAny(forward, backward, watchdog);
         await done.CancelAsync();
         await Task.WhenAll(forward, backward, watchdog).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -434,14 +449,14 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
             }
         }
 
-        static async Task WatchAsync(Activity activity, TimeSpan idle, CancellationToken token)
+        static async Task WatchAsync(Activity activity, TimeSpan idle, TimeProvider time, CancellationToken token)
         {
             TimeSpan tick = TimeSpan.FromMilliseconds(Math.Clamp(idle.TotalMilliseconds / 4, 10, 5_000));
             try
             {
                 while (activity.IdleFor < idle)
                 {
-                    await Task.Delay(tick, token);
+                    await Task.Delay(tick, time, token);
                 }
             }
             catch (OperationCanceledException)
@@ -456,13 +471,13 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         return context.Response.WriteAsJsonAsync(new ErrorResponse(message), CollectorJsonContext.Default.ErrorResponse);
     }
 
-    private sealed class Activity
+    private sealed class Activity(TimeProvider clock)
     {
-        private long last = Environment.TickCount64;
+        private long last = clock.GetTimestamp();
 
-        public TimeSpan IdleFor => TimeSpan.FromMilliseconds(Environment.TickCount64 - Volatile.Read(ref last));
+        public TimeSpan IdleFor => clock.GetElapsedTime(Volatile.Read(ref last));
 
-        public void Touch() => Volatile.Write(ref last, Environment.TickCount64);
+        public void Touch() => Volatile.Write(ref last, clock.GetTimestamp());
     }
 
     [LoggerMessage(EventId = 1450, Level = LogLevel.Information,
