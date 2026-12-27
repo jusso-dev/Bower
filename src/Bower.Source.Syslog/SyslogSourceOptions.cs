@@ -189,6 +189,8 @@ public static class SyslogSourceConfigurationLoader
         }
     }
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private static string ReadBoundedUtf8(string path, int maximumBytes)
     {
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -211,7 +213,14 @@ public static class SyslogSourceConfigurationLoader
             span = span[3..];
         }
 
-        return Encoding.UTF8.GetString(span);
+        try
+        {
+            return StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("Syslog source configuration file must be valid UTF-8.", exception);
+        }
     }
 
     public static SyslogSourceConfiguration Parse(string json)
@@ -232,7 +241,7 @@ public static class SyslogSourceConfigurationLoader
         {
             configuration = JsonSerializer.Deserialize(json, SyslogJsonContext.Default.SyslogSourceConfiguration);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidDataException($"Syslog source configuration is invalid: {exception.Message}", exception);
         }
@@ -299,10 +308,12 @@ public static class SyslogSourceConfigurationLoader
             || (listener.Tls is { } tls
                 && (string.IsNullOrWhiteSpace(tls.CertificateFile)
                     || string.IsNullOrWhiteSpace(tls.PrivateKeyFile)
+                    || tls.CertificateFile.Length > 1_024
+                    || tls.PrivateKeyFile.Length > 1_024
                     || tls.CertificateFile.Any(char.IsControl)
                     || tls.PrivateKeyFile.Any(char.IsControl)
-                    || (tls.ClientCertificateAuthorityFile is { } caFile && caFile.Any(char.IsControl))
-                    || (tls.ClientCertificateRevocationListFile is { } crlFile && crlFile.Any(char.IsControl)))))
+                    || (tls.ClientCertificateAuthorityFile is { } caFile && (caFile.Length > 1_024 || caFile.Any(char.IsControl)))
+                    || (tls.ClientCertificateRevocationListFile is { } crlFile && (crlFile.Length > 1_024 || crlFile.Any(char.IsControl))))))
         {
             throw Invalid(id, "tls settings are required for protocol tls, optional for relp and not allowed otherwise.");
         }
@@ -358,7 +369,7 @@ public static class SyslogSourceConfigurationLoader
         List<SyslogRoute> routes = [];
         foreach (SyslogRoute route in listener.Routes)
         {
-            if (route is null || string.IsNullOrWhiteSpace(route.Pack) || route.Pack.Any(char.IsControl) || route.Parser < 0)
+            if (route is null || string.IsNullOrWhiteSpace(route.Pack) || route.Pack.Length > 64 || route.Pack.Any(char.IsControl) || route.Parser < 0)
             {
                 throw Invalid(id, "each route needs a pack id and a parser index of 0 or more.");
             }

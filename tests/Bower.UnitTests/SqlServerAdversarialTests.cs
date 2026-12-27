@@ -116,4 +116,17 @@ public sealed partial class SqlServerSourceAdapterTests
         Assert.Null(badKeyword.InnerException);
         Assert.DoesNotContain(syntheticSecret, badKeyword.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void CursorDeserialization_RejectsDuplicateKeysQuotedNumbersBomOnlyAndUnpairedSurrogates()
+    {
+        SqlServerSourceAdapter adapter = new(ValidOptions(), new NoCursorStore());
+        Assert.Throws<InvalidSourceCursorException>(() =>
+            adapter.DeserializeCursor("""{"schemaVersion":3,"schemaVersion":3,"kind":0,"sequence":1,"eventTime":"2026-01-01T00:00:00Z"}"""));
+        Assert.Throws<InvalidSourceCursorException>(() =>
+            adapter.DeserializeCursor("""{"schemaVersion":"3","kind":0,"sequence":1,"eventTime":"2026-01-01T00:00:00Z"}"""));
+        Assert.Throws<InvalidSourceCursorException>(() => adapter.DeserializeCursor("\uFEFF   "));
+        Assert.Throws<InvalidSourceCursorException>(() =>
+            adapter.DeserializeCursor("{\"schemaVersion\":3,\"kind\":0,\"sequence\":1,\"eventTime\":\"\uD800\"}"));
+    }
 }

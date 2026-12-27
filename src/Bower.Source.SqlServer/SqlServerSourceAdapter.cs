@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Bower.Abstractions;
 using Microsoft.EntityFrameworkCore;
 
@@ -37,6 +38,8 @@ public sealed class SqlServerSourceAdapter
     private static readonly JsonSerializerOptions CursorJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        NumberHandling = JsonNumberHandling.Strict,
+        AllowDuplicateProperties = false,
         MaxDepth = 8
     };
 
@@ -311,6 +314,10 @@ public sealed class SqlServerSourceAdapter
             if (value[0] == '\uFEFF')
             {
                 value = value[1..];
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    throw new JsonException("Cursor payload is empty.");
+                }
             }
 
             SqlServerSourceCursor cursor =
@@ -348,7 +355,7 @@ public sealed class SqlServerSourceAdapter
 
             return cursor;
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidSourceCursorException(options.SourceId, exception);
         }

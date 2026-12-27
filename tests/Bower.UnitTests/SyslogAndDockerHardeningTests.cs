@@ -300,4 +300,57 @@ public sealed class SyslogAndDockerHardeningTests
         Assert.NotNull(parsed);
         Assert.Equal(9999, parsed!.Timestamp!.Value.Year);
     }
+
+    [Fact]
+    public void SyslogAndDocker_HardenStrictUtf8SurrogatesPathAndPackBoundsAndCursorDuplicates()
+    {
+        using SqliteTemporaryDirectory temp = new();
+        string badUtf8 = Path.Combine(temp.Path, "syslog-bad-utf8.json");
+        File.WriteAllBytes(badUtf8, [0xFF, 0xFE, 0xFD]);
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.LoadFile(badUtf8));
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse("{\"apiVersion\":\"\uD800\"}"));
+
+        string longPackSyslog = $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SyslogSource",
+              "listeners": [
+                {
+                  "id": "fw-1",
+                  "protocol": "tcp",
+                  "port": 0,
+                  "allowedSenders": ["127.0.0.1"],
+                  "routes": [{ "pack": "{{new string('p', 65)}}", "parser": 0 }]
+                }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(longPackSyslog));
+
+        string longTlsSyslog = $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SyslogSource",
+              "listeners": [
+                {
+                  "id": "fw-tls",
+                  "protocol": "tls",
+                  "port": 0,
+                  "allowedSenders": ["127.0.0.1"],
+                  "tls": { "certificateFile": "{{new string('a', 1025)}}", "privateKeyFile": "/etc/bower/key.pem" },
+                  "routes": [{ "pack": "linux-syslog-security", "parser": 0 }]
+                }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(longTlsSyslog));
+
+        // DockerLogCursor accepts UTF-8 BOM and rejects duplicate keys, quoted numbers, and unpaired surrogates.
+        DockerLogCursor valid = new(DockerLogCursor.CurrentSchemaVersion, string.Empty, 0);
+        Assert.NotNull(DockerLogCursor.Deserialize("\uFEFF" + valid.Serialize()));
+        Assert.Null(DockerLogCursor.Deserialize("\uFEFF   "));
+        Assert.Null(DockerLogCursor.Deserialize("""{"schemaVersion":1,"schemaVersion":1,"fingerprint":"","offset":0}"""));
+        Assert.Null(DockerLogCursor.Deserialize("""{"schemaVersion":"1","fingerprint":"","offset":0}"""));
+        Assert.Null(DockerLogCursor.Deserialize("{\"schemaVersion\":1,\"fingerprint\":\"\uD800\",\"offset\":0}"));
+    }
 }

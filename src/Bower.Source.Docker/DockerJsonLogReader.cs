@@ -36,12 +36,21 @@ public sealed record DockerLogCursor(
             return null;
         }
 
+        if (value[0] == '\uFEFF')
+        {
+            value = value[1..];
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+        }
+
         try
         {
             DockerLogCursor? cursor = JsonSerializer.Deserialize(value, DockerCursorJsonContext.Default.DockerLogCursor);
             return cursor is { SchemaVersion: CurrentSchemaVersion, Offset: >= 0, Fingerprint: not null } ? cursor : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }
@@ -49,7 +58,10 @@ public sealed record DockerLogCursor(
 }
 
 /// <summary>Cursor JSON: camelCase, otherwise default options (source generated).</summary>
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    NumberHandling = JsonNumberHandling.Strict,
+    AllowDuplicateProperties = false)]
 [JsonSerializable(typeof(DockerLogCursor))]
 internal sealed partial class DockerCursorJsonContext : JsonSerializerContext;
 
