@@ -438,6 +438,25 @@ describe("Setup page", () => {
       expect(workspaceInput.disabled).toBe(false);
       expect(tableInput.disabled).toBe(false);
     });
+    expect(workspaceInput.getAttribute("aria-invalid")).toBe("true");
+    expect(workspaceInput.getAttribute("aria-describedby")).toBe(
+      "setup-workspace-id-help setup-destination-error"
+    );
+  });
+
+  it("omits arrival latency when latencySeconds is non-finite", async () => {
+    stubSetup([
+      {
+        ...baseStatus,
+        steps: steps({}),
+        latestRun: { ...finishedRun, latencySeconds: Number.NaN }
+      }
+    ]);
+    renderSetup("/setup?step=proof");
+
+    const step = await screen.findByRole("region", { name: "See proof it arrived" });
+    expect(within(step).getAllByText("Verified in Sentinel").length).toBeGreaterThan(0);
+    expect(within(step).queryByText(/Time to arrive/i)).toBeNull();
   });
 });
 

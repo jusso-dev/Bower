@@ -38,7 +38,7 @@ export function PacksPage() {
   }, []);
 
   async function refreshAll() {
-    if (refreshInFlight.current) {
+    if (refreshInFlight.current || gallery.loading || requests.loading) {
       return;
     }
     refreshInFlight.current = true;

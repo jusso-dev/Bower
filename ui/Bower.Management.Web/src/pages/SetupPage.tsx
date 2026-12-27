@@ -344,9 +344,9 @@ function useAction(onChanged: () => Promise<unknown>) {
   return { busy, error, setError, run };
 }
 
-function ActionError({ error }: { error: string | null }) {
+function ActionError({ id, error }: { id?: string; error: string | null }) {
   return error ? (
-    <div className="alert alert--danger" role="alert">
+    <div id={id} className="alert alert--danger" role="alert">
       {error}
     </div>
   ) : null;
@@ -465,7 +465,7 @@ function DestinationBody({
             }
           }}
         >
-          <ActionError error={save.error} />
+          <ActionError id="setup-destination-error" error={save.error} />
           <label htmlFor="setup-workspace-id">Workspace ID</label>
           <input
             id="setup-workspace-id"
@@ -476,7 +476,10 @@ function DestinationBody({
             autoComplete="off"
             spellCheck={false}
             defaultValue={destination?.workspaceId ?? ""}
-            aria-describedby="setup-workspace-id-help"
+            aria-invalid={save.error ? true : undefined}
+            aria-describedby={
+              save.error ? "setup-workspace-id-help setup-destination-error" : "setup-workspace-id-help"
+            }
           />
           <p className="form-help" id="setup-workspace-id-help">
             Required. A GUID on the workspace's Overview page in the Azure portal.
@@ -760,7 +763,7 @@ function ProofBody({ run }: { run: SetupCanaryRun | null }) {
         <Detail label="Workspace and table">
           {run.workspaceId} · {run.table}
         </Detail>
-        {run.mode === "verified" && run.latencySeconds !== null && (
+        {run.mode === "verified" && typeof run.latencySeconds === "number" && Number.isFinite(run.latencySeconds) && (
           <Detail label="Time to arrive">{run.latencySeconds} seconds</Detail>
         )}
         {run.completedAt && <Detail label="Finished">{formatDate(run.completedAt)}</Detail>}

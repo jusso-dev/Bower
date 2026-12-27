@@ -373,6 +373,14 @@ function ClearAssignmentForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const clearInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   if (!assigned.length) {
     return null;
@@ -397,15 +405,21 @@ function ClearAssignmentForm({
         `/api/collectors/${encodeURIComponent(target.id)}/privacy-profile/clear`,
         { method: "POST", body: JSON.stringify({ reason: trimmed }) }
       );
-      setReason("");
-      onChanged(
-        `Cleared the privacy profile assignment on ${target.machineName}. It returns to the built-in default privacy profile on its next sync and restart.`
-      );
+      if (mounted.current) {
+        setReason("");
+        onChanged(
+          `Cleared the privacy profile assignment on ${target.machineName}. It returns to the built-in default privacy profile on its next sync and restart.`
+        );
+      }
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Clearing failed.");
+      if (mounted.current) {
+        setError(requestError instanceof Error ? requestError.message : "Clearing failed.");
+      }
     } finally {
       clearInFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -417,7 +431,7 @@ function ClearAssignmentForm({
     >
       <h3 id="privacy-clear-title">Clear assignment</h3>
       {error && (
-        <div className="alert alert--danger" role="alert">
+        <div id="privacy-clear-error" className="alert alert--danger" role="alert">
           {error}
         </div>
       )}
@@ -441,9 +455,16 @@ function ClearAssignmentForm({
         value={reason}
         maxLength={500}
         required
-        aria-describedby="privacy-clear-help"
+        disabled={busy}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? "privacy-clear-help privacy-clear-error" : "privacy-clear-help"}
         placeholder="Example: roll back employee-id masking per incident BWR-214"
-        onChange={(event) => setReason(event.target.value)}
+        onChange={(event) => {
+          setReason(event.target.value);
+          if (error) {
+            setError(null);
+          }
+        }}
       />
       <span className="approval-help" id="privacy-clear-help">
         Required. The collector returns to the built-in default privacy profile, not its

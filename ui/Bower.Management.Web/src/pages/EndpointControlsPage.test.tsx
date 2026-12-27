@@ -413,4 +413,79 @@ describe("EndpointControlsPage", () => {
     resolveRevoke(json({ id: "scope-1", status: "Revoked" }));
     await Promise.resolve();
   });
+
+  it("hides write forms for viewers and limits non-admin operators to operator-allowed bulk commands", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/access/me")) {
+          return json({
+            objectId: "viewer-1",
+            displayName: "Viewer",
+            roles: ["Bower.Viewer"],
+            developmentAuthentication: false
+          });
+        }
+        return json([]);
+      })
+    );
+
+    const viewer = render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <EndpointControlsPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText(/Viewing only\..*request a producer scope/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Request scope" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Collector endpoint & AMA config" }));
+    expect(screen.getByText(/Viewing only\..*propose collector endpoint configuration/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Propose config" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Fleet bulk actions" }));
+    expect(screen.getByText(/Viewing only\..*run fleet bulk commands/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Run bulk command" })).toBeNull();
+    viewer.unmount();
+
+    const operatorFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/access/me")) {
+        return json({
+          objectId: "op-1",
+          displayName: "Operator",
+          roles: ["Bower.Operator"],
+          developmentAuthentication: false
+        });
+      }
+      if (url.includes("/api/fleet/bulk/command")) {
+        return json({ action: "run-canary", matched: 1, succeeded: 1, skipped: 0, results: [] });
+      }
+      return json([]);
+    });
+    vi.stubGlobal("fetch", operatorFetch);
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <EndpointControlsPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Fleet bulk actions" }));
+    await waitFor(() => {
+      const select = screen.getByLabelText("Bulk command") as HTMLSelectElement;
+      expect(select.value).toBe("run-canary");
+      expect([...select.options].map((option) => option.value)).toEqual(["run-canary", "fetch-bundle"]);
+    });
+    expect(screen.queryByRole("button", { name: "Assign policy" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Assign privacy profile" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Run bulk command" }));
+    expect(await screen.findByText("Issued bulk command 'run-canary' to production.")).toBeTruthy();
+  });
 });

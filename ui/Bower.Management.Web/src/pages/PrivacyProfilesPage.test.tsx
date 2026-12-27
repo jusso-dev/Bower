@@ -773,6 +773,52 @@ describe("Privacy profiles page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
     expect(await screen.findByRole("button", { name: "Edit with forms" })).toBeTruthy();
   });
+
+  it("wires inline validation, disables input while clearing, and guards unmount in ClearAssignmentForm", async () => {
+    let resolveClear!: (response: Response) => void;
+    stubApi({
+      roles: ["Bower.Administrator"],
+      handler: (path, init) => {
+        if (path.endsWith("/privacy-profile/clear") && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveClear = resolve;
+          }) as unknown as Response;
+        }
+        return undefined;
+      }
+    });
+
+    const view = render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/privacy-profiles"]}>
+          <PrivacyProfilesPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    const reasonInput = (await screen.findByLabelText("Clear reason")) as HTMLTextAreaElement;
+    fireEvent.change(reasonInput, { target: { value: "   " } });
+    fireEvent.submit(reasonInput.closest("form")!);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.id).toBe("privacy-clear-error");
+    expect(reasonInput.getAttribute("aria-invalid")).toBe("true");
+    expect(reasonInput.getAttribute("aria-describedby")).toBe("privacy-clear-help privacy-clear-error");
+
+    fireEvent.change(reasonInput, { target: { value: "Rollback incident BWR-300" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(reasonInput.getAttribute("aria-invalid")).toBeNull();
+
+    fireEvent.submit(reasonInput.closest("form")!);
+    await waitFor(() => {
+      expect(resolveClear).toBeTypeOf("function");
+      expect(reasonInput.disabled).toBe(true);
+    });
+
+    view.unmount();
+    resolveClear(json(collectors[0]));
+    await Promise.resolve();
+  });
 });
 
 function renderApp(path: string) {

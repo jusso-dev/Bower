@@ -1,3 +1,4 @@
+import { KeyRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import { Page, ResourceState } from "../components/ui";
@@ -15,20 +16,25 @@ import type {
 type ControlTab = "scopes" | "configs" | "bulk";
 
 const BULK_COMMANDS = [
-  { value: "pause-intake", label: "Pause intake (admin)" },
-  { value: "resume-intake", label: "Resume intake (admin)" },
-  { value: "drain-queue", label: "Drain queue (admin)" },
-  { value: "replay-dead-letters", label: "Replay dead letters (admin)" },
-  { value: "run-canary", label: "Run canary" },
-  { value: "fetch-bundle", label: "Fetch privacy bundle" },
-  { value: "reload", label: "Reload collector (admin)" },
-  { value: "rotate-credential", label: "Rotate credential (admin)" }
+  { value: "pause-intake", label: "Pause intake (admin)", adminOnly: true },
+  { value: "resume-intake", label: "Resume intake (admin)", adminOnly: true },
+  { value: "drain-queue", label: "Drain queue (admin)", adminOnly: true },
+  { value: "replay-dead-letters", label: "Replay dead letters (admin)", adminOnly: true },
+  { value: "run-canary", label: "Run canary", adminOnly: false },
+  { value: "fetch-bundle", label: "Fetch privacy bundle", adminOnly: false },
+  { value: "reload", label: "Reload collector (admin)", adminOnly: true },
+  { value: "rotate-credential", label: "Rotate credential (admin)", adminOnly: true }
 ];
 
 export function EndpointControlsPage() {
   const api = useApi();
   const access = useAccess();
-  const { canApprove, canAdminister } = access;
+  const { canOperate, canApprove, canAdminister } = access;
+  const isViewerOnly = Boolean(access.data && !canOperate);
+  const isNonAdmin = Boolean(access.data && !canAdminister);
+  const availableBulkCommands = isNonAdmin
+    ? BULK_COMMANDS.filter((cmd) => !cmd.adminOnly)
+    : BULK_COMMANDS;
   const [tab, setTab] = useState<ControlTab>("scopes");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -63,6 +69,9 @@ export function EndpointControlsPage() {
   // Fleet bulk actions
   const [bulkEnv, setBulkEnv] = useState("production");
   const [bulkCommand, setBulkCommand] = useState("pause-intake");
+  const effectiveBulkCommand = availableBulkCommands.some((cmd) => cmd.value === bulkCommand)
+    ? bulkCommand
+    : (availableBulkCommands[0]?.value ?? "run-canary");
   const [bulkPolicyHash, setBulkPolicyHash] = useState("");
   const [bulkProfileVersionId, setBulkProfileVersionId] = useState("");
   const [bulkMaxCollectors, setBulkMaxCollectors] = useState("100");
@@ -250,6 +259,15 @@ export function EndpointControlsPage() {
             Propose an exact application identity tuple. A second reviewer with Approver or
             Administrator role must approve before collectors pull the signed scope list.
           </p>
+          {isViewerOnly ? (
+            <div className="permission-note">
+              <KeyRound aria-hidden="true" />
+              <p>
+                Viewing only. An Entra assignment for <code>Bower.Operator</code> or higher is
+                required to request a producer scope.
+              </p>
+            </div>
+          ) : (
           <form
             className="parser-form"
             onSubmit={(event) => {
@@ -283,7 +301,7 @@ export function EndpointControlsPage() {
                 }
                 setScopeApp("");
                 setScopeReason("");
-                void scopes.reload();
+                await scopes.revalidate();
               }, "Producer scope request submitted for approval.");
             }}
           >
@@ -333,6 +351,7 @@ export function EndpointControlsPage() {
               {busy ? "Submitting…" : "Request scope"}
             </button>
           </form>
+          )}
 
           <h3 className="section-gap">Scope requests & active grants</h3>
           {(canApprove || canAdminister) && (
@@ -405,7 +424,7 @@ export function EndpointControlsPage() {
                                         return;
                                       }
                                       setScopeDecisionReason("");
-                                      void scopes.reload();
+                                      await scopes.revalidate();
                                     }, `Approved scope for ${item.applicationName}.`);
                                   }}
                                 >
@@ -433,7 +452,7 @@ export function EndpointControlsPage() {
                                         return;
                                       }
                                       setScopeDecisionReason("");
-                                      void scopes.reload();
+                                      await scopes.revalidate();
                                     }, `Rejected scope for ${item.applicationName}.`);
                                   }}
                                 >
@@ -464,7 +483,7 @@ export function EndpointControlsPage() {
                                       return;
                                     }
                                     setScopeDecisionReason("");
-                                    void scopes.reload();
+                                    await scopes.revalidate();
                                   }, `Revoked scope for ${item.applicationName}.`);
                                 }}
                               >
@@ -536,6 +555,15 @@ export function EndpointControlsPage() {
           className="sheet sheet-body section-gap"
         >
           <h2>Propose collector endpoint & AMA output configuration</h2>
+          {isViewerOnly ? (
+            <div className="permission-note">
+              <KeyRound aria-hidden="true" />
+              <p>
+                Viewing only. An Entra assignment for <code>Bower.Operator</code> or higher is
+                required to propose collector endpoint configuration.
+              </p>
+            </div>
+          ) : (
           <form
             className="parser-form"
             onSubmit={(event) => {
@@ -578,7 +606,7 @@ export function EndpointControlsPage() {
                   return;
                 }
                 setCfgReason("");
-                void configs.reload();
+                await configs.revalidate();
               }, "Endpoint configuration submitted for four-eyes approval.");
             }}
           >
@@ -625,6 +653,8 @@ export function EndpointControlsPage() {
                     min={1024}
                     max={65507}
                     disabled={busy}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? "endpoint-controls-error" : undefined}
                     value={cfgMaxBytes}
                     onChange={(e) => { setCfgMaxBytes(e.target.value); clearErrorIfPresent(); }}
                   />
@@ -638,6 +668,8 @@ export function EndpointControlsPage() {
                 min={1}
                 max={100000}
                 disabled={busy}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "endpoint-controls-error" : undefined}
                 value={cfgRate}
                 onChange={(e) => { setCfgRate(e.target.value); clearErrorIfPresent(); }}
               />
@@ -666,6 +698,7 @@ export function EndpointControlsPage() {
               {busy ? "Submitting…" : "Propose config"}
             </button>
           </form>
+          )}
 
           <h3 className="section-gap">Endpoint configuration history</h3>
           {canApprove && (
@@ -734,7 +767,7 @@ export function EndpointControlsPage() {
                                       return;
                                     }
                                     setCfgDecisionReason("");
-                                    void configs.reload();
+                                    await configs.revalidate();
                                   }, `Approved endpoint config ${item.id}.`);
                                 }}
                               >
@@ -762,7 +795,7 @@ export function EndpointControlsPage() {
                                       return;
                                     }
                                     setCfgDecisionReason("");
-                                    void configs.reload();
+                                    await configs.revalidate();
                                   }, `Rejected endpoint config ${item.id}.`);
                                 }}
                               >
@@ -819,6 +852,17 @@ export function EndpointControlsPage() {
           className="sheet sheet-body section-gap"
         >
           <h2>Fleet & environment bulk controls</h2>
+          {isViewerOnly ? (
+            <div className="permission-note">
+              <KeyRound aria-hidden="true" />
+              <p>
+                Viewing only. An Entra assignment for <code>Bower.Operator</code> or higher is
+                required to run fleet bulk commands, and <code>Bower.Administrator</code> is
+                required for bulk policy or privacy profile rollouts.
+              </p>
+            </div>
+          ) : (
+            <>
           <div className="parser-form">
             <label>
               Target environment
@@ -831,6 +875,8 @@ export function EndpointControlsPage() {
                 min={1}
                 max={100}
                 disabled={busy}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "endpoint-controls-error" : undefined}
                 value={bulkMaxCollectors}
                 onChange={(e) => { setBulkMaxCollectors(e.target.value); clearErrorIfPresent(); }}
               />
@@ -853,10 +899,10 @@ export function EndpointControlsPage() {
             <select
               aria-label="Bulk command"
               disabled={busy}
-              value={bulkCommand}
+              value={effectiveBulkCommand}
               onChange={(e) => { setBulkCommand(e.target.value); clearErrorIfPresent(); }}
             >
-              {BULK_COMMANDS.map((cmd) => (
+              {availableBulkCommands.map((cmd) => (
                 <option key={cmd.value} value={cmd.value}>
                   {cmd.label}
                 </option>
@@ -880,21 +926,22 @@ export function EndpointControlsPage() {
                   showValidationError("Max collectors must be a whole number between 1 and 100.");
                   return;
                 }
+                const commandToRun = effectiveBulkCommand;
                 void runAction(async () => {
                   const res = await api<FleetBulkActionResult>("/api/fleet/bulk/command", {
                     method: "POST",
                     body: JSON.stringify({
                       environment: env,
-                      command: bulkCommand,
+                      command: commandToRun,
                       maxCollectors,
-                      reason: bulkReason.trim() || `Bulk ${bulkCommand}`
+                      reason: bulkReason.trim() || `Bulk ${commandToRun}`
                     })
                   });
                   if (!mounted.current) {
                     return;
                   }
                   setBulkResult(res);
-                }, `Issued bulk command '${bulkCommand}' to ${env}.`);
+                }, `Issued bulk command '${commandToRun}' to ${env}.`);
               }}
             >
               Run bulk command
@@ -902,10 +949,21 @@ export function EndpointControlsPage() {
           </div>
 
           <h3 className="section-gap">2. Assign policy hash across environment</h3>
+          {isNonAdmin ? (
+            <div className="permission-note">
+              <KeyRound aria-hidden="true" />
+              <p>
+                An Entra assignment for <code>Bower.Administrator</code> is required to assign a
+                policy hash across an environment.
+              </p>
+            </div>
+          ) : (
           <div className="button-row">
             <input
               aria-label="Bulk policy hash"
               disabled={busy}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "endpoint-controls-error" : undefined}
               value={bulkPolicyHash}
               onChange={(e) => { setBulkPolicyHash(e.target.value); clearErrorIfPresent(); }}
               placeholder="sha256:..."
@@ -953,12 +1011,24 @@ export function EndpointControlsPage() {
               Assign policy
             </button>
           </div>
+          )}
 
           <h3 className="section-gap">3. Assign privacy profile version across environment</h3>
+          {isNonAdmin ? (
+            <div className="permission-note">
+              <KeyRound aria-hidden="true" />
+              <p>
+                An Entra assignment for <code>Bower.Administrator</code> is required to assign a
+                privacy profile version across an environment.
+              </p>
+            </div>
+          ) : (
           <div className="button-row">
             <input
               aria-label="Bulk privacy profile version ID"
               disabled={busy}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "endpoint-controls-error" : undefined}
               value={bulkProfileVersionId}
               onChange={(e) => { setBulkProfileVersionId(e.target.value); clearErrorIfPresent(); }}
               placeholder="Approved privacy profile version ID"
@@ -1006,6 +1076,7 @@ export function EndpointControlsPage() {
               Assign privacy profile
             </button>
           </div>
+          )}
 
           {bulkResult && (
             <div className="sheet sheet-body section-gap" role="status">
@@ -1022,6 +1093,8 @@ export function EndpointControlsPage() {
                 ))}
               </ul>
             </div>
+          )}
+            </>
           )}
         </section>
       )}
