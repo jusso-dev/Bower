@@ -262,7 +262,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         this.clock = clock ?? TimeProvider.System;
         if (httpClient is null)
         {
-            this.httpClient = new HttpClient(CreateHttpHandler(), disposeHandler: true)
+            this.httpClient = new HttpClient(CreateHttpHandler(baseUri), disposeHandler: true)
             {
                 Timeout = Timeout.InfiniteTimeSpan
             };
@@ -275,10 +275,13 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         }
     }
 
-    internal static SocketsHttpHandler CreateHttpHandler()
+    internal static SocketsHttpHandler CreateHttpHandler(Uri? endpoint = null)
     {
         SocketsHttpHandler handler = new()
         {
+            UseProxy = endpoint is null
+                || (string.Equals(endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && !endpoint.IsLoopback),
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,

@@ -2,6 +2,7 @@ namespace Bower.Pipeline;
 
 public static class PipelineValidator
 {
+    private const int MaximumNodes = 64;
     private const int MaximumEdges = 256;
     public const int MaximumFanOutPerNode = 16;
     private const int MaximumConfigEntriesPerNode = 64;
@@ -53,7 +54,8 @@ public static class PipelineValidator
     private static readonly string[] SecretValuePrefixes =
     [
         "Bearer ", "Splunk ", "SharedAccessSignature ", "-----BEGIN ", "SharedAccessKey=", "AccountKey=",
-        "@Microsoft.KeyVault(", "DefaultEndpointsProtocol=", "ghp_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "AKIA"
+        "@Microsoft.KeyVault(", "DefaultEndpointsProtocol=", "ghp_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "AKIA",
+        "bwe1.", "bwc1."
     ];
 
     public static PipelineValidationResult Validate(TelemetryPipeline pipeline)
@@ -101,9 +103,9 @@ public static class PipelineValidator
             issues.Add(new PipelineValidationIssue("nodes-empty", "Pipeline must contain at least one node."));
         }
 
-        if (nodeList.Count > 64)
+        if (nodeList.Count > MaximumNodes)
         {
-            issues.Add(new PipelineValidationIssue("nodes-too-many", "Pipeline cannot exceed 64 nodes."));
+            issues.Add(new PipelineValidationIssue("nodes-too-many", $"Pipeline cannot exceed {MaximumNodes} nodes."));
         }
 
         if (edgeList.Count > MaximumEdges)
@@ -235,6 +237,11 @@ public static class PipelineValidator
         ArgumentNullException.ThrowIfNull(pipeline);
         IReadOnlyList<PipelineNode> nodeList = pipeline.Nodes ?? [];
         IReadOnlyList<PipelineEdge> edgeList = pipeline.Edges ?? [];
+        if (nodeList.Count > MaximumNodes || edgeList.Count > MaximumEdges)
+        {
+            throw new ArgumentException($"Pipeline cannot exceed {MaximumNodes} nodes or {MaximumEdges} edges; no estimate.");
+        }
+
         Dictionary<string, int> depth = new(StringComparer.Ordinal);
         foreach (PipelineNode node in nodeList)
         {
@@ -278,7 +285,7 @@ public static class PipelineValidator
             depth.Count == 0 ? 0 : depth.Values.Max());
     }
 
-    /// <summary><see cref="Estimate"/>, or null when node ids are duplicated or the graph has a cycle.</summary>
+    /// <summary><see cref="Estimate"/>, or null when node ids are duplicated, limits are exceeded or the graph has a cycle.</summary>
     public static PipelinePerformanceEstimate? TryEstimate(TelemetryPipeline pipeline)
     {
         ArgumentNullException.ThrowIfNull(pipeline);

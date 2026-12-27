@@ -223,6 +223,49 @@ public sealed class PipelineValidatorTests
         Assert.Throws<YamlDotNet.Core.YamlException>(() => PipelineDocument.ParseYaml(bomb));
     }
 
+    [Fact]
+    public void Estimate_RejectsOversizedGraphsAndValidateRejectsBowerCredentialPrefixes()
+    {
+        PipelineNode[] tooManyNodes = Enumerable.Range(0, 65)
+            .Select(index => new PipelineNode(
+                $"n{index}",
+                index == 0 ? PipelineNodeKind.Source : index == 64 ? PipelineNodeKind.Output : PipelineNodeKind.Filter,
+                index == 0 ? "http-collector" : index == 64 ? "http" : "policy-engine"))
+            .ToArray();
+        TelemetryPipeline oversizedNodes = new("big-nodes", "Big nodes", "1.0.0", string.Empty, tooManyNodes, []);
+        Assert.Throws<ArgumentException>(() => PipelineValidator.Estimate(oversizedNodes));
+        Assert.Null(PipelineValidator.TryEstimate(oversizedNodes));
+
+        PipelineNode[] twoNodes =
+        [
+            new PipelineNode("s", PipelineNodeKind.Source, "http-collector"),
+            new PipelineNode("o", PipelineNodeKind.Output, "http")
+        ];
+        PipelineEdge[] tooManyEdges = Enumerable.Range(0, 257)
+            .Select(_ => new PipelineEdge("s", "o"))
+            .ToArray();
+        TelemetryPipeline oversizedEdges = new("big-edges", "Big edges", "1.0.0", string.Empty, twoNodes, tooManyEdges);
+        Assert.Throws<ArgumentException>(() => PipelineValidator.Estimate(oversizedEdges));
+        Assert.Null(PipelineValidator.TryEstimate(oversizedEdges));
+
+        foreach (string syntheticCredential in new[] { "bwe1.synthetic-enrolment-token", "bwc1.synthetic-collector-token" })
+        {
+            TelemetryPipeline withCredential = new(
+                "cred-check",
+                "Credential check",
+                "1.0.0",
+                string.Empty,
+                [
+                    new PipelineNode("s", PipelineNodeKind.Source, "http-collector", new Dictionary<string, string> { ["headerValue"] = syntheticCredential }),
+                    new PipelineNode("o", PipelineNodeKind.Output, "http")
+                ],
+                [new PipelineEdge("s", "o")]);
+            PipelineValidationResult result = PipelineValidator.Validate(withCredential);
+            Assert.False(result.IsValid);
+            Assert.Contains(result.Issues, issue => issue.Code == "secret-in-config" && issue.NodeId == "s");
+        }
+    }
+
     private static TelemetryPipeline Connected(PipelineNodeKind middle, string type) => new(
         "p",
         "P",

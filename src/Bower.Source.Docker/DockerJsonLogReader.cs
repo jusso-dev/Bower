@@ -409,7 +409,9 @@ public static class DockerJsonLogReader
         time = null;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(entry, new JsonDocumentOptions { MaxDepth = 4 });
+            using JsonDocument document = JsonDocument.Parse(
+                entry,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 4 });
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("log", out JsonElement logElement)

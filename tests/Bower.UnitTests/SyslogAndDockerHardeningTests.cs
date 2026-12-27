@@ -249,6 +249,27 @@ public sealed class SyslogAndDockerHardeningTests
     }
 
     [Fact]
+    public void DockerJsonLogReader_RejectsDuplicateJsonPropertiesInLogEntries()
+    {
+        using SqliteTemporaryDirectory temp = new();
+        const string containerId = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+        string logPath = Path.Combine(temp.Path, $"{containerId}-json.log");
+        string dupEntry = """{"log":"first\n","log":"second\n","stream":"stdout","time":"2026-12-27T00:00:00Z"}""";
+        string validEntry = """{"log":"clean line\n","stream":"stdout","time":"2026-12-27T00:00:00Z"}""";
+        File.WriteAllText(logPath, dupEntry + "\n" + validEntry + "\n");
+
+        DockerContainer container = new(containerId, "app", "app:1", temp.Path, new Dictionary<string, string>());
+        DockerLogBatch batch = DockerJsonLogReader.Read(
+            container,
+            cursor: null,
+            new DockerLogReaderOptions { StartAtEnd = false });
+
+        Assert.Equal(1, batch.Malformed);
+        DockerLogRecord record = Assert.Single(batch.Records);
+        Assert.Equal("clean line", record.Text);
+    }
+
+    [Fact]
     public void DockerMapperCatalogAndSyslog_RejectDuplicateJsonPreserveSurrogatesAndHandleMaxReceivedAt()
     {
         using SqliteTemporaryDirectory temp = new();

@@ -300,4 +300,17 @@ public sealed class TransformConformanceTests
 
         Assert.Contains(issues, issue => issue.Code == TransformErrorCodes.SensitiveFlow);
     }
+
+    [Fact]
+    public void Execute_RejectsDuplicateJsonPropertiesInStringInput()
+    {
+        TransformProgram program = TransformProgram.Compile(new TransformDefinition(
+            [".result = \"ok\""],
+            null,
+            [new CustomLogField("result", CustomLogValueType.Text, null, null, Sensitive: false)]));
+
+        TransformException ex = Assert.Throws<TransformException>(() =>
+            program.Execute("""{"event":"a","event":"b"}""", DateTimeOffset.UnixEpoch));
+        Assert.Equal(TransformErrorCodes.InputInvalid, ex.Code);
+    }
 }

@@ -143,7 +143,9 @@ public sealed class TransformProgram
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(recordJson, new JsonDocumentOptions { MaxDepth = 64 });
+            document = JsonDocument.Parse(
+                recordJson,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {

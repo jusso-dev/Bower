@@ -148,11 +148,21 @@ public sealed class FunctionsHardeningTests
             operationTimeout: TimeSpan.Zero));
 
         using SocketsHttpHandler handler = TableEventIdentityStore.CreateHttpHandler();
+        Assert.True(handler.UseProxy);
         Assert.False(handler.AllowAutoRedirect);
         Assert.False(handler.UseCookies);
         Assert.Equal(DecompressionMethods.None, handler.AutomaticDecompression);
         Assert.Equal(TimeSpan.FromMinutes(10), handler.PooledConnectionLifetime);
         Assert.Equal(TimeSpan.FromSeconds(10), handler.ConnectTimeout);
+
+        using SocketsHttpHandler remoteHandler = TableEventIdentityStore.CreateHttpHandler(new Uri("https://example.table.core.windows.net/"));
+        Assert.True(remoteHandler.UseProxy);
+
+        using SocketsHttpHandler loopbackHandler = TableEventIdentityStore.CreateHttpHandler(new Uri("https://127.0.0.1:10002/"));
+        Assert.False(loopbackHandler.UseProxy);
+
+        using SocketsHttpHandler cleartextHandler = TableEventIdentityStore.CreateHttpHandler(new Uri("http://example.table.core.windows.net/"));
+        Assert.False(cleartextHandler.UseProxy);
     }
 
     [Fact]
