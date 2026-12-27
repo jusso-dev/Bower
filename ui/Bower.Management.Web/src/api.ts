@@ -71,7 +71,7 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
       return fallback;
     }
     const body = JSON.parse(raw) as unknown;
-    if (!body || typeof body !== "object") {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
       return fallback;
     }
     const details = body as {
@@ -99,18 +99,19 @@ function nonEmptyText(value: unknown): string | undefined {
 
 /** Flattens ASP.NET validation problem details (`errors: { field: string[] }`) into one message. */
 function validationMessages(errors: Record<string, unknown> | undefined): string | undefined {
-  if (!errors || typeof errors !== "object") {
+  if (!errors || typeof errors !== "object" || Array.isArray(errors)) {
     return undefined;
   }
   const messages = Object.values(errors)
     .flatMap((value) => (Array.isArray(value) ? value : [value]))
-    .filter((value): value is string => typeof value === "string" && value.length > 0);
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .map((value) => value.trim());
   return messages.length ? messages.join(" ") : undefined;
 }
 
 /**
  * Saves an authenticated response as a file, byte for byte (signed evidence must not be
- * re-serialized). Nothing is kept in browser storage.
+ * re-serialised). Nothing is kept in browser storage.
  */
 export function useApiDownload() {
   const { getAccessToken } = useAuth();

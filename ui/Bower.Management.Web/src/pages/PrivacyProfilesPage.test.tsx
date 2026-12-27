@@ -663,6 +663,67 @@ describe("Privacy profiles page", () => {
     expect(postsTo(fetchMock, "/api/collectors/claims-prod-03/privacy-profile")).toHaveLength(0);
     expect(postsTo(fetchMock, "/api/collectors/finance-prod-01/privacy-profile")).toHaveLength(1);
   });
+
+  it("discards a delayed validation response when YAML is edited while validation is in flight", async () => {
+    let resolveValidation!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return Promise.resolve(
+            json({
+              objectId: "op-oid",
+              displayName: "Morgan Lee",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: false
+            })
+          );
+        }
+        if (path === "/api/privacy-profiles") {
+          return Promise.resolve(json([]));
+        }
+        if (path === "/api/privacy-profiles/assignments" || path === "/api/collectors") {
+          return Promise.resolve(json([]));
+        }
+        if (path === "/api/privacy-profiles/validate" && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveValidation = resolve;
+          });
+        }
+        return Promise.resolve(json({ error: `Unexpected ${path}` }, 500));
+      })
+    );
+    localStorage.setItem("bower-console-view:development:op-oid", "detailed");
+    renderApp("/privacy-profiles");
+
+    await screen.findByText("No privacy profile versions");
+    fireEvent.click(await screen.findByRole("button", { name: "Submit new version" }));
+    const editor = await screen.findByLabelText("Privacy profile YAML");
+    fireEvent.click(screen.getByRole("button", { name: "Validate" }));
+    await waitFor(() => expect(resolveValidation).toBeTypeOf("function"));
+
+    // Edit the YAML while validation is in flight.
+    fireEvent.change(editor, { target: { value: `${approvedContent}# edited\n` } });
+    resolveValidation(
+      json({
+        valid: true,
+        errors: [],
+        profileId: "contoso-hr",
+        version: "1.0.0",
+        contentHash: "sha256:stale",
+        customDetectors: [],
+        secretFieldNames: 0,
+        detectorOverrides: 0,
+        fieldRules: 0
+      })
+    );
+
+    await waitFor(() => {
+      expect((screen.getByRole("button", { name: "Validate" }) as HTMLButtonElement).disabled).toBe(false);
+    });
+    expect(screen.queryByText("Validation passed")).toBeNull();
+  });
 });
 
 function renderApp(path: string) {

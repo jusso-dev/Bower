@@ -1,5 +1,5 @@
 export function formatDate(value: string): string {
-  if (!value || !value.trim()) {
+  if (typeof value !== "string" || !value.trim()) {
     return "not reported";
   }
   const date = new Date(value);
@@ -14,7 +14,7 @@ export function formatDate(value: string): string {
 
 /** First eight hex characters of a sha256 hash; "default" and missing values stay readable. */
 export function shortHash(value: string | null | undefined): string {
-  const trimmed = value?.trim();
+  const trimmed = typeof value === "string" ? value.trim() : "";
   if (!trimmed) {
     return "not reported";
   }

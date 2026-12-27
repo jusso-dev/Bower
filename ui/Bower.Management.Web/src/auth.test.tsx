@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -29,9 +30,13 @@ vi.mock("@azure/msal-react", () => ({
 }));
 
 import { InteractionRequiredAuthError } from "@azure/msal-browser";
+import { App } from "./App";
 import { AuthenticationProvider, initializeAuthentication, useAuth } from "./auth";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 function Controls() {
   const auth = useAuth();
@@ -55,4 +60,53 @@ it("keeps tokens in memory and uses popup interactions without redirect persiste
   await waitFor(() => expect(mocks.logoutPopup).toHaveBeenCalled());
   expect(sessionStorage.getItem("synthetic-test-token")).toBeNull();
   expect(localStorage.getItem("synthetic-test-token")).toBeNull();
+});
+
+it("deduplicates concurrent interactive token popups and surfaces App sign-in errors", async () => {
+  let resolvePopup!: (value: { accessToken: string }) => void;
+  mocks.acquireTokenSilent.mockRejectedValue(
+    new InteractionRequiredAuthError("interaction_required", "fixture")
+  );
+  mocks.acquireTokenPopup.mockImplementation(
+    () => new Promise((resolve) => { resolvePopup = resolve; })
+  );
+
+  let acquireFn!: () => Promise<string | null>;
+  function GrabAuth() {
+    const auth = useAuth();
+    acquireFn = auth.getAccessToken;
+    return null;
+  }
+
+  render(<AuthenticationProvider><GrabAuth /></AuthenticationProvider>);
+  const first = acquireFn();
+  const second = acquireFn();
+  await waitFor(() => expect(mocks.acquireTokenPopup).toHaveBeenCalledTimes(1));
+  resolvePopup({ accessToken: "shared-token" });
+  await expect(Promise.all([first, second])).resolves.toEqual(["shared-token", "shared-token"]);
+  cleanup();
+
+  // Unauthenticated App sign-in screen deduplicates clicks and reports popup rejection cleanly.
+  mocks.getActiveAccount.mockReturnValue(undefined as never);
+  let rejectLogin!: (error: Error) => void;
+  mocks.loginPopup.mockImplementation(
+    () => new Promise((_, reject) => { rejectLogin = reject; })
+  );
+  render(
+    <AuthenticationProvider>
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>
+    </AuthenticationProvider>
+  );
+
+  const signInButton = screen.getByRole("button", { name: "Sign in with Entra ID" }) as HTMLButtonElement;
+  fireEvent.click(signInButton);
+  fireEvent.click(signInButton);
+  expect(mocks.loginPopup).toHaveBeenCalledTimes(1);
+  expect(signInButton.disabled).toBe(true);
+
+  rejectLogin(new Error("Popup window was blocked."));
+  expect((await screen.findByRole("alert")).textContent).toContain("Popup window was blocked.");
+  expect(signInButton.disabled).toBe(false);
 });

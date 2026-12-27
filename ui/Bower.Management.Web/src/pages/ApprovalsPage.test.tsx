@@ -196,4 +196,88 @@ describe("ApprovalsPage", () => {
       expect(screen.getByRole("status").textContent).toBe("Recorded approval for app-syd-01.");
     });
   });
+
+  it("marks blank decision reasons aria-invalid and labels only Reject as Recording when rejecting", async () => {
+    let resolveReject: ((response: Response) => void) | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/api/collectors?status=Pending")) {
+          return Promise.resolve(respond([pendingCollector]));
+        }
+        if (url.includes("/api/approvals/edge-syd-01/reject") && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveReject = resolve;
+          });
+        }
+        if (url.includes("/api/packs/install-requests")) {
+          return Promise.resolve(
+            respond([
+              {
+                id: "pack-req-1",
+                packId: "linux-ssh",
+                packVersion: "1.0.0",
+                packName: "Linux SSH",
+                packHash: "abcdef0123456789",
+                signedByKeyId: "key-1",
+                targetEnvironment: "production",
+                targetCollectorId: null,
+                status: "pending-review",
+                diff: {
+                  packId: "linux-ssh",
+                  packVersion: "1.0.0",
+                  packHash: "abcdef0123456789",
+                  eventTypesAdded: [],
+                  policyChanges: [],
+                  affectedCollectors: []
+                },
+                reason: "Enable SSH telemetry",
+                requestedByObjectId: "other-op",
+                requestedByName: "Jordan Operator",
+                requestedAt: "2026-12-26T01:00:00Z",
+                reviewerName: null,
+                reviewedAt: null,
+                reviewReason: null
+              }
+            ])
+          );
+        }
+        return Promise.resolve(respond([]));
+      })
+    );
+
+    renderApprovals({
+      objectId: "approver-1",
+      displayName: "Sam Approver",
+      roles: ["Bower.Approver"],
+      developmentAuthentication: false
+    });
+
+    const reasonInput = (await screen.findByLabelText("Decision reason", {
+      selector: "#reason-edge-syd-01"
+    })) as HTMLTextAreaElement;
+    // Empty eventTypesAdded in pack diff renders without a dangling middot.
+    expect(await screen.findByText("0 collectors")).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Reject" })[0]!);
+    expect(reasonInput.getAttribute("aria-invalid")).toBe("true");
+
+    fireEvent.change(reasonInput, { target: { value: "Unknown server hostname" } });
+    expect(reasonInput.getAttribute("aria-invalid")).toBeNull();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Reject" })[0]!);
+    await waitFor(() => {
+      const recordingReject = screen.getByRole("button", { name: "Recording…" }) as HTMLButtonElement;
+      const approveButton = screen.getAllByRole("button", { name: "Approve" })[0] as HTMLButtonElement;
+      expect(recordingReject.disabled).toBe(true);
+      expect(approveButton.disabled).toBe(true);
+      expect(reasonInput.disabled).toBe(true);
+    });
+
+    resolveReject!(respond({ ok: true }));
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe("Recorded rejection for app-syd-01.");
+    });
+  });
 });

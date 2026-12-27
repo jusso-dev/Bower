@@ -32,6 +32,9 @@ const pattern = new RegExp(
  * The text is never parsed as markup.
  */
 export function GlossaryText({ text }: { text: string }) {
+  if (typeof text !== "string" || !text) {
+    return null;
+  }
   const linked = new Set<string>();
   const parts: ReactNode[] = [];
   let last = 0;
@@ -69,9 +72,11 @@ function GlossaryTerm({ entry, children }: { entry: GlossaryEntry; children: Rea
       setPosition(null);
       return;
     }
-    const width = Math.min(18.5 * parseFloat(getComputedStyle(document.documentElement).fontSize || "16"), window.innerWidth - 16);
+    const parsedFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize || "16");
+    const fontSize = Number.isFinite(parsedFontSize) && parsedFontSize > 0 ? parsedFontSize : 16;
+    const width = Math.min(18.5 * fontSize, Math.max(0, window.innerWidth - 16));
     setPosition({
-      left: Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8)),
+      left: Math.max(8, Math.min(bounds.left, Math.max(8, window.innerWidth - width - 8))),
       maxHeight: Math.max(0, (bounds.bottom < window.innerHeight / 2 ? window.innerHeight - bounds.bottom : bounds.top) - 8),
       ...(bounds.bottom < window.innerHeight / 2 ? { top: bounds.bottom } : { bottom: window.innerHeight - bounds.top })
     });
@@ -96,7 +101,7 @@ function GlossaryTerm({ entry, children }: { entry: GlossaryEntry; children: Rea
     onMouseLeave={() => { hovered.current = false; if (document.activeElement !== link.current) setPosition(null); }}
     onKeyDown={(event) => { if (event.key === "Escape") { setPosition(null); event.stopPropagation(); } }}
   >
-    <Link ref={link} className="glossary-term" to={`/help#${entry.id}`}
+    <Link ref={link} className="glossary-term" to={`/help#${encodeURIComponent(entry.id)}`}
       aria-describedby={position ? id : undefined}
       onFocus={show} onBlur={() => { if (!hovered.current) setPosition(null); }}
       onClick={() => setPosition(null)}>

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveRuntimeConfig } from "../runtimeConfig";
 import { downloadBlob, formatDate, shortHash } from "./format";
 import { resolveInitialDarkTheme, saveThemePreference } from "./theme";
 
@@ -8,11 +9,13 @@ afterEach(() => {
 });
 
 describe("format helpers", () => {
-  it("handles empty and malformed timestamps without throwing", () => {
+  it("handles empty, non-string, and malformed timestamps without throwing", () => {
     expect(formatDate("")).toBe("not reported");
     expect(formatDate("   ")).toBe("not reported");
+    expect(formatDate(null as unknown as string)).toBe("not reported");
     expect(formatDate("not-a-timestamp")).toBe("not-a-timestamp");
     expect(formatDate("2026-12-27T01:02:03Z")).toMatch(/2026/);
+    expect(shortHash(123 as unknown as string)).toBe("not reported");
   });
 
   it("shortens sha256 hashes and keeps fallback labels readable", () => {
@@ -62,5 +65,30 @@ describe("theme helpers", () => {
     expect(resolveInitialDarkTheme()).toBe(false);
     saveThemePreference(true);
     expect(storage.get("bower-theme")).toBe("dark");
+  });
+});
+
+describe("runtime config resolution", () => {
+  it("ignores non-string runtime fields and trims whitespace-only build variables", () => {
+    const resolved = resolveRuntimeConfig(
+      {
+        authMode: 42 as unknown as string,
+        apiBaseUrl: "  https://mgmt.example.test  ",
+        entraTenantId: null as unknown as string
+      },
+      {
+        VITE_BOWER_AUTH_MODE: "   ",
+        VITE_BOWER_ENTRA_TENANT_ID: "  tenant-123  "
+      }
+    );
+
+    expect(resolved).toEqual({
+      authMode: "entra",
+      apiBaseUrl: "https://mgmt.example.test",
+      entraTenantId: "tenant-123",
+      entraClientId: "",
+      entraApiScope: "",
+      entraRedirectUri: undefined
+    });
   });
 });

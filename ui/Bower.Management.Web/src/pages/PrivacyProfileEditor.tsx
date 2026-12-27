@@ -52,8 +52,11 @@ export function PrivacyProfileEditor({
   const [busy, setBusy] = useState<"validate" | "preview" | "submit" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busyInFlight = useRef(false);
+  const contentRevision = useRef(0);
+  const sampleRevision = useRef(0);
 
   function updateContent(value: string) {
+    contentRevision.current += 1;
     setContent(value);
     // Results describe the content they were produced from; never show them as current.
     setValidation(null);
@@ -64,18 +67,22 @@ export function PrivacyProfileEditor({
     if (busyInFlight.current) {
       return;
     }
+    const checkedContentRevision = contentRevision.current;
     busyInFlight.current = true;
     setBusy("validate");
     setError(null);
     try {
-      setValidation(
-        await api<PrivacyProfileValidation>("/api/privacy-profiles/validate", {
-          method: "POST",
-          body: JSON.stringify({ content })
-        })
-      );
+      const result = await api<PrivacyProfileValidation>("/api/privacy-profiles/validate", {
+        method: "POST",
+        body: JSON.stringify({ content })
+      });
+      if (checkedContentRevision === contentRevision.current) {
+        setValidation(result);
+      }
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Validation failed.");
+      if (checkedContentRevision === contentRevision.current) {
+        setError(requestError instanceof Error ? requestError.message : "Validation failed.");
+      }
     } finally {
       busyInFlight.current = false;
       setBusy(null);
@@ -94,18 +101,29 @@ export function PrivacyProfileEditor({
       setError("Preview sample cannot exceed 64 KiB.");
       return;
     }
+    const checkedContentRevision = contentRevision.current;
+    const checkedSampleRevision = sampleRevision.current;
     busyInFlight.current = true;
     setBusy("preview");
     setError(null);
     try {
-      setPreview(
-        await api<PrivacyProfilePreview>("/api/privacy-profiles/preview", {
-          method: "POST",
-          body: JSON.stringify({ content, sample })
-        })
-      );
+      const result = await api<PrivacyProfilePreview>("/api/privacy-profiles/preview", {
+        method: "POST",
+        body: JSON.stringify({ content, sample })
+      });
+      if (
+        checkedContentRevision === contentRevision.current &&
+        checkedSampleRevision === sampleRevision.current
+      ) {
+        setPreview(result);
+      }
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Preview failed.");
+      if (
+        checkedContentRevision === contentRevision.current &&
+        checkedSampleRevision === sampleRevision.current
+      ) {
+        setError(requestError instanceof Error ? requestError.message : "Preview failed.");
+      }
     } finally {
       busyInFlight.current = false;
       setBusy(null);
@@ -162,6 +180,7 @@ export function PrivacyProfileEditor({
               id="privacy-profile-content"
               className="configuration-editor"
               value={content}
+              disabled={busy === "submit"}
               spellCheck={false}
               autoCapitalize="off"
               autoComplete="off"
@@ -179,6 +198,7 @@ export function PrivacyProfileEditor({
               type="text"
               value={changeSummary}
               maxLength={500}
+              disabled={busy === "submit"}
               required
               aria-describedby="privacy-profile-summary-help"
               onChange={(event) => setChangeSummary(event.target.value)}
@@ -215,10 +235,12 @@ export function PrivacyProfileEditor({
             <textarea
               id="privacy-profile-sample"
               value={sample}
+              disabled={busy === "submit"}
               spellCheck={false}
               aria-describedby="privacy-profile-sample-help"
               placeholder='{"message":"user EMP-123456 logged in"}'
               onChange={(event) => {
+                sampleRevision.current += 1;
                 setSample(event.target.value);
                 setPreview(null);
               }}

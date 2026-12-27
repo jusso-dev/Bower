@@ -109,8 +109,14 @@ export function CollectorsPage() {
                     </li>)}
                   </ul> : <EmptyState icon={<Search aria-hidden="true" />} title="No matching collectors" detail="Try another state, site or machine name, or clear the filters." />}
                 </>
-              ) : <EmptyState icon={<Boxes aria-hidden="true" />} title="No collectors yet" detail="Connect your first machine using Setup. It will appear here when it asks to join." />}
-              {!fleet.collectors.length && <Link to="/setup">Open Setup</Link>}
+              ) : (
+                <EmptyState
+                  icon={<Boxes aria-hidden="true" />}
+                  title="No collectors yet"
+                  detail="Connect your first machine using Setup. It will appear here when it asks to join."
+                  action={{ to: "/setup", label: "Open Setup" }}
+                />
+              )}
               <DurableIngestDlqPanel />
             </>
           );
@@ -147,7 +153,7 @@ function CollectorDetail({ id }: { id: string }) {
   const refreshInFlight = useRef(false);
 
   async function refreshDetail() {
-    if (refreshInFlight.current || (summary.loading && detail.loading)) {
+    if (refreshInFlight.current || summary.loading || detail.loading) {
       return;
     }
     refreshInFlight.current = true;
@@ -166,7 +172,7 @@ function CollectorDetail({ id }: { id: string }) {
       <button
         className="button button--secondary"
         type="button"
-        disabled={refreshing || (summary.loading && detail.loading)}
+        disabled={refreshing || summary.loading || detail.loading}
         onClick={() => void refreshDetail()}
       >
         {refreshing ? "Refreshing…" : "Refresh"}

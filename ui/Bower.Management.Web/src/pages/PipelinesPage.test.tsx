@@ -302,4 +302,71 @@ describe("PipelinesPage visual flow", () => {
       configuration: { version: "1.0", format: "json", fields: [] }
     });
   });
+
+  it("hides stale tap output when the tapped collector disappears on refresh and lets operators refresh empty templates", async () => {
+    const secondFlow: CollectorPipelineFlow = {
+      ...sampleFlow,
+      collectorId: "edge-02",
+      machineName: "edge-02.corp.example",
+      reductionPercent: Number.NaN,
+      oldestUndeliveredAgeSeconds: Number.NaN
+    };
+    let liveCalls = 0;
+    let templateCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return json({ objectId: "u1", displayName: "Alex", roles: ["Bower.Operator"], developmentAuthentication: true });
+        }
+        if (path === "/api/pipelines/live") {
+          liveCalls += 1;
+          return json(liveCalls === 1 ? [sampleFlow, secondFlow] : [secondFlow]);
+        }
+        if (path === "/api/pipelines/templates") {
+          templateCalls += 1;
+          return json(
+            templateCalls === 1
+              ? []
+              : [{ id: "t1", name: "Recovered template", version: "1.0.0", description: "Loaded after refresh", nodes: [], edges: [] }]
+          );
+        }
+        if (path === "/api/pipelines/collectors/edge-01/tap" && init?.method === "POST") {
+          return json({
+            collectorId: "edge-01",
+            mode: "cli",
+            command: "bower tap --collector edge-01",
+            note: "Sample from edge-01.",
+            frames: [],
+            capturedAt: "2026-11-22T07:01:00Z"
+          });
+        }
+        return json({ error: `Unexpected ${path}` }, 500);
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("No pipeline templates")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Refresh templates/i }));
+    expect(await screen.findByText("Recovered template")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Sample redacted events/i }));
+    const tapCommand = await screen.findByText("bower tap --collector edge-01");
+    expect(tapCommand.closest("pre")?.getAttribute("tabindex")).toBe("0");
+
+    // Refresh drops edge-01, so active falls back to edge-02; edge-01's tap output must not stay visible.
+    fireEvent.click(screen.getByRole("button", { name: /Refresh flow/i }));
+    await waitFor(() => {
+      expect(screen.queryByText("bower tap --collector edge-01")).toBeNull();
+    });
+    expect(screen.queryByText(/NaN/)).toBeNull();
+  });
 });

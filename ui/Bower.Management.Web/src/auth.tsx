@@ -10,7 +10,8 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo
+  useMemo,
+  useRef
 } from "react";
 import { bowerConfig } from "./runtimeConfig";
 
@@ -69,6 +70,9 @@ function DevelopmentAuth({ children }: PropsWithChildren) {
 function EntraAuth({ children }: PropsWithChildren) {
   const { instance, accounts } = useMsal();
   const account: AccountInfo | undefined = instance.getActiveAccount() ?? accounts[0];
+  const loginInFlight = useRef<Promise<AccountInfo | null> | null>(null);
+  const tokenPopupInFlight = useRef<Promise<string> | null>(null);
+  const logoutInFlight = useRef<Promise<void> | null>(null);
   useEffect(() => {
     if (account && !instance.getActiveAccount()) {
       instance.setActiveAccount(account);
@@ -76,11 +80,22 @@ function EntraAuth({ children }: PropsWithChildren) {
   }, [account, instance]);
 
   const signInAccount = useCallback(async () => {
-    const result = await instance.loginPopup({
-      scopes: ["openid", "profile", apiScope]
-    });
-    instance.setActiveAccount(result.account);
-    return result.account;
+    if (loginInFlight.current) {
+      return loginInFlight.current;
+    }
+    const pending = instance
+      .loginPopup({
+        scopes: ["openid", "profile", apiScope]
+      })
+      .then((result) => {
+        instance.setActiveAccount(result.account);
+        return result.account;
+      })
+      .finally(() => {
+        loginInFlight.current = null;
+      });
+    loginInFlight.current = pending;
+    return pending;
   }, [instance]);
 
   const signIn = useCallback(async () => {
@@ -88,7 +103,14 @@ function EntraAuth({ children }: PropsWithChildren) {
   }, [signInAccount]);
 
   const signOut = useCallback(async () => {
-    await instance.logoutPopup({ account });
+    if (logoutInFlight.current) {
+      return logoutInFlight.current;
+    }
+    const pending = instance.logoutPopup({ account }).finally(() => {
+      logoutInFlight.current = null;
+    });
+    logoutInFlight.current = pending;
+    return pending;
   }, [account, instance]);
 
   const getAccessToken = useCallback(async () => {
@@ -108,11 +130,18 @@ function EntraAuth({ children }: PropsWithChildren) {
       return response.accessToken;
     } catch (error) {
       if (error instanceof InteractionRequiredAuthError) {
-        const response = await instance.acquireTokenPopup({
-          account: active,
-          scopes: [apiScope]
-        });
-        return response.accessToken;
+        if (!tokenPopupInFlight.current) {
+          tokenPopupInFlight.current = instance
+            .acquireTokenPopup({
+              account: active,
+              scopes: [apiScope]
+            })
+            .then((response) => response.accessToken)
+            .finally(() => {
+              tokenPopupInFlight.current = null;
+            });
+        }
+        return tokenPopupInFlight.current;
       }
       throw error;
     }

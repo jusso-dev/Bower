@@ -93,4 +93,36 @@ describe("API client error handling", () => {
       message: "Request failed with status 500."
     });
   });
+
+  it("ignores JSON array error payloads and whitespace-only validation entries", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(["unexpected"]), {
+          status: 502,
+          headers: { "Content-Type": "application/json" }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            errors: { reason: ["   "] },
+            detail: "Reason is required."
+          }),
+          {
+            status: 400,
+            headers: { "Content-Type": "application/json" }
+          }
+        )
+      );
+
+    const { result } = renderHook(() => useApi());
+    await expect(result.current("/api/array-error")).rejects.toMatchObject({
+      status: 502,
+      message: "Request failed with status 502."
+    });
+    await expect(result.current("/api/blank-validation")).rejects.toMatchObject({
+      status: 400,
+      message: "Reason is required."
+    });
+  });
 });

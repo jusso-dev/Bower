@@ -576,6 +576,33 @@ describe("Sources page", () => {
     expect(await within(section).findByText("Source setup requests may be out of date.")).toBeTruthy();
     expect(within(section).getByText("edge-01")).toBeTruthy();
   });
+
+  it("marks failing choice fields as aria-invalid for assistive technologies", async () => {
+    const invalidChoice: SourceSetupPlanResult = {
+      valid: false,
+      checks: [
+        {
+          id: "protocol",
+          state: "fail",
+          message: "Protocol must be TLS for remote senders.",
+          fix: "Select TLS (recommended)."
+        }
+      ],
+      plan: null,
+      preview: null
+    };
+    stub({ plans: [invalidChoice] });
+    renderAt("/sources");
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Syslog/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const step = await screen.findByRole("region", { name: "Fill in the settings" });
+    fireEvent.change(within(step).getByLabelText("Collector"), { target: { value: "edge-01" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Check settings" }));
+
+    const protocolGroup = await within(step).findByRole("group", { name: "Protocol" });
+    await waitFor(() => expect(protocolGroup.getAttribute("aria-invalid")).toBe("true"));
+  });
 });
 
 describe("Source setup approvals", () => {

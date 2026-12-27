@@ -48,5 +48,9 @@ export function useConsoleView(authenticated: boolean) {
     try { localStorage.setItem(preferenceKey(access), next ? "detailed" : "simple"); } catch { /* Session-only preference remains usable. */ }
   }, [access, detailed]);
 
-  return { access, detailed, loading, error, toggle, retry: () => setRetry(value => value + 1) };
+  const retryCheck = useCallback(() => {
+    setRetry((value) => value + 1);
+  }, []);
+
+  return { access, detailed, loading, error, toggle, retry: retryCheck };
 }

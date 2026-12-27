@@ -134,4 +134,43 @@ describe("Glossary tooltips", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
     expect(document.querySelector("script")).toBeNull();
   });
+
+  it("handles empty or non-string text and non-numeric root fontSize safely", () => {
+    const originalGetComputedStyle = window.getComputedStyle.bind(window);
+    const computedSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+      const style = originalGetComputedStyle(element, pseudo);
+      if (element === document.documentElement) {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === "fontSize") {
+              return "medium";
+            }
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          }
+        });
+      }
+      return style;
+    });
+    try {
+      const { container, rerender } = render(
+        <MemoryRouter>
+          <GlossaryText text={null as unknown as string} />
+        </MemoryRouter>
+      );
+      expect(container.textContent).toBe("");
+
+      rerender(
+        <MemoryRouter>
+          <GlossaryText text="Check the canary status." />
+        </MemoryRouter>
+      );
+      const link = screen.getByRole("link", { name: "canary" });
+      fireEvent.focus(link);
+      const tooltip = screen.getByRole("tooltip");
+      expect(tooltip.style.left).not.toContain("NaN");
+    } finally {
+      computedSpy.mockRestore();
+    }
+  });
 });

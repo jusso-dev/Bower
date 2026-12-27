@@ -79,11 +79,35 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const [dark, setDark] = useState(resolveInitialDarkTheme);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const authInFlight = useRef(false);
   const { accountName, authenticated, development, signIn, signOut } = useAuth();
   const view = useConsoleView(authenticated);
   const location = useLocation();
   const simplePaths = ["/", "/alerts", "/reports", "/help"];
   const technical = !simplePaths.includes(location.pathname.replace(/\/+$/, "") || "/");
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  async function runAuth(action: () => Promise<void>, fallbackMessage: string) {
+    if (authInFlight.current) {
+      return;
+    }
+    authInFlight.current = true;
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await action();
+    } catch (caught) {
+      setAuthError(caught instanceof Error && caught.message.trim() ? caught.message : fallbackMessage);
+    } finally {
+      authInFlight.current = false;
+      setAuthBusy(false);
+    }
+  }
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -114,12 +138,18 @@ export function App() {
             Use your organisation’s Microsoft Entra ID account. Access is granted
             through assigned Bower app roles.
           </p>
+          {authError && (
+            <div className="alert alert--danger" role="alert">
+              {authError}
+            </div>
+          )}
           <button
             className="button button--primary"
             type="button"
-            onClick={() => void signIn()}
+            disabled={authBusy}
+            onClick={() => void runAuth(signIn, "Sign-in did not complete. Try again.")}
           >
-            Sign in with Entra ID
+            {authBusy ? "Signing in…" : "Sign in with Entra ID"}
           </button>
         </div>
       </main>
@@ -190,9 +220,21 @@ export function App() {
           <button
             className="text-button"
             type="button"
-            onClick={() => void (authenticated ? signOut() : signIn())}
+            disabled={authBusy}
+            onClick={() =>
+              void runAuth(
+                authenticated ? signOut : signIn,
+                authenticated ? "Sign-out did not complete. Try again." : "Sign-in did not complete. Try again."
+              )
+            }
           >
-            {authenticated ? "Sign out" : "Sign in"}
+            {authBusy
+              ? authenticated
+                ? "Signing out…"
+                : "Signing in…"
+              : authenticated
+                ? "Sign out"
+                : "Sign in"}
           </button>
         </div>
       </aside>
@@ -201,6 +243,11 @@ export function App() {
         {development && (
           <div className="development-banner" role="status">
             Development authentication active. Never enable this mode in production.
+          </div>
+        )}
+        {authError && (
+          <div className="alert alert--danger" role="alert">
+            {authError}
           </div>
         )}
         {view.error && <div className="alert alert--danger" role="alert">

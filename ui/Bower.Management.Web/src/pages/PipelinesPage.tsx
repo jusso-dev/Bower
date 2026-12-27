@@ -46,23 +46,23 @@ export function PipelinesPage() {
         </div>
       )}
       <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
-        {(templates) =>
-          templates.length ? (
-            <section className="section-gap">
-              <div className="subsection-heading">
-                <h2>Pipeline templates</h2>
-                <div className="button-row">
-                  <span>{templates.length} available</span>
-                  <button
-                    className="button button--secondary"
-                    type="button"
-                    disabled={refreshing || loading}
-                    onClick={() => void handleRefresh()}
-                  >
-                    <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh templates"}
-                  </button>
-                </div>
+        {(templates) => (
+          <section className="section-gap">
+            <div className="subsection-heading">
+              <h2>Pipeline templates</h2>
+              <div className="button-row">
+                <span>{templates.length} available</span>
+                <button
+                  className="button button--secondary"
+                  type="button"
+                  disabled={refreshing || loading}
+                  onClick={() => void handleRefresh()}
+                >
+                  <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh templates"}
+                </button>
               </div>
+            </div>
+            {templates.length ? (
               <div className="workbench-grid">
                 {templates.map((template) => (
                   <section className="sheet" key={template.id}>
@@ -87,16 +87,16 @@ export function PipelinesPage() {
                   </section>
                 ))}
               </div>
-            </section>
-          ) : (
-            <EmptyState
-              icon={<GitBranch aria-hidden="true" />}
-              title="No pipeline templates"
-              detail="Ask an administrator to check that pipeline templates are available in the management service. To connect a supported source, start in Sources."
-              action={{ to: "/sources", label: "Set up a source" }}
-            />
-          )
-        }
+            ) : (
+              <EmptyState
+                icon={<GitBranch aria-hidden="true" />}
+                title="No pipeline templates"
+                detail="Ask an administrator to check that pipeline templates are available in the management service. To connect a supported source, start in Sources."
+                action={{ to: "/sources", label: "Set up a source" }}
+              />
+            )}
+          </section>
+        )}
       </ResourceState>
     </Page>
   );

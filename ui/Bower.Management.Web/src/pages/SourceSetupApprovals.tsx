@@ -84,9 +84,10 @@ function SourceSetupApproval({
   const api = useApi();
   const request = useResource<SourceSetupRequestDetail>(`/api/sources/requests/${encodeURIComponent(id)}`);
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"approve" | "reject" | null>(null);
   const busyInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const busy = busyAction !== null;
 
   async function decide(action: "approve" | "reject", label: string) {
     if (busyInFlight.current || busy) {
@@ -97,7 +98,7 @@ function SourceSetupApproval({
       return;
     }
     busyInFlight.current = true;
-    setBusy(true);
+    setBusyAction(action);
     setError(null);
     try {
       await api(`/api/sources/requests/${encodeURIComponent(id)}/${action}`, {
@@ -113,7 +114,7 @@ function SourceSetupApproval({
       setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
     } finally {
       busyInFlight.current = false;
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -169,7 +170,7 @@ function SourceSetupApproval({
                 }}
               >
                 {error && (
-                  <div className="alert alert--danger" role="alert">
+                  <div id={`source-error-${detail.id}`} className="alert alert--danger" role="alert">
                     {error}
                   </div>
                 )}
@@ -178,8 +179,14 @@ function SourceSetupApproval({
                   id={`source-reason-${detail.id}`}
                   value={reason}
                   maxLength={500}
+                  disabled={busy}
                   required
-                  aria-describedby={`source-reason-help-${detail.id}`}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={
+                    error
+                      ? `source-reason-help-${detail.id} source-error-${detail.id}`
+                      : `source-reason-help-${detail.id}`
+                  }
                   placeholder="Example: matches change BWR-210 and the firewall team's sender list"
                   onChange={(event) => {
                     setReason(event.target.value);
@@ -193,7 +200,7 @@ function SourceSetupApproval({
                 </span>
                 <div className="button-row">
                   <button className="button button--primary" type="submit" disabled={busy}>
-                    {busy ? "Recording…" : "Approve source"}
+                    {busyAction === "approve" ? "Recording…" : "Approve source"}
                   </button>
                   <button
                     className="button button--danger"
@@ -201,7 +208,7 @@ function SourceSetupApproval({
                     disabled={busy}
                     onClick={() => void decide("reject", `${detail.typeTitle} on ${detail.collectorId}`)}
                   >
-                    Reject
+                    {busyAction === "reject" ? "Recording…" : "Reject"}
                   </button>
                 </div>
               </form>

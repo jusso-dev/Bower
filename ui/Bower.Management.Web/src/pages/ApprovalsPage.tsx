@@ -23,7 +23,8 @@ export function ApprovalsPage() {
   const history = useResource<Approval[]>("/api/approvals", refresh);
   const access = useAccess();
   const canApprove = access.canApprove;
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<{ id: string; action: "approve" | "reject" } | null>(null);
+  const [invalidCollectorId, setInvalidCollectorId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const busyInFlight = useRef(false);
   const refreshInFlight = useRef(false);
@@ -50,18 +51,20 @@ export function ApprovalsPage() {
     collector: Collector,
     action: "approve" | "reject"
   ) {
-    if (busyInFlight.current || busyId !== null) {
+    if (busyInFlight.current || busyAction !== null) {
       return;
     }
     const form = new FormData(formElement);
     const reason = String(form.get("reason") ?? "").trim();
     if (!reason) {
       setStatusMessage(null);
+      setInvalidCollectorId(collector.id);
       setActionError("Enter a reason before recording the decision.");
       return;
     }
     busyInFlight.current = true;
-    setBusyId(collector.id);
+    setBusyAction({ id: collector.id, action });
+    setInvalidCollectorId(null);
     setActionError(null);
     setStatusMessage(null);
     try {
@@ -79,7 +82,7 @@ export function ApprovalsPage() {
       setActionError(error instanceof Error ? error.message : "Decision failed.");
     } finally {
       busyInFlight.current = false;
-      setBusyId(null);
+      setBusyAction(null);
     }
   }
 
@@ -143,9 +146,17 @@ export function ApprovalsPage() {
                       id={`reason-${collector.id}`}
                       name="reason"
                       maxLength={500}
+                      disabled={busyAction?.id === collector.id}
+                      aria-invalid={invalidCollectorId === collector.id ? true : undefined}
                       aria-describedby={`reason-help-${collector.id}`}
                       placeholder="Example: matched approved server inventory request BWR-142"
                       required
+                      onChange={() => {
+                        if (invalidCollectorId === collector.id) {
+                          setInvalidCollectorId(null);
+                          setActionError(null);
+                        }
+                      }}
                     />
                     <span
                       className="approval-help"
@@ -157,14 +168,16 @@ export function ApprovalsPage() {
                       <button
                         className="button button--primary"
                         type="submit"
-                        disabled={busyId !== null}
+                        disabled={busyAction !== null}
                       >
-                        {busyId === collector.id ? "Recording…" : "Approve"}
+                        {busyAction?.id === collector.id && busyAction.action === "approve"
+                          ? "Recording…"
+                          : "Approve"}
                       </button>
                       <button
                         className="button button--danger"
                         type="button"
-                        disabled={busyId !== null}
+                        disabled={busyAction !== null}
                         onClick={(event) => {
                           const form = event.currentTarget.form;
                           if (form) {
@@ -172,7 +185,9 @@ export function ApprovalsPage() {
                           }
                         }}
                       >
-                        Reject
+                        {busyAction?.id === collector.id && busyAction.action === "reject"
+                          ? "Recording…"
+                          : "Reject"}
                       </button>
                     </div>
                     </form>

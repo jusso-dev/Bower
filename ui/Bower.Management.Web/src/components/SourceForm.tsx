@@ -102,7 +102,11 @@ function SourceField({
 
   if (field.kind === "choice") {
     return (
-      <fieldset className="choice-list" aria-describedby={describedBy}>
+      <fieldset
+        className="choice-list"
+        aria-describedby={describedBy}
+        aria-invalid={problem ? true : undefined}
+      >
         <legend>{label}</legend>
         {(field.options ?? []).map((option) => (
           <label className="choice-list__item" key={option.value}>
@@ -132,6 +136,7 @@ function SourceField({
             checked={value === "true"}
             disabled={disabled}
             aria-describedby={describedBy}
+            aria-invalid={problem ? true : undefined}
             onChange={(event) => onChange(event.target.checked ? "true" : "false")}
           />
           {label}

@@ -77,9 +77,10 @@ function PackInstallApprovalCard({
 }) {
   const api = useApi();
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"approve" | "reject" | null>(null);
   const busyInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const busy = busyAction !== null;
   const own = access !== null && access.objectId === item.requestedByObjectId;
 
   async function decide(action: "approve" | "reject") {
@@ -91,7 +92,7 @@ function PackInstallApprovalCard({
       return;
     }
     busyInFlight.current = true;
-    setBusy(true);
+    setBusyAction(action);
     setError(null);
     try {
       await api(`/api/packs/install-requests/${encodeURIComponent(item.id)}/${action}`, {
@@ -107,7 +108,7 @@ function PackInstallApprovalCard({
       setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
     } finally {
       busyInFlight.current = false;
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -131,14 +132,15 @@ function PackInstallApprovalCard({
           <div>
             <dt>Signed key / Pack hash</dt>
             <dd>
-              <code>{item.signedByKeyId}</code> · <code>{item.packHash.slice(0, 12)}</code>
+              <code>{item.signedByKeyId}</code> · <code>{(item.packHash ?? "").slice(0, 12) || "not reported"}</code>
             </dd>
           </div>
           <div>
             <dt>Population diff</dt>
             <dd>
               {item.diff.affectedCollectors.length} collector
-              {item.diff.affectedCollectors.length === 1 ? "" : "s"} · {item.diff.eventTypesAdded.join(", ")}
+              {item.diff.affectedCollectors.length === 1 ? "" : "s"}
+              {item.diff.eventTypesAdded.length > 0 && ` · ${item.diff.eventTypesAdded.join(", ")}`}
             </dd>
           </div>
         </dl>
@@ -164,7 +166,7 @@ function PackInstallApprovalCard({
           }}
         >
           {error && (
-            <div className="alert alert--danger" role="alert">
+            <div id={`pack-error-${item.id}`} className="alert alert--danger" role="alert">
               {error}
             </div>
           )}
@@ -173,7 +175,10 @@ function PackInstallApprovalCard({
             id={`pack-reason-${item.id}`}
             value={reason}
             maxLength={500}
+            disabled={busy}
             required
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `pack-error-${item.id}` : undefined}
             placeholder="Example: reviewed population diff and signed pack hash"
             onChange={(event) => {
               setReason(event.target.value);
@@ -184,7 +189,7 @@ function PackInstallApprovalCard({
           />
           <div className="button-row">
             <button className="button button--primary" type="submit" disabled={busy}>
-              {busy ? "Recording…" : "Approve"}
+              {busyAction === "approve" ? "Recording…" : "Approve"}
             </button>
             <button
               className="button button--danger"
@@ -192,7 +197,7 @@ function PackInstallApprovalCard({
               disabled={busy}
               onClick={() => void decide("reject")}
             >
-              Reject
+              {busyAction === "reject" ? "Recording…" : "Reject"}
             </button>
           </div>
         </form>

@@ -6,10 +6,15 @@ import { useResource } from "../hooks/useResource";
 import { formatDate, shortHash } from "../lib/format";
 import type { CollectorPipelineFlow, PipelineTapResponse } from "../types";
 
+function safeCount(value: number): string {
+  return (typeof value === "number" && Number.isFinite(value) ? value : 0).toLocaleString();
+}
+
 export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
   const flows = useResource<CollectorPipelineFlow[]>("/api/pipelines/live");
   const [selectedCollectorId, setSelectedCollectorId] = useState<string>("");
   const [selectedStageId, setSelectedStageId] = useState<string>("collect");
+  const [tapCollectorId, setTapCollectorId] = useState<string | null>(null);
   const [tapResult, setTapResult] = useState<PipelineTapResponse | null>(null);
   const [tapBusy, setTapBusy] = useState(false);
   const [tapError, setTapError] = useState<string | null>(null);
@@ -39,6 +44,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
     }
     const generation = tapGeneration.current;
     tapInFlight.current = true;
+    setTapCollectorId(collectorId);
     setTapBusy(true);
     setTapError(null);
     try {
@@ -114,6 +120,9 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
             if (!activeStage) {
               return null;
             }
+            const tapMatchesActive = tapCollectorId === active.collectorId;
+            const visibleTapError = tapMatchesActive ? tapError : null;
+            const visibleTapResult = tapMatchesActive ? tapResult : null;
 
             return (
               <>
@@ -128,6 +137,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                         tapInFlight.current = false;
                         setTapBusy(false);
                         setSelectedCollectorId(event.target.value);
+                        setTapCollectorId(null);
                         setTapResult(null);
                         setTapError(null);
                       }}
@@ -141,16 +151,17 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                   </label>
                   <div className="pipeline-summary-chips">
                     <span>
-                      Events in: <strong>{active.eventsIn.toLocaleString()}</strong>
+                      Events in: <strong>{safeCount(active.eventsIn)}</strong>
                     </span>
                     <span>
-                      Queued: <strong>{active.eventsQueued.toLocaleString()}</strong>
+                      Queued: <strong>{safeCount(active.eventsQueued)}</strong>
                     </span>
-                    {active.reductionPercent !== null && (
-                      <span>
-                        Noise filtered: <strong>{active.reductionPercent}%</strong>
-                      </span>
-                    )}
+                    {typeof active.reductionPercent === "number" &&
+                      Number.isFinite(active.reductionPercent) && (
+                        <span>
+                          Noise filtered: <strong>{active.reductionPercent}%</strong>
+                        </span>
+                      )}
                     <span>
                       Last seen: <strong>{formatDate(active.lastSeenAt)}</strong>
                     </span>
@@ -262,10 +273,10 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                   {activeStage.id === "select" && (
                     <div>
                       <p>
-                        Accepted and queued: <strong>{active.eventsQueued.toLocaleString()}</strong> · Suppressed:{" "}
-                        <strong>{active.eventsSuppressed.toLocaleString()}</strong> · Rejected / quarantined:{" "}
-                        <strong>{active.eventsRejected.toLocaleString()}</strong> · Duplicates:{" "}
-                        <strong>{active.duplicates.toLocaleString()}</strong>
+                        Accepted and queued: <strong>{safeCount(active.eventsQueued)}</strong> · Suppressed:{" "}
+                        <strong>{safeCount(active.eventsSuppressed)}</strong> · Rejected / quarantined:{" "}
+                        <strong>{safeCount(active.eventsRejected)}</strong> · Duplicates:{" "}
+                        <strong>{safeCount(active.duplicates)}</strong>
                       </p>
                       {active.policyBreakdown.length ? (
                         <div className="responsive-table">
@@ -304,16 +315,17 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                     <dl className="detail-list">
                       <div>
                         <dt>Queue depth</dt>
-                        <dd>{active.queueDepth.toLocaleString()}</dd>
+                        <dd>{safeCount(active.queueDepth)}</dd>
                       </div>
                       <div>
                         <dt>Dead-lettered</dt>
-                        <dd>{active.deadLettered.toLocaleString()}</dd>
+                        <dd>{safeCount(active.deadLettered)}</dd>
                       </div>
                       <div>
                         <dt>Oldest waiting event</dt>
                         <dd>
-                          {active.oldestUndeliveredAgeSeconds !== null
+                          {typeof active.oldestUndeliveredAgeSeconds === "number" &&
+                          Number.isFinite(active.oldestUndeliveredAgeSeconds)
                             ? `${active.oldestUndeliveredAgeSeconds} seconds`
                             : "None waiting"}
                         </dd>
@@ -321,7 +333,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                       <div>
                         <dt>Bytes in / queued</dt>
                         <dd>
-                          {active.bytesIn.toLocaleString()} / {active.bytesQueued.toLocaleString()}
+                          {safeCount(active.bytesIn)} / {safeCount(active.bytesQueued)}
                         </dd>
                       </div>
                     </dl>
@@ -369,26 +381,26 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                   </div>
                 )}
 
-                {tapError && (
+                {visibleTapError && (
                   <div className="alert alert--danger" role="alert">
-                    {tapError}
+                    {visibleTapError}
                   </div>
                 )}
 
-                {tapResult && (
+                {visibleTapResult && (
                   <div className="pipeline-tap-result" role="region" aria-label="Redacted event sample">
-                    <p>{tapResult.note}</p>
-                    <pre className="code-block">
-                      <code>{tapResult.command}</code>
+                    <p>{visibleTapResult.note}</p>
+                    <pre className="code-block" tabIndex={0}>
+                      <code>{visibleTapResult.command}</code>
                     </pre>
-                    {tapResult.frames.length > 0 && (
+                    {visibleTapResult.frames.length > 0 && (
                       <ul className="compact-list">
-                        {tapResult.frames.map((frame, index) => (
+                        {visibleTapResult.frames.map((frame, index) => (
                           <li key={`${frame.observedAt}-${index}`}>
                             <span className="mono">{frame.decision}</span> · {frame.eventType ?? "event"} ·{" "}
                             {frame.policyId ?? "no policy"}
                             {frame.redactedPayload && (
-                              <pre className="code-block">
+                              <pre className="code-block" tabIndex={0}>
                                 <code>{frame.redactedPayload}</code>
                               </pre>
                             )}
