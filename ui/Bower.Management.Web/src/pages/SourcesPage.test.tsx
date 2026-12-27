@@ -671,6 +671,36 @@ describe("Sources page", () => {
     resolveSubmit(json({ error: "Temporarily unavailable." }, 503));
     await waitFor(() => expect(reasonBox.disabled).toBe(false));
   });
+
+  it("wires server collector check failures inline onto the Collector select", async () => {
+    const missingCollector: SourceSetupPlanResult = {
+      valid: false,
+      checks: [
+        {
+          id: "collector",
+          state: "fail",
+          message: "Choose the collector that receives this source.",
+          fix: "Pick an approved collector from the list."
+        }
+      ],
+      plan: null,
+      preview: null
+    };
+    stub({ plans: [missingCollector] });
+    renderAt("/sources");
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Syslog/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const step = await screen.findByRole("region", { name: "Fill in the settings" });
+    fireEvent.click(within(step).getByRole("button", { name: "Check settings" }));
+
+    const collectorSelect = await within(step).findByLabelText("Collector");
+    await waitFor(() => expect(collectorSelect.getAttribute("aria-invalid")).toBe("true"));
+    expect(collectorSelect.getAttribute("aria-describedby")).toContain("source-collector-problem");
+    expect(step.querySelector("#source-collector-problem")?.textContent).toMatch(
+      /Choose the collector that receives this source/
+    );
+  });
 });
 
 describe("Source setup approvals", () => {

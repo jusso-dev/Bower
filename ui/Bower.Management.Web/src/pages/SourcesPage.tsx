@@ -315,6 +315,7 @@ function SourceSetupWizard({
   }));
   const index = steps.findIndex((step) => step.id === current);
   const fieldIds = new Set(type?.fields.map((field) => field.id) ?? []);
+  const collectorProblem = (result?.checks ?? []).find((item) => item.id === "collector" && item.state === "fail");
 
   return (
     <>
@@ -402,7 +403,10 @@ function SourceSetupWizard({
                 id="source-collector"
                 value={collectorId}
                 disabled={!canOperate}
-                aria-describedby="source-collector-help"
+                aria-invalid={collectorProblem ? true : undefined}
+                aria-describedby={
+                  collectorProblem ? "source-collector-help source-collector-problem" : "source-collector-help"
+                }
                 onChange={(event) => {
                   revision.current++;
                   setCollectorId(event.target.value);
@@ -425,6 +429,11 @@ function SourceSetupWizard({
               <p className="form-help" id="source-collector-help">
                 Required. Only approved collectors are listed. The source's events go through this collector.
               </p>
+              {collectorProblem && (
+                <p className="form-problem" id="source-collector-problem">
+                  {collectorProblem.message} {collectorProblem.fix}
+                </p>
+              )}
               <SourceForm
                 type={type}
                 values={values}
@@ -439,7 +448,9 @@ function SourceSetupWizard({
               )}
               <CheckList
                 label="Other checks"
-                checks={(result?.checks ?? []).filter((item) => !fieldIds.has(item.id) && item.state !== "pass")}
+                checks={(result?.checks ?? []).filter(
+                  (item) => item.id !== "collector" && !fieldIds.has(item.id) && item.state !== "pass"
+                )}
               />
               <p className="form-help">
                 Full guide: <code>{type.guide}</code> in the Bower repository.

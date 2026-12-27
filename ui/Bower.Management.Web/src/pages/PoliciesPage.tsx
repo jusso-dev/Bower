@@ -4,6 +4,7 @@ import { useApi } from "../api";
 import { CopyButton } from "../components/SourcePlanView";
 import { Page, ResourceState } from "../components/ui";
 import { useResource } from "../hooks/useResource";
+import { shortHash } from "../lib/format";
 import { DiffView } from "./PrivacyProfileVersionPanel";
 
 interface PolicyTemplateItem {
@@ -203,6 +204,16 @@ export function PoliciesPage() {
         setStatusMessage(null);
         return;
       }
+      if (form.action === "aggregate" && form.suppression.allowPerWindow !== 0) {
+        setError("Aggregate policies summarise every event; set allowed events per window to 0.");
+        setStatusMessage(null);
+        return;
+      }
+      if (form.action !== "aggregate" && form.suppression.allowPerWindow < 1) {
+        setError("Enter an allowed events per window value between 1 and 1000 when flood suppression is enabled.");
+        setStatusMessage(null);
+        return;
+      }
     }
     const requestRevision = templateRevision.current;
     previewInFlight.current = true;
@@ -253,9 +264,14 @@ export function PoliciesPage() {
               ? form.suppression.keyFields
               : ["application.name", "eventType", "source.ipAddress"],
             windowSeconds: form.suppression?.windowSeconds || 60,
-            allowPerWindow: form.suppression?.allowPerWindow ?? 0
+            allowPerWindow: 0
           }
-        : form.suppression
+        : form.suppression?.enabled
+          ? {
+              ...form.suppression,
+              allowPerWindow: form.suppression.allowPerWindow > 0 ? form.suppression.allowPerWindow : 1
+            }
+          : form.suppression
     });
   }
 
@@ -399,6 +415,8 @@ export function PoliciesPage() {
                     min={0}
                     max={100}
                     disabled={busy}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? "policy-editor-error" : undefined}
                     value={form.minimumValueScore}
                     onChange={(event) =>
                       updateForm({
@@ -425,7 +443,12 @@ export function PoliciesPage() {
                               "source.ipAddress"
                             ],
                             windowSeconds: form.suppression?.windowSeconds ?? 60,
-                            allowPerWindow: form.suppression?.allowPerWindow ?? 0
+                            allowPerWindow:
+                              form.action === "aggregate"
+                                ? 0
+                                : form.suppression?.allowPerWindow && form.suppression.allowPerWindow > 0
+                                  ? form.suppression.allowPerWindow
+                                  : 1
                           }
                         })
                       }
@@ -440,6 +463,8 @@ export function PoliciesPage() {
                       <input
                         id="policy-key-fields"
                         type="text"
+                        aria-invalid={error ? true : undefined}
+                        aria-describedby={error ? "policy-editor-error" : undefined}
                         value={form.suppression.keyFields.join(", ")}
                         onChange={(event) =>
                           updateForm({
@@ -460,6 +485,8 @@ export function PoliciesPage() {
                         type="number"
                         min={60}
                         max={3600}
+                        aria-invalid={error ? true : undefined}
+                        aria-describedby={error ? "policy-editor-error" : undefined}
                         value={form.suppression.windowSeconds}
                         onChange={(event) =>
                           updateForm({
@@ -480,8 +507,10 @@ export function PoliciesPage() {
                       <input
                         id="policy-allow-per-window"
                         type="number"
-                        min={0}
-                        max={1000}
+                        min={form.action === "aggregate" ? 0 : 1}
+                        max={form.action === "aggregate" ? 0 : 1000}
+                        aria-invalid={error ? true : undefined}
+                        aria-describedby={error ? "policy-editor-error" : undefined}
                         value={form.suppression.allowPerWindow}
                         onChange={(event) =>
                           updateForm({
@@ -520,7 +549,8 @@ export function PoliciesPage() {
                       <h3>Sample preview (post-redaction only)</h3>
                       <p>
                         Before decision: <code>{result.preview.beforeDecision}</code> → After decision:{" "}
-                        <code>{result.preview.afterDecision}</code> (value score {result.preview.valueScore}).
+                        <code>{result.preview.afterDecision}</code> (value score{" "}
+                        {Number.isFinite(result.preview.valueScore) ? result.preview.valueScore : 0}).
                       </p>
                       {result.preview.redactedEventJson && (
                         <pre className="code-block" tabIndex={0} aria-label="Redacted sample event">
@@ -534,8 +564,8 @@ export function PoliciesPage() {
                     <div className="sheet-body section-gap">
                       <h3>Population diff</h3>
                       <p>
-                        Hash: <code>{result.diff.beforeHash.slice(0, 18)}</code> →{" "}
-                        <code>{result.diff.afterHash.slice(0, 18)}</code>{" "}
+                        Hash: <code title={result.diff.beforeHash}>{shortHash(result.diff.beforeHash)}</code> →{" "}
+                        <code title={result.diff.afterHash}>{shortHash(result.diff.afterHash)}</code>{" "}
                         {result.diff.semanticallyIdentical && "(identical semantics)"}
                       </p>
                       {result.diff.changes.length === 0 ? (

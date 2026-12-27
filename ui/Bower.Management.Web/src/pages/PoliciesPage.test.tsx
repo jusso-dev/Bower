@@ -325,4 +325,102 @@ describe("PoliciesPage", () => {
       expect(actionSelect.disabled).toBe(false);
     });
   });
+
+  it("aligns suppression allowPerWindow defaults across aggregate and accept actions and marks numeric fields aria-invalid", async () => {
+    const initialYaml = "apiVersion: bower.security/v1\nkind: TelemetryPolicy\n";
+    let formPosts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return new Response(
+            JSON.stringify({
+              objectId: "op-1",
+              displayName: "Alex Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: true
+            }),
+            { status: 200 }
+          );
+        }
+        if (path === "/api/policies/templates") {
+          return new Response(
+            JSON.stringify([
+              { id: "t1", title: "Auth failures", description: "Auth", content: initialYaml }
+            ]),
+            { status: 200 }
+          );
+        }
+        if (path === "/api/policies/form" && init?.method === "POST") {
+          formPosts += 1;
+          return new Response(
+            JSON.stringify({
+              form: {
+                id: "BWR-POL-AUTH-FAILURE",
+                name: "Auth failures",
+                version: "1.0.0",
+                owner: "Security Operations",
+                eventCategories: ["authentication"],
+                eventTypes: ["authentication_failure"],
+                requiredFields: ["timeGenerated", "eventType"],
+                atLeastOne: [],
+                recommendedFields: [],
+                action: "accept",
+                minimumValueScore: 70,
+                neverSample: true,
+                suppression: null
+              },
+              content: initialYaml,
+              valid: true,
+              errors: [],
+              policyHash: "sha256:aaaaaaaaaaaaaaaaaaaa",
+              diff: null,
+              preview: null
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response("Not found", { status: 404 });
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/policies"]}>
+          <App />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    const actionSelect = (await screen.findByLabelText("Decision action")) as HTMLSelectElement;
+    expect(formPosts).toBe(1);
+
+    // Enabling flood suppression on an accept policy defaults allowPerWindow to 1 (valid for PolicyLoader).
+    const suppressionCheckbox = screen.getByRole("checkbox", {
+      name: /Enable flood suppression/i
+    }) as HTMLInputElement;
+    fireEvent.click(suppressionCheckbox);
+    const allowInput = screen.getByLabelText(/Allow individual events per window/i) as HTMLInputElement;
+    expect(allowInput.value).toBe("1");
+
+    // Setting 0 on a non-aggregate policy fails local validation and marks numeric controls aria-invalid.
+    fireEvent.change(allowInput, { target: { value: "0" } });
+    fireEvent.submit(allowInput.closest("form")!);
+    expect(
+      await screen.findByText(/between 1 and 1000 when flood suppression is enabled/i)
+    ).toBeTruthy();
+    expect(allowInput.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText(/Window length/i).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText(/Minimum value score/i).getAttribute("aria-invalid")).toBe("true");
+    expect(formPosts).toBe(1);
+
+    // Switching to aggregate forces allowPerWindow to 0; switching back lifts it to 1.
+    fireEvent.change(allowInput, { target: { value: "5" } });
+    fireEvent.change(actionSelect, { target: { value: "aggregate" } });
+    expect((screen.getByLabelText(/Allow individual events per window/i) as HTMLInputElement).value).toBe("0");
+
+    fireEvent.change(actionSelect, { target: { value: "accept" } });
+    expect((screen.getByLabelText(/Allow individual events per window/i) as HTMLInputElement).value).toBe("1");
+  });
 });
