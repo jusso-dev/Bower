@@ -29,10 +29,10 @@ def create_plan(workspace, location, prefix, principal=None, managed_identity=Fa
         issuer = urlsplit(federation_issuer)
         if (not managed_identity or issuer.scheme != "https" or not issuer.hostname
                 or issuer.username or issuer.password or issuer.query or issuer.fragment
-                or any(char.isspace() for char in federation_issuer)
+                or any(ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or char.isspace() for char in federation_issuer)
                 or "*" in federation_issuer or len(federation_issuer) > 600
                 or len(federation_subject) > 600 or "*" in federation_subject
-                or any(ord(char) < 32 or char.isspace() for char in federation_subject)):
+                or any(ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or char.isspace() for char in federation_subject)):
             raise ValueError("Federation needs a new identity, HTTPS issuer and bounded exact subject.")
     parameters = {
         "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",

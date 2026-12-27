@@ -33,6 +33,9 @@ $script:AzExecutable = (Get-Command az -CommandType Application -ErrorAction Sto
 function az {
     if ($Subscription) { & $script:AzExecutable @args --subscription $Subscription }
     else { & $script:AzExecutable @args }
+    if ($LASTEXITCODE -ne 0) {
+        throw "az $($args[0]) failed with exit code $LASTEXITCODE."
+    }
 }
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -66,6 +69,7 @@ az account show --query '{subscription:name, id:id, tenant:tenantDefaultDomain}'
 Write-Host '[1/4] Compiling Bicep templates and parameter file...'
 az bicep build --file (Join-Path $Here 'main.bicep') --stdout | Out-Null
 az bicep build --file (Join-Path $Here 'modules/apim-integration.bicep') --stdout | Out-Null
+az bicep build --file (Join-Path $Here 'modules/queue-alerts.bicep') --stdout | Out-Null
 az bicep build-params --file $ParamsFile --stdout | Out-Null
 
 $rgExists = az group exists --name $ResourceGroupName | ConvertFrom-Json

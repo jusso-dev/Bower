@@ -4,18 +4,20 @@
 # by default, compiles Bicep templates, and checks required Azure resource providers.
 #
 # Usage:
-#   ./deploy/azure/preflight.sh --params deploy/azure/parameters.bicepparam [--resource-group rg-bower-prod]
+#   ./deploy/azure/preflight.sh --params deploy/azure/parameters.bicepparam [--resource-group rg-bower-prod] [--subscription <id-or-name>] [--offline]
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 params=""
 rg=""
+subscription=""
 skip_azure_checks=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --params) [[ $# -ge 2 ]] || { echo "ERROR: --params requires a value." >&2; exit 2; }; params="$2"; shift 2 ;;
+    --params|-p) [[ $# -ge 2 ]] || { echo "ERROR: --params requires a value." >&2; exit 2; }; params="$2"; shift 2 ;;
     --resource-group|-g) [[ $# -ge 2 ]] || { echo "ERROR: --resource-group requires a value." >&2; exit 2; }; rg="$2"; shift 2 ;;
+    --subscription|-s) [[ $# -ge 2 ]] || { echo "ERROR: --subscription requires a value." >&2; exit 2; }; subscription="$2"; shift 2 ;;
     --offline) skip_azure_checks=1; shift ;;
     -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -26,23 +28,30 @@ done
 
 command -v az >/dev/null || { echo "ERROR: Azure CLI (az) is required." >&2; exit 1; }
 
+# Pin every Azure CLI call to one subscription so the CLI default is never used by accident.
+if [[ -n "$subscription" ]]; then
+  az() { command az "$@" --subscription "$subscription"; }
+fi
+
+stripped="$(grep -v '^[[:space:]]*//' "$params" || true)"
+
 echo "[1/5] Checking for forbidden floating :latest tags in $params..."
-if grep -v '^[[:space:]]*//' "$params" | grep -E ":latest['\"]?" >/dev/null 2>&1; then
+if printf '%s\n' "$stripped" | grep -E ":latest['\"]?" >/dev/null 2>&1; then
   echo "FAIL: Floating ':latest' image tag detected in $params. Pin immutable @sha256 digests." >&2
   exit 1
 fi
 
 echo "[2/5] Checking for unapproved 0.0.0.0/0 ingress in $params..."
-if grep -v '^[[:space:]]*//' "$params" | grep -E "0\.0\.0\.0/0" >/dev/null 2>&1; then
-  if ! grep -v '^[[:space:]]*//' "$params" | grep -Eq "param[[:space:]]+allowInternetIngress[[:space:]]*=[[:space:]]*true"; then
+if printf '%s\n' "$stripped" | grep -E "0\.0\.0\.0/0" >/dev/null 2>&1; then
+  if ! printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+allowInternetIngress[[:space:]]*=[[:space:]]*true"; then
     echo "FAIL: 0.0.0.0/0 detected without allowInternetIngress = true." >&2
     exit 1
   fi
 fi
 
 echo "[3/5] Checking Australian region residency policy..."
-if ! grep -Eq "param[[:space:]]+allowNonAustralianRegion[[:space:]]*=[[:space:]]*true" "$params"; then
-  loc="$(sed -n "s/^param[[:space:]]*location[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" "$params" | head -1)"
+if ! printf '%s\n' "$stripped" | grep -Eq "param[[:space:]]+allowNonAustralianRegion[[:space:]]*=[[:space:]]*true"; then
+  loc="$(printf '%s\n' "$stripped" | sed -n "s/^param[[:space:]]*location[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" | head -1)"
   case "${loc:-australiaeast}" in
     australiaeast|australiasoutheast|australiacentral|australiacentral2) ;;
     *)

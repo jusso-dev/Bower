@@ -39,7 +39,7 @@ if [[ -n "$subscription" ]]; then
   az() { command az "$@" --subscription "$subscription"; }
 fi
 
-stripped="$(grep -v '^[[:space:]]*//' "$params")"
+stripped="$(grep -v '^[[:space:]]*//' "$params" || true)"
 
 echo "[1/5] Checking for unapproved 0.0.0.0/0 entries in $params..."
 if printf '%s\n' "$stripped" | grep -E "0\.0\.0\.0/0" >/dev/null 2>&1; then
@@ -89,6 +89,7 @@ fi
 echo "[4/5] Compiling Bicep templates and parameter file..."
 az bicep build --file "$here/main.bicep" --stdout >/dev/null
 az bicep build --file "$here/modules/apim-integration.bicep" --stdout >/dev/null
+az bicep build --file "$here/modules/queue-alerts.bicep" --stdout >/dev/null
 az bicep build-params --file "$params" --stdout >/dev/null
 
 if [[ "$skip_azure_checks" -eq 1 ]]; then

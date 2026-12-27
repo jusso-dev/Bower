@@ -30,19 +30,19 @@ for unit in bower-collector.service bower-management-api.service bower-managemen
   [[ "$state" == "active" ]] && pass "systemd unit '$unit' is active" || fail "systemd unit '$unit' state is '$state'"
 done
 
-if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+if curl -fsS --max-time 10 http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
   pass "bower-web /healthz responds HTTP 200 on loopback"
 else
   fail "bower-web /healthz unreachable on 127.0.0.1:8080"
 fi
 
 if [[ -f "$ca_cert" ]]; then
-  if curl -fsS --cacert "$ca_cert" https://127.0.0.1:4319/health/live >/dev/null 2>&1; then
+  if curl -fsS --max-time 10 --cacert "$ca_cert" https://127.0.0.1:4319/health/live >/dev/null 2>&1; then
     pass "bower-collector /health/live responds HTTP 200 (TLS verified via $ca_cert)"
   else
     fail "bower-collector /health/live unreachable or TLS verification failed on 127.0.0.1:4319 (CA: $ca_cert)"
   fi
-elif curl -fsS https://127.0.0.1:4319/health/live >/dev/null 2>&1; then
+elif curl -fsS --max-time 10 https://127.0.0.1:4319/health/live >/dev/null 2>&1; then
   pass "bower-collector /health/live responds HTTP 200 (TLS verified via system trust store)"
 else
   fail "bower-collector /health/live unreachable or TLS verification failed on 127.0.0.1:4319 (set BOWER_CA_CERT if using a private CA)"

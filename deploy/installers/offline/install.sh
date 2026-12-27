@@ -72,6 +72,8 @@ if [ -f "$seed/settings.env" ]; then
     [[ "$key" =~ ^BOWER_[A-Z0-9_]+$ ]] || die "seed/settings.env: not a BOWER_ setting: $key" 2
     [ "$key" != BOWER_INGEST_TOKEN ] || die "seed/settings.env: use BOWER_INGEST_TOKEN_FILE, never an inline token" 2
     [ "$key" != BOWER_HTTP_TOKEN ] || die "seed/settings.env: use BOWER_HTTP_TOKEN_FILE, never an inline token" 2
+    [ "$key" != BOWER_MANAGEMENT_ENROLMENT_TOKEN ] || die "seed/settings.env: use BOWER_MANAGEMENT_ENROLMENT_TOKEN_FILE, never an inline token" 2
+    [ "$key" != BOWER_WEF_SERVER_CERT_PASSWORD ] || die "seed/settings.env: use BOWER_WEF_SERVER_CERT_PASSWORD_FILE, never an inline password" 2
     safe "$value" || die "seed/settings.env: unsupported characters in $key" 2
     settings["$key"]="$value"
   done <"$seed/settings.env"
@@ -120,6 +122,7 @@ select_verified_package() {
   local _hash rel
 
   while read -r _hash rel; do
+    rel="${rel#\*}"
     [ -n "$rel" ] || continue
     case "$rel" in
       packages/*."$ext")

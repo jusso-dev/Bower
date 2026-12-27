@@ -4,7 +4,7 @@
     Post-deployment posture verification for Bower simplified serverless hosting on Azure (PowerShell 7.3+).
 .DESCRIPTION
     Checks Key Vault, host Storage, Function App, Service Bus, APIM, and Sentinel DCR posture.
-    Outputs metadata only — never echoes secrets or tokens.
+    Outputs metadata only; never echoes secrets or tokens.
 #>
 [CmdletBinding()]
 param(
@@ -87,9 +87,11 @@ if ($sb) {
 
     # Only rules on this namespace and queue count: another rule in the group must not hide a missing one.
     # The queue the Function really uses, because the namespace may hold others.
-    $queue = az functionapp config appsettings list -g $ResourceGroupName -n $fn --query "[?name=='BOWER_SERVICEBUS_QUEUE_NAME'].value | [0]" -o tsv
-    $rules = @(az monitor metrics alert list -g $ResourceGroupName | ConvertFrom-Json | Where-Object {
-            (Get-Value $_ 'enabled') -and (Get-Value $_ 'scopes') -contains $b.id -and (Test-WatchesQueue $_ $queue) })
+    $queue = if ($fn) { "$(az functionapp config appsettings list -g $ResourceGroupName -n $fn --query "[?name=='BOWER_SERVICEBUS_QUEUE_NAME'].value | [0]" -o tsv)".Trim() } else { '' }
+    $rules = if ($queue) {
+        @(az monitor metrics alert list -g $ResourceGroupName | ConvertFrom-Json | Where-Object {
+                (Get-Value $_ 'enabled') -and (Get-Value $_ 'scopes') -contains $b.id -and (Test-WatchesQueue $_ $queue) })
+    } else { @() }
     foreach ($rule in @{ Name = 'dead-letter'; Metric = 'DeadletteredMessages' }, @{ Name = 'backlog'; Metric = 'ActiveMessages' }) {
         $found = @($rules | Where-Object { (Get-Value (Get-Criterion $_) 'metricName') -eq $rule.Metric })
         if ($found.Count -eq 0) {
@@ -112,7 +114,7 @@ if ($apim) {
     }
 } else { Pass 'APIM not deployed in this resource group (skipped)' }
 
-$dcrs = az resource list -g $ResourceGroupName --resource-type Microsoft.Insights/dataCollectionRules | ConvertFrom-Json
+$dcrs = @(az resource list -g $ResourceGroupName --resource-type Microsoft.Insights/dataCollectionRules | ConvertFrom-Json)
 if ($dcrs.Count -ge 1) { Pass "Sentinel DCR provisioned ($($dcrs.Count) found)" } else { Pass 'No DCR in this resource group (verify existingDcrResourceId)' }
 
 if ($failures -gt 0) { throw "Verification failed with $failures failure(s)." }

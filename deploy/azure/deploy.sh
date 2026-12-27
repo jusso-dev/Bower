@@ -8,6 +8,7 @@
 #     --resource-group rg-bower-prod \
 #     --location australiaeast \
 #     --params deploy/azure/parameters.bicepparam \
+#     [--subscription <id-or-name>] \
 #     [--build-images --acr-name crbowerprod123456] \
 #     [--apply]
 set -euo pipefail
@@ -17,6 +18,7 @@ repo="$(cd "$here/../.." && pwd)"
 rg=""
 location="australiaeast"
 params=""
+subscription=""
 acr_name=""
 build_images=0
 apply=0
@@ -26,10 +28,11 @@ while [[ $# -gt 0 ]]; do
     --resource-group|-g) [[ $# -ge 2 ]] || { echo "ERROR: --resource-group requires a value." >&2; exit 2; }; rg="$2"; shift 2 ;;
     --location|-l) [[ $# -ge 2 ]] || { echo "ERROR: --location requires a value." >&2; exit 2; }; location="$2"; shift 2 ;;
     --params|-p) [[ $# -ge 2 ]] || { echo "ERROR: --params requires a value." >&2; exit 2; }; params="$2"; shift 2 ;;
+    --subscription|-s) [[ $# -ge 2 ]] || { echo "ERROR: --subscription requires a value." >&2; exit 2; }; subscription="$2"; shift 2 ;;
     --acr-name) [[ $# -ge 2 ]] || { echo "ERROR: --acr-name requires a value." >&2; exit 2; }; acr_name="$2"; shift 2 ;;
     --build-images) build_images=1; shift ;;
     --apply) apply=1; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -37,7 +40,12 @@ done
 [[ -n "$rg" ]] || { echo "ERROR: --resource-group is required." >&2; exit 2; }
 [[ -n "$params" && -f "$params" ]] || { echo "ERROR: --params <file.bicepparam> is required." >&2; exit 2; }
 
-bash "$here/preflight.sh" --params "$params" --resource-group "$rg"
+# Pin every Azure CLI call to one subscription when --subscription is supplied.
+if [[ -n "$subscription" ]]; then
+  az() { command az "$@" --subscription "$subscription"; }
+fi
+
+bash "$here/preflight.sh" --params "$params" --resource-group "$rg" ${subscription:+--subscription "$subscription"}
 
 if [[ "$build_images" -eq 1 ]]; then
   [[ -n "$acr_name" ]] || { echo "ERROR: --acr-name is required with --build-images." >&2; exit 2; }

@@ -6,17 +6,25 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ResourceGroupName,
-    [string]$NamePrefix = 'bower-prod'
+    [string]$NamePrefix = 'bower-prod',
+    [string]$Subscription = ''
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Pin every Azure CLI call to one subscription when -Subscription is supplied.
+$script:AzExecutable = (Get-Command az -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+function az {
+    if ($Subscription) { & $script:AzExecutable @args --subscription $Subscription }
+    else { & $script:AzExecutable @args }
+}
+
 $failures = 0
 function Pass($msg) { Write-Host "[PASS] $msg" -ForegroundColor Green }
 function Fail($msg) { Write-Host "[FAIL] $msg" -ForegroundColor Red; $script:failures++ }
 
-$kv = (az keyvault list -g $ResourceGroupName --query '[0].name' -o tsv).Trim()
+$kv = "$(az keyvault list -g $ResourceGroupName --query '[0].name' -o tsv)".Trim()
 if ($kv) {
     $p = az keyvault show -g $ResourceGroupName -n $kv --query 'properties' | ConvertFrom-Json
     if ($p.enableRbacAuthorization -and $p.enablePurgeProtection -and $p.publicNetworkAccess -eq 'Disabled') {
@@ -26,7 +34,7 @@ if ($kv) {
     }
 } else { Fail "No Key Vault found in $ResourceGroupName" }
 
-$st = (az storage account list -g $ResourceGroupName --query '[0].name' -o tsv).Trim()
+$st = "$(az storage account list -g $ResourceGroupName --query '[0].name' -o tsv)".Trim()
 if ($st) {
     $s = az storage account show -g $ResourceGroupName -n $st | ConvertFrom-Json
     if (-not $s.allowSharedKeyAccess -and -not $s.allowBlobPublicAccess -and $s.publicNetworkAccess -eq 'Disabled') {
@@ -51,7 +59,7 @@ if (-not $web.properties.configuration.ingress.allowInsecure) {
     Pass 'bower-web enforces HTTPS-only ingress'
 } else { Fail 'bower-web allows insecure HTTP ingress' }
 
-$dcrs = az monitor data-collection rule list -g $ResourceGroupName | ConvertFrom-Json
+$dcrs = @(az monitor data-collection rule list -g $ResourceGroupName | ConvertFrom-Json)
 if ($dcrs.Count -ge 1) { Pass "Sentinel DCR provisioned ($($dcrs.Count) found)" } else { Fail 'No Sentinel DCR found' }
 
 if ($failures -gt 0) { throw "Verification failed with $failures failure(s)." }

@@ -3,11 +3,12 @@
 # Outputs metadata only; never echoes secrets or tokens.
 #
 # Usage:
-#   ./deploy/azure/verify.sh --resource-group rg-bower-prod [--name-prefix bower-prod]
+#   ./deploy/azure/verify.sh --resource-group rg-bower-prod [--name-prefix bower-prod] [--subscription <id-or-name>]
 set -euo pipefail
 
 rg=""
 prefix="bower-prod"
+subscription=""
 failures=0
 
 while [[ $# -gt 0 ]]; do
@@ -22,6 +23,11 @@ while [[ $# -gt 0 ]]; do
       prefix="$2"
       shift 2
       ;;
+    --subscription|-s)
+      [[ $# -ge 2 ]] || { echo "ERROR: --subscription requires a value." >&2; exit 2; }
+      subscription="$2"
+      shift 2
+      ;;
     -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
@@ -29,8 +35,13 @@ done
 
 [[ -n "$rg" ]] || { echo "ERROR: --resource-group is required." >&2; exit 2; }
 
+if [[ -n "$subscription" ]]; then
+  az() { command az "$@" --subscription "$subscription"; }
+fi
+
 pass() { printf '[PASS] %s\n' "$1"; }
 fail() { printf '[FAIL] %s\n' "$1" >&2; failures=$((failures + 1)); }
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 echo "Verifying Bower Azure deployment in resource group '$rg'..."
 
@@ -42,7 +53,10 @@ loc="$(az group show -n "$rg" --query location -o tsv 2>/dev/null || true)"
 kv="$(az keyvault list -g "$rg" --query '[0].name' -o tsv 2>/dev/null || true)"
 if [[ -n "$kv" ]]; then
   kv_check="$(az keyvault show -g "$rg" -n "$kv" --query '{rbac:properties.enableRbacAuthorization,purge:properties.enablePurgeProtection,pub:properties.publicNetworkAccess}' -o tsv)"
-  if [[ "$kv_check" == $'true\ttrue\tDisabled' ]]; then
+  kv_rbac="$(lower "$(printf '%s' "$kv_check" | cut -f1)")"
+  kv_purge="$(lower "$(printf '%s' "$kv_check" | cut -f2)")"
+  kv_pub="$(printf '%s' "$kv_check" | cut -f3)"
+  if [[ "$kv_rbac" == "true" && "$kv_purge" == "true" && "$kv_pub" == "Disabled" ]]; then
     pass "2. Key Vault '$kv' enforces RBAC, purge protection, and publicNetworkAccess=Disabled"
   else
     fail "2. Key Vault '$kv' posture mismatch (got: $kv_check)"
@@ -55,7 +69,10 @@ fi
 st="$(az storage account list -g "$rg" --query '[0].name' -o tsv 2>/dev/null || true)"
 if [[ -n "$st" ]]; then
   st_check="$(az storage account show -g "$rg" -n "$st" --query '{sharedKey:allowSharedKeyAccess,pubBlob:allowBlobPublicAccess,pubNet:publicNetworkAccess}' -o tsv)"
-  if [[ "$st_check" == $'false\tfalse\tDisabled' ]]; then
+  st_shared="$(lower "$(printf '%s' "$st_check" | cut -f1)")"
+  st_blob="$(lower "$(printf '%s' "$st_check" | cut -f2)")"
+  st_pub="$(printf '%s' "$st_check" | cut -f3)"
+  if [[ "$st_shared" == "false" && "$st_blob" == "false" && "$st_pub" == "Disabled" ]]; then
     pass "3. FileStorage '$st' disables shared keys, public blob access, and public network access"
   else
     fail "3. FileStorage '$st' posture mismatch (got: $st_check)"
@@ -72,7 +89,7 @@ else
 fi
 
 # 5. Container Apps Environment internal-only
-cae_internal="$(az containerapp env show -g "$rg" -n "cae-${prefix}" --query 'properties.vnetConfiguration.internal' -o tsv 2>/dev/null || true)"
+cae_internal="$(lower "$(az containerapp env show -g "$rg" -n "cae-${prefix}" --query 'properties.vnetConfiguration.internal' -o tsv 2>/dev/null || true)")"
 [[ "$cae_internal" == "true" ]] && pass "5. Container Apps Environment 'cae-${prefix}' is internal-only" || fail "5. Container Apps Environment internal flag is '${cae_internal:-missing}'"
 
 # 6. Management API strictly single replica (SQLite WAL invariant)
@@ -84,7 +101,7 @@ mgmt_img="$(az containerapp show -g "$rg" -n bower-management-api --query 'prope
 [[ "$mgmt_img" == *"@sha256:"* ]] && pass "7. bower-management-api image pinned by immutable digest" || fail "7. bower-management-api image not pinned by @sha256 (${mgmt_img:-missing})"
 
 # 8. Management Web HTTPS-only ingress
-web_insecure="$(az containerapp show -g "$rg" -n bower-web --query 'properties.configuration.ingress.allowInsecure' -o tsv 2>/dev/null || true)"
+web_insecure="$(lower "$(az containerapp show -g "$rg" -n bower-web --query 'properties.configuration.ingress.allowInsecure' -o tsv 2>/dev/null || true)")"
 [[ "$web_insecure" == "false" ]] && pass "8. bower-web enforces HTTPS-only ingress (allowInsecure=false)" || fail "8. bower-web allowInsecure expected false, got '${web_insecure:-missing}'"
 
 # 9. Collector single-writer replica check (if deployed)

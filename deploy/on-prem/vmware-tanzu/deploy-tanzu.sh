@@ -50,6 +50,10 @@ if grep -E 'image:[[:space:]]*[^#]*:latest([[:space:]]|$)' "$rendered" >/dev/nul
 fi
 
 if [[ -z "$context" ]]; then
+  if [[ "$apply" -eq 1 ]]; then
+    echo "ERROR: --apply requires --context <tkg-workload-context>." >&2
+    exit 2
+  fi
   echo "[3/3] No --context supplied: offline Kustomize render and digest check PASSED."
   echo "Pass --context <tkg-workload-context> to diff or --apply against a Tanzu cluster."
   exit 0

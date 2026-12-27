@@ -28,6 +28,10 @@ class IngestionPlanTests(unittest.TestCase):
             {"federation_issuer": "https://user:secret@example.test", "federation_subject": subject},
             {"federation_issuer": issuer, "federation_subject": "system:serviceaccount:*"},
             {"federation_issuer": issuer, "federation_subject": "bad\nsubject"},
+            {"federation_issuer": issuer, "federation_subject": "bad\x7fsubject"},
+            {"federation_issuer": "https://issuer.example.test/\x00tenant", "federation_subject": subject},
+            {"federation_issuer": "https://issuer.example.test/\x07tenant", "federation_subject": subject},
+            {"federation_issuer": "https://issuer.example.test/\x7ftenant", "federation_subject": subject},
         ]:
             with self.assertRaises(ValueError):
                 create_plan("security-law", "australiaeast", "bower", managed_identity=True, **invalid)
@@ -39,7 +43,12 @@ class IngestionPlanTests(unittest.TestCase):
         principal = "11111111-2222-3333-4444-555555555555"
         parameters, _ = create_plan("security-law", "australiaeast", "bower", principal=principal)
         self.assertEqual(json.loads(parameters)["parameters"]["ingestPrincipalObjectId"]["value"], principal)
-        for kwargs in [{}, {"principal": "invalid"}, {"principal": principal, "managed_identity": True}]:
+        for kwargs in [
+            {},
+            {"principal": "invalid"},
+            {"principal": "00000000-0000-0000-0000-000000000000"},
+            {"principal": principal, "managed_identity": True},
+        ]:
             with self.assertRaises(ValueError):
                 create_plan("security-law", "australiaeast", "bower", **kwargs)
         with self.assertRaises(ValueError):

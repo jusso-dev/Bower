@@ -3,16 +3,18 @@
 # Previews deletions by default; requires BOWER_ALLOW_DESTROY=yes and --confirm to delete.
 #
 # Usage:
-#   ./deploy/azure/destroy.sh --resource-group rg-bower-dev
-#   BOWER_ALLOW_DESTROY=yes ./deploy/azure/destroy.sh --resource-group rg-bower-dev --confirm
+#   ./deploy/azure/destroy.sh --resource-group rg-bower-dev [--subscription <id-or-name>]
+#   BOWER_ALLOW_DESTROY=yes ./deploy/azure/destroy.sh --resource-group rg-bower-dev --subscription <id-or-name> --confirm
 set -euo pipefail
 
 rg=""
+subscription=""
 confirm=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --resource-group|-g) [[ $# -ge 2 ]] || { echo "ERROR: --resource-group requires a value." >&2; exit 2; }; rg="$2"; shift 2 ;;
+    --subscription|-s) [[ $# -ge 2 ]] || { echo "ERROR: --subscription requires a value." >&2; exit 2; }; subscription="$2"; shift 2 ;;
     --confirm) confirm=1; shift ;;
     -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -20,6 +22,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$rg" ]] || { echo "ERROR: --resource-group is required." >&2; exit 2; }
+
+if [[ -n "$subscription" ]]; then
+  az() { command az "$@" --subscription "$subscription"; }
+fi
 
 echo "Resources currently in resource group '$rg':"
 az resource list --resource-group "$rg" --query '[].{name:name, type:type, location:location}' -o table
