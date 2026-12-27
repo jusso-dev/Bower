@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
@@ -38,6 +39,8 @@ public sealed class QueueArchive
     private const string SegmentSuffix = ".jsonl.gz";
     private const int MaximumManifestBytes = 65_536;
     private const int MaximumLineBytes = 4 * 1_048_576;
+    private const int GzipHeaderBytes = 10;
+    private const int GzipTrailerBytes = 8;
     private const int MaximumTemporaryCleanup = 1_000;
 
     private readonly string directory;
@@ -759,7 +762,18 @@ public sealed class QueueArchive
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await using FileStream file = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        await using GZipStream gzip = new(file, CompressionMode.Decompress);
+        long fileLength = file.Length;
+        byte[] frame = new byte[GzipHeaderBytes];
+        if (fileLength < GzipHeaderBytes + GzipTrailerBytes
+            || await RandomAccess.ReadAsync(file.SafeFileHandle, frame, 0, cancellationToken) != frame.Length
+            || frame[0] != 0x1F
+            || frame[1] != 0x8B
+            || frame[2] != 0x08)
+        {
+            throw new InvalidDataException("Archived segment is not a complete gzip stream.");
+        }
+
+        await using CountingReadStream gzip = new(new GZipStream(file, CompressionMode.Decompress));
         using StreamReader reader = new(gzip, Encoding.UTF8);
         StringBuilder line = new();
         char[] buffer = new char[8192];
@@ -795,6 +809,17 @@ public sealed class QueueArchive
 
                 line.Append(ch);
             }
+        }
+
+        // GZipStream can report a clean end of stream for truncated input instead of
+        // throwing. Writers emit exactly one member, whose ISIZE trailer is the
+        // uncompressed length modulo 2^32, so compare it with the bytes decoded. This
+        // catches truncation; it does not validate the CRC-32 or member count.
+        byte[] trailer = new byte[GzipTrailerBytes];
+        if (await RandomAccess.ReadAsync(file.SafeFileHandle, trailer, fileLength - GzipTrailerBytes, cancellationToken) != trailer.Length
+            || BinaryPrimitives.ReadUInt32LittleEndian(trailer.AsSpan(4)) != unchecked((uint)gzip.BytesRead))
+        {
+            throw new InvalidDataException("Archived segment is truncated.");
         }
 
         if (line.Length > 0)
@@ -909,3 +934,62 @@ internal sealed record VerifiedPrefix(SegmentStamp[] Stamps, long HeadSequence, 
 [JsonSerializable(typeof(ArchivedEvent))]
 [JsonSerializable(typeof(ArchiveManifest))]
 internal sealed partial class ArchiveJsonContext : JsonSerializerContext;
+
+/// <summary>Read-only pass-through that counts bytes read from the inner stream.</summary>
+internal sealed class CountingReadStream(Stream inner) : Stream
+{
+    public long BytesRead { get; private set; }
+
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public override int Read(Span<byte> buffer)
+    {
+        int read = inner.Read(buffer);
+        BytesRead += read;
+        return read;
+    }
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        int read = await inner.ReadAsync(buffer, cancellationToken);
+        BytesRead += read;
+        return read;
+    }
+
+    public override void Flush()
+    {
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            inner.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+}

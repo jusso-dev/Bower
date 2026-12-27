@@ -71,6 +71,35 @@ public sealed class QueueArchiveTests
         Assert.Equal("chain-broken", rewritten.BreakReason);
     }
 
+    [Theory]
+    [InlineData("trailer")]
+    [InlineData("half")]
+    public async Task Verify_ReportsTruncatedSegmentAsCorruptEvenWhenManifestDigestIsUpdated(string cut)
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(TestEvents.Now);
+        SqliteEventStore store = await CreateStoreAsync(directory, clock, cancellationToken);
+        QueueArchive archive = new(ArchivePath(directory), "collector-1", clock);
+        await EnqueueAsync(store, 1, 3, clock, cancellationToken);
+        await archive.ArchiveAsync(store, cancellationToken);
+        string segment = Path.Combine(ArchivePath(directory), "segment-000000000001.jsonl.gz");
+        string manifest = Path.Combine(ArchivePath(directory), "segment-000000000001.manifest.json");
+
+        // Drop only the 8-byte gzip trailer (CRC32 + ISIZE), or cut the deflate data in half.
+        byte[] original = File.ReadAllBytes(segment);
+        byte[] truncated = original[..(cut == "trailer" ? original.Length - 8 : original.Length / 2)];
+        File.WriteAllBytes(segment, truncated);
+        JsonObject document = JsonNode.Parse(File.ReadAllText(manifest))!.AsObject();
+        document["segmentSha256"] = $"sha256:{Convert.ToHexStringLower(SHA256.HashData(truncated))}";
+        File.WriteAllText(manifest, document.ToJsonString());
+
+        ArchiveVerification report = await archive.VerifyAsync(cancellationToken: cancellationToken);
+
+        Assert.False(report.Intact);
+        Assert.Equal("segment-corrupt", report.BreakReason);
+    }
+
     [Fact]
     public async Task Verify_ReportsMissingSegmentsAndAnchorFailures()
     {
