@@ -267,13 +267,14 @@ public sealed partial class ApiKeyDetector : ISensitiveDetector
     public string Id => DetectorIds.ApiKey;
     public string Category => DetectorCategories.Secrets;
 
-    // Single SIMD pre-filter covering every literal prefix across all 14 compiled patterns.
+    // Single SIMD pre-filter covering every literal prefix across all 15 compiled patterns.
     // Patterns that require context (Datadog/PagerDuty) also require one of ContextMarkers.
     private static readonly SearchValues<string> ExactMarkers = SearchValues.Create(
         [
-            "sk-", "ghp", "gho", "ghu", "ghs", "ghr", "glpat-", "xox",
+            "sk-", "ghp", "gho", "ghu", "ghs", "ghr", "github_pat_", "glpat-", "xox",
             "sk_live_", "sk_test_", "rk_live_", "rk_test_", "pk_live_", "pk_test_",
-            "SK", "cfx", "v1.0-", "ATATT3", "00", "mongodb", "snowflakecomputing.com"
+            "SK", "cfx", "v1.0-", "ATATT3", "00", "mongodb", "snowflakecomputing.com",
+            "bwe1.", "bwc1."
         ],
         StringComparison.Ordinal);
 
@@ -296,7 +297,8 @@ public sealed partial class ApiKeyDetector : ISensitiveDetector
         ("PagerDuty", PagerDutyRegex()),
         ("Okta", OktaRegex()),
         ("MongoDB", MongoDBRegex()),
-        ("Snowflake", SnowflakeRegex())
+        ("Snowflake", SnowflakeRegex()),
+        ("Bower", BowerTokenRegex())
     ];
 
     public void Detect(ReadOnlySpan<char> text, string path, ICollection<DetectionMatch> matches)
@@ -343,14 +345,14 @@ public sealed partial class ApiKeyDetector : ISensitiveDetector
         }
     }
 
-    [GeneratedRegex(@"\bsk-[A-Za-z0-9]{20,}\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bsk-(?:(?:proj|svcacct)-[A-Za-z0-9\-_]{20,}|[A-Za-z0-9]{20,})\b", RegexOptions.CultureInvariant)]
     private static partial Regex OpenAIRegex();
 
     [GeneratedRegex(@"\bsk-ant-[A-Za-z0-9\-_]{20,}\b", RegexOptions.CultureInvariant)]
     private static partial Regex AnthropicRegex();
 
-    // Canonical form is ghp_...; dot and hyphen forms are the same secret.
-    [GeneratedRegex(@"\b(?:ghp|gho|ghu|ghs|ghr)[._-][A-Za-z0-9]{36,}\b", RegexOptions.CultureInvariant)]
+    // Canonical forms are ghp_... (with dot/hyphen variants) and fine-grained github_pat_... tokens.
+    [GeneratedRegex(@"\b(?:(?:ghp|gho|ghu|ghs|ghr)[._-][A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b", RegexOptions.CultureInvariant)]
     private static partial Regex GitHubRegex();
 
     [GeneratedRegex(@"\bglpat-[A-Za-z0-9\-_]{20,}\b", RegexOptions.CultureInvariant)]
@@ -385,6 +387,9 @@ public sealed partial class ApiKeyDetector : ISensitiveDetector
 
     [GeneratedRegex(@"\b[A-Za-z0-9]{8,}-[A-Za-z0-9]{4,}\.[A-Za-z0-9]+\.snowflakecomputing\.com\b", RegexOptions.CultureInvariant)]
     private static partial Regex SnowflakeRegex();
+
+    [GeneratedRegex(@"\b(?:bwe1\.[A-Za-z0-9\-_]{16,}|bwc1\.[A-Za-z0-9\-_]{16,}\.[A-Za-z0-9\-_]{16,})\b", RegexOptions.CultureInvariant)]
+    private static partial Regex BowerTokenRegex();
 }
 
 public sealed partial class KubernetesSecretDetector : RegexDetectorBase

@@ -251,17 +251,26 @@ public sealed class PrivacyEngineTests
             """
             {
               "openai": "sk-abcdefghijklmnopqrstuvwxyz12",
+              "openaiProject": "sk-proj-abc_def-0123456789abcdefghij",
               "github": "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-              "stripe": "sk_live_abcdefghijklmnopqrstuv"
+              "githubFineGrained": "github_pat_11AAAAAA0123456789_abcdef0123456789",
+              "stripe": "sk_live_abcdefghijklmnopqrstuv",
+              "bowerEnrol": "bwe1.syntheticEnrolmentToken0123456789",
+              "bowerAssertion": "bwc1.syntheticPayload012345.syntheticSignature012345"
             }
             """;
 
         PrivacyEngine engine = new();
         PrivacyScanResult result = engine.RedactJson(json);
 
-        Assert.Contains(result.Findings, f => f.DetectorId == DetectorIds.ApiKey && f.SubKind == "OpenAI");
-        Assert.Contains(result.Findings, f => f.DetectorId == DetectorIds.ApiKey && f.SubKind == "GitHub");
+        Assert.Equal(2, result.Findings.Count(f => f.DetectorId == DetectorIds.ApiKey && f.SubKind == "OpenAI"));
+        Assert.Equal(2, result.Findings.Count(f => f.DetectorId == DetectorIds.ApiKey && f.SubKind == "GitHub"));
         Assert.Contains(result.Findings, f => f.DetectorId == DetectorIds.ApiKey && f.SubKind == "Stripe");
+        Assert.Equal(2, result.Findings.Count(f => f.DetectorId == DetectorIds.ApiKey && f.SubKind == "Bower"));
+        Assert.DoesNotContain("sk-proj-abc_def", result.RedactedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("github_pat_11AAAAAA", result.RedactedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("bwe1.syntheticEnrolmentToken", result.RedactedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("bwc1.syntheticPayload", result.RedactedJson, StringComparison.Ordinal);
     }
 
     [Fact]
