@@ -1,15 +1,25 @@
 import { Activity, CheckCircle2, CircleDashed, Copy, XCircle } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { guideForPath } from "./helpGuides";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { formatDate, shortHash } from "../lib/format";
 import type { Collector, PrivacyProfileVersionStatus } from "../types";
 
 /** Copies text to the clipboard (never browser storage) and says so politely. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const requestIdRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    requestIdRef.current += 1;
     setState("idle");
   }, [text]);
 
@@ -27,14 +37,30 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
         className="button button--secondary"
         type="button"
         onClick={() => {
-          if (!navigator.clipboard) {
+          const requestId = ++requestIdRef.current;
+          const clipboard = navigator.clipboard;
+          if (!clipboard || typeof clipboard.writeText !== "function") {
             setState("failed");
             return;
           }
-          navigator.clipboard.writeText(text).then(
-            () => setState("copied"),
-            () => setState("failed")
-          );
+          try {
+            Promise.resolve(clipboard.writeText(text)).then(
+              () => {
+                if (mountedRef.current && requestIdRef.current === requestId) {
+                  setState("copied");
+                }
+              },
+              () => {
+                if (mountedRef.current && requestIdRef.current === requestId) {
+                  setState("failed");
+                }
+              }
+            );
+          } catch {
+            if (mountedRef.current && requestIdRef.current === requestId) {
+              setState("failed");
+            }
+          }
         }}
       >
         <Copy aria-hidden="true" />
@@ -136,12 +162,16 @@ export function CollectorTable({
                 </td>
               )}
               {!compact && <td data-label="Sources">{collector.sources.length}</td>}
-              <td data-label="Queue">{collector.queueDepth.toLocaleString()}</td>
+              <td data-label="Queue">
+                {(Number.isFinite(collector.queueDepth) ? collector.queueDepth : 0).toLocaleString()}
+              </td>
               <td data-label="Delivery">
                 <HealthLabel value={collector.deliveryStatus} />
-                {(collector.deadLettered ?? 0) > 0 && (
-                  <small>{collector.deadLettered!.toLocaleString()} dead-lettered</small>
-                )}
+                {typeof collector.deadLettered === "number" &&
+                  Number.isFinite(collector.deadLettered) &&
+                  collector.deadLettered > 0 && (
+                    <small>{collector.deadLettered.toLocaleString()} dead-lettered</small>
+                  )}
               </td>
               <td data-label="Policy">
                 <PolicyLabel collector={collector} />

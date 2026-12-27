@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Collector } from "../types";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { CollectorTable, CopyButton, CoverageRow, Metric, ResourceState } from "./ui";
 
 const base: Collector = {
@@ -98,5 +99,69 @@ describe("Collector table policy and dead-letter state", () => {
 
     rerender(<Metric label="Queued" value={Number.NaN} />);
     expect(screen.getByText("0")).toBeTruthy();
+  });
+
+  it("handles synchronous CopyButton errors, ignores stale promises, and tolerates non-finite collector metrics", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: () => {
+          throw new Error("denied synchronously");
+        }
+      },
+      configurable: true
+    });
+
+    const { container, rerender } = render(<CopyButton text="secret-1" label="Copy value" />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy value" }));
+    expect(screen.getByRole("status").textContent).toContain("Copy is not available here");
+
+    let resolveFirst!: () => void;
+    const firstPromise = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockReturnValue(firstPromise) },
+      configurable: true
+    });
+
+    rerender(<CopyButton text="secret-2" label="Copy value" />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy value" }));
+    rerender(<CopyButton text="secret-3" label="Copy value" />);
+    resolveFirst();
+    await Promise.resolve();
+    expect(screen.getByRole("status").textContent).toBe("");
+
+    rerender(
+      <CollectorTable
+        collectors={[{ ...base, id: "nan-depth", queueDepth: Number.NaN, deadLettered: Number.NaN }]}
+      />
+    );
+    expect(container.querySelector('td[data-label="Queue"]')?.textContent).toBe("0");
+    expect(screen.queryByText(/dead-lettered/)).toBeNull();
+  });
+
+  it("recovers from render errors in ErrorBoundary when Try again is clicked", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let shouldThrow = true;
+    function FlakyChild() {
+      if (shouldThrow) {
+        throw new Error("boom");
+      }
+      return <div>Recovered view</div>;
+    }
+
+    try {
+      render(
+        <ErrorBoundary>
+          <FlakyChild />
+        </ErrorBoundary>
+      );
+      expect(screen.getByRole("alert").textContent).toContain("Something went wrong");
+      shouldThrow = false;
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(screen.getByText("Recovered view")).toBeTruthy();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

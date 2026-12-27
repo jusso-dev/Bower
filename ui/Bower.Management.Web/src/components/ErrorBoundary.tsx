@@ -24,13 +24,22 @@ export class ErrorBoundary extends React.Component<
               The console hit an unexpected display error. Reload the page to
               continue; collector operations are unaffected.
             </p>
-            <button
-              className="button button--primary"
-              type="button"
-              onClick={() => window.location.reload()}
-            >
-              Reload console
-            </button>
+            <div className="button-row">
+              <button
+                className="button button--primary"
+                type="button"
+                onClick={() => this.setState({ hasError: false })}
+              >
+                Try again
+              </button>
+              <button
+                className="button button--secondary"
+                type="button"
+                onClick={() => window.location.reload()}
+              >
+                Reload console
+              </button>
+            </div>
           </section>
         </main>
       );

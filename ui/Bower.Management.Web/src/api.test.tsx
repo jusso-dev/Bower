@@ -125,4 +125,37 @@ describe("API client error handling", () => {
       message: "Reason is required."
     });
   });
+
+  it("sanitises control characters, caps oversized server errors, and reads reasons arrays", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: `Line1\r\n\t${"x".repeat(600)}` }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ reasons: ["schema-invalid\n", "  missing-field  "] }), {
+          status: 422,
+          headers: { "Content-Type": "application/json" }
+        })
+      );
+
+    const { result } = renderHook(() => useApi());
+    let oversized: unknown;
+    try {
+      await result.current("/api/long-error");
+    } catch (error) {
+      oversized = error;
+    }
+    expect(oversized).toBeInstanceOf(ApiError);
+    expect((oversized as ApiError).message).not.toMatch(/[\x00-\x1F\x7F]/);
+    expect((oversized as ApiError).message.length).toBe(503);
+    expect((oversized as ApiError).message.endsWith("...")).toBe(true);
+
+    await expect(result.current("/api/reasons-error")).rejects.toMatchObject({
+      status: 422,
+      message: "schema-invalid, missing-field"
+    });
+  });
 });

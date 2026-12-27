@@ -8,10 +8,11 @@ const baseUrl = bowerConfig.apiBaseUrl;
 /** Joins an optional API base URL and request path without introducing double slashes. */
 export function buildApiUrl(base: string, path: string): string {
   const cleanBase = base.trim().replace(/\/+$/, "");
+  const trimmedPath = path.trim();
   if (!cleanBase) {
-    return path;
+    return trimmedPath;
   }
-  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  const cleanPath = trimmedPath.startsWith("/") ? trimmedPath : `/${trimmedPath}`;
   return `${cleanBase}${cleanPath}`;
 }
 
@@ -78,11 +79,13 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
       error?: unknown;
       detail?: unknown;
       title?: unknown;
+      reasons?: unknown;
       errors?: Record<string, unknown>;
     };
     return (
       nonEmptyText(details.error) ??
       validationMessages(details.errors) ??
+      reasonMessages(details.reasons) ??
       nonEmptyText(details.detail) ??
       nonEmptyText(details.title) ??
       fallback
@@ -93,8 +96,33 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
   }
 }
 
+const MAX_ERROR_MESSAGE_LENGTH = 500;
+
+function sanitiseMessage(value: string): string {
+  const cleaned = value.replace(/[\x00-\x1F\x7F]+/g, " ").trim();
+  if (cleaned.length <= MAX_ERROR_MESSAGE_LENGTH) {
+    return cleaned;
+  }
+  return `${cleaned.slice(0, MAX_ERROR_MESSAGE_LENGTH)}...`;
+}
+
 function nonEmptyText(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const cleaned = sanitiseMessage(value);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function reasonMessages(reasons: unknown): string | undefined {
+  if (!Array.isArray(reasons)) {
+    return undefined;
+  }
+  const messages = reasons
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => sanitiseMessage(value))
+    .filter((value) => value.length > 0);
+  return messages.length ? sanitiseMessage(messages.join(", ")) : undefined;
 }
 
 /** Flattens ASP.NET validation problem details (`errors: { field: string[] }`) into one message. */
@@ -104,9 +132,10 @@ function validationMessages(errors: Record<string, unknown> | undefined): string
   }
   const messages = Object.values(errors)
     .flatMap((value) => (Array.isArray(value) ? value : [value]))
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map((value) => value.trim());
-  return messages.length ? messages.join(" ") : undefined;
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => sanitiseMessage(value))
+    .filter((value) => value.length > 0);
+  return messages.length ? sanitiseMessage(messages.join(" ")) : undefined;
 }
 
 /**

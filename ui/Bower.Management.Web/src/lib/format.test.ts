@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveRuntimeConfig } from "../runtimeConfig";
-import { downloadBlob, formatDate, shortHash } from "./format";
+import { downloadBlob, formatDate, sanitiseFileName, shortHash } from "./format";
 import { resolveInitialDarkTheme, saveThemePreference } from "./theme";
 
 afterEach(() => {
@@ -23,6 +23,9 @@ describe("format helpers", () => {
     expect(shortHash("   ")).toBe("not reported");
     expect(shortHash("default")).toBe("default");
     expect(shortHash("sha256:0123456789abcdef")).toBe("01234567");
+    expect(shortHash("SHA256:fedcba9876543210\n")).toBe("fedcba98");
+    expect(sanitiseFileName("../evidence/signed\r\n.json")).toBe("_evidence_signed_.json");
+    expect(sanitiseFileName("...")).toBe("download");
   });
 
   it("revokes object URLs even when anchor click throws", () => {
@@ -90,5 +93,25 @@ describe("runtime config resolution", () => {
       entraApiScope: "",
       entraRedirectUri: undefined
     });
+
+    const hardened = resolveRuntimeConfig(
+      {
+        apiBaseUrl: "https://mgmt.example.test/\n",
+        entraTenantId: "tenant/../../evil",
+        entraClientId: "client-ok"
+      },
+      {
+        VITE_BOWER_API_BASE_URL: "https://fallback.example.test",
+        VITE_BOWER_ENTRA_TENANT_ID: "valid-tenant"
+      }
+    );
+    expect(hardened.apiBaseUrl).toBe("https://fallback.example.test");
+    expect(hardened.entraTenantId).toBe("");
+    expect(hardened.entraClientId).toBe("client-ok");
+
+    const fromArray = resolveRuntimeConfig([] as unknown as Record<string, string>, {
+      VITE_BOWER_AUTH_MODE: "development"
+    });
+    expect(fromArray.authMode).toBe("development");
   });
 });
