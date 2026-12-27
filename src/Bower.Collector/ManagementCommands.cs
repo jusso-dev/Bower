@@ -382,7 +382,7 @@ public sealed class ManagementCommandLedger
             lastReloadAt = document.LastReloadAt;
             Available = true;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             Available = false;
         }

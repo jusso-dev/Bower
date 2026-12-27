@@ -488,7 +488,9 @@ public sealed record CollectorSettings
 
     public void Validate()
     {
-        if (!Uri.TryCreate(ListenUrl, UriKind.Absolute, out Uri? listen)
+        if (string.IsNullOrWhiteSpace(ListenUrl)
+            || ListenUrl.Any(char.IsControl)
+            || !Uri.TryCreate(ListenUrl, UriKind.Absolute, out Uri? listen)
             || listen.Scheme is not ("http" or "https")
             || !string.IsNullOrEmpty(listen.UserInfo)
             || !string.IsNullOrEmpty(listen.Query)
@@ -1203,7 +1205,7 @@ public sealed record CollectorSettings
         }
 
         // The value is never echoed: a proxy URL may carry credentials.
-        return Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? proxy)
+        return !value.Any(char.IsControl) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? proxy)
             ? proxy
             : throw new InvalidOperationException("BOWER_MANAGEMENT_PROXY must be an absolute http:// or https:// URL.");
     }
@@ -1215,7 +1217,7 @@ public sealed record CollectorSettings
             return null;
         }
 
-        return Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? url)
+        return !value.Any(char.IsControl) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? url)
             ? url
             : throw new InvalidOperationException($"{name} must be an absolute https:// URL.");
     }
@@ -1227,7 +1229,7 @@ public sealed record CollectorSettings
             return null;
         }
 
-        return Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? url)
+        return !value.Any(char.IsControl) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? url)
             ? url
             : throw new InvalidOperationException($"{name} must be an absolute http:// or https:// URL.");
     }
@@ -1241,15 +1243,16 @@ public sealed record CollectorSettings
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
+        int rawLimit = maximumBytes <= int.MaxValue - 3 ? maximumBytes + 3 : int.MaxValue;
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        byte[] buffer = new byte[(int)Math.Min((long)maximumBytes + 1, 8192)];
+        byte[] buffer = new byte[(int)Math.Min((long)rawLimit + 1, 8192)];
         using MemoryStream copy = new();
         try
         {
             int read;
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
             {
-                if (copy.Length + read > maximumBytes)
+                if (copy.Length + read > rawLimit)
                 {
                     return null;
                 }
@@ -1264,6 +1267,11 @@ public sealed record CollectorSettings
                 if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
                 {
                     span = span[3..];
+                }
+
+                if (span.Length > maximumBytes)
+                {
+                    return null;
                 }
 
                 return StrictUtf8.GetString(span);

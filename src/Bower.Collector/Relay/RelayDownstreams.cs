@@ -35,7 +35,7 @@ public sealed class RelayDownstreams
         byte[] content;
         try
         {
-            content = HttpGuardHelpers.ReadBoundedFileBytes(path, (int)MaximumFileBytes)
+            content = HttpGuardHelpers.ReadBoundedFileBytes(path, (int)MaximumFileBytes + 3)
                 ?? throw new InvalidOperationException(Invalid);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -48,14 +48,14 @@ public sealed class RelayDownstreams
 
     public static RelayDownstreams Parse(ReadOnlySpan<byte> json)
     {
-        if (json.Length > MaximumFileBytes)
-        {
-            throw new InvalidOperationException(Invalid);
-        }
-
         if (json.Length >= 3 && json[0] == 0xEF && json[1] == 0xBB && json[2] == 0xBF)
         {
             json = json[3..];
+        }
+
+        if (json.Length > MaximumFileBytes)
+        {
+            throw new InvalidOperationException(Invalid);
         }
 
         if (!System.Text.Unicode.Utf8.IsValid(json))
@@ -94,7 +94,7 @@ public sealed class RelayDownstreams
 
             return new RelayDownstreams(pins);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidOperationException(Invalid);
         }

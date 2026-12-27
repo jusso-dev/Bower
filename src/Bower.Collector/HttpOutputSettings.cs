@@ -75,7 +75,7 @@ public sealed class HttpOutputSettings
         return new HttpOutputSettings
         {
             // The value is never echoed: a mistyped URL may hold a credential.
-            Endpoint = url is null ? null : Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? endpoint)
+            Endpoint = url is null ? null : !url.Any(char.IsControl) && Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? endpoint)
                 ? endpoint
                 : throw new InvalidOperationException("BOWER_HTTP_URL must be an absolute https:// URL."),
             Format = Blank(read("BOWER_HTTP_FORMAT"))?.Trim().ToLowerInvariant() ?? "splunk-hec",

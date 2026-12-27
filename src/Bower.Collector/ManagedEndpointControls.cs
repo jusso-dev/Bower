@@ -39,7 +39,7 @@ public static class ManagedEndpointControlVerifier
         IReadOnlyList<string> trustedPublicKeyPems,
         DateTimeOffset now)
     {
-        if (trustedPublicKeyPems.Count == 0 || utf8Document.IsEmpty || utf8Document.Length > MaximumDocumentBytes)
+        if (trustedPublicKeyPems.Count == 0 || utf8Document.IsEmpty || utf8Document.Length > MaximumDocumentBytes + 3)
         {
             return null;
         }
@@ -49,6 +49,11 @@ public static class ManagedEndpointControlVerifier
             utf8Document = utf8Document[3..];
         }
 
+        if (utf8Document.IsEmpty || utf8Document.Length > MaximumDocumentBytes)
+        {
+            return null;
+        }
+
         JsonObject? root;
         try
         {
@@ -56,7 +61,7 @@ public static class ManagedEndpointControlVerifier
                 utf8Document,
                 documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 }) as JsonObject;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
@@ -123,7 +128,7 @@ public static class ManagedEndpointControlVerifier
         IReadOnlyList<string> trustedPublicKeyPems,
         DateTimeOffset now)
     {
-        if (trustedPublicKeyPems.Count == 0 || utf8Document.IsEmpty || utf8Document.Length > MaximumDocumentBytes)
+        if (trustedPublicKeyPems.Count == 0 || utf8Document.IsEmpty || utf8Document.Length > MaximumDocumentBytes + 3)
         {
             return null;
         }
@@ -133,6 +138,11 @@ public static class ManagedEndpointControlVerifier
             utf8Document = utf8Document[3..];
         }
 
+        if (utf8Document.IsEmpty || utf8Document.Length > MaximumDocumentBytes)
+        {
+            return null;
+        }
+
         JsonObject? root;
         try
         {
@@ -140,7 +150,7 @@ public static class ManagedEndpointControlVerifier
                 utf8Document,
                 documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 }) as JsonObject;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
@@ -213,8 +223,22 @@ public static class ManagedEndpointControlVerifier
         return true;
     }
 
-    private static string? TryGetString(JsonObject obj, string property) =>
-        obj[property] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+    private static string? TryGetString(JsonObject obj, string property)
+    {
+        if (obj[property] is not JsonValue value)
+        {
+            return null;
+        }
+
+        try
+        {
+            return value.TryGetValue(out string? text) ? text : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     private static bool TryGetOptionalBool(JsonObject obj, string property, out bool value)
     {

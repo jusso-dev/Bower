@@ -78,7 +78,7 @@ public sealed partial class ManagementCommandProcessor(
                 ? null
                 : JsonSerializer.Deserialize(payload, CollectorJsonContext.Default.ManagementHeartbeatResponse);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             LogResponseInvalid(logger);
             return;

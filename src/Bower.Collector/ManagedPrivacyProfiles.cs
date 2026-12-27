@@ -122,7 +122,11 @@ public static class ManagedPrivacyProfileCache
         string hmacKeyId)
     {
         ArgumentNullException.ThrowIfNull(trustedPublicKeyPems);
-        if (json.Length > MaximumDocumentBytes)
+        ReadOnlySpan<byte> utf8 = json.Length >= 3
+            && json[0] == 0xEF && json[1] == 0xBB && json[2] == 0xBF
+                ? json[3..]
+                : json;
+        if (utf8.Length > MaximumDocumentBytes)
         {
             throw new ManagedPrivacyProfileException("Managed privacy profile document is too large.");
         }
@@ -130,13 +134,9 @@ public static class ManagedPrivacyProfileCache
         ManagedPrivacyProfileDocument? document;
         try
         {
-            ReadOnlySpan<byte> utf8 = json.Length >= 3
-                && json[0] == 0xEF && json[1] == 0xBB && json[2] == 0xBF
-                    ? json[3..]
-                    : json;
             document = JsonSerializer.Deserialize(utf8, CollectorJsonContext.Default.ManagedPrivacyProfileDocument);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new ManagedPrivacyProfileException("Managed privacy profile document is not valid JSON.");
         }

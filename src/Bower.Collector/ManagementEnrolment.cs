@@ -121,7 +121,7 @@ public sealed class ManagementCredentialStore(string directory)
                 CryptographicOperations.ZeroMemory(bytes);
             }
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -605,7 +605,7 @@ public sealed partial class ManagementEnrolment(
 
             issued = JsonSerializer.Deserialize(span, CollectorJsonContext.Default.IssuedCollectorCredential);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             issued = null;
         }
