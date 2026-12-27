@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -179,8 +180,22 @@ public sealed class WefSubscriptionEndpointHandler
             .Select(item => item.Snapshot())
             .ToArray();
 
-    internal static string CursorKey(string subscriptionId, string machineId) =>
-        $"wef:{subscriptionId}:{machineId.ToLowerInvariant()}";
+    internal static string CursorKey(string subscriptionId, string machineId)
+    {
+        string lowerMachine = machineId.ToLowerInvariant();
+        string direct = $"wef:{subscriptionId}:{lowerMachine}";
+        if (direct.Length <= 128)
+        {
+            return direct;
+        }
+
+        // EfSourceCursorStore caps SourceId at 128 characters, whereas Windows FQDNs can
+        // reach 255 characters. Use a domain-separated SHA-256 digest ('#' cannot match
+        // 'wef:' direct keys) so long hosts persist durable bookmarks without 503 loops.
+        string digest = Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes($"{subscriptionId}\u001f{lowerMachine}")));
+        return $"wef#sha256:{digest}";
+    }
 
     private async Task<WefEndpointResponse> HandleEventsAsync(
         WefSoapEnvelope envelope,

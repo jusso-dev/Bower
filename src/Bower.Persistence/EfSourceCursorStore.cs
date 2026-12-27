@@ -98,6 +98,11 @@ public sealed class EfSourceCursorStore : ISourceCursorStore
     {
         ValidateSourceId(sourceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        if (QueueArchive.HasUnpairedSurrogate(value))
+        {
+            throw new ArgumentException("Cursor value cannot contain unpaired UTF-16 surrogates.", nameof(value));
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegative(expectedVersion);
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
@@ -221,6 +226,13 @@ public sealed class EfSourceCursorStore : ISourceCursorStore
         {
             throw new ArgumentException(
                 "Source identifier cannot exceed 128 characters.",
+                nameof(sourceId));
+        }
+
+        if (sourceId.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(sourceId))
+        {
+            throw new ArgumentException(
+                "Source identifier cannot contain control or unpaired surrogate characters.",
                 nameof(sourceId));
         }
     }

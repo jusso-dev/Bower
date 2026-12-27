@@ -332,6 +332,10 @@ public static class QueueBackup
             || QueueArchive.HasUnpairedSurrogate(manifest.DatabaseFile)
             || (manifest.CollectorId is not null && (manifest.CollectorId.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(manifest.CollectorId)))
             || manifest.DatabaseBytes <= 0 || string.IsNullOrEmpty(manifest.DatabaseSha256)
+            || manifest.DatabaseSha256.Any(char.IsControl)
+            || QueueArchive.HasUnpairedSurrogate(manifest.DatabaseSha256)
+            || (manifest.LedgerHash is not null && (manifest.LedgerHash.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(manifest.LedgerHash)))
+            || (manifest.IntegrityCheck is not null && (manifest.IntegrityCheck.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(manifest.IntegrityCheck)))
             || (!manifest.Damaged && (manifest.Counts is null || string.IsNullOrEmpty(manifest.LedgerHash))))
         {
             throw new InvalidDataException("Queue backup manifest is invalid.");
@@ -493,13 +497,21 @@ public static class QueueBackup
             Pooling = false,
             DefaultTimeout = (int)Math.Clamp(Math.Ceiling(timeout.TotalSeconds), 1, 3600)
         }.ToString());
-        connection.Open();
-        using SqliteCommand pragma = connection.CreateCommand();
-        // Short SQLite-level waits: CopyAsync retries asynchronously up to the full bound
-        // instead of blocking a thread inside backup_step for the whole timeout.
-        pragma.CommandText = $"PRAGMA busy_timeout = {(long)Math.Min(timeout.TotalMilliseconds, 250)};";
-        pragma.ExecuteNonQuery();
-        return connection;
+        try
+        {
+            connection.Open();
+            using SqliteCommand pragma = connection.CreateCommand();
+            // Short SQLite-level waits: CopyAsync retries asynchronously up to the full bound
+            // instead of blocking a thread inside backup_step for the whole timeout.
+            pragma.CommandText = $"PRAGMA busy_timeout = {(long)Math.Min(timeout.TotalMilliseconds, 250)};";
+            pragma.ExecuteNonQuery();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Sets the persistent journal mode and leaves a single, fully checkpointed file.</summary>

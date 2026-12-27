@@ -102,9 +102,10 @@ public static partial class ReplayContent
 
     private static string Normalize(string payload, bool excludeTimeGenerated = false)
     {
+        string trimmed = payload.StartsWith('\uFEFF') ? payload[1..] : payload;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
+            using JsonDocument document = JsonDocument.Parse(trimmed, new JsonDocumentOptions { MaxDepth = 32 });
             JsonElement root = document.RootElement;
             bool envelope = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schemaVersion", out _)
                 && root.TryGetProperty("eventType", out _);
@@ -139,10 +140,12 @@ public static partial class ReplayContent
         ReadOnlySpan<byte> comparisonKey,
         bool excludeTimeGenerated)
     {
+        string trimmedRedacted = redactedPayload.StartsWith('\uFEFF') ? redactedPayload[1..] : redactedPayload;
+        string trimmedSource = sourcePayload.StartsWith('\uFEFF') ? sourcePayload[1..] : sourcePayload;
         try
         {
-            using JsonDocument redactedDoc = JsonDocument.Parse(redactedPayload, new JsonDocumentOptions { MaxDepth = 32 });
-            using JsonDocument sourceDoc = JsonDocument.Parse(sourcePayload, new JsonDocumentOptions { MaxDepth = 32 });
+            using JsonDocument redactedDoc = JsonDocument.Parse(trimmedRedacted, new JsonDocumentOptions { MaxDepth = 32 });
+            using JsonDocument sourceDoc = JsonDocument.Parse(trimmedSource, new JsonDocumentOptions { MaxDepth = 32 });
             JsonElement root = redactedDoc.RootElement;
             bool envelope = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schemaVersion", out _)
                 && root.TryGetProperty("eventType", out _);

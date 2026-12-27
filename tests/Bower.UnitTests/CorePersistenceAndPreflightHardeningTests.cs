@@ -195,6 +195,58 @@ public sealed class CorePersistenceAndPreflightHardeningTests
         Assert.Contains(issues, issue => issue.Code == "type-mismatch" && issue.Field == "timeGenerated");
     }
 
+    [Fact]
+    public async Task ReplayContentBomNormalization_BackupManifestMetadata_AndCursorStoreValidation_WorkCorrectly()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // 1. ReplayContent strips optional UTF-8 BOM before canonicalisation so BOM-prefixed JSON matches identically.
+        const string plain = """{"schemaVersion":"1.0","eventType":"auth_failure","actor":{"username":"alice"},"collector":{"id":"c1"}}""";
+        const string reorderedWithBom = "\uFEFF" + """{"collector":{"id":"c2"},"actor":{"username":"alice"},"eventType":"auth_failure","schemaVersion":"1.0"}""";
+        Assert.True(ReplayContent.Equivalent(plain, reorderedWithBom));
+        Assert.Equal(ReplayContent.ComputeHash(plain), ReplayContent.ComputeHash(reorderedWithBom));
+
+        byte[] key = Enumerable.Repeat((byte)0x33, 32).ToArray();
+        string redacted = """{"schemaVersion":"1.0","eventType":"auth_failure","actor":{"username":"hmac-sha256:k1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}""";
+        Assert.Equal(
+            ReplayContent.ComputeRotationSafeHash(redacted, plain, "evt-bom", key),
+            ReplayContent.ComputeRotationSafeHash("\uFEFF" + redacted, "\uFEFF" + plain, "evt-bom", key));
+
+        // 2. QueueBackup.ReadManifestAsync rejects control or unpaired surrogate chars in hash/integrity fields.
+        using TemporaryDirectory directory = new();
+        string badShaManifest = Path.Combine(directory.Path, "bad-sha.manifest.json");
+        await File.WriteAllTextAsync(
+            badShaManifest,
+            """{"apiVersion":"bower.security/v1","kind":"BowerQueueBackup","schemaVersion":5,"databaseFile":"q.db","databaseBytes":10,"databaseSha256":"abc\u0007","counts":{"queued":0,"uploading":0,"retrying":0,"delivered":0,"deadLettered":0},"ledgerHash":"ok","ledgerIntact":true,"integrityOk":true,"integrityCheck":"ok"}""",
+            new UTF8Encoding(false),
+            ct);
+        await Assert.ThrowsAsync<InvalidDataException>(() => QueueBackup.ReadManifestAsync(badShaManifest, ct));
+
+        string badIntegrityManifest = Path.Combine(directory.Path, "bad-integrity.manifest.json");
+        await File.WriteAllTextAsync(
+            badIntegrityManifest,
+            """{"apiVersion":"bower.security/v1","kind":"BowerQueueBackup","schemaVersion":5,"databaseFile":"q.db","databaseBytes":10,"databaseSha256":"sha256:abc","counts":{"queued":0,"uploading":0,"retrying":0,"delivered":0,"deadLettered":0},"ledgerHash":"ok","ledgerIntact":true,"integrityOk":true,"integrityCheck":"ok\uD800"}""",
+            new UTF8Encoding(false),
+            ct);
+        await Assert.ThrowsAsync<InvalidDataException>(() => QueueBackup.ReadManifestAsync(badIntegrityManifest, ct));
+
+        // 3. EfSourceCursorStore and QueueEnqueueBatch reject control/surrogate source IDs and unpaired-surrogate cursor values.
+        string dbPath = Path.Combine(directory.Path, "cursor-validation.db");
+        SqliteEventStore store = new(dbPath, 16 * 1_048_576, new FakeClock(TestEvents.Now));
+        await store.InitializeAsync(ct);
+        EfSourceCursorStore cursors = new(dbPath);
+        await cursors.InitializeAsync(ct);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => cursors.ReadAsync("bad\nsource", ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => cursors.ReadAsync("bad\uD800source", ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => cursors.TryAdvanceAsync("ok-source", 0, "bad\uDC00cursor", TestEvents.Now, ct));
+        Assert.True(await cursors.TryAdvanceAsync("ok-source", 0, "<Bookmark>\n  <Item/>\n</Bookmark>", TestEvents.Now, ct));
+
+        await using QueueEnqueueBatch batch = await store.BeginEnqueueBatchAsync(ct);
+        await Assert.ThrowsAsync<ArgumentException>(() => batch.CommitWithCursorAsync(cursors, "bad\rsource", 0, "cursor", TestEvents.Now, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => batch.CommitWithCursorAsync(cursors, "ok-source-2", 0, "bad\uD800cursor", TestEvents.Now, ct));
+    }
+
     private sealed class SurrogateReturningRedactor : IEventRedactor
     {
         public RedactionResult Redact(string json)

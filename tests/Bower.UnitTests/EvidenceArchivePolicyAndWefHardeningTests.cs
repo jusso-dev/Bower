@@ -243,6 +243,58 @@ public sealed class EvidenceArchivePolicyAndWefHardeningTests
         Assert.Equal(TestEvents.Now.AddMinutes(5), status.LastSeenAt);
     }
 
+    [Fact]
+    public async Task WefSubscriptionEndpointHandler_PersistsBookmarksForLongMachineFqdnsInSqliteCursorStore()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        string dbPath = Path.Combine(directory.Path, "wef-long-fqdn.db");
+        EfSourceCursorStore cursors = new(dbPath);
+        await cursors.InitializeAsync(cancellation);
+
+        const string subscriptionId = "windows-security-logon-domain-controllers-production";
+        string longFqdn = "win-dc-01." + new string('a', 60) + "." + new string('b', 60) + ".corp.example.test";
+        Assert.True($"wef:{subscriptionId}:{longFqdn}".Length > 128);
+
+        string cursorKey = WefSubscriptionEndpointHandler.CursorKey(subscriptionId, longFqdn);
+        Assert.True(cursorKey.Length <= 128);
+        Assert.StartsWith("wef#sha256:", cursorKey, StringComparison.Ordinal);
+        Assert.Equal(cursorKey, WefSubscriptionEndpointHandler.CursorKey(subscriptionId, longFqdn.ToUpperInvariant()));
+        Assert.Equal("wef:short:dc01.corp.local", WefSubscriptionEndpointHandler.CursorKey("short", "DC01.CORP.LOCAL"));
+
+        WindowsEventLogSourceConfiguration config = new(
+            ApiVersion: "bower.security/v1",
+            Kind: "WindowsEventLogSource",
+            Subscriptions:
+            [
+                new WindowsEventSubscriptionOptions(
+                    Id: subscriptionId,
+                    Channel: "ForwardedEvents",
+                    EventIds: [4625],
+                    Pack: "windows-security-logon",
+                    Parser: 0)
+            ]);
+        WefSubscriptionEndpointHandler handler = new(config, new AcceptingSink(), cursors, new FakeClock(TestEvents.Now));
+
+        byte[] enumerateSoap = BuildSoap(WefSoapEnvelopeParser.ActionEnumerate, subscriptionId: null, body: null);
+        WefEndpointResponse initialEnum = await handler.HandleAsync(enumerateSoap, longFqdn, cancellation);
+        Assert.Equal(200, initialEnum.StatusCode);
+
+        const string bookmark = """<BookmarkList><Bookmark Channel="Security" RecordId="99" IsCurrent="true"/></BookmarkList>""";
+        byte[] eventsSoap = BuildEventsSoap("bower-" + subscriptionId, bookmark);
+        WefEndpointResponse eventsAck = await handler.HandleAsync(eventsSoap, longFqdn, cancellation);
+        Assert.Equal(200, eventsAck.StatusCode);
+
+        SourceCursorSnapshot? stored = await cursors.ReadAsync(cursorKey, cancellation);
+        Assert.NotNull(stored);
+        Assert.Equal(bookmark, stored.Value);
+
+        WefEndpointResponse resumedEnum = await handler.HandleAsync(enumerateSoap, longFqdn, cancellation);
+        Assert.Equal(200, resumedEnum.StatusCode);
+        XDocument enumDoc = XDocument.Parse(resumedEnum.SoapXml);
+        Assert.Equal(bookmark, Assert.Single(enumDoc.Descendants((XNamespace)WefSoapEnvelopeParser.WsManNamespace + "Bookmark")).Value);
+    }
+
     private static byte[] BuildSoap(string action, string? subscriptionId, XElement? body)
     {
         XNamespace s = WefSoapEnvelopeParser.SoapEnvelopeNamespace;

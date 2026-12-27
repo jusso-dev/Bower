@@ -106,7 +106,12 @@ public sealed class QueueEnqueueBatch : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         ArgumentOutOfRangeException.ThrowIfNegative(expectedVersion);
-        if (sourceId.Length > 128 || expectedVersion == long.MaxValue || recordOpen)
+        if (sourceId.Length > 128
+            || sourceId.Any(char.IsControl)
+            || QueueArchive.HasUnpairedSurrogate(sourceId)
+            || QueueArchive.HasUnpairedSurrogate(value)
+            || expectedVersion == long.MaxValue
+            || recordOpen)
         {
             throw new ArgumentException("Invalid cursor or open source record.");
         }

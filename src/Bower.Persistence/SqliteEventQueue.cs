@@ -1431,47 +1431,54 @@ public sealed partial class SqliteEventStore : IDurableEventStore
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         SqliteConnection connection = new(connectionString);
-        await connection.OpenAsync(cancellationToken);
-        // Connection-scoped settings must be applied on every pooled connection.
-        // Keep synchronous=FULL for power-loss durability, while bounding WAL auto-checkpoint
-        // well inside StorageReserveBytes instead of checkpointing + truncating on every commit.
-        long journalLimit = Math.Max(65_536L, StorageReserveBytes / 4);
-        long pageSize = Volatile.Read(ref cachedPageSize);
-        long ceiling = Volatile.Read(ref cachedCeilingPages);
-        await using SqliteCommand pragmas = connection.CreateCommand();
-        if (pageSize <= 0)
+        try
         {
-            pragmas.CommandText = "PRAGMA busy_timeout = 5000;";
+            await connection.OpenAsync(cancellationToken);
+            // Connection-scoped settings must be applied on every pooled connection.
+            // Keep synchronous=FULL for power-loss durability, while bounding WAL auto-checkpoint
+            // well inside StorageReserveBytes instead of checkpointing + truncating on every commit.
+            long journalLimit = Math.Max(65_536L, StorageReserveBytes / 4);
+            long pageSize = Volatile.Read(ref cachedPageSize);
+            long ceiling = Volatile.Read(ref cachedCeilingPages);
+            await using SqliteCommand pragmas = connection.CreateCommand();
+            if (pageSize <= 0)
+            {
+                pragmas.CommandText = "PRAGMA busy_timeout = 5000;";
+                await pragmas.ExecuteNonQueryAsync(cancellationToken);
+                pragmas.CommandText = "PRAGMA page_size;";
+                pageSize = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+                ceiling = SettlementCeilingPages(pageSize);
+                Volatile.Write(ref cachedPageSize, pageSize);
+                Volatile.Write(ref cachedCeilingPages, ceiling);
+            }
+
+            long walAutoCheckpointPages = WalAutoCheckpointPages(pageSize);
+            pragmas.CommandText =
+                $"""
+                PRAGMA busy_timeout = 5000;
+                PRAGMA synchronous = FULL;
+                PRAGMA foreign_keys = ON;
+                PRAGMA wal_autocheckpoint = {walAutoCheckpointPages};
+                PRAGMA journal_size_limit = {journalLimit};
+                PRAGMA cache_size = -4096;
+                PRAGMA cache_spill = OFF;
+                """;
             await pragmas.ExecuteNonQueryAsync(cancellationToken);
-            pragmas.CommandText = "PRAGMA page_size;";
-            pageSize = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
-            ceiling = SettlementCeilingPages(pageSize);
-            Volatile.Write(ref cachedPageSize, pageSize);
-            Volatile.Write(ref cachedCeilingPages, ceiling);
+
+            pragmas.CommandText = $"PRAGMA max_page_count = {ceiling};";
+            long effective = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+            if (effective > ceiling)
+            {
+                throw new QueueCapacityExceededException(MaximumStorageBytes, effective * pageSize, 0);
+            }
+
+            return connection;
         }
-
-        long walAutoCheckpointPages = WalAutoCheckpointPages(pageSize);
-        pragmas.CommandText =
-            $"""
-            PRAGMA busy_timeout = 5000;
-            PRAGMA synchronous = FULL;
-            PRAGMA foreign_keys = ON;
-            PRAGMA wal_autocheckpoint = {walAutoCheckpointPages};
-            PRAGMA journal_size_limit = {journalLimit};
-            PRAGMA cache_size = -4096;
-            PRAGMA cache_spill = OFF;
-            """;
-        await pragmas.ExecuteNonQueryAsync(cancellationToken);
-
-        pragmas.CommandText = $"PRAGMA max_page_count = {ceiling};";
-        long effective = Convert.ToInt64(await pragmas.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
-        if (effective > ceiling)
+        catch
         {
             await connection.DisposeAsync();
-            throw new QueueCapacityExceededException(MaximumStorageBytes, effective * pageSize, 0);
+            throw;
         }
-
-        return connection;
     }
 
     private async Task<SqliteTransaction> BeginWriteAsync(SqliteConnection connection, bool checkCapacity, CancellationToken cancellationToken)
