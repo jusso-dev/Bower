@@ -30,15 +30,15 @@ describe("Collector table policy and dead-letter state", () => {
       <CollectorTable
         collectors={[
           { ...base, id: "sync", desiredPolicyHash: base.policyHash, policyInSync: true },
-          { ...base, id: "drift", desiredPolicyHash: "sha256:other", policyInSync: false, deadLettered: 3 },
-          { ...base, id: "unset", policyInSync: null }
+          { ...base, id: "drift", policyHash: "SHA256:fedcba9876543210\n", desiredPolicyHash: "sha256:other", policyInSync: false, deadLettered: 3 },
+          { ...base, id: "unset", policyHash: "   ", policyInSync: null }
         ]}
       />
     );
 
     expect(screen.getByText("In sync · abcdef01")).toBeTruthy();
-    expect(screen.getByText("Drift · abcdef01")).toBeTruthy();
-    expect(screen.getByText("Unassigned · abcdef01")).toBeTruthy();
+    expect(screen.getByText("Drift · fedcba98")).toBeTruthy();
+    expect(screen.getByText("Unassigned · not reported")).toBeTruthy();
     expect(screen.getByText("3 dead-lettered")).toBeTruthy();
     // No privacy profile version assigned to any of them.
     expect(screen.getAllByText("Unassigned")).toHaveLength(3);

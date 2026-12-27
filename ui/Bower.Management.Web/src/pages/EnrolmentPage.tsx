@@ -193,6 +193,7 @@ export function EnrolmentPage() {
 
       {message && (
         <div
+          id="enrolment-message"
           className={`alert alert--${message.tone}`}
           role={message.tone === "danger" ? "alert" : "status"}
         >
@@ -237,9 +238,23 @@ export function EnrolmentPage() {
           >
             <h2 id="create-token-heading">Create an enrolment token</h2>
             <label htmlFor="token-environment">Environment</label>
-            <input id="token-environment" name="environment" type="text" maxLength={128} required />
+            <input
+              id="token-environment"
+              name="environment"
+              type="text"
+              maxLength={128}
+              disabled={busy}
+              aria-describedby={message?.tone === "danger" ? "enrolment-message" : undefined}
+              required
+            />
             <label htmlFor="token-collector">Collector ID (optional)</label>
-            <input id="token-collector" name="collectorId" type="text" maxLength={128} />
+            <input
+              id="token-collector"
+              name="collectorId"
+              type="text"
+              maxLength={128}
+              disabled={busy}
+            />
             <label htmlFor="token-hours">Valid for (hours, 1–168)</label>
             <input
               id="token-hours"
@@ -248,6 +263,8 @@ export function EnrolmentPage() {
               min={1}
               max={168}
               defaultValue={24}
+              disabled={busy}
+              aria-describedby={message?.tone === "danger" ? "enrolment-message" : undefined}
               required
             />
             <label htmlFor="token-reason">Reason</label>
@@ -255,6 +272,8 @@ export function EnrolmentPage() {
               id="token-reason"
               name="reason"
               maxLength={500}
+              disabled={busy}
+              aria-describedby={message?.tone === "danger" ? "enrolment-message" : undefined}
               placeholder="Example: new on-prem gateway for change BWR-142"
               required
             />
@@ -286,7 +305,16 @@ export function EnrolmentPage() {
               <span className="mono">{revoking.id}</span>
             </h2>
             <label htmlFor="revoke-reason">Revocation reason</label>
-            <textarea id="revoke-reason" name="reason" maxLength={500} required autoFocus />
+            <textarea
+              id="revoke-reason"
+              name="reason"
+              maxLength={500}
+              disabled={busy}
+              aria-invalid={message?.tone === "danger" ? true : undefined}
+              aria-describedby={message?.tone === "danger" ? "enrolment-message" : undefined}
+              required
+              autoFocus
+            />
             <div className="button-row">
               <button className="button button--danger" type="submit" disabled={busy}>
                 {busy ? "Revoking…" : "Revoke"}

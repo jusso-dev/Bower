@@ -385,7 +385,7 @@ export function JobStateLabel({ value }: { value: string | null }) {
 
 /** Whether a collector runs the policy bundle an administrator assigned. */
 export function PolicyLabel({ collector }: { collector: Collector }) {
-  const running = collector.policyHash.replace("sha256:", "").slice(0, 8);
+  const running = shortHash(collector.policyHash);
   if (collector.policyInSync === true) {
     return (
       <span className="policy-label policy-label--sync" title={collector.policyHash}>

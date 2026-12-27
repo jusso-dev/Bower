@@ -24,7 +24,11 @@ describe("format helpers", () => {
     expect(shortHash("default")).toBe("default");
     expect(shortHash("sha256:0123456789abcdef")).toBe("01234567");
     expect(shortHash("SHA256:fedcba9876543210\n")).toBe("fedcba98");
+    expect(shortHash("sha256:\u0085\uD800abcdef1234")).toBe("abcdef12");
+    expect(shortHash("1234567\u{1F680}9")).toBe("1234567");
     expect(sanitiseFileName("../evidence/signed\r\n.json")).toBe("_evidence_signed_.json");
+    expect(sanitiseFileName("report<1>:a|b?.json . ")).toBe("report_1_a_b_.json");
+    expect(sanitiseFileName("bad\u0085\uD800name.txt")).toBe("bad_name.txt");
     expect(sanitiseFileName("...")).toBe("download");
   });
 
@@ -113,5 +117,37 @@ describe("runtime config resolution", () => {
       VITE_BOWER_AUTH_MODE: "development"
     });
     expect(fromArray.authMode).toBe("development");
+  });
+
+  it("rejects unsafe schemes, protocol-relative URLs, embedded credentials, C1 controls and lone surrogates", () => {
+    const resolved = resolveRuntimeConfig(
+      {
+        apiBaseUrl: "javascript:alert(1)",
+        entraRedirectUri: "https://user:pass@console.example.test/cb",
+        entraClientId: "client-\uD800",
+        entraApiScope: "api://bower/\u0085scope"
+      },
+      {
+        VITE_BOWER_API_BASE_URL: "//evil.example.test/api",
+        VITE_BOWER_ENTRA_REDIRECT_URI: "data:text/html,hi",
+        VITE_BOWER_ENTRA_CLIENT_ID: "fallback-client",
+        VITE_BOWER_ENTRA_API_SCOPE: "api://bower/fallback"
+      }
+    );
+
+    expect(resolved.apiBaseUrl).toBe("");
+    expect(resolved.entraRedirectUri).toBeUndefined();
+    expect(resolved.entraClientId).toBe("fallback-client");
+    expect(resolved.entraApiScope).toBe("api://bower/fallback");
+
+    const relativeApi = resolveRuntimeConfig(
+      {
+        apiBaseUrl: "/bower-api",
+        entraRedirectUri: "https://console.example.test/callback"
+      },
+      {}
+    );
+    expect(relativeApi.apiBaseUrl).toBe("/bower-api");
+    expect(relativeApi.entraRedirectUri).toBe("https://console.example.test/callback");
   });
 });

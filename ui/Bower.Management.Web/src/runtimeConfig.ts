@@ -14,15 +14,68 @@ declare global {
   }
 }
 
+function hasUnpairedSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) {
+        return true;
+      }
+      index++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
-  if (/[\x00-\x1F\x7F]/.test(value)) {
+  if (/[\x00-\x1F\x7F-\x9F]/.test(value) || hasUnpairedSurrogate(value)) {
     return undefined;
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function validHttpUrl(value: unknown, allowQueryOrHash: boolean): string | undefined {
+  const candidate = nonEmptyString(value);
+  if (!candidate) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return undefined;
+    }
+    if (parsed.username || parsed.password) {
+      return undefined;
+    }
+    if (!allowQueryOrHash && (parsed.search || parsed.hash)) {
+      return undefined;
+    }
+    return candidate;
+  } catch {
+    return undefined;
+  }
+}
+
+function validApiBaseUrl(value: unknown): string | undefined {
+  const candidate = nonEmptyString(value);
+  if (!candidate) {
+    return undefined;
+  }
+  if (candidate.startsWith("/")) {
+    // Allow same-origin relative prefixes (for example "/api"), never protocol-relative "//host".
+    if (candidate.startsWith("//") || /[?#\\]/.test(candidate)) {
+      return undefined;
+    }
+    return candidate;
+  }
+  return validHttpUrl(candidate, false);
 }
 
 function pick(runtimeValue: unknown, buildValue: unknown): string | undefined {
@@ -45,11 +98,12 @@ export function resolveRuntimeConfig(
       : {};
   return {
     authMode: pick(source.authMode, env.VITE_BOWER_AUTH_MODE) ?? "entra",
-    apiBaseUrl: pick(source.apiBaseUrl, env.VITE_BOWER_API_BASE_URL) ?? "",
+    apiBaseUrl: validApiBaseUrl(source.apiBaseUrl) ?? validApiBaseUrl(env.VITE_BOWER_API_BASE_URL) ?? "",
     entraTenantId: pickTenantSegment(source.entraTenantId, env.VITE_BOWER_ENTRA_TENANT_ID),
     entraClientId: pick(source.entraClientId, env.VITE_BOWER_ENTRA_CLIENT_ID) ?? "",
     entraApiScope: pick(source.entraApiScope, env.VITE_BOWER_ENTRA_API_SCOPE) ?? "",
-    entraRedirectUri: pick(source.entraRedirectUri, env.VITE_BOWER_ENTRA_REDIRECT_URI)
+    entraRedirectUri:
+      validHttpUrl(source.entraRedirectUri, true) ?? validHttpUrl(env.VITE_BOWER_ENTRA_REDIRECT_URI, true)
   };
 }
 

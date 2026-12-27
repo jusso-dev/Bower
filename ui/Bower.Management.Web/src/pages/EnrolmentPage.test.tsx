@@ -215,6 +215,49 @@ describe("Token enrolment page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("disables token creation inputs while submission is in flight", async () => {
+    let resolveCreate!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if (path.endsWith("/api/enrolment-tokens") && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          });
+        }
+        if (path.includes("/api/enrolment-tokens")) {
+          return Promise.resolve(json([]));
+        }
+        if (path.includes("/api/collector-credentials")) {
+          return Promise.resolve(json([]));
+        }
+        return Promise.resolve(
+          json({
+            objectId: "object-1",
+            displayName: "Morgan Lee",
+            roles: ["Bower.Administrator"],
+            developmentAuthentication: false
+          })
+        );
+      })
+    );
+
+    renderApp("/enrolment");
+    const envInput = (await screen.findByLabelText("Environment")) as HTMLInputElement;
+    const reasonInput = screen.getByLabelText("Reason") as HTMLTextAreaElement;
+    fireEvent.change(envInput, { target: { value: "production" } });
+    fireEvent.change(reasonInput, { target: { value: "New gateway" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+
+    await waitFor(() => expect(envInput.disabled).toBe(true));
+    expect(reasonInput.disabled).toBe(true);
+
+    resolveCreate(json({ token: secret, record: token }, 201));
+    expect(await screen.findByLabelText("Enrolment token")).toBeTruthy();
+    expect(envInput.disabled).toBe(false);
+  });
 });
 
 function stubApi({

@@ -407,4 +407,83 @@ describe("PipelinesPage visual flow", () => {
     expect(await screen.findByLabelText("Sample records")).toBeTruthy();
     expect(screen.queryByText(/Could not check your permissions\./)).toBeNull();
   });
+
+  it("disables workbench inputs while inferring, guards stale file reads, and validates preview input before calling the API", async () => {
+    let resolveGenerate!: (response: Response) => void;
+    let previewCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return Promise.resolve(json({ objectId: "u1", displayName: "Alex", roles: ["Bower.Operator"], developmentAuthentication: true }));
+        }
+        if (path === "/api/pipelines/live") {
+          return Promise.resolve(json([sampleFlow]));
+        }
+        if (path === "/api/pipelines/templates") {
+          return Promise.resolve(json([]));
+        }
+        if (path === "/api/custom-logs/generate" && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveGenerate = resolve;
+          });
+        }
+        if (path === "/api/custom-logs/preview" && init?.method === "POST") {
+          previewCalls += 1;
+          return Promise.resolve(json({ isValid: true, parsedLineCount: 1, rejectedLineCount: 0, issues: [], rows: [] }));
+        }
+        return Promise.resolve(json({ error: `Unexpected ${path}` }, 500));
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    const fileInput = (await screen.findByLabelText("Sample log file")) as HTMLInputElement;
+    const sampleInput = screen.getByLabelText("Sample records") as HTMLTextAreaElement;
+
+    // Out-of-order file read must not overwrite a newer manual edit.
+    let resolveSlowFile!: (text: string) => void;
+    const slowFile = {
+      name: "slow.log",
+      size: 20,
+      text: () => new Promise<string>((resolve) => { resolveSlowFile = resolve; })
+    } as unknown as File;
+    fireEvent.change(fileInput, { target: { files: [slowFile] } });
+    fireEvent.change(sampleInput, { target: { value: '{"action":"newer"}' } });
+    resolveSlowFile('{"action":"stale"}');
+    await Promise.resolve();
+    expect(sampleInput.value).toBe('{"action":"newer"}');
+
+    // Inputs are disabled while inference is in flight.
+    fireEvent.click(screen.getByRole("button", { name: "Infer parser and schema" }));
+    await waitFor(() => expect(sampleInput.disabled).toBe(true));
+    expect(fileInput.disabled).toBe(true);
+
+    resolveGenerate(
+      json({
+        format: "json",
+        confidence: 0.9,
+        rationale: ["Structured JSON records detected."],
+        schema: { fields: [] },
+        configuration: { version: "1.0", format: "json", fields: [] },
+        tests: [],
+        preview: { isValid: true, parsedLineCount: 1, rejectedLineCount: 0, issues: [], rows: [] }
+      })
+    );
+    await screen.findByLabelText("Parser configuration");
+    expect(sampleInput.disabled).toBe(false);
+
+    // Clearing the sample prevents Validate live preview from making a wasted API call.
+    fireEvent.change(sampleInput, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Validate live preview" }));
+    expect(await screen.findByText("Paste or upload sample records before inferring.")).toBeTruthy();
+    expect(previewCalls).toBe(0);
+  });
 });

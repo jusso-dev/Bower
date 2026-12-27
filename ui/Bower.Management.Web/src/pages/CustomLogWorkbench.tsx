@@ -14,6 +14,7 @@ export function CustomLogWorkbench() {
   const [preview, setPreview] = useState<CustomLogPreview | null>(null);
   const [busy, setBusy] = useState<"generate" | "preview" | null>(null);
   const busyInFlight = useRef(false);
+  const fileReadGeneration = useRef(0);
   const mounted = useRef(true);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -46,25 +47,32 @@ export function CustomLogWorkbench() {
     }
   }
 
-  async function generate() {
-    if (busyInFlight.current || busy !== null) {
-      return;
-    }
+  function validateInput(): boolean {
     if (sourceMode === "sample") {
       const normalizedSample = sample.replace(/^\uFEFF/, "");
       if (!normalizedSample.trim()) {
         setStatusMessage(null);
         setError("Paste or upload sample records before inferring.");
-        return;
+        return false;
       }
       if (new TextEncoder().encode(normalizedSample).length > 256 * 1024) {
         setStatusMessage(null);
         setError("Sample cannot exceed 256 KiB.");
-        return;
+        return false;
       }
     } else if (!path.trim()) {
       setStatusMessage(null);
       setError("Enter a server path before inferring.");
+      return false;
+    }
+    return true;
+  }
+
+  async function generate() {
+    if (busyInFlight.current || busy !== null) {
+      return;
+    }
+    if (!validateInput()) {
       return;
     }
 
@@ -102,6 +110,9 @@ export function CustomLogWorkbench() {
 
   async function validatePreview() {
     if (busyInFlight.current || busy !== null) {
+      return;
+    }
+    if (!validateInput()) {
       return;
     }
     const parsedConfiguration = parseConfigurationJson();
@@ -147,6 +158,7 @@ export function CustomLogWorkbench() {
     if (!file) {
       return;
     }
+    const readId = ++fileReadGeneration.current;
     if (file.size > 256 * 1024 + 3) {
       setStatusMessage(null);
       setError("Sample file cannot exceed 256 KiB.");
@@ -157,7 +169,7 @@ export function CustomLogWorkbench() {
     setStatusMessage(null);
     try {
       const contents = (await file.text()).replace(/^\uFEFF/, "");
-      if (!mounted.current) {
+      if (!mounted.current || fileReadGeneration.current !== readId) {
         return;
       }
       if (new TextEncoder().encode(contents).length > 256 * 1024) {
@@ -167,7 +179,7 @@ export function CustomLogWorkbench() {
       }
       setSample(contents);
     } catch {
-      if (mounted.current) {
+      if (mounted.current && fileReadGeneration.current === readId) {
         setError("Could not read the selected sample file.");
         fileInput.value = "";
       }
@@ -218,14 +230,16 @@ export function CustomLogWorkbench() {
             <span>256 KiB · 200 lines</span>
           </div>
           <div className="sheet-body parser-form">
-            <fieldset className="source-switch">
+            <fieldset className="source-switch" disabled={busy !== null}>
               <legend>Sample source</legend>
               <label>
                 <input
                   type="radio"
                   name="source-mode"
                   checked={sourceMode === "sample"}
+                  disabled={busy !== null}
                   onChange={() => {
+                    fileReadGeneration.current += 1;
                     setSourceMode("sample");
                     setError(null);
                     setStatusMessage(null);
@@ -238,7 +252,9 @@ export function CustomLogWorkbench() {
                   type="radio"
                   name="source-mode"
                   checked={sourceMode === "path"}
+                  disabled={busy !== null}
                   onChange={() => {
+                    fileReadGeneration.current += 1;
                     setSourceMode("path");
                     setError(null);
                     setStatusMessage(null);
@@ -255,13 +271,18 @@ export function CustomLogWorkbench() {
                   id="custom-log-file"
                   type="file"
                   accept=".log,.txt,.json,.jsonl,.csv,text/plain,application/json,text/csv"
+                  disabled={busy !== null}
                   onChange={(event) => void selectFile(event)}
                 />
                 <label htmlFor="custom-log-sample">Sample records</label>
                 <textarea
                   id="custom-log-sample"
                   value={sample}
+                  disabled={busy !== null}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "custom-log-error" : undefined}
                   onChange={(event) => {
+                    fileReadGeneration.current += 1;
                     setSample(event.target.value);
                     if (error) {
                       setError(null);
@@ -278,6 +299,9 @@ export function CustomLogWorkbench() {
                   id="custom-log-path"
                   type="text"
                   value={path}
+                  disabled={busy !== null}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "custom-log-error" : undefined}
                   onChange={(event) => {
                     setPath(event.target.value);
                     if (error) {
@@ -372,7 +396,7 @@ export function CustomLogWorkbench() {
       )}
 
       {error && (
-        <div className="alert alert--danger" role="alert">
+        <div id="custom-log-error" className="alert alert--danger" role="alert">
           <strong>Custom log parser request failed.</strong>
           <span>{error}</span>
         </div>
@@ -391,6 +415,9 @@ export function CustomLogWorkbench() {
                 id="parser-configuration"
                 className="configuration-editor"
                 value={configuration}
+                disabled={busy !== null}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "custom-log-error" : undefined}
                 onChange={(event) => setConfiguration(event.target.value)}
                 spellCheck={false}
               />
@@ -406,6 +433,7 @@ export function CustomLogWorkbench() {
                 <button
                   className="button button--secondary"
                   type="button"
+                  disabled={busy !== null}
                   onClick={downloadPackage}
                 >
                   Download config, schema and tests

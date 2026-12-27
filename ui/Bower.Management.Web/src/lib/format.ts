@@ -12,20 +12,53 @@ export function formatDate(value: string): string {
   }).format(date);
 }
 
+function stripUnpairedSurrogates(value: string): string {
+  let result = "";
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        result += value.slice(index, index + 2);
+        index++;
+      }
+    } else if (code < 0xdc00 || code > 0xdfff) {
+      result += value.charAt(index);
+    }
+  }
+  return result;
+}
+
+function safeSlice(value: string, maxUnits: number): string {
+  if (value.length <= maxUnits) {
+    return value;
+  }
+  let end = maxUnits;
+  const last = value.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) {
+    end--;
+  }
+  return value.slice(0, end);
+}
+
 /** First eight hex characters of a sha256 hash; "default" and missing values stay readable. */
 export function shortHash(value: string | null | undefined): string {
-  const trimmed = typeof value === "string" ? value.replace(/[\x00-\x1F\x7F]+/g, "").trim() : "";
+  const trimmed =
+    typeof value === "string"
+      ? stripUnpairedSurrogates(value.replace(/[\x00-\x1F\x7F-\x9F]+/g, "")).trim()
+      : "";
   if (!trimmed) {
     return "not reported";
   }
-  return trimmed === "default" ? "default" : trimmed.replace(/^sha256:/i, "").slice(0, 8);
+  return trimmed === "default" ? "default" : safeSlice(trimmed.replace(/^sha256:/i, ""), 8);
 }
 
-/** Strips path separators and control characters from download file names. */
+/** Strips path separators, Windows-reserved characters and control characters from download file names. */
 export function sanitiseFileName(fileName: string): string {
-  const cleaned = (typeof fileName === "string" ? fileName : "")
-    .replace(/[\x00-\x1F\x7F/\\]+/g, "_")
+  const cleaned = stripUnpairedSurrogates(typeof fileName === "string" ? fileName : "")
+    .replace(/[\x00-\x1F\x7F-\x9F/\\<>:"|?*]+/g, "_")
     .replace(/^\.+/, "")
+    .replace(/[. ]+$/, "")
     .trim();
   return cleaned || "download";
 }
