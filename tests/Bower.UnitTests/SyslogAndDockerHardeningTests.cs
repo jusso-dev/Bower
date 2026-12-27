@@ -247,4 +247,57 @@ public sealed class SyslogAndDockerHardeningTests
         (FileTailPathState state, _) = FileTailPaths.Resolve(missingPath, [temp.Path], allowSymlink: false);
         Assert.Equal(FileTailPathState.Missing, state);
     }
+
+    [Fact]
+    public void DockerMapperCatalogAndSyslog_RejectDuplicateJsonPreserveSurrogatesAndHandleMaxReceivedAt()
+    {
+        using SqliteTemporaryDirectory temp = new();
+        const string containerId = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        string containerDir = Path.Combine(temp.Path, containerId);
+        Directory.CreateDirectory(containerDir);
+
+        string longNameWithSurrogate = new string('a', 127) + "\U0001F512";
+        string longAppWithSurrogate = new string('b', 127) + "\U0001F512";
+        string configJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Name = "/" + longNameWithSurrogate,
+            Config = new
+            {
+                Image = "app:1",
+                Labels = new Dictionary<string, string>
+                {
+                    ["bower.collect"] = "true",
+                    ["bower.application"] = longAppWithSurrogate
+                }
+            }
+        });
+        File.WriteAllText(Path.Combine(containerDir, "config.v2.json"), configJson);
+        File.WriteAllText(Path.Combine(containerDir, "hostconfig.json"), """{"LogConfig":{"Type":"json-file"}}""");
+
+        DockerContainer container = Assert.Single(DockerContainerCatalog.Discover(new DockerCatalogOptions { Root = temp.Path }).Containers);
+        Assert.Equal(127, container.Name.Length);
+        Assert.False(char.IsHighSurrogate(container.Name[^1]));
+
+        DockerLogEventMapper mapper = new(new DockerMapperOptions { SidecarId = "sidecar-dup" });
+        const string duplicateSemantic = """{"schemaVersion":"1.0.0","eventId":"evt-1","eventId":"evt-2","eventType":"authentication_failure"}""";
+        DockerMappedEvent dupMapped = mapper.Map(
+            container,
+            new DockerLogRecord(duplicateSemantic, "stdout", TestEvents.Now, "fp", 0, duplicateSemantic.Length),
+            TestEvents.Now);
+        Assert.Equal(DockerMappingKind.Unrecognised, dupMapped.Kind);
+
+        DockerMappedEvent signal = mapper.Map(
+            container,
+            new DockerLogRecord("Invalid user alice from 203.0.113.10", "stderr", TestEvents.Now, "fp", 0, 36),
+            TestEvents.Now);
+        Assert.Equal(DockerMappingKind.RecognisedSignal, signal.Kind);
+        Assert.Contains($"\"name\":\"{new string('b', 127)}\"", signal.Json!, StringComparison.Ordinal);
+
+        // RFC 3164 BSD timestamp parsing does not overflow when receivedAt is DateTimeOffset.MaxValue.
+        byte[] bsdFrame = Encoding.UTF8.GetBytes("<34>Dec 31 23:59:59 host sshd[42]: Failed password for alice");
+        Assert.True(SyslogParser.TryParse(bsdFrame, DateTimeOffset.MaxValue, out SyslogMessage? parsed, out string? failure));
+        Assert.Null(failure);
+        Assert.NotNull(parsed);
+        Assert.Equal(9999, parsed!.Timestamp!.Value.Year);
+    }
 }

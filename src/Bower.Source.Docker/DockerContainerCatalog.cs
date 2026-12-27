@@ -214,8 +214,21 @@ public static class DockerContainerCatalog
             ? value.GetString()
             : null;
 
-    private static string Bound(string value, int length) =>
-        value.Length <= length ? value : value[..length];
+    private static string Bound(string value, int length)
+    {
+        if (value.Length <= length)
+        {
+            return value;
+        }
+
+        int cut = length;
+        if (cut > 0 && char.IsHighSurrogate(value[cut - 1]))
+        {
+            cut--;
+        }
+
+        return value[..cut];
+    }
 }
 
 public sealed record DockerCatalogResult(IReadOnlyList<DockerContainer> Containers, int Skipped);

@@ -74,6 +74,7 @@ public sealed partial class GcpSecurityEventMapper
 
     private static readonly JsonDocumentOptions DocumentOptions = new()
     {
+        AllowDuplicateProperties = false,
         AllowTrailingCommas = false,
         CommentHandling = JsonCommentHandling.Disallow,
         MaxDepth = 64
@@ -353,7 +354,7 @@ public sealed partial class GcpSecurityEventMapper
 
     private static string AuditLogKind(string logName)
     {
-        string decoded = Uri.UnescapeDataString(logName);
+        string decoded = SafeUnescape(logName);
         int index = decoded.LastIndexOf("cloudaudit.googleapis.com/", StringComparison.Ordinal);
         return index < 0 ? "unknown" : decoded[(index + "cloudaudit.googleapis.com/".Length)..];
     }
@@ -392,8 +393,21 @@ public sealed partial class GcpSecurityEventMapper
         }
     }
 
-    private static string? Clip(string? value, int max) =>
-        value is null || value.Length <= max ? value : value[..max];
+    private static string? Clip(string? value, int max)
+    {
+        if (value is null || value.Length <= max)
+        {
+            return value;
+        }
+
+        int cut = max;
+        if (cut > 0 && char.IsHighSurrogate(value[cut - 1]))
+        {
+            cut--;
+        }
+
+        return value[..cut];
+    }
 
     private static string? ReadString(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object

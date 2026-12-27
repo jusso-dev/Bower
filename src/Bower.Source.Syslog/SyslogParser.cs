@@ -519,7 +519,9 @@ public static class SyslogParser
         }
 
         int year = receivedAt.UtcDateTime.Year;
-        DateTimeOffset ceiling = receivedAt.AddDays(1);
+        DateTimeOffset ceiling = receivedAt <= DateTimeOffset.MaxValue.AddDays(-1)
+            ? receivedAt.AddDays(1)
+            : DateTimeOffset.MaxValue;
         DateTimeOffset? next = Date(year + 1);
         DateTimeOffset? current = Date(year);
         value = next is { } nextCandidate && nextCandidate <= ceiling

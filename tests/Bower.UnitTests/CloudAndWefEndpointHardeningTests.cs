@@ -2,6 +2,7 @@ using System.Text;
 using System.Xml.Linq;
 using Bower.Abstractions;
 using Bower.Contracts;
+using Bower.Output.AmaSpool;
 using Bower.Output.AmaSyslog;
 using Bower.Output.S3;
 using Bower.Source.Aws;
@@ -537,5 +538,81 @@ public sealed class CloudAndWefEndpointHardeningTests
         // Idempotent disposal must not throw.
         relayHttp.Dispose();
         relayHttp.Dispose();
+    }
+
+    [Fact]
+    public async Task GcpMapper_WefEnumerate_AndAmaSpool_HandleDuplicateKeysSurrogatesCorruptBookmarksAndLongIds()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        // GCP mapper rejects duplicate JSON keys cleanly as malformed and preserves UTF-16 surrogate pairs on Clip.
+        GcpSecurityEventMapper gcpMapper = new(new GcpSourceOptions { SourceId = "gcp-hardening" });
+        const string dupGcpJson = """{"insertId":"1","insertId":"2","protoPayload":{"@type":"type.googleapis.com/google.cloud.audit.AuditLog"}}""";
+        Assert.Throws<GcpTelemetryMalformedException>(() => gcpMapper.Map(Encoding.UTF8.GetBytes(dupGcpJson), TestEvents.Now));
+
+        string longUserWithSurrogate = new string('u', 255) + "\U0001F512";
+        string gcpSurrogateJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            insertId = "ins-surrogate",
+            logName = "projects/proj-1/logs/cloudaudit.googleapis.com%2Factivity",
+            timestamp = "2026-10-01T00:00:00Z",
+            protoPayload = new Dictionary<string, object?>
+            {
+                ["@type"] = "type.googleapis.com/google.cloud.audit.AuditLog",
+                ["serviceName"] = "iam.googleapis.com",
+                ["methodName"] = "CreateServiceAccount",
+                ["authenticationInfo"] = new { principalEmail = longUserWithSurrogate }
+            }
+        });
+        GcpMappedMessage mapped = gcpMapper.Map(Encoding.UTF8.GetBytes(gcpSurrogateJson), TestEvents.Now);
+        Assert.NotNull(mapped.Event?.Actor?.Username);
+        Assert.Equal(255, mapped.Event!.Actor!.Username!.Length);
+        Assert.False(char.IsHighSurrogate(mapped.Event.Actor.Username[^1]));
+
+        // WEF Enumerate omits a corrupted cursor containing XML-illegal control characters instead of returning 503.
+        WindowsEventLogSourceConfiguration wefConfig = new(
+            "bower.security/v1",
+            "WindowsEventLogSource",
+            [
+                new WindowsEventSubscriptionOptions(
+                    "security-logon",
+                    "Security",
+                    [4625],
+                    "windows-security-logon",
+                    0,
+                    ["Microsoft-Windows-Security-Auditing"])
+            ]);
+        FakeCursorStore cursors = new();
+        await cursors.TryAdvanceAsync(
+            WefSubscriptionEndpointHandler.CursorKey("security-logon", "dc02.corp.local"),
+            0,
+            "<BookmarkList>\u0000corrupt</BookmarkList>",
+            TestEvents.Now,
+            cancellation);
+        WefSubscriptionEndpointHandler wefHandler = new(wefConfig, new RecordingSink(), cursors, new FakeClock(TestEvents.Now));
+        const string enumSoap = """
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing">
+              <s:Header>
+                <a:Action>http://schemas.xmlsoap.org/ws/2004/09/enumeration/Enumerate</a:Action>
+                <a:MessageID>uuid:enum-corrupt</a:MessageID>
+              </s:Header>
+              <s:Body />
+            </s:Envelope>
+            """;
+        WefEndpointResponse enumResp = await wefHandler.HandleAsync(Encoding.UTF8.GetBytes(enumSoap), "dc02.corp.local", cancellation);
+        Assert.Equal(200, enumResp.StatusCode);
+        Assert.Contains("bower-security-logon", enumResp.SoapXml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Bookmark>", enumResp.SoapXml, StringComparison.Ordinal);
+
+        // AmaSpoolOptions rejects overlong identifiers that could cause PathTooLongException.
+        using TemporaryDirectory temp = new();
+        Assert.Throws<ArgumentException>(() => new AmaSpoolOutput(new AmaSpoolOptions
+        {
+            Id = "ama-spool",
+            CollectorId = new string('c', 129),
+            StreamName = "Custom-BowerSecurityEvents_CL",
+            ActiveDirectory = Path.Combine(temp.Path, "active"),
+            ReadyDirectory = Path.Combine(temp.Path, "ready")
+        }));
     }
 }

@@ -92,7 +92,9 @@ public sealed partial class DockerLogEventMapper
     {
         try
         {
-            JsonObject? envelope = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { MaxDepth = 32 }) as JsonObject;
+            JsonObject? envelope = JsonNode.Parse(
+                text,
+                documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }) as JsonObject;
             if (envelope is null
                 || envelope["schemaVersion"] is not JsonValue
                 || envelope["eventType"] is not JsonValue
@@ -192,7 +194,18 @@ public sealed partial class DockerLogEventMapper
         }
 
         string trimmed = value.Trim();
-        return trimmed.Length <= 128 ? trimmed : trimmed[..128];
+        if (trimmed.Length <= 128)
+        {
+            return trimmed;
+        }
+
+        int cut = 128;
+        if (char.IsHighSurrogate(trimmed[cut - 1]))
+        {
+            cut--;
+        }
+
+        return trimmed[..cut];
     }
 
     private static string? Group(Match match, string name)

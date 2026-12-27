@@ -124,7 +124,7 @@ public sealed class AmaSpoolOutput : IOutputAdapter
         CancellationToken cancellationToken)
     {
         long fileSequence = Interlocked.Increment(ref sequence);
-        string stem = $"{filePrefix}{fileSequence:D20}";
+        string stem = string.Create(CultureInfo.InvariantCulture, $"{filePrefix}{fileSequence:D20}");
         string temporaryPath = Path.Combine(options.ActiveDirectory, $"{stem}.tmp");
         string readyPath = Path.Combine(options.ReadyDirectory, $"{stem}.jsonl");
 
@@ -345,9 +345,10 @@ public sealed record AmaSpoolOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(Id);
         ArgumentException.ThrowIfNullOrWhiteSpace(CollectorId);
         ArgumentException.ThrowIfNullOrWhiteSpace(StreamName);
-        if (Id.Any(char.IsControl) || CollectorId.Any(char.IsControl) || StreamName.Any(char.IsControl))
+        if (Id.Length > 128 || CollectorId.Length > 128 || StreamName.Length > 128
+            || Id.Any(char.IsControl) || CollectorId.Any(char.IsControl) || StreamName.Any(char.IsControl))
         {
-            throw new ArgumentException("AMA spool identifiers must not contain control characters.");
+            throw new ArgumentException("AMA spool identifiers must be at most 128 characters and must not contain control characters.");
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(ActiveDirectory);

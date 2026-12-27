@@ -423,7 +423,7 @@ public sealed class WefSubscriptionEndpointHandler
                 new XElement(subNs + "Channel", subscription.Channel),
                 new XElement(subNs + "Query", xpath)
             ];
-            if (bookmark is not null && !string.IsNullOrWhiteSpace(bookmark.Value))
+            if (bookmark is not null && IsSafeXmlBookmark(bookmark.Value))
             {
                 subElements.Add(new XElement(wsman + "Bookmark", bookmark.Value));
             }
@@ -525,6 +525,36 @@ public sealed class WefSubscriptionEndpointHandler
 
             observed = prior;
         }
+    }
+
+    private static bool IsSafeXmlBookmark(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > WefSoapLimits.MaximumBookmarkLength)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return false;
+                }
+
+                index++;
+                continue;
+            }
+
+            if (char.IsLowSurrogate(current) || !XmlConvert.IsXmlChar(current))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static WefEndpointResponse Fault(int statusCode, string? relatesTo, string code, string reason) =>
