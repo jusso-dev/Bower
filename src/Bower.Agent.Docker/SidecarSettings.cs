@@ -58,9 +58,9 @@ public sealed record SidecarSettings
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(SidecarId);
-        if (SidecarId.Length > 128 || SidecarId.Any(char.IsControl))
+        if (SidecarId.Length > 128 || SidecarId.Any(char.IsControl) || HasUnpairedSurrogate(SidecarId))
         {
-            throw new InvalidOperationException("BOWER_SIDECAR_ID cannot exceed 128 characters or contain control characters.");
+            throw new InvalidOperationException("BOWER_SIDECAR_ID cannot exceed 128 characters or contain control or unpaired surrogate characters.");
         }
 
         if (IngestToken is not null
@@ -73,6 +73,8 @@ public sealed record SidecarSettings
 
         if (CollectorUrl is null
             || !CollectorUrl.IsAbsoluteUri
+            || CollectorUrl.OriginalString.Any(char.IsControl)
+            || HasUnpairedSurrogate(CollectorUrl.OriginalString)
             || CollectorUrl.Scheme is not ("http" or "https")
             || string.IsNullOrWhiteSpace(CollectorUrl.Host)
             || !string.IsNullOrEmpty(CollectorUrl.UserInfo)
@@ -100,29 +102,29 @@ public sealed record SidecarSettings
             throw new InvalidOperationException("BOWER_POLL_SECONDS must be between 1 and 600.");
         }
 
-        if (string.IsNullOrWhiteSpace(OptInLabel) || OptInLabel.Length > 256 || OptInLabel.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(OptInLabel) || OptInLabel.Length > 256 || OptInLabel.Any(char.IsControl) || HasUnpairedSurrogate(OptInLabel))
         {
-            throw new InvalidOperationException("BOWER_DOCKER_LABEL must be 1 to 256 characters without control characters.");
+            throw new InvalidOperationException("BOWER_DOCKER_LABEL must be 1 to 256 valid non-control characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(DockerRoot) || DockerRoot.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(DockerRoot) || DockerRoot.Any(char.IsControl) || HasUnpairedSurrogate(DockerRoot))
         {
-            throw new InvalidOperationException("BOWER_DOCKER_ROOT cannot be empty or contain control characters.");
+            throw new InvalidOperationException("BOWER_DOCKER_ROOT cannot be empty or contain control or unpaired surrogate characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(StatePath) || StatePath.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(StatePath) || StatePath.Any(char.IsControl) || HasUnpairedSurrogate(StatePath))
         {
-            throw new InvalidOperationException("BOWER_SIDECAR_STATE cannot be empty or contain control characters.");
+            throw new InvalidOperationException("BOWER_SIDECAR_STATE cannot be empty or contain control or unpaired surrogate characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(HeartbeatPath) || HeartbeatPath.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(HeartbeatPath) || HeartbeatPath.Any(char.IsControl) || HasUnpairedSurrogate(HeartbeatPath))
         {
-            throw new InvalidOperationException("BOWER_SIDECAR_HEARTBEAT cannot be empty or contain control characters.");
+            throw new InvalidOperationException("BOWER_SIDECAR_HEARTBEAT cannot be empty or contain control or unpaired surrogate characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl) || HasUnpairedSurrogate(Environment))
         {
-            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty or contain control characters.");
+            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty or contain control or unpaired surrogate characters.");
         }
     }
 
@@ -137,9 +139,31 @@ public sealed record SidecarSettings
         };
 
     private static Uri ParseAbsoluteUrl(string value, string name) =>
-        !value.Any(char.IsControl) && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+        !value.Any(char.IsControl) && !HasUnpairedSurrogate(value) && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
             ? uri
             : throw new InvalidOperationException($"{name} must be a valid absolute URL.");
+
+    private static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static string ReadBoundedSecretFile(string path, string name)
     {

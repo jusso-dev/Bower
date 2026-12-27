@@ -60,15 +60,15 @@ public sealed record AwsSourceOptions
             throw new ArgumentOutOfRangeException(nameof(Kind), "AWS telemetry source kind is unsupported.");
         }
 
-        if (SourceId.Length > 128 || SourceId.Any(char.IsControl))
+        if (SourceId.Length > 128 || SourceId.Any(char.IsControl) || HasUnpairedSurrogate(SourceId))
         {
-            throw new ArgumentException("Source identifier cannot exceed 128 characters or contain control characters.");
+            throw new ArgumentException("Source identifier cannot exceed 128 characters or contain control or unpaired surrogate characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl)
-            || string.IsNullOrWhiteSpace(ApplicationName) || ApplicationName.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl) || HasUnpairedSurrogate(Environment)
+            || string.IsNullOrWhiteSpace(ApplicationName) || ApplicationName.Any(char.IsControl) || HasUnpairedSurrogate(ApplicationName))
         {
-            throw new ArgumentException("Environment and application name are required and cannot contain control characters.");
+            throw new ArgumentException("Environment and application name are required and cannot contain control or unpaired surrogate characters.");
         }
 
         if (MaximumRecordBytes is < 1_024 or > 1_048_576)
@@ -92,9 +92,34 @@ public sealed record AwsSourceOptions
         }
 
         if (Region is not null
-            && (string.IsNullOrWhiteSpace(Region) || Region.Length > 64 || Region.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))))
+            && (string.IsNullOrWhiteSpace(Region)
+                || Region.Length > 64
+                || Region.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+                || HasUnpairedSurrogate(Region)))
         {
-            throw new ArgumentException("AWS region must be 1-64 non-whitespace, non-control characters when provided.");
+            throw new ArgumentException("AWS region must be 1-64 valid non-whitespace, non-control characters when provided.");
         }
+    }
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

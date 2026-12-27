@@ -104,6 +104,7 @@ internal static class GoogleOAuth
     {
         if (string.IsNullOrWhiteSpace(value)
             || value.Any(char.IsControl)
+            || CloudAgentSettings.HasUnpairedSurrogate(value)
             || !Uri.TryCreate(value, UriKind.Absolute, out Uri? url)
             || url.Scheme != Uri.UriSchemeHttps
             || !string.IsNullOrEmpty(url.UserInfo)

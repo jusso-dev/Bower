@@ -30,15 +30,15 @@ public sealed record GcpSourceOptions
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(SourceId);
-        if (SourceId.Length > 128 || SourceId.Any(char.IsControl))
+        if (SourceId.Length > 128 || SourceId.Any(char.IsControl) || HasUnpairedSurrogate(SourceId))
         {
-            throw new ArgumentException("Source identifier cannot exceed 128 characters or contain control characters.");
+            throw new ArgumentException("Source identifier cannot exceed 128 characters or contain control or unpaired surrogate characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl)
-            || string.IsNullOrWhiteSpace(ApplicationName) || ApplicationName.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl) || HasUnpairedSurrogate(Environment)
+            || string.IsNullOrWhiteSpace(ApplicationName) || ApplicationName.Any(char.IsControl) || HasUnpairedSurrogate(ApplicationName))
         {
-            throw new ArgumentException("Environment and application name are required and cannot contain control characters.");
+            throw new ArgumentException("Environment and application name are required and cannot contain control or unpaired surrogate characters.");
         }
 
         if (MaximumMessageBytes is < 1_024 or > 10_485_760)
@@ -47,6 +47,28 @@ public sealed record GcpSourceOptions
                 nameof(MaximumMessageBytes),
                 "Maximum message size must be between 1 KiB and 10 MiB.");
         }
+    }
+
+    private static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public string ConfigurationHash()
@@ -94,14 +116,14 @@ public sealed partial class GcpSecurityEventMapper
     /// <summary>Maps decoded Pub/Sub message data (UTF-8 JSON).</summary>
     public GcpMappedMessage Map(ReadOnlySpan<byte> data, DateTimeOffset observedAt)
     {
-        if (data.Length > options.MaximumMessageBytes)
-        {
-            throw new GcpTelemetryPayloadTooLargeException(options.SourceId, data.Length, options.MaximumMessageBytes);
-        }
-
         if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
         {
             data = data[3..];
+        }
+
+        if (data.Length > options.MaximumMessageBytes)
+        {
+            throw new GcpTelemetryPayloadTooLargeException(options.SourceId, data.Length, options.MaximumMessageBytes);
         }
 
         JsonDocument document;

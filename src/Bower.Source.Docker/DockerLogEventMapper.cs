@@ -46,6 +46,16 @@ public sealed partial class DockerLogEventMapper
     public DockerLogEventMapper(DockerMapperOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.SidecarId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.Version);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.DefaultEnvironment);
+        if (options.SidecarId.Any(char.IsControl) || DockerContainerCatalog.HasUnpairedSurrogate(options.SidecarId)
+            || options.Version.Any(char.IsControl) || DockerContainerCatalog.HasUnpairedSurrogate(options.Version)
+            || options.DefaultEnvironment.Any(char.IsControl) || DockerContainerCatalog.HasUnpairedSurrogate(options.DefaultEnvironment))
+        {
+            throw new ArgumentException("Docker mapper options cannot contain control or unpaired surrogate characters.", nameof(options));
+        }
+
         this.options = options;
         configurationHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(
             Encoding.UTF8.GetBytes($"{options.SidecarId}\u001f{options.Version}\u001f{options.DefaultEnvironment}")));

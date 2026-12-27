@@ -38,11 +38,17 @@ public sealed record CloudWatchLogsOrigin(string LogGroup, string LogStream);
 /// </summary>
 public static class FirehoseLogObjectReader
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     public static FirehoseLogObject Read(Stream content, FirehoseLogObjectOptions options)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.SourceId);
+        if (options.SourceId.Any(char.IsControl) || AwsSourceOptions.HasUnpairedSurrogate(options.SourceId))
+        {
+            throw new ArgumentException("Source identifier cannot contain control or unpaired surrogate characters.", nameof(options));
+        }
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumDecompressedBytes, 0);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumLogEventBytes, 0);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumEnvelopes, 0);
@@ -152,9 +158,18 @@ public static class FirehoseLogObjectReader
 
     private static JsonDocument? TryReadObject(ReadOnlySpan<char> text)
     {
-        // Encode straight from the span (no intermediate char[] copy).
-        byte[] bytes = new byte[Encoding.UTF8.GetByteCount(text)];
-        Encoding.UTF8.GetBytes(text, bytes);
+        // Encode strictly from the span so unpaired UTF-16 surrogates never silently turn into U+FFFD.
+        byte[] bytes;
+        try
+        {
+            bytes = new byte[StrictUtf8.GetByteCount(text)];
+            StrictUtf8.GetBytes(text, bytes);
+        }
+        catch (EncoderFallbackException)
+        {
+            return null;
+        }
+
         Utf8JsonReader reader = new(bytes, new JsonReaderOptions { MaxDepth = 32, AllowMultipleValues = true });
         try
         {

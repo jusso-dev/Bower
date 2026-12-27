@@ -31,7 +31,7 @@ public sealed record DockerLogCursor(
 
     public static DockerLogCursor? Deserialize(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value) || value.Length > MaximumCursorChars)
+        if (string.IsNullOrWhiteSpace(value))
         {
             return null;
         }
@@ -45,10 +45,21 @@ public sealed record DockerLogCursor(
             }
         }
 
+        if (value.Length > MaximumCursorChars)
+        {
+            return null;
+        }
+
         try
         {
             DockerLogCursor? cursor = JsonSerializer.Deserialize(value, DockerCursorJsonContext.Default.DockerLogCursor);
-            return cursor is { SchemaVersion: CurrentSchemaVersion, Offset: >= 0, Fingerprint: not null } ? cursor : null;
+            return cursor is { SchemaVersion: CurrentSchemaVersion, Offset: >= 0, Fingerprint: not null }
+                && !cursor.Fingerprint.Any(char.IsControl)
+                && !DockerContainerCatalog.HasUnpairedSurrogate(cursor.Fingerprint)
+                && (cursor.FileId is null
+                    || (!cursor.FileId.Any(char.IsControl) && !DockerContainerCatalog.HasUnpairedSurrogate(cursor.FileId)))
+                ? cursor
+                : null;
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {

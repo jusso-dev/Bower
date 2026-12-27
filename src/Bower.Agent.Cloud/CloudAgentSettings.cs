@@ -132,14 +132,14 @@ public sealed partial record CloudAgentSettings
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(AgentId);
-        if (AgentId.Length > 128 || AgentId.Any(char.IsControl))
+        if (AgentId.Length > 128 || AgentId.Any(char.IsControl) || HasUnpairedSurrogate(AgentId))
         {
-            throw new InvalidOperationException("BOWER_AGENT_ID cannot exceed 128 characters or contain control characters.");
+            throw new InvalidOperationException("BOWER_AGENT_ID cannot exceed 128 characters or contain control or unpaired surrogate characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl) || HasUnpairedSurrogate(Environment))
         {
-            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty or contain control characters.");
+            throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty or contain control or unpaired surrogate characters.");
         }
 
         if (IngestToken is not null
@@ -150,13 +150,15 @@ public sealed partial record CloudAgentSettings
                 $"BOWER_INGEST_TOKEN must be at most {MaximumSecretFileBytes} printable ASCII characters without whitespace.");
         }
 
-        if (string.IsNullOrWhiteSpace(HeartbeatDirectory) || HeartbeatDirectory.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(HeartbeatDirectory) || HeartbeatDirectory.Any(char.IsControl) || HasUnpairedSurrogate(HeartbeatDirectory))
         {
-            throw new InvalidOperationException("BOWER_CLOUD_HEARTBEAT_DIR cannot be empty or contain control characters.");
+            throw new InvalidOperationException("BOWER_CLOUD_HEARTBEAT_DIR cannot be empty or contain control or unpaired surrogate characters.");
         }
 
         if (CollectorUrl is null
             || !CollectorUrl.IsAbsoluteUri
+            || CollectorUrl.OriginalString.Any(char.IsControl)
+            || HasUnpairedSurrogate(CollectorUrl.OriginalString)
             || CollectorUrl.Scheme is not ("http" or "https")
             || string.IsNullOrWhiteSpace(CollectorUrl.Host)
             || !string.IsNullOrEmpty(CollectorUrl.UserInfo)
@@ -204,6 +206,8 @@ public sealed partial record CloudAgentSettings
         {
             if (Aws.QueueUrl is null
                 || !Aws.QueueUrl.IsAbsoluteUri
+                || Aws.QueueUrl.OriginalString.Any(char.IsControl)
+                || HasUnpairedSurrogate(Aws.QueueUrl.OriginalString)
                 || Aws.QueueUrl.Scheme != Uri.UriSchemeHttps
                 || string.IsNullOrWhiteSpace(Aws.QueueUrl.Host)
                 || !string.IsNullOrEmpty(Aws.QueueUrl.UserInfo)
@@ -213,9 +217,11 @@ public sealed partial record CloudAgentSettings
                 throw new InvalidOperationException("BOWER_AWS_SQS_QUEUE_URL must be an HTTPS SQS queue URL without credentials, query or fragment.");
             }
 
-            if (string.IsNullOrWhiteSpace(Aws.Region) || Aws.Region.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            if (string.IsNullOrWhiteSpace(Aws.Region)
+                || Aws.Region.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+                || HasUnpairedSurrogate(Aws.Region))
             {
-                throw new InvalidOperationException("BOWER_AWS_REGION cannot be empty or contain whitespace or control characters.");
+                throw new InvalidOperationException("BOWER_AWS_REGION cannot be empty or contain whitespace, control or unpaired surrogate characters.");
             }
 
             if (string.IsNullOrEmpty(Aws.AccountId) || Aws.AccountId.Length != 12 || !Aws.AccountId.All(char.IsAsciiDigit))
@@ -226,10 +232,11 @@ public sealed partial record CloudAgentSettings
             if (Aws.AllowedBuckets.Any(bucket =>
                     string.IsNullOrWhiteSpace(bucket)
                     || bucket.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+                    || HasUnpairedSurrogate(bucket)
                     || bucket.Contains('/', StringComparison.Ordinal)
                     || bucket.Contains('\\', StringComparison.Ordinal)))
             {
-                throw new InvalidOperationException("BOWER_AWS_S3_BUCKETS entries must be valid bucket names without whitespace, control characters or path separators.");
+                throw new InvalidOperationException("BOWER_AWS_S3_BUCKETS entries must be valid bucket names without whitespace, control, unpaired surrogate or path separator characters.");
             }
 
             if (Aws.MaximumObjectBytes is < 1024 * 1024 or > 512L * 1024 * 1024)
@@ -254,6 +261,8 @@ public sealed partial record CloudAgentSettings
 
             if (Gcp.Endpoint is null
                 || !Gcp.Endpoint.IsAbsoluteUri
+                || Gcp.Endpoint.OriginalString.Any(char.IsControl)
+                || HasUnpairedSurrogate(Gcp.Endpoint.OriginalString)
                 || Gcp.Endpoint.Scheme != Uri.UriSchemeHttps
                 || string.IsNullOrWhiteSpace(Gcp.Endpoint.Host)
                 || !string.IsNullOrEmpty(Gcp.Endpoint.UserInfo)
@@ -268,6 +277,7 @@ public sealed partial record CloudAgentSettings
     internal static AwsQueueSettings ParseQueue(string queueUrl, string? region, string? accountId)
     {
         if (queueUrl.Any(char.IsControl)
+            || HasUnpairedSurrogate(queueUrl)
             || !Uri.TryCreate(queueUrl, UriKind.Absolute, out Uri? url)
             || url.Scheme != Uri.UriSchemeHttps
             || string.IsNullOrWhiteSpace(url.Host)
@@ -314,9 +324,31 @@ public sealed partial record CloudAgentSettings
         };
 
     private static Uri ParseAbsoluteUrl(string value, string name) =>
-        !value.Any(char.IsControl) && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+        !value.Any(char.IsControl) && !HasUnpairedSurrogate(value) && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
             ? uri
             : throw new InvalidOperationException($"{name} must be a valid absolute URL.");
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static string ReadBoundedSecretFile(string path, string name)
     {

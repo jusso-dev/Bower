@@ -39,6 +39,11 @@ public static class DockerContainerCatalog
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.Root);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.OptInLabel);
+        if (options.OptInLabel.Any(char.IsControl) || HasUnpairedSurrogate(options.OptInLabel))
+        {
+            throw new ArgumentException("Opt-in label cannot contain control or unpaired surrogate characters.", nameof(options));
+        }
+
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumContainers, 0);
         if (!System.IO.Directory.Exists(options.Root))
         {
@@ -150,13 +155,13 @@ public static class DockerContainerCatalog
             }
 
             string? rawName = ReadString(root, "Name")?.TrimStart('/').Trim();
-            string name = string.IsNullOrWhiteSpace(rawName) || rawName.Any(char.IsControl)
+            string name = string.IsNullOrWhiteSpace(rawName) || rawName.Any(char.IsControl) || HasUnpairedSurrogate(rawName)
                 ? id[..12]
                 : rawName;
             string? rawImage = settings.ValueKind == JsonValueKind.Object
                 ? ReadString(settings, "Image")?.Trim()
                 : null;
-            string image = string.IsNullOrWhiteSpace(rawImage) || rawImage.Any(char.IsControl)
+            string image = string.IsNullOrWhiteSpace(rawImage) || rawImage.Any(char.IsControl) || HasUnpairedSurrogate(rawImage)
                 ? "unknown"
                 : rawImage;
             return new DockerContainer(id, Bound(name, 128), Bound(image, 256), directory, labels);
@@ -240,6 +245,28 @@ public static class DockerContainerCatalog
         {
             return null;
         }
+    }
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string Bound(string value, int length)

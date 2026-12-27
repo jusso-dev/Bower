@@ -106,6 +106,11 @@ public sealed class AwsQueueMessageParser
     public AwsQueueMessage Parse(string body, DateTimeOffset observedAt)
     {
         ArgumentNullException.ThrowIfNull(body);
+        if (body.StartsWith('\uFEFF'))
+        {
+            body = body[1..];
+        }
+
         int bytes = Encoding.UTF8.GetByteCount(body);
         if (bytes > options.MaximumMessageBytes)
         {
@@ -232,6 +237,7 @@ public sealed class AwsQueueMessageParser
                 || ReadNested(s3, "bucket", "name") is not { } bucket
                 || string.IsNullOrWhiteSpace(bucket)
                 || bucket.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch is '/' or '\\')
+                || AwsSourceOptions.HasUnpairedSurrogate(bucket)
                 || ReadNested(s3, "object", "key") is not { } encodedKey
                 || string.IsNullOrWhiteSpace(encodedKey))
             {
@@ -258,7 +264,9 @@ public sealed class AwsQueueMessageParser
                 throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.String);
             }
 
-            if (string.IsNullOrWhiteSpace(decodedKey) || decodedKey.Any(char.IsControl))
+            if (string.IsNullOrWhiteSpace(decodedKey)
+                || decodedKey.Any(char.IsControl)
+                || AwsSourceOptions.HasUnpairedSurrogate(decodedKey))
             {
                 throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.String);
             }
