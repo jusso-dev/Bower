@@ -65,7 +65,13 @@ internal sealed partial class GoogleAuthHttp : IDisposable
         CancellationToken cancellationToken,
         TimeSpan? timeout = null)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         Uri url = request.RequestUri ?? throw new InvalidOperationException($"{operation}: no request URL.");
+        if (!url.IsAbsoluteUri || string.IsNullOrWhiteSpace(url.Host))
+        {
+            throw new InvalidOperationException($"{operation}: request URL must have a host.");
+        }
+
         bool local = IsMetadataOrLoopback(url);
         if (url.Scheme != Uri.UriSchemeHttps && !(url.Scheme == Uri.UriSchemeHttp && local))
         {
@@ -155,7 +161,9 @@ internal sealed partial class GoogleAuthHttp : IDisposable
             ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
                 ? body.AsMemory(3)
                 : body;
-            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 8 });
+            using JsonDocument document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             JsonElement root = document.RootElement;
             JsonElement error = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out JsonElement value)
                 ? value

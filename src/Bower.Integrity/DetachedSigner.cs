@@ -96,8 +96,11 @@ public static class DetachedSigner
     }
 
     /// <summary>Stable key id: first 16 hex characters of SHA-256 over the SPKI bytes.</summary>
-    public static string KeyId(ECDsa key) =>
-        Convert.ToHexStringLower(SHA256.HashData(key.ExportSubjectPublicKeyInfo()))[..16];
+    public static string KeyId(ECDsa key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return Convert.ToHexStringLower(SHA256.HashData(key.ExportSubjectPublicKeyInfo()))[..16];
+    }
 
     public static string KeyIdFromPublicKeyPem(string publicKeyPem)
     {
@@ -213,6 +216,7 @@ public static class DetachedSigner
 
     public static bool IsP256(ECDsa key)
     {
+        ArgumentNullException.ThrowIfNull(key);
         if (key.KeySize != 256)
         {
             return false;

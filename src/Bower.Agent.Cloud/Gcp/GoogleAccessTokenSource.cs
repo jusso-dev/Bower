@@ -24,6 +24,7 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
     private readonly SemaphoreSlim gate = new(1, 1);
     private IGoogleCredential? credential;
     private volatile CachedToken? cached;
+    private int disposed;
 
     public GoogleAccessTokenSource(bool allowServiceAccountKey)
         : this(allowServiceAccountKey, Environment.GetEnvironmentVariable, GoogleAuthHttp.CreateDefault(), TimeProvider.System)
@@ -49,6 +50,7 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
 
     public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         if (cached is { } token && time.GetUtcNow() < token.RefreshAt)
         {
             return token.Token.Value;
@@ -84,6 +86,7 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
     /// <summary>Loads and checks credentials up front so a refused key file stops start-up.</summary>
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         await gate.WaitAsync(cancellationToken);
         try
         {
@@ -97,9 +100,12 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
 
     public void Dispose()
     {
-        (credential as IDisposable)?.Dispose();
-        http.Dispose();
-        gate.Dispose();
+        if (Interlocked.Exchange(ref disposed, 1) == 0)
+        {
+            (credential as IDisposable)?.Dispose();
+            http.Dispose();
+            gate.Dispose();
+        }
     }
 
     private async Task<IGoogleCredential> DiscoverAsync(CancellationToken cancellationToken)
@@ -127,52 +133,65 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
 
     internal IGoogleCredential FromFile(string path, string origin)
     {
-        byte[] json;
+        byte[] buffer = new byte[GoogleCredentialFile.MaximumBytes + 1];
+        int total = 0;
         try
         {
-            using FileStream stream = File.OpenRead(path);
-            if (stream.Length > GoogleCredentialFile.MaximumBytes)
+            try
+            {
+                using FileStream stream = File.OpenRead(path);
+                if (stream.CanSeek && stream.Length > GoogleCredentialFile.MaximumBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"The Google credential file from {origin} exceeds {GoogleCredentialFile.MaximumBytes} bytes.");
+                }
+
+                while (total < buffer.Length)
+                {
+                    int read = stream.Read(buffer, total, buffer.Length - total);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    total += read;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                throw new InvalidOperationException(
+                    $"The Google credential file from {origin} could not be read ({exception.GetType().Name}).");
+            }
+
+            if (total > GoogleCredentialFile.MaximumBytes)
             {
                 throw new InvalidOperationException(
                     $"The Google credential file from {origin} exceeds {GoogleCredentialFile.MaximumBytes} bytes.");
             }
 
-            json = new byte[stream.Length];
-            stream.ReadExactly(json);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            throw new InvalidOperationException(
-                $"The Google credential file from {origin} could not be read ({exception.GetType().Name}).");
-        }
-
-        GoogleCredentialFile file;
-        try
-        {
-            file = GoogleCredentialFile.Parse(json);
+            GoogleCredentialFile file = GoogleCredentialFile.Parse(buffer.AsSpan(0, total));
+            return file.Type switch
+            {
+                "external_account" => new ExternalAccountCredential(file, Scopes, http, environment, time),
+                "service_account" when allowServiceAccountKey => new ServiceAccountKeyCredential(file, Scopes, http, time, environment),
+                "service_account" => throw new InvalidOperationException(
+                    "A Google service account key was found through Application Default Credentials. "
+                    + "Use Workload Identity (GKE), the attached service account (Compute/Cloud Run) or "
+                    + "Workload Identity Federation, or set BOWER_GCP_ALLOW_KEY_FILE=true for a lab."),
+                "authorized_user" when allowServiceAccountKey => new AuthorizedUserCredential(file, http, time, environment),
+                "authorized_user" => throw new InvalidOperationException(
+                    "gcloud user credentials (a long-lived refresh token) were found through Application Default "
+                    + "Credentials. Use Workload Identity, an attached service account or Workload Identity "
+                    + "Federation, or set BOWER_GCP_ALLOW_KEY_FILE=true for a lab."),
+                _ => throw new InvalidOperationException(
+                    "Unsupported Google credential file type; Bower accepts external_account (Workload Identity "
+                    + "Federation), and service_account or authorized_user only with BOWER_GCP_ALLOW_KEY_FILE=true.")
+            };
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(json);
+            CryptographicOperations.ZeroMemory(buffer);
         }
-
-        return file.Type switch
-        {
-            "external_account" => new ExternalAccountCredential(file, Scopes, http, environment, time),
-            "service_account" when allowServiceAccountKey => new ServiceAccountKeyCredential(file, Scopes, http, time, environment),
-            "service_account" => throw new InvalidOperationException(
-                "A Google service account key was found through Application Default Credentials. "
-                + "Use Workload Identity (GKE), the attached service account (Compute/Cloud Run) or "
-                + "Workload Identity Federation, or set BOWER_GCP_ALLOW_KEY_FILE=true for a lab."),
-            "authorized_user" when allowServiceAccountKey => new AuthorizedUserCredential(file, http, time, environment),
-            "authorized_user" => throw new InvalidOperationException(
-                "gcloud user credentials (a long-lived refresh token) were found through Application Default "
-                + "Credentials. Use Workload Identity, an attached service account or Workload Identity "
-                + "Federation, or set BOWER_GCP_ALLOW_KEY_FILE=true for a lab."),
-            _ => throw new InvalidOperationException(
-                "Unsupported Google credential file type; Bower accepts external_account (Workload Identity "
-                + "Federation), and service_account or authorized_user only with BOWER_GCP_ALLOW_KEY_FILE=true.")
-        };
     }
 
     /// <summary>gcloud's ADC file: <c>$CLOUDSDK_CONFIG</c>, else ~/.config/gcloud (%APPDATA%\gcloud on Windows).</summary>

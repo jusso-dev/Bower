@@ -48,7 +48,8 @@ public sealed class BowerOptions
 
         if (string.IsNullOrWhiteSpace(LocalCollector.Endpoint)
             || !Uri.TryCreate(LocalCollector.Endpoint.Trim(), UriKind.Absolute, out Uri? endpoint)
-            || endpoint.Scheme is not ("http" or "https"))
+            || endpoint.Scheme is not ("http" or "https")
+            || string.IsNullOrWhiteSpace(endpoint.Host))
         {
             throw new ArgumentException("Local collector endpoint must be an absolute HTTP URI.");
         }

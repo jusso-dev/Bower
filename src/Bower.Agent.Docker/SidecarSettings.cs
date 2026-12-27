@@ -60,14 +60,18 @@ public sealed record SidecarSettings
             throw new InvalidOperationException("BOWER_SIDECAR_ID cannot exceed 128 characters or contain control characters.");
         }
 
-        if (IngestToken is not null && IngestToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (IngestToken is not null
+            && (IngestToken.Length > MaximumSecretFileBytes
+                || IngestToken.Any(c => !char.IsAscii(c) || char.IsWhiteSpace(c) || char.IsControl(c))))
         {
-            throw new InvalidOperationException("BOWER_INGEST_TOKEN cannot contain whitespace or control characters.");
+            throw new InvalidOperationException(
+                $"BOWER_INGEST_TOKEN must be at most {MaximumSecretFileBytes} printable ASCII characters without whitespace.");
         }
 
         if (CollectorUrl is null
             || !CollectorUrl.IsAbsoluteUri
             || CollectorUrl.Scheme is not ("http" or "https")
+            || string.IsNullOrWhiteSpace(CollectorUrl.Host)
             || !string.IsNullOrEmpty(CollectorUrl.UserInfo)
             || !string.IsNullOrEmpty(CollectorUrl.Query)
             || !string.IsNullOrEmpty(CollectorUrl.Fragment))
@@ -93,24 +97,24 @@ public sealed record SidecarSettings
             throw new InvalidOperationException("BOWER_POLL_SECONDS must be between 1 and 600.");
         }
 
-        if (string.IsNullOrWhiteSpace(OptInLabel))
+        if (string.IsNullOrWhiteSpace(OptInLabel) || OptInLabel.Length > 256 || OptInLabel.Any(char.IsControl))
         {
-            throw new InvalidOperationException("BOWER_DOCKER_LABEL cannot be empty.");
+            throw new InvalidOperationException("BOWER_DOCKER_LABEL must be 1 to 256 characters without control characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(DockerRoot))
+        if (string.IsNullOrWhiteSpace(DockerRoot) || DockerRoot.Any(char.IsControl))
         {
-            throw new InvalidOperationException("BOWER_DOCKER_ROOT cannot be empty.");
+            throw new InvalidOperationException("BOWER_DOCKER_ROOT cannot be empty or contain control characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(StatePath))
+        if (string.IsNullOrWhiteSpace(StatePath) || StatePath.Any(char.IsControl))
         {
-            throw new InvalidOperationException("BOWER_SIDECAR_STATE cannot be empty.");
+            throw new InvalidOperationException("BOWER_SIDECAR_STATE cannot be empty or contain control characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(HeartbeatPath))
+        if (string.IsNullOrWhiteSpace(HeartbeatPath) || HeartbeatPath.Any(char.IsControl))
         {
-            throw new InvalidOperationException("BOWER_SIDECAR_HEARTBEAT cannot be empty.");
+            throw new InvalidOperationException("BOWER_SIDECAR_HEARTBEAT cannot be empty or contain control characters.");
         }
 
         if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl))

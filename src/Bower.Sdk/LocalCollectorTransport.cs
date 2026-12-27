@@ -50,6 +50,7 @@ internal sealed class LocalCollectorTransport : IDisposable
         SecurityEventEnvelope securityEvent,
         CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         using HttpRequestMessage request = new(HttpMethod.Post, "v1/events")
         {
             Content = JsonContent.Create(securityEvent, BowerJson.Envelope)

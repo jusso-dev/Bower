@@ -139,19 +139,23 @@ public sealed partial record CloudAgentSettings
             throw new InvalidOperationException("BOWER_ENVIRONMENT cannot be empty or contain control characters.");
         }
 
-        if (IngestToken is not null && IngestToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (IngestToken is not null
+            && (IngestToken.Length > MaximumSecretFileBytes
+                || IngestToken.Any(c => !char.IsAscii(c) || char.IsWhiteSpace(c) || char.IsControl(c))))
         {
-            throw new InvalidOperationException("BOWER_INGEST_TOKEN cannot contain whitespace or control characters.");
+            throw new InvalidOperationException(
+                $"BOWER_INGEST_TOKEN must be at most {MaximumSecretFileBytes} printable ASCII characters without whitespace.");
         }
 
-        if (string.IsNullOrWhiteSpace(HeartbeatDirectory))
+        if (string.IsNullOrWhiteSpace(HeartbeatDirectory) || HeartbeatDirectory.Any(char.IsControl))
         {
-            throw new InvalidOperationException("BOWER_CLOUD_HEARTBEAT_DIR cannot be empty.");
+            throw new InvalidOperationException("BOWER_CLOUD_HEARTBEAT_DIR cannot be empty or contain control characters.");
         }
 
         if (CollectorUrl is null
             || !CollectorUrl.IsAbsoluteUri
             || CollectorUrl.Scheme is not ("http" or "https")
+            || string.IsNullOrWhiteSpace(CollectorUrl.Host)
             || !string.IsNullOrEmpty(CollectorUrl.UserInfo)
             || !string.IsNullOrEmpty(CollectorUrl.Query)
             || !string.IsNullOrEmpty(CollectorUrl.Fragment))
@@ -198,11 +202,31 @@ public sealed partial record CloudAgentSettings
             if (Aws.QueueUrl is null
                 || !Aws.QueueUrl.IsAbsoluteUri
                 || Aws.QueueUrl.Scheme != Uri.UriSchemeHttps
+                || string.IsNullOrWhiteSpace(Aws.QueueUrl.Host)
                 || !string.IsNullOrEmpty(Aws.QueueUrl.UserInfo)
                 || !string.IsNullOrEmpty(Aws.QueueUrl.Query)
                 || !string.IsNullOrEmpty(Aws.QueueUrl.Fragment))
             {
                 throw new InvalidOperationException("BOWER_AWS_SQS_QUEUE_URL must be an HTTPS SQS queue URL without credentials, query or fragment.");
+            }
+
+            if (string.IsNullOrWhiteSpace(Aws.Region) || Aws.Region.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            {
+                throw new InvalidOperationException("BOWER_AWS_REGION cannot be empty or contain whitespace or control characters.");
+            }
+
+            if (string.IsNullOrEmpty(Aws.AccountId) || Aws.AccountId.Length != 12 || !Aws.AccountId.All(char.IsAsciiDigit))
+            {
+                throw new InvalidOperationException("The AWS account id must be 12 digits.");
+            }
+
+            if (Aws.AllowedBuckets.Any(bucket =>
+                    string.IsNullOrWhiteSpace(bucket)
+                    || bucket.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+                    || bucket.Contains('/', StringComparison.Ordinal)
+                    || bucket.Contains('\\', StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException("BOWER_AWS_S3_BUCKETS entries must be valid bucket names without whitespace, control characters or path separators.");
             }
 
             if (Aws.MaximumObjectBytes is < 1024 * 1024 or > 512L * 1024 * 1024)
@@ -228,6 +252,7 @@ public sealed partial record CloudAgentSettings
             if (Gcp.Endpoint is null
                 || !Gcp.Endpoint.IsAbsoluteUri
                 || Gcp.Endpoint.Scheme != Uri.UriSchemeHttps
+                || string.IsNullOrWhiteSpace(Gcp.Endpoint.Host)
                 || !string.IsNullOrEmpty(Gcp.Endpoint.UserInfo)
                 || !string.IsNullOrEmpty(Gcp.Endpoint.Query)
                 || !string.IsNullOrEmpty(Gcp.Endpoint.Fragment))
@@ -241,6 +266,7 @@ public sealed partial record CloudAgentSettings
     {
         if (!Uri.TryCreate(queueUrl, UriKind.Absolute, out Uri? url)
             || url.Scheme != Uri.UriSchemeHttps
+            || string.IsNullOrWhiteSpace(url.Host)
             || !string.IsNullOrEmpty(url.UserInfo)
             || !string.IsNullOrEmpty(url.Query)
             || !string.IsNullOrEmpty(url.Fragment))

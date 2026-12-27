@@ -187,7 +187,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
             GoogleAuthJsonContext.Default.GenerateAccessTokenResponse,
             "IAM Credentials generateAccessToken");
         if (string.IsNullOrWhiteSpace(response.AccessToken)
-            || response.AccessToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            || response.AccessToken.Any(c => !char.IsAscii(c) || char.IsWhiteSpace(c) || char.IsControl(c)))
         {
             throw new InvalidOperationException("IAM Credentials generateAccessToken returned no valid access token.");
         }
@@ -252,7 +252,9 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
 
         if (!string.IsNullOrEmpty(source.Url))
         {
-            if (!Uri.TryCreate(source.Url, UriKind.Absolute, out Uri? url) || !string.IsNullOrEmpty(url.UserInfo))
+            if (!Uri.TryCreate(source.Url, UriKind.Absolute, out Uri? url)
+                || string.IsNullOrWhiteSpace(url.Host)
+                || !string.IsNullOrEmpty(url.UserInfo))
             {
                 throw new InvalidOperationException("credential_source.url must be an absolute URL.");
             }
@@ -392,7 +394,9 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
 
         try
         {
-            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 16 });
+            using JsonDocument document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty(field!, out JsonElement value)
                 && value.ValueKind == JsonValueKind.String

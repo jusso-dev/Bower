@@ -80,7 +80,7 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
             Content = JsonContent.Create(body, requestType)
         };
         string token = await tokens.GetAccessTokenAsync(cancellationToken);
-        if (string.IsNullOrWhiteSpace(token) || token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (string.IsNullOrWhiteSpace(token) || token.Any(c => !char.IsAscii(c) || char.IsWhiteSpace(c) || char.IsControl(c)))
         {
             throw new InvalidOperationException("Google access token source returned an invalid bearer token.");
         }

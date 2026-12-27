@@ -220,7 +220,7 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
                         sent = true;
                         break;
                     }
-                    catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+                    catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         int status = exception is HttpRequestException { StatusCode: { } code } ? (int)code : 0;

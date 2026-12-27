@@ -86,9 +86,9 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
 
         if (!string.IsNullOrEmpty(token))
         {
-            if (BoundedResponseReader.ContainsControlOrWhitespaceCharacter(token))
+            if (token.Length > 4096 || BoundedResponseReader.ContainsInvalidTokenCharacter(token))
             {
-                throw new ArgumentException("Ingest token contains invalid whitespace or control characters.", nameof(token));
+                throw new ArgumentException("Ingest token must be at most 4096 printable ASCII characters without whitespace.", nameof(token));
             }
 
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -109,7 +109,7 @@ public sealed class HttpCanarySender(HttpClient http) : ICanarySender, IParserPr
                     body = JsonSerializer.Deserialize(raw, EvidenceWebJsonContext.Default.JsonObject);
                 }
             }
-            catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
+            catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException or ArgumentException)
             {
             }
             catch (Exception exception) when (!response.IsSuccessStatusCode
@@ -150,6 +150,7 @@ public sealed partial class EvidenceRunner(
         if (options.CollectorUrl is null
             || !options.CollectorUrl.IsAbsoluteUri
             || options.CollectorUrl.Scheme is not ("http" or "https")
+            || string.IsNullOrWhiteSpace(options.CollectorUrl.Host)
             || !string.IsNullOrEmpty(options.CollectorUrl.UserInfo)
             || !string.IsNullOrEmpty(options.CollectorUrl.Query)
             || !string.IsNullOrEmpty(options.CollectorUrl.Fragment))
@@ -177,9 +178,10 @@ public sealed partial class EvidenceRunner(
         if (BoundedResponseReader.ContainsControlCharacter(options.ApplicationName)
             || BoundedResponseReader.ContainsControlCharacter(options.Environment)
             || (options.WorkspaceId is not null && BoundedResponseReader.ContainsControlOrWhitespaceCharacter(options.WorkspaceId))
-            || (!string.IsNullOrEmpty(options.IngestToken) && BoundedResponseReader.ContainsControlOrWhitespaceCharacter(options.IngestToken)))
+            || (!string.IsNullOrEmpty(options.IngestToken)
+                && (options.IngestToken.Length > 4096 || BoundedResponseReader.ContainsInvalidTokenCharacter(options.IngestToken))))
         {
-            throw new ArgumentException("Evidence options contain invalid whitespace or control characters.", nameof(options));
+            throw new ArgumentException("Evidence options contain invalid whitespace, non-ASCII or control characters.", nameof(options));
         }
 
         if (!string.Equals(options.ProbeProfile ?? ProbeProfiles.Generic, ProbeProfiles.Generic, StringComparison.Ordinal))
@@ -440,7 +442,7 @@ public sealed partial class EvidenceRunner(
             $"{options.Table}\n| where TimeGenerated > ago(1d)\n| where EventId == \"{eventId}\"\n" +
             "| project TimeGenerated, IngestionTime = ingestion_time(), EventId, EventType, PolicyHash\n| take 1";
         ArrivalRecord missing = new(false, options.WorkspaceId, options.Table, kql, 0, null, null, null, null, null);
-        DateTimeOffset deadline = clock.GetUtcNow() + options.Timeout;
+        DateTimeOffset deadline = AddClamped(clock.GetUtcNow(), options.Timeout);
         int attempts = 0;
         bool answered = false;
         while (true)
@@ -496,7 +498,7 @@ public sealed partial class EvidenceRunner(
             }
 
             answered |= error is null;
-            if (clock.GetUtcNow() + options.PollInterval > deadline)
+            if (deadline - clock.GetUtcNow() < options.PollInterval)
             {
                 // Any answered query means the destination was reachable and the row absent;
                 // timeout or failure only when no query was ever answered. A partial or
@@ -516,6 +518,7 @@ public sealed partial class EvidenceRunner(
 
     public static SignedEvidence Sign(EvidenceBundle bundle, string? privateKeyPem)
     {
+        ArgumentNullException.ThrowIfNull(bundle);
         JsonObject node = (JsonObject)JsonSerializer.SerializeToNode(bundle, EvidenceJsonContext.Default.EvidenceBundle)!;
         DetachedSignature? signature = privateKeyPem is null ? null : DetachedSigner.Sign(CanonicalJson.Bytes(node), privateKeyPem);
         return new SignedEvidence(node, signature);
@@ -540,7 +543,7 @@ public sealed partial class EvidenceRunner(
                 return evidence;
             }
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException or ArgumentNullException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException or ArgumentException)
         {
         }
 
@@ -554,16 +557,21 @@ public sealed partial class EvidenceRunner(
         return evidence.Bundle["mode"] is JsonValue value && value.TryGetValue(out string? mode) ? mode : "unknown";
     }
 
-    public static bool Verify(SignedEvidence evidence, IEnumerable<string> trustedPublicKeyPems) =>
-        evidence.Signature is not null
-        && DetachedSigner.Verify(CanonicalJson.Bytes(evidence.Bundle), evidence.Signature, trustedPublicKeyPems);
+    public static bool Verify(SignedEvidence evidence, IEnumerable<string> trustedPublicKeyPems)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        ArgumentNullException.ThrowIfNull(trustedPublicKeyPems);
+        return evidence.Bundle is not null
+            && evidence.Signature is not null
+            && DetachedSigner.Verify(CanonicalJson.Bytes(evidence.Bundle), evidence.Signature, trustedPublicKeyPems);
+    }
 
     private async Task<ArrivalRecord> PollAsync(EvidenceOptions options, string eventId, DateTimeOffset sentAt, CancellationToken cancellationToken)
     {
         string kql =
             $"{options.Table}\n| where TimeGenerated > ago(1d)\n| where EventId == \"{eventId}\"\n" +
             "| project TimeGenerated, IngestionTime = ingestion_time(), EventId, PolicyHash\n| take 1";
-        DateTimeOffset deadline = clock.GetUtcNow() + options.Timeout;
+        DateTimeOffset deadline = AddClamped(clock.GetUtcNow(), options.Timeout);
         int attempts = 0;
         string? lastError = null;
         while (true)
@@ -608,7 +616,7 @@ public sealed partial class EvidenceRunner(
                     null);
             }
 
-            if (clock.GetUtcNow() + options.PollInterval > deadline)
+            if (deadline - clock.GetUtcNow() < options.PollInterval)
             {
                 return new ArrivalRecord(false, options.WorkspaceId, options.Table, kql, attempts, null, null, null, null, lastError ?? "not-found-before-timeout");
             }
@@ -677,6 +685,9 @@ public sealed partial class EvidenceRunner(
                 ? count
                 : null;
     }
+
+    private static DateTimeOffset AddClamped(DateTimeOffset start, TimeSpan offset) =>
+        DateTimeOffset.MaxValue - start <= offset ? DateTimeOffset.MaxValue : start + offset;
 
     private static DateTimeOffset? ReadTime(IReadOnlyDictionary<string, JsonNode?> row, string column) =>
         row.TryGetValue(column, out JsonNode? value)

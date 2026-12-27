@@ -276,6 +276,147 @@ public sealed class ForwardingAndCloudHardeningTests
         Assert.Throws<InvalidOperationException>(() => (validSidecar with { SidecarId = "sidecar\n01" }).Validate());
         Assert.Throws<InvalidOperationException>(() => (validSidecar with { Environment = "prod\t" }).Validate());
         Assert.Throws<InvalidOperationException>(() => (validSidecar with { IngestToken = "tok\r\nen" }).Validate());
+
+        // Non-HTTP/empty-host URIs, non-ASCII/oversized tokens, control chars in paths/labels, and malformed AWS settings.
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { CollectorUrl = new Uri("file:///tmp/x") }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { Aws = validCloud.Aws! with { QueueUrl = new Uri("file:///tmp/x") } }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { Gcp = validCloud.Gcp! with { Endpoint = new Uri("file:///tmp/x") } }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { IngestToken = "tok\u00e9n" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { IngestToken = new string('a', 4097) }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { HeartbeatDirectory = "/tmp/hb\0dir" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { Aws = validCloud.Aws! with { Region = "ap-southeast-2\n" } }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with { Aws = validCloud.Aws! with { AccountId = "not-12-digits" } }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validCloud with
+        {
+            Aws = validCloud.Aws! with { AllowedBuckets = new HashSet<string>(["bad/bucket"], StringComparer.Ordinal) }
+        }).Validate());
+
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { CollectorUrl = new Uri("file:///tmp/x") }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { IngestToken = "tok\u00e9n" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { IngestToken = new string('a', 4097) }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { OptInLabel = "bower\nlabel" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { DockerRoot = "/var/lib\0/docker" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { StatePath = "/var/lib/cursors\n.db" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (validSidecar with { HeartbeatPath = "/tmp/hb\r" }).Validate());
+    }
+
+    [Fact]
+    public async Task GoogleAuthAndPubSub_RejectNonAsciiTokensDuplicateSubjectKeysEmptyHostsAndDisposedCalls()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        using (HttpClient http = new(new BomJsonHandler(HttpStatusCode.OK, """{"receivedMessages":[]}"""))
+        {
+            BaseAddress = new Uri("https://pubsub.googleapis.com/")
+        })
+        {
+            PubSubMessageSource nonAsciiSource = new(
+                http,
+                new StaticGoogleTokenSource("tok\u00e9n"),
+                "projects/bower-prod/subscriptions/audit");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => nonAsciiSource.ReceiveAsync(1, ct));
+        }
+
+        // GoogleAccessTokenSource disposes idempotently and rejects subsequent calls with ObjectDisposedException.
+        GoogleAccessTokenSource disposedSource = new(allowServiceAccountKey: false);
+        disposedSource.Dispose();
+        disposedSource.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => disposedSource.InitializeAsync(ct));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => disposedSource.GetAccessTokenAsync(ct));
+
+        // GoogleAuthHttp rejects empty-host/relative URLs and post-disposal calls.
+        Bower.Agent.Cloud.Gcp.Auth.GoogleAuthHttp authHttp = new(
+            new BomJsonHandler(HttpStatusCode.OK, "{}"),
+            new BomJsonHandler(HttpStatusCode.OK, "{}"),
+            disposeHandlers: true);
+        using (HttpRequestMessage emptyHostReq = new(HttpMethod.Get, new Uri("file:///tmp/token")))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                authHttp.SendAsync(emptyHostReq, "test", 1024, ct));
+        }
+
+        using (HttpRequestMessage relativeReq = new(HttpMethod.Get, new Uri("/relative", UriKind.Relative)))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                authHttp.SendAsync(relativeReq, "test", 1024, ct));
+        }
+
+        authHttp.Dispose();
+        authHttp.Dispose();
+        using (HttpRequestMessage afterDisposeReq = new(HttpMethod.Get, new Uri("https://sts.googleapis.com/v1/token")))
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+                authHttp.SendAsync(afterDisposeReq, "test", 1024, ct));
+        }
+
+        // ExternalAccountCredential rejects empty-host credential_source.url and duplicate keys in JSON subject token files.
+        using TemporaryDirectory directory = new();
+        string dupSubjectPath = Path.Combine(directory.Path, "subject.json");
+        File.WriteAllText(dupSubjectPath, """{"token":"first","token":"second"}""");
+
+        using Bower.Agent.Cloud.Gcp.Auth.GoogleAuthHttp liveAuthHttp = new(
+            new BomJsonHandler(HttpStatusCode.OK, "{}"),
+            new BomJsonHandler(HttpStatusCode.OK, """{"access_token":"tok\u00e9n","token_type":"Bearer","expires_in":3600}"""),
+            disposeHandlers: true);
+
+        Bower.Agent.Cloud.Gcp.Auth.GoogleCredentialFile emptyHostCred = Bower.Agent.Cloud.Gcp.Auth.GoogleCredentialFile.Parse(
+            """
+            {
+              "type": "external_account",
+              "audience": "//iam.googleapis.com/projects/123456/locations/global/workloadIdentityPools/p/providers/id",
+              "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+              "token_url": "https://sts.googleapis.com/v1/token",
+              "credential_source": { "url": "https:///subject" }
+            }
+            """u8);
+        Assert.Throws<InvalidOperationException>(() => new Bower.Agent.Cloud.Gcp.Auth.ExternalAccountCredential(
+            emptyHostCred,
+            ["https://www.googleapis.com/auth/pubsub"],
+            liveAuthHttp,
+            _ => null,
+            TimeProvider.System));
+
+        Bower.Agent.Cloud.Gcp.Auth.GoogleCredentialFile dupJsonCred = Bower.Agent.Cloud.Gcp.Auth.GoogleCredentialFile.Parse(
+            Encoding.UTF8.GetBytes($$$"""
+            {
+              "type": "external_account",
+              "audience": "//iam.googleapis.com/projects/123456/locations/global/workloadIdentityPools/p/providers/id",
+              "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+              "token_url": "https://sts.googleapis.com/v1/token",
+              "credential_source": {
+                "file": {{{System.Text.Json.JsonSerializer.Serialize(dupSubjectPath)}}},
+                "format": { "type": "json", "subject_token_field_name": "token" }
+              }
+            }
+            """));
+        Bower.Agent.Cloud.Gcp.Auth.ExternalAccountCredential dupCredential = new(
+            dupJsonCred,
+            ["https://www.googleapis.com/auth/pubsub"],
+            liveAuthHttp,
+            _ => null,
+            TimeProvider.System);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dupCredential.FetchAsync(ct));
+
+        // GoogleOAuth rejects non-ASCII access tokens returned by an STS/OAuth endpoint.
+        string validSubjectPath = Path.Combine(directory.Path, "valid-subject.txt");
+        File.WriteAllText(validSubjectPath, "synthetic-subject-jwt");
+        Bower.Agent.Cloud.Gcp.Auth.GoogleCredentialFile nonAsciiRespCred = Bower.Agent.Cloud.Gcp.Auth.GoogleCredentialFile.Parse(
+            Encoding.UTF8.GetBytes($$$"""
+            {
+              "type": "external_account",
+              "audience": "//iam.googleapis.com/projects/123456/locations/global/workloadIdentityPools/p/providers/id",
+              "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+              "token_url": "https://sts.googleapis.com/v1/token",
+              "credential_source": { "file": {{{System.Text.Json.JsonSerializer.Serialize(validSubjectPath)}}} }
+            }
+            """));
+        Bower.Agent.Cloud.Gcp.Auth.ExternalAccountCredential nonAsciiRespCredential = new(
+            nonAsciiRespCred,
+            ["https://www.googleapis.com/auth/pubsub"],
+            liveAuthHttp,
+            _ => null,
+            TimeProvider.System);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => nonAsciiRespCredential.FetchAsync(ct));
     }
 
     private sealed class StaticGoogleTokenSource(string token) : IGoogleAccessTokenSource

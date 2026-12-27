@@ -33,7 +33,7 @@ internal static class GoogleOAuth
     {
         OAuthTokenResponse response = Deserialize(body, GoogleAuthJsonContext.Default.OAuthTokenResponse, operation);
         if (string.IsNullOrWhiteSpace(response.AccessToken)
-            || response.AccessToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            || response.AccessToken.Any(c => !char.IsAscii(c) || char.IsWhiteSpace(c) || char.IsControl(c)))
         {
             throw new InvalidOperationException($"{operation} returned no valid access token.");
         }

@@ -58,7 +58,7 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
         }
 
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
-        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsControlOrWhitespaceCharacter(token.Token))
+        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
         {
             throw new InvalidOperationException("Log Analytics credential returned an invalid bearer token.");
         }
@@ -218,7 +218,7 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
             // message names a key.
             return JsonNode.Parse(body, documentOptions: QueryDocumentOptions) as JsonObject;
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
         {
             return null;
         }
@@ -250,7 +250,7 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
         }
 
         AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
-        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsControlOrWhitespaceCharacter(token.Token))
+        if (string.IsNullOrWhiteSpace(token.Token) || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
         {
             throw new InvalidOperationException("ARM credential returned an invalid bearer token.");
         }
@@ -360,6 +360,24 @@ internal static class BoundedResponseReader
         foreach (char character in value)
         {
             if (char.IsControl(character) || char.IsWhiteSpace(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool ContainsInvalidTokenCharacter(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        foreach (char character in value)
+        {
+            if (!char.IsAscii(character) || char.IsControl(character) || char.IsWhiteSpace(character))
             {
                 return true;
             }

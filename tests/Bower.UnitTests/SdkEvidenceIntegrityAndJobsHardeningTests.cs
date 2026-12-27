@@ -933,6 +933,151 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
         await Assert.ThrowsAsync<ObjectDisposedException>(() => httpOutput.DeliverAsync([], ct));
     }
 
+    [Fact]
+    public async Task SdkOptionsAndDelivery_RejectEmptyHostAndRecoverFromConnectionResetDuringBodyRead()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        foreach (string emptyHost in new[] { "http:///", "https:///" })
+        {
+            ServiceCollection badServices = new();
+            Assert.Throws<ArgumentException>(() => badServices.AddBower(options =>
+            {
+                options.Application.Name = "portal";
+                options.Application.Environment = "test";
+                options.LocalCollector.Endpoint = emptyHost;
+            }));
+        }
+
+        // Simulate a server that writes partial HTTP response bytes and aborts the connection
+        // (raising IOException mid-body), then succeeds on retry. The sender must retry cleanly
+        // rather than permanently faulting the background send loop.
+        int attempts = 0;
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        await using WebApplication server = builder.Build();
+        server.Urls.Add("http://127.0.0.1:0");
+        server.MapPost("/v1/events", async context =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                context.Response.StatusCode = 202;
+                context.Response.ContentLength = 64;
+                await context.Response.Body.WriteAsync("{\"queued\":"u8.ToArray(), context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+                context.Abort();
+                return;
+            }
+
+            context.Response.StatusCode = 202;
+            await context.Response.Body.WriteAsync("""{"queued":true}"""u8.ToArray(), context.RequestAborted);
+        });
+        await server.StartAsync(ct);
+
+        ServiceCollection services = new();
+        services.AddBower(options =>
+        {
+            options.Application.Name = "sdk-reset-recovery";
+            options.Application.Environment = "test";
+            options.LocalCollector.Endpoint = server.Urls.Single();
+            options.LocalCollector.RequestTimeout = TimeSpan.FromSeconds(5);
+            options.RetryDelay = TimeSpan.FromMilliseconds(10);
+            options.MaximumSendAttempts = 2;
+        });
+
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IBowerTelemetry client = provider.GetRequiredService<IBowerTelemetry>();
+        IBowerTelemetryDiagnostics diagnostics = provider.GetRequiredService<IBowerTelemetryDiagnostics>();
+
+        EmitResult emitted = await client.AuthenticationFailedAsync(new AuthenticationFailedEvent
+        {
+            Username = "alice",
+            FailureReason = "bad-password",
+            CorrelationId = Guid.NewGuid().ToString()
+        }, ct);
+        Assert.True(emitted.AcceptedForDelivery);
+
+        using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        wait.CancelAfter(TimeSpan.FromSeconds(10));
+        while (diagnostics.DeliveryStatus.Pending > 0)
+        {
+            await Task.Delay(20, wait.Token);
+        }
+
+        Assert.Equal(2, attempts);
+        Assert.Equal(1, diagnostics.DeliveryStatus.Delivered);
+        Assert.Equal(1, diagnostics.DeliveryStatus.Retries);
+        Assert.Equal("running", diagnostics.DeliveryStatus.SenderState);
+    }
+
+    [Fact]
+    public async Task EvidenceAndIntegrity_RejectEmptyHostNonAsciiTokensUnpairedSurrogatesAndNullInputs()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using HttpClient http = new(new StaticResponseHandler(HttpStatusCode.OK, "{}")) { Timeout = TimeSpan.FromSeconds(1) };
+
+        HttpCanarySender sender = new(http);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            sender.SendAsync(new Uri("https://collector.example.test/"), "tok\u00e9n", "{}", ct));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            sender.SendAsync(new Uri("https://collector.example.test/"), new string('a', 4097), "{}", ct));
+
+        LogAnalyticsQueryClient nonAsciiQuery = new(http, new LiteralTokenCredential("tok\u00e9n"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            nonAsciiQuery.QueryAsync("ws-1", "BowerSecurity_CL | take 1", TimeSpan.FromMinutes(5), ct));
+
+        ArmReader nonAsciiArm = new(http, new LiteralTokenCredential("tok\u00e9n"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            nonAsciiArm.GetAsync("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg", "2025-07-01", ct));
+
+        // Raw unpaired UTF-16 surrogates in query results fail closed as invalid response, not unhandled ArgumentException.
+        QueryRows surrogateRows = LogAnalyticsQueryClient.Parse("{\"tables\":[{\"name\":\"\uD800\"}]}");
+        Assert.Equal(ProbeOutcomes.QueryInvalidResponseCode, surrogateRows.Error);
+
+        // Raw unpaired UTF-16 surrogates in evidence JSON fail closed as unreadable evidence.
+        Assert.Throws<InvalidDataException>(() => EvidenceRunner.Parse("{\"bundle\":{\"mode\":\"\uD800\"}}"));
+
+        // Sign, Verify, and DetachedSigner reject null inputs cleanly; null bundle never verifies against canonical "null".
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        Assert.Throws<ArgumentNullException>(() => EvidenceRunner.Sign(null!, privatePem));
+        Assert.Throws<ArgumentNullException>(() => EvidenceRunner.Verify(null!, [publicPem]));
+        DetachedSignature nullSig = DetachedSigner.Sign("null"u8, privatePem);
+        Assert.False(EvidenceRunner.Verify(new SignedEvidence(null!, nullSig), [publicPem]));
+        Assert.Throws<ArgumentNullException>(() => DetachedSigner.KeyId(null!));
+        Assert.Throws<ArgumentNullException>(() => DetachedSigner.IsP256(null!));
+
+        // EvidenceRunner rejects non-HTTP/relative collector URLs, non-ASCII/oversized tokens, and clamps TimeSpan.MaxValue without overflow.
+        EvidenceRunner runner = new(new OddJsonSender(), new WrongEventIdQuery(), arm: null, new FakeClock(TestEvents.Now));
+        await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri("file:///etc/hosts")
+        }, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri("/relative", UriKind.Relative)
+        }, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri("https://collector.example.test/"),
+            IngestToken = "tok\u00e9n"
+        }, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri("https://collector.example.test/"),
+            IngestToken = new string('t', 4097)
+        }, ct));
+
+        EvidenceBundle clamped = await runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri("https://collector.example.test/"),
+            WorkspaceId = "ws-1",
+            Timeout = TimeSpan.MaxValue,
+            PollInterval = TimeSpan.Zero
+        }, ct);
+        Assert.Equal(EvidenceModes.Failed, clamped.Mode);
+        Assert.Equal(ProbeOutcomes.DestinationWrongEvent, clamped.Arrival.QueryError);
+    }
+
     private sealed class LiteralTokenCredential(string token) : TokenCredential
     {
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
