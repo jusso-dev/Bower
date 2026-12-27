@@ -522,6 +522,157 @@ public sealed class ManagementApiHardeningTests
         }
     }
 
+    [Fact]
+    public async Task ManagementApplication_AndEndpoints_ValidateEntraListenUrlReplayPolicyFormMuteAndBomPreview()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory temp = new();
+
+        // Listen URL rejects embedded credentials, queries, and fragments.
+        foreach (string badListen in new[]
+        {
+            "http://user:pass@127.0.0.1:4320",
+            "http://127.0.0.1:4320/?x=1",
+            "http://127.0.0.1:4320/#frag"
+        })
+        {
+            Assert.Throws<InvalidOperationException>(() => ManagementApplication.Build(
+                [
+                    "--BOWER_AUTH_MODE=development",
+                    $"--BOWER_MANAGEMENT_LISTEN_URL={badListen}",
+                    $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(temp.Path, "bad-listen.db")}"
+                ],
+                environmentName: "Development"));
+        }
+
+        // Entra mode rejects empty GUID tenant ID and wildcard/whitespace/control audiences.
+        Assert.Throws<InvalidOperationException>(() => ManagementApplication.Build(
+            [
+                "--BOWER_AUTH_MODE=entra",
+                $"--Bower:Entra:TenantId={Guid.Empty}",
+                "--Bower:Entra:Audience=api://bower",
+                $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(temp.Path, "bad-tenant.db")}"
+            ],
+            environmentName: "Production"));
+
+        foreach (string badAudience in new[] { "api://*", "api://bower bad", "api://bower\nbad" })
+        {
+            Assert.Throws<InvalidOperationException>(() => ManagementApplication.Build(
+                [
+                    "--BOWER_AUTH_MODE=entra",
+                    $"--Bower:Entra:TenantId={Guid.NewGuid()}",
+                    $"--Bower:Entra:Audience={badAudience}",
+                    $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(temp.Path, "bad-aud.db")}"
+                ],
+                environmentName: "Production"));
+        }
+
+        // PrivacyProfileInspector.Preview handles UTF-8 BOM prefixed JSON samples cleanly.
+        string validProfile = """
+            apiVersion: bower.security/v1
+            kind: PrivacyProfile
+            metadata:
+              id: bom-preview-profile
+              version: 1.0.0
+            """;
+        PrivacyProfilePreview bomPreview = PrivacyProfileInspector.Preview(
+            validProfile,
+            "\uFEFF" + """{"email":"alex.example@example.com"}""");
+        Assert.True(bomPreview.Valid);
+        Assert.NotNull(bomPreview.Redacted);
+        Assert.DoesNotContain("alex.example@example.com", bomPreview.Redacted, StringComparison.Ordinal);
+
+        // Endpoints reject control characters in durable replay reason/justification, alert mute collectorId,
+        // pack install target/id, and policy form list items.
+        await using WebApplication app = ManagementApplication.Build(
+            [
+                "--BOWER_AUTH_MODE=development",
+                $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(temp.Path, "endpoints.db")}"
+            ],
+            builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.AddSingleton<IDurableIngestClient>(new ConfiguredNoOpDurableIngestClient());
+            },
+            environmentName: "Development");
+
+        await ManagementApplication.InitializeAsync(app, ct);
+        await app.StartAsync(ct);
+        using HttpClient client = app.GetTestClient();
+
+        using HttpResponseMessage badReplayReason = await client.PostAsJsonAsync(
+            "/api/durable-ingest/dead-letters/replay",
+            new DurableIngestReplayRequest([1], "bad\nreason", 1, "Valid operator justification"),
+            ManagementJsonContext.Default.DurableIngestReplayRequest,
+            ct);
+        Assert.Equal(HttpStatusCode.BadRequest, badReplayReason.StatusCode);
+
+        using HttpResponseMessage controlOnlyJust = await client.PostAsJsonAsync(
+            "/api/durable-ingest/dead-letters/replay",
+            new DurableIngestReplayRequest([1], null, 1, "\u0001\u0002\u0003"),
+            ManagementJsonContext.Default.DurableIngestReplayRequest,
+            ct);
+        Assert.Equal(HttpStatusCode.BadRequest, controlOnlyJust.StatusCode);
+
+        using HttpResponseMessage badMute = await client.PostAsJsonAsync(
+            "/api/alerts/mute",
+            new AlertMuteRequest("offline", "col\nbad", 60, "Scheduled maintenance"),
+            ManagementJsonContext.Default.AlertMuteRequest,
+            ct);
+        Assert.Equal(HttpStatusCode.BadRequest, badMute.StatusCode);
+
+        using HttpResponseMessage badPackInstall = await client.PostAsJsonAsync(
+            "/api/packs/install-requests",
+            new PackInstallSubmission("bad\npack", "1.0.0", "prod", null, "Install pack"),
+            ManagementJsonContext.Default.PackInstallSubmission,
+            ct);
+        Assert.Equal(HttpStatusCode.BadRequest, badPackInstall.StatusCode);
+
+        string templateYaml = (await client.GetFromJsonAsync<PolicyTemplateItem[]>(
+            "/api/policies/templates",
+            ManagementJsonContext.Default.PolicyTemplateItemArray,
+            ct))![0].Content;
+        PolicyForm badForm = new(
+            "BWR-POL-TEST",
+            "Test policy",
+            "1.0.0",
+            "Security",
+            ["authentication"],
+            ["bad\nevent"],
+            ["eventType"],
+            [],
+            [],
+            "accept",
+            50,
+            true,
+            null);
+        using HttpResponseMessage badFormResp = await client.PostAsJsonAsync(
+            "/api/policies/form",
+            new PolicyFormRequest(templateYaml, badForm),
+            ManagementJsonContext.Default.PolicyFormRequest,
+            ct);
+        Assert.Equal(HttpStatusCode.OK, badFormResp.StatusCode);
+        PolicyFormResult? formResult = await badFormResp.Content.ReadFromJsonAsync(
+            ManagementJsonContext.Default.PolicyFormResult, ct);
+        Assert.NotNull(formResult);
+        Assert.False(formResult.Valid);
+        Assert.Contains(formResult.Errors, e => e.Contains("control characters", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class ConfiguredNoOpDurableIngestClient : IDurableIngestClient
+    {
+        public bool Configured => true;
+
+        public string? CollectorHost => "ingest.example.test";
+
+        public Task<DurableIngestDeadLetterResponse> GetDeadLettersAsync(int maxCount, CancellationToken cancellationToken) =>
+            Task.FromResult(new DurableIngestDeadLetterResponse(true, CollectorHost, "bower-events", 0, 0, 0, [], []));
+
+        public Task<DurableIngestReplayResponse> ReplayDeadLettersAsync(
+            DurableIngestReplayRequest request, DateTimeOffset requestedAtUtc, CancellationToken cancellationToken) =>
+            Task.FromResult(new DurableIngestReplayResponse(0, 0, [], requestedAtUtc));
+    }
+
     private sealed class FixedTokenCredential(string value) : TokenCredential
     {
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>

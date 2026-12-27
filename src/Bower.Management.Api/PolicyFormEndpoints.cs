@@ -263,6 +263,24 @@ internal static class PolicyFormEndpoints
             return false;
         }
 
+        string[] eventCategories = CleanList(form.EventCategories);
+        string[] requiredFields = CleanList(form.RequiredFields);
+        string[] atLeastOne = CleanList(form.AtLeastOne);
+        string[] recommendedFields = CleanList(form.RecommendedFields);
+        string[] suppressionKeys = form.Suppression is { Enabled: true } enabledSuppression
+            ? CleanList(enabledSuppression.KeyFields)
+            : [];
+        if (HasInvalidListItems(eventCategories)
+            || HasInvalidListItems(eventTypes)
+            || HasInvalidListItems(requiredFields)
+            || HasInvalidListItems(atLeastOne)
+            || HasInvalidListItems(recommendedFields)
+            || HasInvalidListItems(suppressionKeys))
+        {
+            error = "Policy list entries are limited to 64 items of at most 128 characters without control characters.";
+            return false;
+        }
+
         string normalizedYaml = originalYaml.StartsWith('\uFEFF') ? originalYaml[1..] : originalYaml;
         YamlStream stream = new();
         stream.Load(new StringReader(normalizedYaml));
@@ -275,13 +293,13 @@ internal static class PolicyFormEndpoints
         metadata.Children[new YamlScalarNode("owner")] = Scalar(form.Owner.Trim());
 
         YamlMappingNode match = EnsureMapping(root, "match");
-        match.Children[new YamlScalarNode("eventCategories")] = Sequence(CleanList(form.EventCategories));
+        match.Children[new YamlScalarNode("eventCategories")] = Sequence(eventCategories);
         match.Children[new YamlScalarNode("eventTypes")] = Sequence(eventTypes);
 
         YamlMappingNode requirements = EnsureMapping(root, "requirements");
-        requirements.Children[new YamlScalarNode("requiredFields")] = Sequence(CleanList(form.RequiredFields));
-        requirements.Children[new YamlScalarNode("atLeastOne")] = Sequence(CleanList(form.AtLeastOne));
-        requirements.Children[new YamlScalarNode("recommendedFields")] = Sequence(CleanList(form.RecommendedFields));
+        requirements.Children[new YamlScalarNode("requiredFields")] = Sequence(requiredFields);
+        requirements.Children[new YamlScalarNode("atLeastOne")] = Sequence(atLeastOne);
+        requirements.Children[new YamlScalarNode("recommendedFields")] = Sequence(recommendedFields);
 
         YamlMappingNode decision = EnsureMapping(root, "decision");
         decision.Children[new YamlScalarNode("action")] = Scalar(action);
@@ -293,10 +311,9 @@ internal static class PolicyFormEndpoints
         YamlScalarNode suppressionKey = new("suppression");
         if (form.Suppression is { Enabled: true } suppression)
         {
-            string[] keyFields = CleanList(suppression.KeyFields);
             YamlMappingNode suppressionNode = new()
             {
-                { "keyFields", Sequence(keyFields) },
+                { "keyFields", Sequence(suppressionKeys) },
                 { "windowSeconds", new YamlScalarNode(suppression.WindowSeconds.ToString(CultureInfo.InvariantCulture)) },
                 { "allowPerWindow", new YamlScalarNode(suppression.AllowPerWindow.ToString(CultureInfo.InvariantCulture)) }
             };
@@ -312,6 +329,9 @@ internal static class PolicyFormEndpoints
         updatedYaml = writer.ToString();
         return true;
     }
+
+    private static bool HasInvalidListItems(string[] items) =>
+        items.Length > 64 || items.Any(item => item.Length > 128 || item.Any(char.IsControl));
 
     private static PolicyForm ToForm(TelemetryPolicy policy) => new(
         policy.Metadata.Id,

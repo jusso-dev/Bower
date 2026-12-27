@@ -217,7 +217,7 @@ public sealed class ManagementApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.StartsWith("window.__BOWER_CONFIG__ = {", body, StringComparison.Ordinal);
         Assert.Contains("\"entraClientId\":\"11111111-1111-1111-1111-111111111111\"", body, StringComparison.Ordinal);
-        Assert.Contains("\"entraTenantId\":\"00000000-0000-0000-0000-000000000000\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"entraTenantId\":\"22222222-2222-2222-2222-222222222222\"", body, StringComparison.Ordinal);
         Assert.DoesNotContain("</script>", body, StringComparison.Ordinal);
     }
 
@@ -289,14 +289,14 @@ public sealed class ManagementApiTests
     [Theory]
     [InlineData("--Bower:Entra:TenantId=", "--Bower:Entra:Audience=api://bower-test")]
     [InlineData("--Bower:Entra:TenantId=common", "--Bower:Entra:Audience=api://bower-test")]
-    [InlineData("--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=")]
-    [InlineData("--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=*")]
-    [InlineData("--BOWER_AUTH_MODE=invalid-mode", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
-    [InlineData("--BOWER_MANAGEMENT_RATE_PER_MINUTE=0", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
-    [InlineData("--BOWER_MANAGEMENT_ENROLMENT_RATE_PER_MINUTE=not-a-number", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
-    [InlineData("--BOWER_COLLECTOR_INACTIVE_DAYS=0", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
-    [InlineData("--BOWER_MANAGEMENT_TRUSTED_PROXIES=not-an-ip", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
-    [InlineData("--BOWER_MANAGEMENT_LISTEN_URL=ftp://127.0.0.1:4320", "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--Bower:Entra:TenantId=11111111-1111-1111-1111-111111111111", "--Bower:Entra:Audience=")]
+    [InlineData("--Bower:Entra:TenantId=11111111-1111-1111-1111-111111111111", "--Bower:Entra:Audience=*")]
+    [InlineData("--BOWER_AUTH_MODE=invalid-mode", "--Bower:Entra:TenantId=11111111-1111-1111-1111-111111111111", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_MANAGEMENT_RATE_PER_MINUTE=0", "--Bower:Entra:TenantId=11111111-1111-1111-1111-111111111111", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_MANAGEMENT_ENROLMENT_RATE_PER_MINUTE=not-a-number", "--Bower:Entra:TenantId=11111111-1111-1111-1111-111111111111", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_COLLECTOR_INACTIVE_DAYS=0", "--Bower:Entra:TenantId=11111111-1111-1111-1111-111111111111", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_MANAGEMENT_TRUSTED_PROXIES=not-an-ip", "--Bower:Entra:TenantId=11111111-1111-1111-1111-111111111111", "--Bower:Entra:Audience=api://bower-test")]
+    [InlineData("--BOWER_MANAGEMENT_LISTEN_URL=ftp://127.0.0.1:4320", "--Bower:Entra:TenantId=11111111-1111-1111-1111-111111111111", "--Bower:Entra:Audience=api://bower-test")]
     public void Startup_RejectsInvalidEntraRateLimitProxyAndListenConfiguration(params string[] args)
     {
         using TemporaryDirectory directory = new();
@@ -377,7 +377,7 @@ public sealed class ManagementApiTests
     {
         WebApplication app = ManagementApplication.Build(
             [
-                "--Bower:Entra:TenantId=00000000-0000-0000-0000-000000000000",
+                "--Bower:Entra:TenantId=22222222-2222-2222-2222-222222222222",
                 "--Bower:Entra:Audience=api://bower-test",
                 $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(directory.Path, "management.db")}",
                 .. extraArgs

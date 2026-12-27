@@ -51,9 +51,14 @@ public static class ManagementApplication
             ? "http://127.0.0.1:4320"
             : builder.Configuration["BOWER_MANAGEMENT_LISTEN_URL"]!.Trim();
         if (!Uri.TryCreate(listenUrl, UriKind.Absolute, out Uri? parsedListenUrl)
-            || parsedListenUrl.Scheme is not ("http" or "https"))
+            || parsedListenUrl.Scheme is not ("http" or "https")
+            || string.IsNullOrEmpty(parsedListenUrl.Host)
+            || !string.IsNullOrEmpty(parsedListenUrl.UserInfo)
+            || !string.IsNullOrEmpty(parsedListenUrl.Query)
+            || !string.IsNullOrEmpty(parsedListenUrl.Fragment))
         {
-            throw new InvalidOperationException("BOWER_MANAGEMENT_LISTEN_URL must be an absolute http or https URL.");
+            throw new InvalidOperationException(
+                "BOWER_MANAGEMENT_LISTEN_URL must be an absolute http or https URL without credentials, query or fragment.");
         }
 
         builder.WebHost.UseUrls(listenUrl);
@@ -111,15 +116,18 @@ public static class ManagementApplication
         else
         {
             string tenantId = RequiredConfiguration(builder.Configuration, "Bower:Entra:TenantId");
-            if (!Guid.TryParse(tenantId, out _))
+            if (!Guid.TryParse(tenantId, out Guid parsedTenantId) || parsedTenantId == Guid.Empty)
             {
                 throw new InvalidOperationException("Bower:Entra:TenantId must be a valid single-tenant Entra GUID.");
             }
 
             string audience = RequiredConfiguration(builder.Configuration, "Bower:Entra:Audience");
-            if (string.Equals(audience, "*", StringComparison.Ordinal))
+            if (audience.Length > 256
+                || audience.Contains('*', StringComparison.Ordinal)
+                || audience.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
             {
-                throw new InvalidOperationException("Bower:Entra:Audience must not be a wildcard.");
+                throw new InvalidOperationException(
+                    "Bower:Entra:Audience must be an exact application ID or URI without wildcards, whitespace or control characters.");
             }
 
             authentication.AddJwtBearer(options =>

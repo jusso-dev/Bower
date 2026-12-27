@@ -52,10 +52,12 @@ public static class PrivacyProfileInspector
             throw new PrivacyProfileValidationException("Privacy profile is invalid.");
         }
 
-        if (string.IsNullOrWhiteSpace(loaded.Id) || loaded.Id.Length > MaximumProfileIdLength)
+        if (string.IsNullOrWhiteSpace(loaded.Id)
+            || loaded.Id.Length > MaximumProfileIdLength
+            || loaded.Id.Any(char.IsControl))
         {
             throw new PrivacyProfileValidationException(
-                $"Privacy profile metadata.id must be 1-{MaximumProfileIdLength} characters.");
+                $"Privacy profile metadata.id must be 1-{MaximumProfileIdLength} non-control characters.");
         }
 
         if (!ProfileSemanticVersion.TryParse(loaded.Version, out _))
@@ -109,7 +111,8 @@ public static class PrivacyProfileInspector
             return new PrivacyProfilePreview(false, [exception.Message], null, []);
         }
 
-        PrivacyScanResult result = CreateEngine(loaded.Policy).RedactJson(sample);
+        string normalizedSample = sample.StartsWith('\uFEFF') ? sample[1..] : sample;
+        PrivacyScanResult result = CreateEngine(loaded.Policy).RedactJson(normalizedSample);
         if (!result.Succeeded)
         {
             return new PrivacyProfilePreview(false, [SampleError(result.FailureCode)], null, []);

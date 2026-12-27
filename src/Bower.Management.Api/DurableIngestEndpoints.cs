@@ -59,7 +59,10 @@ internal static partial class DurableIngestEndpoints
                     }
 
                     string justification = request.Justification?.Trim() ?? string.Empty;
-                    if (justification.Length is < MinimumJustificationLength or > MaximumJustificationLength)
+                    int visibleJustificationChars = justification.Count(ch => !char.IsControl(ch) && !char.IsWhiteSpace(ch));
+                    if (justification.Length is < MinimumJustificationLength or > MaximumJustificationLength
+                        || justification.Contains('\0', StringComparison.Ordinal)
+                        || visibleJustificationChars < MinimumJustificationLength)
                     {
                         return Results.BadRequest(new ErrorResponse(
                             $"A replay justification between {MinimumJustificationLength} and {MaximumJustificationLength} characters is required."));
@@ -83,6 +86,11 @@ internal static partial class DurableIngestEndpoints
                     if (request.Reason is { Length: > 128 })
                     {
                         return Results.BadRequest(new ErrorResponse("Reason filter must be 128 characters or fewer."));
+                    }
+
+                    if (request.Reason is not null && request.Reason.Any(char.IsControl))
+                    {
+                        return Results.BadRequest(new ErrorResponse("Reason filter must not contain control characters."));
                     }
 
                     DateTimeOffset now = clock.GetUtcNow();

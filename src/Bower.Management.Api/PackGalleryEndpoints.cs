@@ -78,9 +78,10 @@ internal static class PackGalleryEndpoints
     {
         string packId = submission.PackId?.Trim() ?? string.Empty;
         string version = submission.Version?.Trim() ?? string.Empty;
-        if (string.IsNullOrEmpty(packId) || string.IsNullOrEmpty(version))
+        if (string.IsNullOrEmpty(packId) || packId.Length > 128 || packId.Any(char.IsControl)
+            || string.IsNullOrEmpty(version) || version.Length > 64 || version.Any(char.IsControl))
         {
-            return Results.BadRequest(new ErrorResponse("Pack id and version are required."));
+            return Results.BadRequest(new ErrorResponse("Pack id and version are required and must not contain control characters."));
         }
 
         string? targetEnvironment = string.IsNullOrWhiteSpace(submission.TargetEnvironment)
@@ -93,6 +94,13 @@ internal static class PackGalleryEndpoints
         {
             return Results.BadRequest(new ErrorResponse(
                 "Choose either a collector group (environment) or a single collector."));
+        }
+
+        if ((targetEnvironment is not null && (targetEnvironment.Length > 128 || targetEnvironment.Any(char.IsControl)))
+            || (targetCollectorId is not null && (targetCollectorId.Length > 128 || targetCollectorId.Any(char.IsControl))))
+        {
+            return Results.BadRequest(new ErrorResponse(
+                "Target collector or environment must be at most 128 non-control characters."));
         }
 
         (LoadedPack? loaded, string? refusalReason) = gallery.ResolveTrusted(packId, version);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
@@ -88,7 +89,7 @@ internal static class PipelineLiveEndpoints
     private static string BuildCliCommand(PipelineTapRequest request)
     {
         StringBuilder sb = new("bower tap --collector http://127.0.0.1:4319 --limit ");
-        sb.Append(request.Limit ?? 10);
+        sb.Append((request.Limit ?? 10).ToString(CultureInfo.InvariantCulture));
         sb.Append(" --duration 15");
         if (!string.IsNullOrWhiteSpace(request.Source))
         {
