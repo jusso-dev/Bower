@@ -1,12 +1,22 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Azure.Core;
 using Bower.Collector;
+using Bower.Collector.Jobs;
 using Bower.Collector.Relay;
 using Bower.Contracts;
+using Bower.Core;
 using Bower.Evidence;
 using Bower.Forwarding;
+using Bower.Integrity;
+using Bower.Jobs;
+using Bower.Packs;
 using Bower.Persistence;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Bower.UnitTests;
 
@@ -164,6 +174,308 @@ public sealed class RelayAndEvidenceClockAndBomHardeningTests
                 Cancellation));
     }
 
+    [Fact]
+    public async Task EvidenceClients_BoundHangingTokenAcquisition_AndRunnerClassifiesBaseOperationCanceledException()
+    {
+        await AssertHangingTokenTimeoutAsync((client, credential, clock) =>
+            new LogAnalyticsQueryClient(client, credential, clock).QueryAsync(
+                "00000000-0000-0000-0000-000000000001",
+                "BowerSecurity_CL | take 1",
+                TimeSpan.FromHours(1),
+                Cancellation));
+
+        await AssertHangingTokenTimeoutAsync((client, credential, clock) =>
+            new ArmReader(client, credential, clock).GetAsync(
+                "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws",
+                "2025-07-01",
+                Cancellation));
+
+        EvidenceRunner runner = new(
+            new StubCanarySender(),
+            new CancellingQueryClient(),
+            arm: null,
+            new FakeClock(TestEvents.Now));
+        EvidenceBundle bundle = await runner.RunAsync(new EvidenceOptions
+        {
+            CollectorUrl = new Uri("https://collector.example.test/"),
+            WorkspaceId = "00000000-0000-0000-0000-000000000001",
+            Timeout = TimeSpan.Zero,
+            PollInterval = TimeSpan.FromSeconds(1)
+        }, Cancellation);
+        Assert.False(bundle.Arrival.Found);
+        Assert.Equal(ProbeOutcomes.QueryTimeoutCode, bundle.Arrival.QueryError);
+    }
+
+    [Fact]
+    public async Task CollectorManagementJobsAndEnrolment_BoundTokenAndSendTimeouts_AndValidateIssuedCredential()
+    {
+        using TemporaryDirectory directory = new();
+        (_, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string trustedKeyFile = Path.Combine(directory.Path, "trusted.pub.pem");
+        await File.WriteAllTextAsync(trustedKeyFile, publicPem, Cancellation);
+        string tokenFile = Path.Combine(directory.Path, "enrolment-token");
+        await File.WriteAllTextAsync(tokenFile, "bwe1.synthetic-enrolment-token", Cancellation);
+
+        CollectorSettings settings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "queue.db"),
+            PolicyDirectory = Path.Combine(AppContext.BaseDirectory, "policies", "default"),
+            CollectorId = "edge-timeout-01",
+            Environment = "production",
+            ManagementEndpoint = new Uri("https://management.example.test/"),
+            ManagementScope = "api://bower-management/.default",
+            ManagementAuthentication = ManagementAuthenticationModes.Enrolment,
+            ManagementEnrolmentTokenFile = tokenFile,
+            ManagementCommandTrustedKeyFiles = [trustedKeyFile],
+            PrivacyProfileSource = PrivacyProfileSources.Management,
+            ManagedPrivacyTrustedKeyFiles = [trustedKeyFile],
+            ManagedPrivacyDirectory = Path.Combine(directory.Path, "managed-privacy")
+        };
+        PolicyBundle bundle = PolicyBundle.Load(settings.PolicySources());
+        SqliteEventStore store = new(settings.QueuePath, settings.MaximumQueueBytes, new FakeClock(TestEvents.Now));
+        await store.InitializeAsync(Cancellation);
+
+        // 1. ManagementHeartbeatJob bounds hanging token acquisition via clock.
+        {
+            ManualTimeProvider clock = new(TestEvents.Now);
+            TaskCompletionSource tokenEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ManagementHeartbeatJob job = new(
+                new SingleFactory(new HangingHandler(new TaskCompletionSource())),
+                new HangingCredential(tokenEntered),
+                store,
+                new BackgroundJobCatalog(new RecurringJobRegistry(clock)),
+                settings,
+                bundle,
+                NullLogger<ManagementHeartbeatJob>.Instance,
+                exchangeTimeout: TimeSpan.FromSeconds(10),
+                clock: clock);
+
+            Task run = job.RunAsync(Cancellation);
+            await tokenEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+            await Polling.UntilAsync(() => clock.ActiveTimers == 1, Cancellation);
+            clock.Advance(TimeSpan.FromSeconds(9));
+            await Task.Delay(20, Cancellation);
+            Assert.False(run.IsCompleted);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await run.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+        }
+
+        // 2. ManagedPrivacyProfileJob bounds both hanging token acquisition and hanging HTTP send via clock.
+        {
+            ManualTimeProvider clock = new(TestEvents.Now);
+            TaskCompletionSource tokenEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ManagedPrivacyProfileJob job = new(
+                new SingleFactory(new HangingHandler(new TaskCompletionSource())),
+                new HangingCredential(tokenEntered),
+                settings,
+                bundle,
+                new ManagedPrivacyProfileState(null, allowDefault: false),
+                new NoopLifetime(),
+                NullLogger<ManagedPrivacyProfileJob>.Instance,
+                clock: clock);
+
+            Task run = job.RunAsync(Cancellation);
+            await tokenEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+            await Polling.UntilAsync(() => clock.ActiveTimers == 1, Cancellation);
+            clock.Advance(TimeSpan.FromSeconds(15));
+            await Assert.ThrowsAsync<TimeoutException>(() => run.WaitAsync(TimeSpan.FromSeconds(5), Cancellation));
+        }
+        {
+            ManualTimeProvider clock = new(TestEvents.Now);
+            TaskCompletionSource sendEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ManagedPrivacyProfileJob job = new(
+                new SingleFactory(new HangingHandler(sendEntered)),
+                new StaticCredential("synthetic-token"),
+                settings,
+                bundle,
+                new ManagedPrivacyProfileState(null, allowDefault: false),
+                new NoopLifetime(),
+                NullLogger<ManagedPrivacyProfileJob>.Instance,
+                clock: clock);
+
+            Task run = job.RunAsync(Cancellation);
+            await sendEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+            await Polling.UntilAsync(() => clock.ActiveTimers == 1, Cancellation);
+            clock.Advance(TimeSpan.FromSeconds(15));
+            await Assert.ThrowsAsync<TaskCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(5), Cancellation));
+        }
+
+        // 3. ManagedEndpointControlSyncJob bounds hanging token acquisition and hanging HTTP sends via clock.
+        {
+            ManualTimeProvider clock = new(TestEvents.Now);
+            TaskCompletionSource tokenEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ManagedEndpointControlSyncJob job = new(
+                new SingleFactory(new HangingHandler(new TaskCompletionSource())),
+                new HangingCredential(tokenEntered),
+                settings,
+                new ProducerAuthorizationHolder(ProducerAuthorization.FromJson(null), clock),
+                new CollectorIntakeGate(clock),
+                clock,
+                NullLogger<ManagedEndpointControlSyncJob>.Instance);
+
+            Task run = job.RunAsync(Cancellation);
+            await tokenEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+            await Polling.UntilAsync(() => clock.ActiveTimers == 1, Cancellation);
+            clock.Advance(TimeSpan.FromSeconds(15));
+            await run.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+        }
+        {
+            ManualTimeProvider clock = new(TestEvents.Now);
+            int sends = 0;
+            TaskCompletionSource firstSend = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource secondSend = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ManagedEndpointControlSyncJob job = new(
+                new SingleFactory(new SequenceHangingHandler(() =>
+                    Interlocked.Increment(ref sends) == 1 ? firstSend : secondSend)),
+                new StaticCredential("synthetic-token"),
+                settings,
+                new ProducerAuthorizationHolder(ProducerAuthorization.FromJson(null), clock),
+                new CollectorIntakeGate(clock),
+                clock,
+                NullLogger<ManagedEndpointControlSyncJob>.Instance);
+
+            Task run = job.RunAsync(Cancellation);
+            await firstSend.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+            await Polling.UntilAsync(() => clock.ActiveTimers == 1, Cancellation);
+            clock.Advance(TimeSpan.FromSeconds(15));
+            await secondSend.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+            await Polling.UntilAsync(() => clock.ActiveTimers == 1, Cancellation);
+            clock.Advance(TimeSpan.FromSeconds(15));
+            await run.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+            Assert.Equal(2, sends);
+        }
+
+        // 4. ManagementEnrolment bounds hanging enrol/rotate calls and rejects invalid issued credentials.
+        {
+            ManualTimeProvider clock = new(TestEvents.Now);
+            TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            using ManagementEnrolment enrolment = new(
+                new SingleFactory(new HangingHandler(entered)),
+                settings,
+                bundle,
+                clock,
+                NullLogger<ManagementEnrolment>.Instance);
+
+            Task enrol = enrolment.EnsureEnrolledAsync(Cancellation);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+            await Polling.UntilAsync(() => clock.ActiveTimers == 1, Cancellation);
+            clock.Advance(TimeSpan.FromSeconds(15));
+            await Assert.ThrowsAsync<TimeoutException>(() => enrol.WaitAsync(TimeSpan.FromSeconds(5), Cancellation));
+        }
+
+        // Reject wrong collectorId, already-expired ExpiresAt and control characters in Status.
+        foreach ((string collectorId, DateTimeOffset expiresAt, string status) in new[]
+        {
+            ("other-collector", TestEvents.Now.AddDays(30), "Pending"),
+            (settings.CollectorId, TestEvents.Now.AddSeconds(-1), "Pending"),
+            (settings.CollectorId, TestEvents.Now.AddDays(30), "Pending\r\nForged")
+        })
+        {
+            using TemporaryDirectory invalidDir = new();
+            string invalidTokenFile = Path.Combine(invalidDir.Path, "token");
+            await File.WriteAllTextAsync(invalidTokenFile, "bwe1.synthetic-enrolment-token", Cancellation);
+            CollectorSettings isolated = settings with
+            {
+                QueuePath = Path.Combine(invalidDir.Path, "queue.db"),
+                ManagementEnrolmentTokenFile = invalidTokenFile
+            };
+            using ManagementEnrolment enrolment = new(
+                new SingleFactory(new RespondingHandler(async request =>
+                {
+                    JsonNode body = (await JsonNode.ParseAsync(await request.Content!.ReadAsStreamAsync(Cancellation), cancellationToken: Cancellation))!;
+                    string keyId = DetachedSigner.KeyIdFromPublicKeyPem(body["publicKey"]!.GetValue<string>());
+                    return new HttpResponseMessage(HttpStatusCode.Accepted)
+                    {
+                        Content = JsonContent.Create(new
+                        {
+                            collectorId,
+                            credentialId = keyId,
+                            status,
+                            issuedAt = TestEvents.Now,
+                            expiresAt
+                        })
+                    };
+                })),
+                isolated,
+                bundle,
+                new FakeClock(TestEvents.Now),
+                NullLogger<ManagementEnrolment>.Instance);
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => enrolment.EnsureEnrolledAsync(Cancellation));
+            Assert.False(enrolment.Enrolled);
+        }
+
+        // RotateAsync classifies base OperationCanceledException (not TaskCanceledException) as RotationFailed.
+        {
+            using TemporaryDirectory rotateDir = new();
+            string rotateTokenFile = Path.Combine(rotateDir.Path, "token");
+            await File.WriteAllTextAsync(rotateTokenFile, "bwe1.synthetic-enrolment-token", Cancellation);
+            CollectorSettings isolated = settings with
+            {
+                QueuePath = Path.Combine(rotateDir.Path, "queue.db"),
+                ManagementEnrolmentTokenFile = rotateTokenFile
+            };
+            bool enrolled = false;
+            using ManagementEnrolment enrolment = new(
+                new SingleFactory(new RespondingHandler(async request =>
+                {
+                    if (!enrolled)
+                    {
+                        enrolled = true;
+                        JsonNode body = (await JsonNode.ParseAsync(await request.Content!.ReadAsStreamAsync(Cancellation), cancellationToken: Cancellation))!;
+                        string keyId = DetachedSigner.KeyIdFromPublicKeyPem(body["publicKey"]!.GetValue<string>());
+                        return new HttpResponseMessage(HttpStatusCode.Accepted)
+                        {
+                            Content = JsonContent.Create(new
+                            {
+                                collectorId = isolated.CollectorId,
+                                credentialId = keyId,
+                                status = "Pending",
+                                issuedAt = TestEvents.Now,
+                                expiresAt = TestEvents.Now.AddDays(30)
+                            })
+                        };
+                    }
+
+                    throw new OperationCanceledException("synthetic non-task cancellation");
+                })),
+                isolated,
+                bundle,
+                new FakeClock(TestEvents.Now),
+                NullLogger<ManagementEnrolment>.Instance);
+
+            await enrolment.EnsureEnrolledAsync(Cancellation);
+            Assert.True(enrolment.Enrolled);
+            (string status, string code) = await enrolment.RotateAsync(Cancellation);
+            Assert.Equal(ManagementCommandResults.Failed, status);
+            Assert.Equal(ManagementEnrolment.RotationFailed, code);
+        }
+    }
+
+    private static async Task AssertHangingTokenTimeoutAsync(Func<HttpClient, TokenCredential, TimeProvider, Task> invoke)
+    {
+        ManualTimeProvider clock = new(TestEvents.Now);
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using HttpClient client = new(new HangingHandler(new TaskCompletionSource()))
+        {
+            Timeout = TimeSpan.FromSeconds(20)
+        };
+
+        Task pending = invoke(client, new HangingCredential(entered), clock);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+        await Polling.UntilAsync(() => clock.ActiveTimers == 1, Cancellation);
+
+        clock.Advance(TimeSpan.FromSeconds(19));
+        await Task.Delay(20, Cancellation);
+        Assert.False(pending.IsCompleted);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        TaskCanceledException timeout = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            pending.WaitAsync(TimeSpan.FromSeconds(5), Cancellation));
+        Assert.IsType<TimeoutException>(timeout.InnerException);
+    }
+
     private static async Task AssertClockTimeoutAsync(Func<HttpClient, TimeProvider, Task> invoke)
     {
         ManualTimeProvider clock = new(TestEvents.Now);
@@ -205,6 +517,59 @@ public sealed class RelayAndEvidenceClockAndBomHardeningTests
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             throw new InvalidOperationException("Unreachable.");
         }
+    }
+
+    private sealed class SequenceHangingHandler(Func<TaskCompletionSource> next) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            next().TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable.");
+        }
+    }
+
+    private sealed class RespondingHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            respond(request);
+    }
+
+    private sealed class SingleFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) =>
+            new(handler, disposeHandler: false)
+            {
+                BaseAddress = new Uri("https://management.example.test/"),
+                Timeout = Timeout.InfiniteTimeSpan
+            };
+    }
+
+    private sealed class HangingCredential(TaskCompletionSource entered) : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable.");
+        }
+    }
+
+    private sealed class CancellingQueryClient : ILogAnalyticsQuery
+    {
+        public Task<QueryRows> QueryAsync(string workspaceId, string kql, TimeSpan timespan, CancellationToken cancellationToken) =>
+            throw new OperationCanceledException("synthetic query cancellation");
+    }
+
+    private sealed class NoopLifetime : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() { }
     }
 
     private sealed class HangingStream : Stream

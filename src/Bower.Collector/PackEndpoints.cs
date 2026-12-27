@@ -38,9 +38,9 @@ public static partial class CollectorApplication
                     return PackError(413, "pack-record-too-large");
                 }
                 byte[]? buffer;
-                using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                using (CancellationTokenSource bodyTimer = new(TimeSpan.FromSeconds(30), clock))
+                using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, bodyTimer.Token))
                 {
-                    bodyTimeout.CancelAfter(TimeSpan.FromSeconds(30));
                     try
                     {
                         buffer = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(

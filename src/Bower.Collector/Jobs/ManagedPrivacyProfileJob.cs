@@ -33,6 +33,7 @@ public sealed partial class ManagedPrivacyProfileJob(
     PolicyBundleHolder? bundleHolder = null,
     TimeProvider? clock = null)
 {
+    private static readonly TimeSpan ExchangeTimeout = TimeSpan.FromSeconds(15);
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     public const string Id = "managed-privacy-profile";
 
@@ -46,9 +47,24 @@ public sealed partial class ManagedPrivacyProfileJob(
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        AccessToken accessToken = await credential.GetTokenAsync(
-            new TokenRequestContext([settings.ManagementScope!]),
-            cancellationToken);
+        AccessToken accessToken;
+        using (CancellationTokenSource tokenTimer = new(ExchangeTimeout, time))
+        using (CancellationTokenSource tokenAttempt = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, tokenTimer.Token))
+        {
+            try
+            {
+                accessToken = await credential.GetTokenAsync(
+                    new TokenRequestContext([settings.ManagementScope!]),
+                    tokenAttempt.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogUnreachable(logger, nameof(TimeoutException));
+                throw new TimeoutException("Management credential token acquisition exceeded its time budget.");
+            }
+        }
+
         if (!CollectorSettings.IsValidBearerToken(accessToken.Token))
         {
             throw new InvalidOperationException("Management credential returned an invalid bearer token.");
@@ -64,16 +80,21 @@ public sealed partial class ManagedPrivacyProfileJob(
         };
 
         HttpResponseMessage response;
-        try
+        using (CancellationTokenSource sendTimer = new(ExchangeTimeout, time))
+        using (CancellationTokenSource sendAttempt = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, sendTimer.Token))
         {
-            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        }
-        catch (Exception exception) when (exception is HttpRequestException
-            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
-        {
-            // Collection and delivery continue with the current privacy profile.
-            LogUnreachable(logger, exception.GetType().Name);
-            throw;
+            try
+            {
+                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, sendAttempt.Token);
+            }
+            catch (Exception exception) when (exception is HttpRequestException
+                || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                // Collection and delivery continue with the current privacy profile.
+                LogUnreachable(logger, exception.GetType().Name);
+                throw;
+            }
         }
 
         using (response)
@@ -90,7 +111,7 @@ public sealed partial class ManagedPrivacyProfileJob(
                 case HttpStatusCode.OK:
                     // HttpClient.Timeout stops at ResponseHeadersRead; bound body reads too.
                     byte[] document;
-                    using (CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), time))
+                    using (CancellationTokenSource timer = new(ExchangeTimeout, time))
                     using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(
                         cancellationToken, timer.Token))
                     {
@@ -233,7 +254,7 @@ public sealed partial class ManagedPrivacyProfileJob(
 
     private async Task TryDrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
     {
-        using CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), time);
+        using CancellationTokenSource timer = new(ExchangeTimeout, time);
         using CancellationTokenSource drainTimeout = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, timer.Token);
         try

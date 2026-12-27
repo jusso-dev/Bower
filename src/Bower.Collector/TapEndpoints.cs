@@ -154,8 +154,8 @@ public static partial class CollectorApplication
             {
                 // A stalled client must not hold a session slot while its final frame
                 // is flushed. Allow a brief best-effort write after the deadline.
-                using CancellationTokenSource finish = CancellationTokenSource.CreateLinkedTokenSource(aborted);
-                finish.CancelAfter(TimeSpan.FromSeconds(1));
+                using CancellationTokenSource finishTimer = new(TimeSpan.FromSeconds(1), clock);
+                using CancellationTokenSource finish = CancellationTokenSource.CreateLinkedTokenSource(aborted, finishTimer.Token);
                 await WriteEventAsync(response, "end", JsonSerializer.SerializeToUtf8Bytes(
                     new TapEndFrame(EventTap.SchemaVersion, session.Id, reason, session.Sent, session.Dropped, session.RateLimited),
                     CollectorJsonContext.Default.TapEndFrame), finish.Token);

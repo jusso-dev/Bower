@@ -201,6 +201,7 @@ public sealed partial class ManagementEnrolment(
 {
     /// <summary>Scheduled rotation: when 10 of the credential's 30 days remain.</summary>
     public static readonly TimeSpan RotateBefore = TimeSpan.FromDays(10);
+    private static readonly TimeSpan ExchangeTimeout = TimeSpan.FromSeconds(15);
 
     public const int MaximumTokenFileBytes = 1024;
     public const int MaximumResponseBytes = 16 * 1024;
@@ -299,35 +300,53 @@ public sealed partial class ManagementEnrolment(
                         publicKey),
                     CollectorJsonContext.Default.CollectorEnrolmentRequest)
             };
-            using HttpResponseMessage response = await httpClientFactory
-                .CreateClient(ManagementHeartbeatJob.HttpClientName)
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            if (IsDefinitiveRefusal(response.StatusCode))
+            HttpResponseMessage response;
+            using (CancellationTokenSource sendTimer = new(ExchangeTimeout, clock))
+            using (CancellationTokenSource sendAttempt = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, sendTimer.Token))
             {
-                await TryDrainBoundedAsync(response.Content, cancellationToken);
-                Save(prepared with { PendingPrivateKeyPem = null, RefusedTokenSha256 = tokenHash });
-                LogEnrolmentRefused(logger, (int)response.StatusCode);
-                RemoveTokenAfterUse(tokenHash);
-                return;
+                try
+                {
+                    response = await httpClientFactory
+                        .CreateClient(ManagementHeartbeatJob.HttpClientName)
+                        .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, sendAttempt.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException("Management enrolment exchange exceeded its time budget.");
+                }
             }
 
-            if (!response.IsSuccessStatusCode)
+            using (response)
             {
-                await TryDrainBoundedAsync(response.Content, cancellationToken);
-                response.EnsureSuccessStatusCode();
+                if (IsDefinitiveRefusal(response.StatusCode))
+                {
+                    await TryDrainBoundedAsync(response.Content, cancellationToken);
+                    Save(prepared with { PendingPrivateKeyPem = null, RefusedTokenSha256 = tokenHash });
+                    LogEnrolmentRefused(logger, (int)response.StatusCode);
+                    RemoveTokenAfterUse(tokenHash);
+                    return;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    await TryDrainBoundedAsync(response.Content, cancellationToken);
+                    response.EnsureSuccessStatusCode();
+                }
+
+                IssuedCollectorCredential issued = await ReadIssuedAsync(response, pending, cancellationToken);
+                Save(prepared with
+                {
+                    CredentialId = issued.CredentialId,
+                    PrivateKeyPem = pending,
+                    ExpiresAt = ManagementCommandVerifier.FormatTimestamp(issued.ExpiresAt),
+                    PendingPrivateKeyPem = null,
+                    ConsumedTokenSha256 = tokenHash,
+                    RefusedTokenSha256 = null
+                });
+                LogEnrolled(logger, issued.CredentialId, issued.Status);
+                RemoveTokenAfterUse(tokenHash);
             }
-            IssuedCollectorCredential issued = await ReadIssuedAsync(response, pending, cancellationToken);
-            Save(prepared with
-            {
-                CredentialId = issued.CredentialId,
-                PrivateKeyPem = pending,
-                ExpiresAt = ManagementCommandVerifier.FormatTimestamp(issued.ExpiresAt),
-                PendingPrivateKeyPem = null,
-                ConsumedTokenSha256 = tokenHash,
-                RefusedTokenSha256 = null
-            });
-            LogEnrolled(logger, issued.CredentialId, issued.Status);
-            RemoveTokenAfterUse(tokenHash);
         }
         finally
         {
@@ -385,19 +404,21 @@ public sealed partial class ManagementEnrolment(
                     CollectorJsonContext.Default.CollectorCredentialRotationRequest)
             };
             HttpResponseMessage response;
-            try
+            using (CancellationTokenSource sendTimer = new(ExchangeTimeout, clock))
+            using (CancellationTokenSource sendAttempt = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, sendTimer.Token))
             {
-                response = await httpClientFactory
-                    .CreateClient(ManagementHeartbeatJob.HttpClientName)
-                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            }
-            catch (HttpRequestException)
-            {
-                return (ManagementCommandResults.Failed, RotationFailed);
-            }
-            catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                return (ManagementCommandResults.Failed, RotationFailed);
+                try
+                {
+                    response = await httpClientFactory
+                        .CreateClient(ManagementHeartbeatJob.HttpClientName)
+                        .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, sendAttempt.Token);
+                }
+                catch (Exception exception) when (exception is HttpRequestException or IOException
+                    || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    return (ManagementCommandResults.Failed, RotationFailed);
+                }
             }
 
             using (response)
@@ -454,7 +475,7 @@ public sealed partial class ManagementEnrolment(
 
     private async Task TryDrainBoundedAsync(HttpContent content, CancellationToken cancellationToken)
     {
-        using CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), clock);
+        using CancellationTokenSource timer = new(ExchangeTimeout, clock);
         using CancellationTokenSource drainTimeout = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, timer.Token);
         try
@@ -584,7 +605,7 @@ public sealed partial class ManagementEnrolment(
         }
 
         // HttpClient.Timeout stops at ResponseHeadersRead; bound the body read separately.
-        using CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), clock);
+        using CancellationTokenSource timer = new(ExchangeTimeout, clock);
         using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, timer.Token);
         await using Stream stream = await response.Content.ReadAsStreamAsync(bodyTimeout.Token);
@@ -625,11 +646,47 @@ public sealed partial class ManagementEnrolment(
             issued = null;
         }
 
-        return issued is { CredentialId: not null }
+        return issued is { CredentialId: not null, CollectorId: not null, Status: not null }
+            && string.Equals(issued.CollectorId, settings.CollectorId, StringComparison.Ordinal)
             && string.Equals(issued.CredentialId, DetachedSigner.KeyIdFromPublicKeyPem(PublicKeyPem(privateKeyPem)),
                 StringComparison.Ordinal)
+            && issued.ExpiresAt > clock.GetUtcNow()
+            && IsSafeStatus(issued.Status)
             ? issued
             : throw new InvalidDataException("Management credential response is invalid.");
+    }
+
+    private static bool IsSafeStatus(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 64)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsControl(current))
+            {
+                return false;
+            }
+
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return false;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     [LoggerMessage(

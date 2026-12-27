@@ -85,7 +85,8 @@ public sealed partial class ManagementHeartbeatJob(
                 await enrolment.RotateIfDueAsync(cancellationToken);
             }
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException
+            || !cancellationToken.IsCancellationRequested)
         {
             // Collection and delivery continue when management is unreachable.
             LogHeartbeatFailure(logger, exception.GetType().Name);
@@ -94,9 +95,23 @@ public sealed partial class ManagementHeartbeatJob(
 
     private async Task ReportAsync(CancellationToken cancellationToken)
     {
-        AccessToken accessToken = await credential.GetTokenAsync(
-            new TokenRequestContext([settings.ManagementScope!]),
-            cancellationToken);
+        AccessToken accessToken;
+        using (CancellationTokenSource tokenTimer = new(ExchangeTimeout, time))
+        using (CancellationTokenSource tokenAttempt = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, tokenTimer.Token))
+        {
+            try
+            {
+                accessToken = await credential.GetTokenAsync(
+                    new TokenRequestContext([settings.ManagementScope!]),
+                    tokenAttempt.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("Management credential token acquisition exceeded its time budget.");
+            }
+        }
+
         HttpClient client = httpClientFactory.CreateClient(HttpClientName);
 
         QueueSnapshot snapshot = await eventStore.GetSnapshotAsync(cancellationToken);

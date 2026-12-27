@@ -604,6 +604,7 @@ public static partial class CollectorApplication
                     EventIdentityConflicts conflicts,
                     IngestAuthentication authentication,
                     CollectorIdentity identity,
+                    TimeProvider clock,
                     CancellationToken cancellationToken) =>
                 {
                     static void EchoCorrelation(HttpContext ctx)
@@ -635,9 +636,9 @@ public static partial class CollectorApplication
                     }
 
                     byte[]? buffer;
-                    using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                    using (CancellationTokenSource bodyTimer = new(TimeSpan.FromSeconds(30), clock))
+                    using (CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, bodyTimer.Token))
                     {
-                        bodyTimeout.CancelAfter(TimeSpan.FromSeconds(30));
                         try
                         {
                             buffer = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(

@@ -69,34 +69,35 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
             throw new ArgumentOutOfRangeException(nameof(timespan), "Query timespan must be greater than zero.");
         }
 
-        AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
-        if (string.IsNullOrWhiteSpace(token.Token)
-            || token.Token.Length > BoundedResponseReader.MaximumBearerTokenLength
-            || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
-        {
-            throw new InvalidOperationException("Log Analytics credential returned an invalid bearer token.");
-        }
-
-        using HttpRequestMessage request = new(
-            HttpMethod.Post,
-            new Uri($"https://api.loganalytics.azure.com/v1/workspaces/{Uri.EscapeDataString(workspaceId)}/query"))
-        {
-            Content = new StringContent(
-                JsonSerializer.Serialize(
-                    new LogAnalyticsQueryRequest(kql, System.Xml.XmlConvert.ToString(timespan)),
-                    EvidenceJsonContext.Default.LogAnalyticsQueryRequest),
-                Encoding.UTF8,
-                "application/json")
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
-        // Log Analytics caches query responses by default. Polling must see fresh
-        // destination state rather than repeatedly receiving a cached empty result.
-        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
         TimeSpan timeout = BoundedResponseReader.ResolveTimeout(http);
         using CancellationTokenSource timeoutCts = new(timeout, clock);
         using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         try
         {
+            AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), attemptCts.Token);
+            if (string.IsNullOrWhiteSpace(token.Token)
+                || token.Token.Length > BoundedResponseReader.MaximumBearerTokenLength
+                || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
+            {
+                throw new InvalidOperationException("Log Analytics credential returned an invalid bearer token.");
+            }
+
+            using HttpRequestMessage request = new(
+                HttpMethod.Post,
+                new Uri($"https://api.loganalytics.azure.com/v1/workspaces/{Uri.EscapeDataString(workspaceId)}/query"))
+            {
+                Content = new StringContent(
+                    JsonSerializer.Serialize(
+                        new LogAnalyticsQueryRequest(kql, System.Xml.XmlConvert.ToString(timespan)),
+                        EvidenceJsonContext.Default.LogAnalyticsQueryRequest),
+                    Encoding.UTF8,
+                    "application/json")
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+            // Log Analytics caches query responses by default. Polling must see fresh
+            // destination state rather than repeatedly receiving a cached empty result.
+            request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
+
             using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
             if (!response.IsSuccessStatusCode)
             {
@@ -275,24 +276,25 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential, TimeP
             throw new ArgumentException("Resource id must start with /subscriptions/ and contain only path segments.", nameof(resourceId));
         }
 
-        AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), cancellationToken);
-        if (string.IsNullOrWhiteSpace(token.Token)
-            || token.Token.Length > BoundedResponseReader.MaximumBearerTokenLength
-            || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
-        {
-            throw new InvalidOperationException("ARM credential returned an invalid bearer token.");
-        }
-
-        using HttpRequestMessage request = new(
-            HttpMethod.Get,
-            new Uri($"https://management.azure.com{resourceId}?api-version={Uri.EscapeDataString(apiVersion)}"));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
         TimeSpan timeout = BoundedResponseReader.ResolveTimeout(http);
         using CancellationTokenSource timeoutCts = new(timeout, clock);
         using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         string? body;
         try
         {
+            AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), attemptCts.Token);
+            if (string.IsNullOrWhiteSpace(token.Token)
+                || token.Token.Length > BoundedResponseReader.MaximumBearerTokenLength
+                || BoundedResponseReader.ContainsInvalidTokenCharacter(token.Token))
+            {
+                throw new InvalidOperationException("ARM credential returned an invalid bearer token.");
+            }
+
+            using HttpRequestMessage request = new(
+                HttpMethod.Get,
+                new Uri($"https://management.azure.com{resourceId}?api-version={Uri.EscapeDataString(apiVersion)}"));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+
             using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
             if (!response.IsSuccessStatusCode)
             {

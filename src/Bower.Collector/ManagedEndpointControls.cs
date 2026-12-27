@@ -269,6 +269,7 @@ public sealed partial class ManagedEndpointControlSyncJob(
 {
     public const string Id = "managed-endpoint-controls";
     private const int MaximumDocumentBytes = 1_048_576;
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -284,15 +285,20 @@ public sealed partial class ManagedEndpointControlSyncJob(
         }
 
         AccessToken token;
-        try
+        using (CancellationTokenSource tokenTimer = new(RequestTimeout, clock))
+        using (CancellationTokenSource tokenAttempt = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, tokenTimer.Token))
         {
-            token = await credential.GetTokenAsync(
-                new TokenRequestContext([settings.ManagementScope ?? "api://bower-management/.default"]),
-                cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            return;
+            try
+            {
+                token = await credential.GetTokenAsync(
+                    new TokenRequestContext([settings.ManagementScope ?? "api://bower-management/.default"]),
+                    tokenAttempt.Token);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
         }
 
         if (!CollectorSettings.IsValidBearerToken(token.Token))
@@ -379,20 +385,20 @@ public sealed partial class ManagedEndpointControlSyncJob(
         };
         try
         {
-            using HttpResponseMessage response = await client.SendAsync(
-                request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            using CancellationTokenSource timer = new(TimeSpan.FromSeconds(15), clock);
-            using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(
+            using CancellationTokenSource timer = new(RequestTimeout, clock);
+            using CancellationTokenSource requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, timer.Token);
+            using HttpResponseMessage response = await client.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token);
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(
-                    response.Content, 16 * 1024, bodyTimeout.Token);
+                    response.Content, 16 * 1024, requestTimeout.Token);
                 return null;
             }
 
             return await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-                response.Content, MaximumDocumentBytes + 3, bodyTimeout.Token);
+                response.Content, MaximumDocumentBytes + 3, requestTimeout.Token);
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException
             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))

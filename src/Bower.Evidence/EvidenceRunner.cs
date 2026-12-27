@@ -496,7 +496,7 @@ public sealed partial class EvidenceRunner(
             {
                 result = await query!.QueryAsync(options.WorkspaceId!, kql, TimeSpan.FromDays(1), cancellationToken);
             }
-            catch (Exception exception) when (exception is TaskCanceledException or TimeoutException && !cancellationToken.IsCancellationRequested)
+            catch (Exception exception) when (exception is OperationCanceledException or TimeoutException && !cancellationToken.IsCancellationRequested)
             {
                 result = new QueryRows([], ProbeOutcomes.QueryTimeoutCode);
             }
@@ -658,7 +658,7 @@ public sealed partial class EvidenceRunner(
             {
                 result = await query!.QueryAsync(options.WorkspaceId!, kql, TimeSpan.FromDays(1), cancellationToken);
             }
-            catch (Exception exception) when (exception is TaskCanceledException or TimeoutException && !cancellationToken.IsCancellationRequested)
+            catch (Exception exception) when (exception is OperationCanceledException or TimeoutException && !cancellationToken.IsCancellationRequested)
             {
                 result = new QueryRows([], ProbeOutcomes.QueryTimeoutCode);
             }
