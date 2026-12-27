@@ -179,103 +179,117 @@ public sealed class MicrosoftCloudHttp(
                 request.Content = new ByteArrayContent([]);
             }
 
-            using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            attemptCts.CancelAfter(ResolveRequestTimeout());
-
-            HttpResponseMessage response;
-            try
+            bool retryTransport = false;
+            TimeSpan? retryDelay = null;
+            using (CancellationTokenSource attemptTimeout = new(ResolveRequestTimeout(), clock))
+            using (CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, attemptTimeout.Token))
             {
-                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+                HttpResponseMessage? response = null;
+                try
+                {
+                    response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+                }
+                catch (Exception exception) when (IsTransport(exception, cancellationToken))
+                {
+                    retryTransport = true;
+                }
+
+                if (!retryTransport && response is not null)
+                {
+                    using (response)
+                    {
+                        HttpStatusCode status = response.StatusCode;
+                        if (status == HttpStatusCode.Unauthorized && !refreshed)
+                        {
+                            await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
+                            refreshed = true;
+                            forceRefresh = true;
+                            continue;
+                        }
+
+                        if (status == HttpStatusCode.Unauthorized)
+                        {
+                            await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
+                            throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, status);
+                        }
+
+                        if (status == HttpStatusCode.Forbidden)
+                        {
+                            await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
+                            throw new MicrosoftCloudException(MicrosoftCloudFailures.PermissionDenied, status);
+                        }
+
+                        if ((int)status is >= 300 and < 400)
+                        {
+                            await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
+                            throw new MicrosoftCloudException(MicrosoftCloudFailures.RedirectRefused, status);
+                        }
+
+                        bool throttled = status == HttpStatusCode.TooManyRequests;
+                        if (throttled || IsTransient(status))
+                        {
+                            if (throttled)
+                            {
+                                Interlocked.Increment(ref inputCounters.Throttled);
+                            }
+
+                            TimeSpan? retryAfter = RetryAfter(response.Headers.RetryAfter);
+                            if (attempt >= MaximumAttempts || retryAfter > MaximumRetryAfter)
+                            {
+                                await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
+                                throw new MicrosoftCloudException(
+                                    throttled ? MicrosoftCloudFailures.Throttled : MicrosoftCloudFailures.Unavailable, status);
+                            }
+
+                            Interlocked.Increment(ref inputCounters.Retries);
+                            await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
+                            // A zero or past Retry-After falls back to jittered backoff, never a burst.
+                            retryDelay = retryAfter is { } after && after > TimeSpan.Zero ? after : Backoff(attempt);
+                        }
+                        else if (!response.IsSuccessStatusCode)
+                        {
+                            if (status == HttpStatusCode.BadRequest && await IsSubscriptionMissingAsync(response, attemptCts.Token, cancellationToken))
+                            {
+                                throw new MicrosoftCloudException(MicrosoftCloudFailures.SubscriptionMissing, status);
+                            }
+
+                            if (status != HttpStatusCode.BadRequest)
+                            {
+                                await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
+                            }
+
+                            throw new MicrosoftCloudException(MicrosoftCloudFailures.RequestRefused, status);
+                        }
+                        else
+                        {
+                            string? nextPage = response.Headers.TryGetValues("NextPageUri", out IEnumerable<string>? values)
+                                ? values.FirstOrDefault()
+                                : null;
+                            try
+                            {
+                                // Headers arrived; the body can still fail or stall in transit. Retry that the same way.
+                                JsonDocument document = await ReadJsonAsync(response, attemptCts.Token);
+                                return new MicrosoftCloudResponse(document, nextPage);
+                            }
+                            catch (Exception exception) when (IsTransport(exception, cancellationToken))
+                            {
+                                retryTransport = true;
+                            }
+                        }
+                    }
+                }
             }
-            catch (Exception exception) when (IsTransport(exception, cancellationToken))
+
+            if (retryTransport)
             {
                 await RetryTransportAsync(attempt, inputCounters, cancellationToken);
                 continue;
             }
 
-            using (response)
+            if (retryDelay is { } wait)
             {
-                HttpStatusCode status = response.StatusCode;
-                if (status == HttpStatusCode.Unauthorized && !refreshed)
-                {
-                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
-                    refreshed = true;
-                    forceRefresh = true;
-                    continue;
-                }
-
-                if (status == HttpStatusCode.Unauthorized)
-                {
-                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
-                    throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, status);
-                }
-
-                if (status == HttpStatusCode.Forbidden)
-                {
-                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
-                    throw new MicrosoftCloudException(MicrosoftCloudFailures.PermissionDenied, status);
-                }
-
-                if ((int)status is >= 300 and < 400)
-                {
-                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
-                    throw new MicrosoftCloudException(MicrosoftCloudFailures.RedirectRefused, status);
-                }
-
-                bool throttled = status == HttpStatusCode.TooManyRequests;
-                if (throttled || IsTransient(status))
-                {
-                    if (throttled)
-                    {
-                        Interlocked.Increment(ref inputCounters.Throttled);
-                    }
-
-                    TimeSpan? retryAfter = RetryAfter(response.Headers.RetryAfter);
-                    if (attempt >= MaximumAttempts || retryAfter > MaximumRetryAfter)
-                    {
-                        await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
-                        throw new MicrosoftCloudException(
-                            throttled ? MicrosoftCloudFailures.Throttled : MicrosoftCloudFailures.Unavailable, status);
-                    }
-
-                    Interlocked.Increment(ref inputCounters.Retries);
-                    await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
-                    // A zero or past Retry-After falls back to jittered backoff, never a burst.
-                    await WaitAsync(retryAfter is { } after && after > TimeSpan.Zero ? after : Backoff(attempt), cancellationToken);
-                    continue;
-                }
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    if (status == HttpStatusCode.BadRequest && await IsSubscriptionMissingAsync(response, attemptCts.Token, cancellationToken))
-                    {
-                        throw new MicrosoftCloudException(MicrosoftCloudFailures.SubscriptionMissing, status);
-                    }
-
-                    if (status != HttpStatusCode.BadRequest)
-                    {
-                        await TryDrainAsync(response.Content, attemptCts.Token, cancellationToken);
-                    }
-
-                    throw new MicrosoftCloudException(MicrosoftCloudFailures.RequestRefused, status);
-                }
-
-                string? nextPage = response.Headers.TryGetValues("NextPageUri", out IEnumerable<string>? values)
-                    ? values.FirstOrDefault()
-                    : null;
-                JsonDocument document;
-                try
-                {
-                    // Headers arrived; the body can still fail or stall in transit. Retry that the same way.
-                    document = await ReadJsonAsync(response, attemptCts.Token);
-                }
-                catch (Exception exception) when (IsTransport(exception, cancellationToken))
-                {
-                    await RetryTransportAsync(attempt, inputCounters, cancellationToken);
-                    continue;
-                }
-
-                return new MicrosoftCloudResponse(document, nextPage);
+                await WaitAsync(wait, cancellationToken);
             }
         }
     }

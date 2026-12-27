@@ -94,6 +94,8 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
     private readonly Dictionary<string, Input> inputs;
     private readonly CancellationTokenSource stopping = new();
     private readonly List<Task> running = [];
+    private readonly Lock disposeGate = new();
+    private Task? disposeTask;
     private int started;
     private int disposed;
 
@@ -138,18 +140,21 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
     public Task StartAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-        if (Interlocked.Exchange(ref started, 1) != 0)
+        lock (disposeGate)
         {
-            throw new InvalidOperationException("Microsoft cloud source is already started.");
-        }
-
-        CancellationToken token = stopping.Token;
-        lock (running)
-        {
-            foreach (Input input in inputs.Values)
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+            if (Interlocked.Exchange(ref started, 1) != 0)
             {
-                running.Add(Task.Run(() => RunAsync(input, token), CancellationToken.None));
+                throw new InvalidOperationException("Microsoft cloud source is already started.");
+            }
+
+            CancellationToken token = stopping.Token;
+            lock (running)
+            {
+                foreach (Input input in inputs.Values)
+                {
+                    running.Add(Task.Run(() => RunAsync(input, token), CancellationToken.None));
+                }
             }
         }
 
@@ -192,41 +197,57 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        Task pending;
+        lock (disposeGate)
         {
-            return;
+            if (disposeTask is null)
+            {
+                Volatile.Write(ref disposed, 1);
+                disposeTask = DisposeCoreAsync();
+            }
+
+            pending = disposeTask;
         }
 
-        await stopping.CancelAsync();
-        Task[] loops;
-        lock (running)
-        {
-            loops = [.. running];
-        }
+        return new ValueTask(pending);
+    }
 
+    private async Task DisposeCoreAsync()
+    {
         try
         {
-            await Task.WhenAll(loops);
+            await stopping.CancelAsync();
+            Task[] loops;
+            lock (running)
+            {
+                loops = [.. running];
+            }
+
+            try
+            {
+                await Task.WhenAll(loops);
+            }
+            catch (OperationCanceledException)
+            {
+                // Stopping.
+            }
+
+            foreach (Input input in inputs.Values)
+            {
+                // Wait for any poll still holding the gate (a direct PollOnceAsync), then leave the
+                // semaphore undisposed: it holds no unmanaged handle unless a wait handle was
+                // requested, and disposing it would race a late Release.
+                await input.Gate.WaitAsync(CancellationToken.None);
+                input.State = "stopped";
+            }
         }
-        catch (OperationCanceledException)
+        finally
         {
-            // Stopping.
+            OwnedClient?.Dispose();
+            stopping.Dispose();
         }
-
-        foreach (Input input in inputs.Values)
-        {
-            // Wait for any poll still holding the gate (a direct PollOnceAsync), then leave the
-            // semaphore undisposed: it holds no unmanaged handle unless a wait handle was
-            // requested, and disposing it would race a late Release.
-            await input.Gate.WaitAsync(CancellationToken.None);
-            input.State = "stopped";
-        }
-
-        OwnedClient?.Dispose();
-
-        stopping.Dispose();
     }
 
     private async Task RunAsync(Input input, CancellationToken cancellationToken)

@@ -182,7 +182,7 @@ public sealed partial class DockerSidecarWorker(
             {
                 File.Delete(temporary);
             }
-            catch (IOException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
             }
 

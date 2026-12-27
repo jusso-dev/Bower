@@ -18,13 +18,20 @@ public interface IGoogleAccessTokenSource
 /// collector settled them; released messages get a short ack deadline so Pub/Sub
 /// redelivers them and applies the subscription's dead-letter policy.
 /// </summary>
-public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSource tokens, string subscription)
+public sealed class PubSubMessageSource(
+    HttpClient http,
+    IGoogleAccessTokenSource tokens,
+    string subscription,
+    TimeProvider? clock = null)
     : ICloudMessageSource
 {
     public const int MaximumBearerTokenLength = 16_384;
     private const int MaximumAckDeadlineSeconds = 600;
-    private const int MaximumResponseBytes = 16 * 1024 * 1024;
+    private const int DefaultMaximumResponseBytes = 16 * 1024 * 1024;
     private static readonly TimeSpan MaximumRequestTimeout = TimeSpan.FromDays(1);
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
+
+    internal int MaximumResponseBytes { get; init; } = DefaultMaximumResponseBytes;
 
     public string Name => "gcp-pubsub";
 
@@ -90,17 +97,18 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
         }
 
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using CancellationTokenSource requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         TimeSpan timeout = http.Timeout == Timeout.InfiniteTimeSpan ? TimeSpan.FromSeconds(100) : http.Timeout;
         if (timeout > MaximumRequestTimeout)
         {
             timeout = MaximumRequestTimeout;
         }
 
-        if (timeout > TimeSpan.Zero)
-        {
-            requestTimeout.CancelAfter(timeout);
-        }
+        using CancellationTokenSource? timeoutCts = timeout > TimeSpan.Zero
+            ? new CancellationTokenSource(timeout, clock)
+            : null;
+        using CancellationTokenSource requestTimeout = timeoutCts is not null
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token)
+            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
         using HttpResponseMessage response = await http.SendAsync(
             request, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token);
@@ -120,11 +128,16 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
             throw new HttpRequestException($"Pub/Sub {verb} returned {(int)response.StatusCode}.", null, response.StatusCode);
         }
 
-        byte[]? payload = await HttpGuardHelpers.ReadBoundedAsync(response.Content, MaximumResponseBytes, requestTimeout.Token)
+        int maximumRawBytes = MaximumResponseBytes <= int.MaxValue - 3 ? MaximumResponseBytes + 3 : int.MaxValue;
+        byte[]? payload = await HttpGuardHelpers.ReadBoundedAsync(response.Content, maximumRawBytes, requestTimeout.Token)
             ?? throw new InvalidDataException($"Pub/Sub {verb} response exceeded the {MaximumResponseBytes} byte limit.");
         ReadOnlySpan<byte> span = payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF
             ? payload.AsSpan(3)
             : payload;
+        if (span.Length > MaximumResponseBytes)
+        {
+            throw new InvalidDataException($"Pub/Sub {verb} response exceeded the {MaximumResponseBytes} byte limit.");
+        }
         try
         {
             return JsonSerializer.Deserialize(span, responseType);

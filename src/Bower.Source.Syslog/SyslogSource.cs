@@ -182,6 +182,8 @@ public sealed class SyslogSource : IAsyncDisposable
     private readonly ConcurrentDictionary<Task, byte> running = new();
     private readonly List<Task> listenerTasks = [];
     private readonly List<Task> tlsRefreshTasks = [];
+    private readonly Lock disposeGate = new();
+    private Task? disposeTask;
     private Dictionary<string, IPEndPoint> endpoints = [];
     private int started;
     private int disposed;
@@ -315,57 +317,74 @@ public sealed class SyslogSource : IAsyncDisposable
 
     public IReadOnlyList<SyslogListenerStatus> Snapshot() => [.. listeners.Select(listener => listener.Snapshot())];
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        Task pending;
+        lock (disposeGate)
         {
-            return;
+            if (disposeTask is null)
+            {
+                Volatile.Write(ref disposed, 1);
+                disposeTask = DisposeCoreAsync();
+            }
+
+            pending = disposeTask;
         }
 
-        // Stop accepting and half-close every connection, so senders see the end of the stream
-        // while the frames they already sent are still read and enqueued; then stop the rest.
-        await draining.CancelAsync();
-        foreach (Listener listener in listeners)
-        {
-            listener.Socket?.Dispose();
-        }
+        return new ValueTask(pending);
+    }
 
+    private async Task DisposeCoreAsync()
+    {
         try
         {
-            await WaitForListenersAndConnectionsAsync(listenerTasks, () => [.. running.Keys]).WaitAsync(StopTimeout);
-        }
-        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException or SocketException or ObjectDisposedException or IOException)
-        {
-            // Connections still open after the drain are stopped below.
-        }
+            // Stop accepting and half-close every connection, so senders see the end of the stream
+            // while the frames they already sent are still read and enqueued; then stop the rest.
+            await draining.CancelAsync();
+            foreach (Listener listener in listeners)
+            {
+                listener.Socket?.Dispose();
+            }
 
-        await stopping.CancelAsync();
-        try
-        {
-            await WaitForListenersAndConnectionsAsync(listenerTasks, () => [.. running.Keys]);
-        }
-        catch (Exception exception) when (exception is OperationCanceledException or SocketException or ObjectDisposedException or IOException)
-        {
-            // Stopping: connections and loops end by cancellation or a closed socket.
-        }
+            try
+            {
+                await WaitForListenersAndConnectionsAsync(listenerTasks, () => [.. running.Keys]).WaitAsync(StopTimeout, clock);
+            }
+            catch (Exception exception) when (exception is TimeoutException or OperationCanceledException or SocketException or ObjectDisposedException or IOException)
+            {
+                // Connections still open after the drain are stopped below.
+            }
 
-        try
-        {
-            await Task.WhenAll(tlsRefreshTasks);
-        }
-        catch (OperationCanceledException)
-        {
-            // The refresh loops stop with the source.
-        }
+            await stopping.CancelAsync();
+            try
+            {
+                await WaitForListenersAndConnectionsAsync(listenerTasks, () => [.. running.Keys]);
+            }
+            catch (Exception exception) when (exception is OperationCanceledException or SocketException or ObjectDisposedException or IOException)
+            {
+                // Stopping: connections and loops end by cancellation or a closed socket.
+            }
 
-        foreach (Listener listener in listeners)
-        {
-            listener.Tls?.Dispose();
+            try
+            {
+                await Task.WhenAll(tlsRefreshTasks);
+            }
+            catch (OperationCanceledException)
+            {
+                // The refresh loops stop with the source.
+            }
         }
+        finally
+        {
+            foreach (Listener listener in listeners)
+            {
+                listener.Tls?.Dispose();
+            }
 
-        draining.Dispose();
-        stopping.Dispose();
-        gate.Dispose();
+            draining.Dispose();
+            stopping.Dispose();
+            gate.Dispose();
+        }
     }
 
     // A listener can finish accepting just as shutdown takes its first snapshot and register
@@ -525,8 +544,9 @@ public sealed class SyslogSource : IAsyncDisposable
                 SslStream secure = new(network, leaveInnerStreamOpen: false);
                 stream = secure;
                 session = new SyslogTlsSession();
-                using CancellationTokenSource handshake = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, draining.Token);
-                handshake.CancelAfter(frameTimeout);
+                using CancellationTokenSource handshakeTimer = new(frameTimeout, clock);
+                using CancellationTokenSource handshake = CancellationTokenSource.CreateLinkedTokenSource(
+                    cancellationToken, draining.Token, handshakeTimer.Token);
                 // The material is held for the handshake only, so a reload never disposes
                 // certificates a handshake in flight is still using.
                 SyslogTlsMaterial material = tls.Acquire();
@@ -909,7 +929,7 @@ public sealed class SyslogSource : IAsyncDisposable
     }
 
     /// <summary>Sends the <c>serverclose</c> hint, then half-closes. False when the connection is already gone.</summary>
-    private static async Task<bool> ServerCloseAsync(Listener listener, Socket socket, Stream stream, TimeSpan limit, CancellationToken cancellationToken)
+    private async Task<bool> ServerCloseAsync(Listener listener, Socket socket, Stream stream, TimeSpan limit, CancellationToken cancellationToken)
     {
         try
         {
@@ -959,10 +979,10 @@ public sealed class SyslogSource : IAsyncDisposable
     }
 
     /// <summary>Writes and flushes within <paramref name="limit"/>, so a sender that stops reading cannot hold a session.</summary>
-    private static async Task<bool> WriteAsync(Stream stream, byte[] frame, TimeSpan limit, CancellationToken cancellationToken)
+    private async Task<bool> WriteAsync(Stream stream, byte[] frame, TimeSpan limit, CancellationToken cancellationToken)
     {
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(limit);
+        using CancellationTokenSource timer = new(limit, clock);
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
         try
         {
             await stream.WriteAsync(frame, timeout.Token);
@@ -980,7 +1000,7 @@ public sealed class SyslogSource : IAsyncDisposable
     /// limit); false when the limit passes or <paramref name="interrupt"/> fires first. The task
     /// keeps running either way, so a read in progress is never cancelled half way.
     /// </summary>
-    private static async Task<bool> CompletesAsync(Task task, TimeSpan? limit, CancellationToken interrupt, CancellationToken cancellationToken)
+    private async Task<bool> CompletesAsync(Task task, TimeSpan? limit, CancellationToken interrupt, CancellationToken cancellationToken)
     {
         if (task.IsCompleted)
         {
@@ -990,7 +1010,7 @@ public sealed class SyslogSource : IAsyncDisposable
         using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(interrupt, cancellationToken);
         try
         {
-            await task.WaitAsync(limit ?? Timeout.InfiniteTimeSpan, wait.Token);
+            await task.WaitAsync(limit ?? Timeout.InfiniteTimeSpan, clock, wait.Token);
             return true;
         }
         catch (TimeoutException)

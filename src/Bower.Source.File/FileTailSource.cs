@@ -141,6 +141,8 @@ public sealed class FileTailSource : IAsyncDisposable
     private readonly Dictionary<string, string> loadTargets;
     private readonly CancellationTokenSource stopping = new();
     private readonly List<Task> running = [];
+    private readonly Lock disposeGate = new();
+    private Task? disposeTask;
     private int started;
     private int disposed;
 
@@ -194,16 +196,19 @@ public sealed class FileTailSource : IAsyncDisposable
     public Task StartAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-        if (Interlocked.Exchange(ref started, 1) != 0)
+        lock (disposeGate)
         {
-            throw new InvalidOperationException("File tail source is already started.");
-        }
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+            if (Interlocked.Exchange(ref started, 1) != 0)
+            {
+                throw new InvalidOperationException("File tail source is already started.");
+            }
 
-        CancellationToken token = stopping.Token;
-        foreach (Input input in inputs.Values)
-        {
-            running.Add(Task.Run(() => RunAsync(input, token), CancellationToken.None));
+            CancellationToken token = stopping.Token;
+            foreach (Input input in inputs.Values)
+            {
+                running.Add(Task.Run(() => RunAsync(input, token), CancellationToken.None));
+            }
         }
 
         return Task.CompletedTask;
@@ -245,30 +250,47 @@ public sealed class FileTailSource : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        Task pending;
+        lock (disposeGate)
         {
-            return;
+            if (disposeTask is null)
+            {
+                Volatile.Write(ref disposed, 1);
+                disposeTask = DisposeCoreAsync([.. running]);
+            }
+
+            pending = disposeTask;
         }
 
-        await stopping.CancelAsync();
+        return new ValueTask(pending);
+    }
+
+    private async Task DisposeCoreAsync(Task[] loops)
+    {
         try
         {
-            await Task.WhenAll(running);
+            await stopping.CancelAsync();
+            try
+            {
+                await Task.WhenAll(loops);
+            }
+            catch (OperationCanceledException)
+            {
+                // Stopping.
+            }
         }
-        catch (OperationCanceledException)
+        finally
         {
-            // Stopping.
-        }
+            foreach (Input input in inputs.Values)
+            {
+                input.Gate.Dispose();
+                input.State = "stopped";
+            }
 
-        foreach (Input input in inputs.Values)
-        {
-            input.Gate.Dispose();
-            input.State = "stopped";
+            stopping.Dispose();
         }
-
-        stopping.Dispose();
     }
 
     private async Task RunAsync(Input input, CancellationToken cancellationToken)
