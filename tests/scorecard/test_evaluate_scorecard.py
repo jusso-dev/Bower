@@ -83,6 +83,72 @@ class EvaluateScorecardTests(unittest.TestCase):
             self.assertEqual(json.loads(json_out.read_text(encoding="utf-8"))["verdict"], "passed")
             self.assertIn("PASS", md_out.read_text(encoding="utf-8"))
 
+    def test_non_finite_numbers_and_negative_thresholds_fail_closed(self) -> None:
+        inf_eps = passing_metrics()
+        inf_eps["sustainedAdmittedEps"] = float("inf")
+        self.assertIn("sustainedAdmittedEps", evaluate(self.thresholds, inf_eps)["failedChecks"])
+
+        nan_p95 = passing_metrics()
+        nan_p95["deliveryP95Milliseconds"] = float("nan")
+        self.assertIn("deliveryP95Milliseconds", evaluate(self.thresholds, nan_p95)["failedChecks"])
+
+        inf_limit_thresholds = dict(self.thresholds)
+        inf_limit_thresholds["acknowledgedLoss"] = float("inf")
+        self.assertIn("acknowledgedLoss", evaluate(inf_limit_thresholds, passing_metrics())["failedChecks"])
+
+        neg_thresholds = dict(self.thresholds)
+        neg_thresholds["minSustainedAdmittedEps"] = -10
+        neg_thresholds["maxDeliveryP95Milliseconds"] = -1
+        neg_thresholds["acknowledgedLoss"] = -1
+        neg_report = evaluate(neg_thresholds, passing_metrics())
+        self.assertEqual(neg_report["verdict"], "failed")
+        self.assertIn("sustainedAdmittedEps", neg_report["failedChecks"])
+        self.assertIn("deliveryP95Milliseconds", neg_report["failedChecks"])
+        self.assertIn("acknowledgedLoss", neg_report["failedChecks"])
+
+    def test_markdown_escapes_table_delimiters_and_omits_em_dash(self) -> None:
+        report = evaluate(self.thresholds, passing_metrics())
+        report["scope"] = "line1\nline2"
+        report["sentinelVerification"] = "sink|fake`break"
+        markdown = render_markdown(report)
+        self.assertNotIn("\u2014", markdown)
+        self.assertIn("line1 line2", markdown)
+        self.assertIn("sink\\|fake'break", markdown)
+
+    def test_cli_handles_bom_and_fails_closed_on_duplicate_keys_non_finite_and_invalid_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bom_metrics = root / "bom.json"
+            bom_metrics.write_bytes(b"\xef\xbb\xbf" + json.dumps(passing_metrics()).encode("utf-8"))
+            self.assertEqual(
+                main(["--thresholds", str(THRESHOLDS_PATH), "--metrics", str(bom_metrics)]),
+                0,
+            )
+
+            dup_metrics = root / "dup.json"
+            dup_metrics.write_text('{"acknowledgedLoss": 1, "acknowledgedLoss": 0}', encoding="utf-8")
+            self.assertEqual(
+                main(["--thresholds", str(THRESHOLDS_PATH), "--metrics", str(dup_metrics)]),
+                1,
+            )
+
+            inf_metrics = root / "inf.json"
+            inf_metrics.write_text(
+                json.dumps(passing_metrics()).replace("820.0", "Infinity"),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                main(["--thresholds", str(THRESHOLDS_PATH), "--metrics", str(inf_metrics)]),
+                1,
+            )
+
+            arr_metrics = root / "array.json"
+            arr_metrics.write_text("[]", encoding="utf-8")
+            self.assertEqual(
+                main(["--thresholds", str(THRESHOLDS_PATH), "--metrics", str(arr_metrics)]),
+                1,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
