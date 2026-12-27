@@ -16,8 +16,16 @@ export function CollectorsPage() {
   const { data, loading, error, refreshError, reload, revalidate } = useResource<Fleet>("/api/fleet");
   const [params, setParams] = useSearchParams();
   const [refreshing, setRefreshing] = useState(false);
+  const mounted = useRef(true);
   const refreshInFlight = useRef(false);
   const navigation = useNavigationType();
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [filters, setFilters] = useState(() => new URLSearchParams(params));
   const currentFilters = useRef(filters);
   const state = filters.get("state") ?? "";
@@ -40,7 +48,9 @@ export function CollectorsPage() {
     setRefreshing(true);
     try { await revalidate(); } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }, [loading, revalidate]);
 
@@ -78,7 +88,7 @@ export function CollectorsPage() {
                   {refreshing ? "Refreshing…" : "Refresh"}
                 </button>
               </div>
-              {refreshError && <div className="alert" role="status"><strong>Status may be out of date.</strong><span>Could not refresh. Showing the last successful update above.</span></div>}
+              {refreshError && <div className="alert" role="status"><strong>Status may be out of date.</strong>{" "}<span>Could not refresh. Showing the last successful update above.</span></div>}
               <p className="home-card__note fleet-proof">These states come from collector check-ins. <Link to="/setup">Check arrival in Microsoft Sentinel</Link> separately.</p>
               {fleet.collectors.length ? (
                 <>
@@ -150,7 +160,15 @@ function CollectorDetail({ id }: { id: string }) {
   const summary = useResource<FleetCollector>(`/api/fleet/${encodeURIComponent(id)}`);
   const detail = useResource<Collector>(`/api/collectors/${encodeURIComponent(id)}`);
   const [refreshing, setRefreshing] = useState(false);
+  const mounted = useRef(true);
   const refreshInFlight = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function refreshDetail() {
     if (refreshInFlight.current || summary.loading || detail.loading) {
@@ -162,7 +180,9 @@ function CollectorDetail({ id }: { id: string }) {
       await Promise.all([summary.revalidate(), detail.revalidate()]);
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 

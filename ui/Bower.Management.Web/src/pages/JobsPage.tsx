@@ -1,5 +1,5 @@
 import { Play, Timer } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import { EmptyState, JobStateLabel, Page, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
@@ -35,14 +35,23 @@ export function JobsPage() {
   const [refresh, setRefresh] = useState(0);
   const jobs = useResource<BackgroundJob[]>("/api/jobs", refresh);
   const collectors = useResource<Collector[]>("/api/collectors", refresh);
-  const { canAdminister: canRun } = useAccess();
+  const access = useAccess();
+  const canRun = access.canAdminister;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
+  const mounted = useRef(true);
   const refreshInFlight = useRef(false);
   const runInFlight = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function refreshAll() {
     if (refreshInFlight.current) {
@@ -54,7 +63,9 @@ export function JobsPage() {
       await Promise.all([jobs.revalidate(), collectors.revalidate()]);
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -67,16 +78,24 @@ export function JobsPage() {
     setMessage(null);
     try {
       await api(`/api/jobs/${encodeURIComponent(id)}/trigger`, { method: "POST" });
+      if (!mounted.current) {
+        return;
+      }
       setMessage({ tone: "positive", text: `Queued ${id}. The run is recorded in the audit log.` });
       setRefresh((value) => value + 1);
     } catch (error) {
+      if (!mounted.current) {
+        return;
+      }
       setMessage({
         tone: "danger",
         text: error instanceof Error ? error.message : "Could not queue the job."
       });
     } finally {
       runInFlight.current = false;
-      setBusyId(null);
+      if (mounted.current) {
+        setBusyId(null);
+      }
     }
   }
 
@@ -96,6 +115,15 @@ export function JobsPage() {
           {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
+
+      {access.error && (
+        <div className="alert alert--danger" role="alert">
+          <strong>Permission check failed:</strong> {access.error}{" "}
+          <button className="inline-action" type="button" onClick={() => access.reload()}>
+            Retry permission check
+          </button>
+        </div>
+      )}
 
       {(jobs.refreshError || collectors.refreshError) && (
         <div className="alert" role="status">

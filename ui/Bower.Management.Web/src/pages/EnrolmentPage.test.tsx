@@ -3,6 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { AuthenticationProvider } from "../auth";
+import { AccessProvider } from "../hooks/useAccess";
+import { EnrolmentPage } from "./EnrolmentPage";
 
 const token = {
   id: "0123456789abcdef",
@@ -158,6 +160,52 @@ describe("Token enrolment page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("Enrolment records may be out of date.")).toBeTruthy();
     expect(screen.getByText("0123456789abcdef")).toBeTruthy();
+  });
+
+  it("surfaces a retryable permission check error and clears validation errors when cancelling revocation", async () => {
+    const reloadAccess = vi.fn();
+    stubApi({ roles: ["Bower.Administrator"], tokens: [token], credentials: [credential] });
+
+    const { unmount } = render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider data={null} loading={false} error="Entra lookup unavailable." reload={reloadAccess}>
+            <EnrolmentPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText(/Permission check failed:/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
+    expect(reloadAccess).toHaveBeenCalledTimes(1);
+    unmount();
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider
+            data={{
+              objectId: "admin-1",
+              displayName: "Morgan Lee",
+              roles: ["Bower.Administrator"],
+              developmentAuthentication: false
+            }}
+            loading={false}
+            error={null}
+            reload={() => {}}
+          >
+            <EnrolmentPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Revoke" }))[0]!);
+    fireEvent.submit(screen.getByLabelText("Revocation reason").closest("form")!);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

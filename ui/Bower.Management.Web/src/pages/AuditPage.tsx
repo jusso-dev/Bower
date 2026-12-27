@@ -1,5 +1,5 @@
 import { RefreshCw, ScrollText, Search } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Page,
   HistoryTable,
@@ -15,7 +15,15 @@ export function AuditPage() {
   const [actionFilter, setActionFilter] = useState("");
   const [search, setSearch] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const mounted = useRef(true);
   const refreshInFlight = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function handleRefresh() {
     if (refreshInFlight.current || loading || refreshing) {
@@ -27,7 +35,9 @@ export function AuditPage() {
       await revalidate();
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 

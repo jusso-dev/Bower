@@ -3,7 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { AuthenticationProvider } from "../auth";
-import { describeSchedule } from "./JobsPage";
+import { AccessProvider } from "../hooks/useAccess";
+import { describeSchedule, JobsPage } from "./JobsPage";
 
 const managementJob = {
   id: "collector-staleness",
@@ -173,6 +174,26 @@ describe("Background jobs page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("Job status may be out of date.")).toBeTruthy();
     expect(screen.getByText("collector-staleness")).toBeTruthy();
+  });
+
+  it("surfaces a retryable permission check error instead of silently showing Administrator only", async () => {
+    const reloadAccess = vi.fn();
+    stubApi({ jobs: [managementJob], collectors: [], roles: [] });
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider data={null} loading={false} error="Access endpoint timed out." reload={reloadAccess}>
+            <JobsPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText(/Permission check failed:/)).toBeTruthy();
+    expect(screen.getByText(/Access endpoint timed out\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
+    expect(reloadAccess).toHaveBeenCalledTimes(1);
   });
 });
 

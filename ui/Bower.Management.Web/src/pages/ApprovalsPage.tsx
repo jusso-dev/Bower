@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound, RefreshCw } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import {
   Page,
@@ -26,10 +26,18 @@ export function ApprovalsPage() {
   const [busyAction, setBusyAction] = useState<{ id: string; action: "approve" | "reject" } | null>(null);
   const [invalidCollectorId, setInvalidCollectorId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const mounted = useRef(true);
   const busyInFlight = useRef(false);
   const refreshInFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function handleRefresh() {
     if (refreshInFlight.current || refreshing || pending.loading || history.loading) {
@@ -42,7 +50,9 @@ export function ApprovalsPage() {
       await Promise.all([pending.revalidate(), history.revalidate()]);
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -72,6 +82,9 @@ export function ApprovalsPage() {
         method: "POST",
         body: JSON.stringify({ reason })
       });
+      if (!mounted.current) {
+        return;
+      }
       setStatusMessage(
         action === "approve"
           ? `Recorded approval for ${collector.machineName}.`
@@ -79,10 +92,15 @@ export function ApprovalsPage() {
       );
       setRefresh((value) => value + 1);
     } catch (error) {
+      if (!mounted.current) {
+        return;
+      }
       setActionError(error instanceof Error ? error.message : "Decision failed.");
     } finally {
       busyInFlight.current = false;
-      setBusyAction(null);
+      if (mounted.current) {
+        setBusyAction(null);
+      }
     }
   }
 
@@ -102,6 +120,14 @@ export function ApprovalsPage() {
           <RefreshCw aria-hidden="true" size={14} /> {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
+      {access.error && (
+        <div className="alert alert--danger" role="alert">
+          <strong>Permission check failed:</strong> {access.error}{" "}
+          <button className="inline-action" type="button" onClick={() => access.reload()}>
+            Retry permission check
+          </button>
+        </div>
+      )}
       {(pending.refreshError || history.refreshError) && (
         <div className="alert" role="status">
           Could not refresh approvals: {pending.refreshError ?? history.refreshError}

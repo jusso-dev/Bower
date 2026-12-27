@@ -1,5 +1,5 @@
 import { KeyRound, Ticket } from "lucide-react";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import { CopyButton, EmptyState, Page, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
@@ -18,7 +18,8 @@ export function EnrolmentPage() {
   const [refresh, setRefresh] = useState(0);
   const tokens = useResource<EnrolmentToken[]>("/api/enrolment-tokens", refresh);
   const credentials = useResource<CollectorCredential[]>("/api/collector-credentials", refresh);
-  const { canAdminister } = useAccess();
+  const access = useAccess();
+  const canAdminister = access.canAdminister;
   const [issued, setIssued] = useState<IssuedEnrolmentToken | null>(null);
   const [revoking, setRevoking] = useState<Revocation | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,8 +27,16 @@ export function EnrolmentPage() {
   const [message, setMessage] = useState<{ tone: "positive" | "danger"; text: string } | null>(
     null
   );
+  const mounted = useRef(true);
   const refreshInFlight = useRef(false);
   const busyInFlight = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function refreshAll() {
     if (refreshInFlight.current) {
@@ -39,7 +48,9 @@ export function EnrolmentPage() {
       await Promise.all([tokens.revalidate(), credentials.revalidate()]);
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -75,17 +86,25 @@ export function EnrolmentPage() {
           expiresInHours: hours
         })
       });
+      if (!mounted.current) {
+        return;
+      }
       setIssued(result);
       formElement.reset();
       setRefresh((value) => value + 1);
     } catch (error) {
+      if (!mounted.current) {
+        return;
+      }
       setMessage({
         tone: "danger",
         text: error instanceof Error ? error.message : "Could not create the token."
       });
     } finally {
       busyInFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -108,6 +127,9 @@ export function EnrolmentPage() {
     setMessage(null);
     try {
       await api(path, { method: "POST", body: JSON.stringify({ reason }) });
+      if (!mounted.current) {
+        return;
+      }
       setMessage({
         tone: "positive",
         text:
@@ -118,13 +140,18 @@ export function EnrolmentPage() {
       setRevoking(null);
       setRefresh((value) => value + 1);
     } catch (error) {
+      if (!mounted.current) {
+        return;
+      }
       setMessage({
         tone: "danger",
         text: error instanceof Error ? error.message : "Could not revoke."
       });
     } finally {
       busyInFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -144,6 +171,15 @@ export function EnrolmentPage() {
           {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
+
+      {access.error && (
+        <div className="alert alert--danger" role="alert">
+          <strong>Permission check failed:</strong> {access.error}{" "}
+          <button className="inline-action" type="button" onClick={() => access.reload()}>
+            Retry permission check
+          </button>
+        </div>
+      )}
 
       {(tokens.refreshError || credentials.refreshError) && (
         <div className="alert" role="status">
@@ -247,7 +283,15 @@ export function EnrolmentPage() {
               <button className="button button--danger" type="submit" disabled={busy}>
                 {busy ? "Revoking…" : "Revoke"}
               </button>
-              <button className="button button--secondary" type="button" disabled={busy} onClick={() => setRevoking(null)}>
+              <button
+                className="button button--secondary"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setRevoking(null);
+                  setMessage(null);
+                }}
+              >
                 Cancel
               </button>
             </div>

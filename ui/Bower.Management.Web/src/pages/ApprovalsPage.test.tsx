@@ -280,4 +280,23 @@ describe("ApprovalsPage", () => {
       expect(screen.getByRole("status").textContent).toBe("Recorded rejection for app-syd-01.");
     });
   });
+
+  it("surfaces a retryable permission check error when access lookup fails", async () => {
+    const reloadAccess = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async () => respond([])));
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider data={null} loading={false} error="HTTP 503" reload={reloadAccess}>
+            <ApprovalsPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText(/Permission check failed:/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
+    expect(reloadAccess).toHaveBeenCalledTimes(1);
+  });
 });

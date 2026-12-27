@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound, Package, ShieldAlert, ShieldCheck } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { EmptyState, Page, ResourceState } from "../components/ui";
@@ -17,7 +17,8 @@ export function PacksPage() {
   const [refresh, setRefresh] = useState(0);
   const gallery = useResource<PackGalleryResponse>("/api/packs", refresh);
   const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests", refresh);
-  const { canOperate } = useAccess();
+  const access = useAccess();
+  const canOperate = access.canOperate;
   const [installingKey, setInstallingKey] = useState<string | null>(null);
   const [targetEnvironment, setTargetEnvironment] = useState("");
   const [reason, setReason] = useState("");
@@ -25,8 +26,16 @@ export function PacksPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<PackInstallRequestRecord | null>(null);
+  const mounted = useRef(true);
   const refreshInFlight = useRef(false);
   const submitInFlight = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function refreshAll() {
     if (refreshInFlight.current) {
@@ -38,7 +47,9 @@ export function PacksPage() {
       await Promise.all([gallery.revalidate(), requests.revalidate()]);
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -79,14 +90,22 @@ export function PacksPage() {
           reason: reason.trim()
         })
       });
+      if (!mounted.current) {
+        return;
+      }
       setSubmitted(created);
       setInstallingKey(null);
       setRefresh((value) => value + 1);
     } catch (submitError) {
+      if (!mounted.current) {
+        return;
+      }
       setError(submitError instanceof Error ? submitError.message : "Could not submit pack install request.");
     } finally {
       submitInFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -106,6 +125,14 @@ export function PacksPage() {
           {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
+      {access.error && (
+        <div className="alert alert--danger" role="alert">
+          <strong>Permission check failed:</strong> {access.error}{" "}
+          <button className="inline-action" type="button" onClick={() => access.reload()}>
+            Retry permission check
+          </button>
+        </div>
+      )}
       {((gallery.refreshError && gallery.data) || (requests.refreshError && requests.data)) && (
         <div className="alert" role="status">
           Could not refresh pack gallery or install requests. Showing what was last loaded.
@@ -301,7 +328,10 @@ export function PacksPage() {
                                     className="button button--secondary"
                                     type="button"
                                     disabled={busy}
-                                    onClick={() => setInstallingKey(null)}
+                                    onClick={() => {
+                                      setInstallingKey(null);
+                                      setError(null);
+                                    }}
                                   >
                                     Cancel
                                   </button>

@@ -3,6 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { AuthenticationProvider } from "../auth";
+import { AccessProvider } from "../hooks/useAccess";
+import { PacksPage } from "./PacksPage";
 import type { PackGalleryResponse, PackInstallRequestRecord } from "../types";
 
 const galleryFixture: PackGalleryResponse = {
@@ -349,5 +351,57 @@ describe("PacksPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
 
     await waitFor(() => expect(submittedEnvironment).toBe("staging"));
+  });
+
+  it("surfaces a retryable permission check error and clears validation errors on install cancel", async () => {
+    const reloadAccess = vi.fn();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/packs")) {
+        return Promise.resolve(new Response(JSON.stringify(galleryFixture), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+
+    const { unmount } = render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider data={null} loading={false} error="Role lookup failed." reload={reloadAccess}>
+            <PacksPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText(/Permission check failed:/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
+    expect(reloadAccess).toHaveBeenCalledTimes(1);
+    unmount();
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider
+            data={{
+              objectId: "op-1",
+              displayName: "Alex Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: false
+            }}
+            loading={false}
+            error={null}
+            reload={() => {}}
+          >
+            <PacksPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Install to group" }));
+    fireEvent.submit(screen.getByRole("button", { name: "Submit for approval" }).closest("form")!);
+    expect(await screen.findByText(/Enter a short reason before submitting for approval\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Enter a short reason before submitting for approval\./)).toBeNull();
   });
 });
