@@ -633,6 +633,86 @@ public sealed class FunctionsHardeningTests
             ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }
 
+    [Fact]
+    public async Task Escaped_lone_surrogates_and_exact_limit_bom_key_files_are_handled_safely()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+
+        // 1. ReplayDeadLettersAsync rejects escaped lone surrogates in keys or values with 400 (never 500).
+        using Harness harness = new(
+            durableQueue: new NoOpDurableBroker(),
+            operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+        foreach (string badJson in new[]
+        {
+            """{"reason":"\uD800","maxCount":5}""",
+            """{"\uD800":1,"maxCount":5}"""
+        })
+        {
+            using MemoryStream body = new(Encoding.UTF8.GetBytes(badJson));
+            CollectorResponse response = await harness.Collector.ReplayDeadLettersAsync(
+                new IngestRequest(null, "application/json", body.Length, body),
+                ct);
+            Assert.Equal(400, response.StatusCode);
+        }
+
+        // 2. ServiceBusEnvelopeCodec returns false / null cleanly on escaped lone surrogates.
+        Assert.False(ServiceBusEnvelopeCodec.TryDecode(
+            BinaryData.FromString("""{"eventId":"\uD800","fingerprint":"fp","payload":"{}"}"""),
+            ServiceBusEnvelopeCodec.StandardMaxBodyBytes,
+            out _));
+        Assert.False(ServiceBusEnvelopeCodec.TryDecode(
+            BinaryData.FromString("""{"\uD800":"x","eventId":"e","fingerprint":"fp","payload":"{}"}"""),
+            ServiceBusEnvelopeCodec.StandardMaxBodyBytes,
+            out _));
+        Assert.Null(ServiceBusEnvelopeCodec.ExtractEventType("""{"eventType":"\uD800"}"""));
+
+        // 3. TableEventIdentityStore maps escaped lone surrogate lookup bodies to EventIdentityStoreUnavailableException.
+        using HttpClient surrogateTableClient = new(new SurrogateConflictTableHandler());
+        using TableEventIdentityStore store = new(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            surrogateTableClient);
+        await Assert.ThrowsAsync<EventIdentityStoreUnavailableException>(() =>
+            store.CheckAndRecordAsync("evt-surrogate-1", "fp-1", "sha256:same", DateTimeOffset.UtcNow, ct));
+
+        // 4. LoadIdentityHashKey accepts an exact 4096-byte payload with a 3-byte UTF-8 BOM and rejects 4097 bytes.
+        byte[] rawKey = Enumerable.Range(0, 32).Select(index => (byte)(index + 1)).ToArray();
+        string base64 = Convert.ToBase64String(rawKey);
+        string paddedBase64 = base64 + new string(' ', 4096 - base64.Length);
+        Assert.Equal(4096, Encoding.ASCII.GetByteCount(paddedBase64));
+
+        string exactBomPath = Path.Combine(directory.Path, "exact-bom.key");
+        File.WriteAllBytes(exactBomPath, [0xEF, 0xBB, 0xBF, .. Encoding.ASCII.GetBytes(paddedBase64)]);
+        byte[]? loaded = FunctionCollectorServices.LoadIdentityHashKey(exactBomPath);
+        Assert.NotNull(loaded);
+        Assert.Equal(rawKey, loaded);
+
+        string overLimitNoBomPath = Path.Combine(directory.Path, "over-limit.key");
+        File.WriteAllBytes(overLimitNoBomPath, Encoding.ASCII.GetBytes(paddedBase64 + " "));
+        Assert.Throws<InvalidOperationException>(() => FunctionCollectorServices.LoadIdentityHashKey(overLimitNoBomPath));
+    }
+
+    private sealed class SurrogateConflictTableHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
+                {
+                    Content = new StringContent("""{"odata.error":{"code":"EntityAlreadyExists"}}""", Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"Fingerprint":"\uD800","ContentHash":"sha256:same","Enqueued":true}""", Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
     private sealed class BomConflictTableHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

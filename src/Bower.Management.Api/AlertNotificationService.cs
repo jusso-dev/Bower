@@ -135,7 +135,8 @@ public sealed class AlertNotificationOptions
 
     private static string ReadBoundedSecretFile(string path, string settingName)
     {
-        byte[] buffer = new byte[MaximumSecretFileBytes + 1];
+        const int maximumRawBytes = MaximumSecretFileBytes + 3;
+        byte[] buffer = new byte[maximumRawBytes + 1];
         try
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -151,12 +152,17 @@ public sealed class AlertNotificationOptions
                 total += read;
             }
 
-            if (total > MaximumSecretFileBytes)
+            if (total > maximumRawBytes)
             {
                 throw new InvalidOperationException($"{settingName} exceeds {MaximumSecretFileBytes} bytes.");
             }
 
             int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            if (total - offset > MaximumSecretFileBytes)
+            {
+                throw new InvalidOperationException($"{settingName} exceeds {MaximumSecretFileBytes} bytes.");
+            }
+
             string value = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
                 .GetString(buffer, offset, total - offset)
                 .Trim();

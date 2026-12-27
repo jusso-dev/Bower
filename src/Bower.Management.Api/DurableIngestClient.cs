@@ -223,7 +223,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
 
                 snapshot = JsonSerializer.Deserialize(json.Span, ManagementJsonContext.Default.FunctionDeadLetterWireSnapshot);
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
                 throw new DurableIngestUnavailableException("Dead-letter response was malformed.");
             }
@@ -314,7 +314,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
 
                 result = JsonSerializer.Deserialize(json.Span, ManagementJsonContext.Default.FunctionDeadLetterWireReplayResult);
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
                 throw new DurableIngestUnavailableException("Dead-letter replay response was malformed.");
             }

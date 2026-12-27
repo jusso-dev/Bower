@@ -195,7 +195,7 @@ public static class CollectorEnrolment
             expiresText = Text(root, "expiresAt");
             nonce = Text(root, "nonce");
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return CredentialRefusals.Malformed;
         }

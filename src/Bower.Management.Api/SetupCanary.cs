@@ -108,6 +108,57 @@ public sealed record SetupCanaryOptions
         };
     }
 
+    public static async Task<string> ReadBoundedFileAsync(string path, int maximumBytes, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
+        await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        int maximumRawBytes = maximumBytes + 3;
+        if (stream.CanSeek && stream.Length > maximumRawBytes)
+        {
+            throw new InvalidDataException("File is larger than allowed.");
+        }
+
+        byte[] buffer = new byte[maximumRawBytes + 1];
+        try
+        {
+            int read = 0;
+            int count;
+            while ((count = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken)) > 0)
+            {
+                read += count;
+                if (read > maximumRawBytes)
+                {
+                    throw new InvalidDataException("File is larger than allowed.");
+                }
+            }
+
+            int offset = read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            if (read - offset > maximumBytes)
+            {
+                throw new InvalidDataException("File is larger than allowed.");
+            }
+
+            string text;
+            try
+            {
+                text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
+                    .GetString(buffer, offset, read - offset)
+                    .Trim();
+            }
+            catch (DecoderFallbackException exception)
+            {
+                throw new InvalidDataException("File is not valid UTF-8.", exception);
+            }
+
+            return text.Length == 0 ? throw new InvalidDataException("File is empty.") : text;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+        }
+    }
+
     private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
@@ -435,48 +486,8 @@ internal sealed partial class SetupCanaryService(
             _ => SetupOutcomes.CanaryError
         };
 
-    private static async Task<string> ReadBoundedAsync(string path, int maximumBytes, CancellationToken cancellationToken)
-    {
-        await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.CanSeek && stream.Length > maximumBytes)
-        {
-            throw new InvalidDataException("File is larger than allowed.");
-        }
-
-        byte[] buffer = new byte[maximumBytes + 1];
-        try
-        {
-            int read = 0;
-            int count;
-            while ((count = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken)) > 0)
-            {
-                read += count;
-                if (read > maximumBytes)
-                {
-                    throw new InvalidDataException("File is larger than allowed.");
-                }
-            }
-
-            int offset = read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
-            string text;
-            try
-            {
-                text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
-                    .GetString(buffer, offset, read - offset)
-                    .Trim();
-            }
-            catch (DecoderFallbackException exception)
-            {
-                throw new InvalidDataException("File is not valid UTF-8.", exception);
-            }
-
-            return text.Length == 0 ? throw new InvalidDataException("File is empty.") : text;
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(buffer);
-        }
-    }
+    private static Task<string> ReadBoundedAsync(string path, int maximumBytes, CancellationToken cancellationToken) =>
+        SetupCanaryOptions.ReadBoundedFileAsync(path, maximumBytes, cancellationToken);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Setup canary run {RunId} failed with {ExceptionType}.")]
     private static partial void LogRunFailed(ILogger logger, string runId, string exceptionType);
@@ -516,8 +527,17 @@ internal sealed partial class SetupCanaryService(
             return (status, body);
         }
 
-        private static string? SentId(string json, string property) =>
-            JsonNode.Parse(json)?[property] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+        private static string? SentId(string json, string property)
+        {
+            try
+            {
+                return JsonNode.Parse(json)?[property] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+            }
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+            {
+                return null;
+            }
+        }
 
         public async Task<QueryRows> QueryAsync(string workspaceId, string kql, TimeSpan timespan, CancellationToken cancellationToken)
         {

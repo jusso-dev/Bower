@@ -110,10 +110,11 @@ public static class FunctionCollectorServices
         }
 
         byte[]? bytes;
+        const int maximumRawBytes = MaximumKeyFileBytes + 3;
         try
         {
             using FileStream stream = new(keyFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            bytes = HttpGuardHelpers.ReadBoundedAsync(stream, MaximumKeyFileBytes, CancellationToken.None).GetAwaiter().GetResult();
+            bytes = HttpGuardHelpers.ReadBoundedAsync(stream, maximumRawBytes, CancellationToken.None).GetAwaiter().GetResult();
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -137,6 +138,12 @@ public static class FunctionCollectorServices
             if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
             {
                 span = span[3..];
+            }
+
+            if (span.Length > MaximumKeyFileBytes)
+            {
+                throw new InvalidOperationException(
+                    $"BOWER_IDENTITY_HASH_KEY_FILE exceeds the {MaximumKeyFileBytes}-byte limit.");
             }
 
             raw = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)

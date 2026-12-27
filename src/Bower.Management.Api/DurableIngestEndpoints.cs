@@ -219,7 +219,7 @@ internal static partial class DurableIngestEndpoints
                 return TruncateSurrogateSafe(safe, MaximumJustificationLength);
             }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             // Fall closed to redacted placeholder if the redacted envelope cannot be parsed.
         }

@@ -617,7 +617,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
 
                 existing = JsonSerializer.Deserialize(payload.Span, FunctionJsonContext.Default.TableIdentityEntity);
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
                 throw new EventIdentityStoreUnavailableException("Identity table record was malformed.");
             }

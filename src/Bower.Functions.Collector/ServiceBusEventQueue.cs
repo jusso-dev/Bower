@@ -254,7 +254,7 @@ public static class ServiceBusEnvelopeCodec
             envelope = parsed;
             return true;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return false;
         }
@@ -273,7 +273,7 @@ public static class ServiceBusEnvelopeCodec
                 return value is { Length: > 0 and <= 128 } ? value : null;
             }
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             // Ignore; eventType is optional diagnostic metadata only.
         }

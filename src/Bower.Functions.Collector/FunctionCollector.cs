@@ -238,7 +238,7 @@ public sealed partial class FunctionCollector(
             replayRequest = JsonSerializer.Deserialize(
                 replayJson, FunctionJsonContext.Default.DurableDeadLetterReplayRequest);
         }
-        catch (Exception exception) when (exception is JsonException or DecoderFallbackException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or DecoderFallbackException or ArgumentException or InvalidOperationException)
         {
             return Error(400, "Replay request body must be a valid JSON object.");
         }
@@ -346,7 +346,7 @@ public sealed partial class FunctionCollector(
 
             candidateJson = document.RootElement.GetRawText();
         }
-        catch (Exception exception) when (exception is JsonException or DecoderFallbackException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or DecoderFallbackException or ArgumentException or InvalidOperationException)
         {
             return Error(400, "Request body must be one JSON event object.");
         }
@@ -668,7 +668,7 @@ public sealed partial class FunctionCollector(
 
             return EventIdentity.CreateRotationSafe(envelope, rawSourceHostname, comparisonKey);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return item.Fingerprint;
         }
@@ -702,7 +702,7 @@ public sealed partial class FunctionCollector(
                 }
             }
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             // Malformed input is rejected before reaching durable enqueue.
         }
