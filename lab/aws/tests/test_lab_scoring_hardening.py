@@ -86,6 +86,45 @@ class LabScoringHardeningTests(unittest.TestCase):
         self.assertEqual([], summary["rows"])
         self.assertFalse(summary["passed"])
 
+    def test_syslog_report_rejects_boolean_zero_counts_and_handles_utf8_bom(self):
+        mod = load_module("lab_syslog_report", "syslog-report.py")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            payload = {
+                "measurements": {
+                    "c1-steady": {
+                        "listeners": {
+                            "a13": {
+                                "expected": 10,
+                                "accepted": 10,
+                                "missing": False,
+                                "malformedKeys": 0,
+                                "missingSample": [],
+                            }
+                        }
+                    }
+                }
+            }
+            (root / "bools.json").write_bytes(b"\xef\xbb\xbf" + json.dumps(payload).encode("utf-8"))
+            rows = mod.summarise(root / "bools.json")
+        self.assertEqual(1, len(rows))
+        self.assertFalse(rows[0]["passed"])
+
+    def test_verify_consistency_requires_exact_boolean_integrity(self):
+        verify_mod = load_module(
+            "lab_verify_hardening",
+            "verify.py",
+            {
+                "BOWER_LAB_RUN": "test-run",
+                "BOWER_LAB_HOST": "Collector",
+                "AWS_DEFAULT_REGION": "ap-southeast-2",
+                "BOWER_LAB_BUCKET": "test-bucket",
+            },
+        )
+        rows = [{"missing": 0, "duplicates": 0, "deniedInOutput": 0}]
+        self.assertFalse(verify_mod.consistency_passed(rows, {"e1": 1}, "ok", {}))
+        self.assertTrue(verify_mod.consistency_passed(rows, {"e1": 1}, True, {}))
+
 
 if __name__ == "__main__":
     unittest.main()

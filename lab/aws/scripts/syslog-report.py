@@ -15,8 +15,12 @@ LISTENERS = {"a13": "TLS 1.3", "a12": "TLS 1.2 pinned", "b13i": "TLS 1.3, idle 3
              "b13n": "TLS 1.3, idle 0", "b12i": "TLS 1.2 pinned, idle 3600 s"}
 
 
+def _exact_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def summarise(path):
-    record = json.loads(path.read_text(encoding="utf-8"))
+    record = json.loads(path.read_text(encoding="utf-8-sig"))
     invalid = record.get("invalid")
     rows = []
     for key, measurement in sorted(record.get("measurements", {}).items()):
@@ -35,7 +39,9 @@ def summarise(path):
                          "expected": value["expected"], "accepted": value["accepted"], "missing": missing,
                          "malformedKeys": malformed, "duplicatesSinceStart": duplicates,
                          "missingSample": value["missingSample"][:5], "invalid": invalid,
-                         "passed": not invalid and missing == 0 and malformed == 0})
+                         "passed": (not invalid
+                                    and _exact_int(missing) and missing == 0
+                                    and _exact_int(malformed) and malformed == 0)})
     return rows
 
 

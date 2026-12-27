@@ -12,7 +12,7 @@ def _finite_non_negative(value):
 
 
 def build(root,state,manifest,thresholds):
-    read=lambda path:json.loads((root/path).read_text())
+    read=lambda path:json.loads((root/path).read_text(encoding='utf-8-sig'))
     final=read('verification/final-drained-verification.json')
     baseline=read('verification/baseline-drained-verification.json')
     timed=read('verification/final-verification.json')
@@ -112,7 +112,7 @@ def markdown_lines(report):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--input',type=Path,required=True);p.add_argument('--state',type=Path,required=True);p.add_argument('--manifest',type=Path,required=True);p.add_argument('--thresholds',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args()
-    report=build(a.input,json.loads(a.state.read_text()),json.loads(a.manifest.read_text()),json.loads(a.thresholds.read_text()))
+    report=build(a.input,json.loads(a.state.read_text(encoding='utf-8-sig')),json.loads(a.manifest.read_text(encoding='utf-8-sig')),json.loads(a.thresholds.read_text(encoding='utf-8-sig')))
     report['thresholdsSha256']=hashlib.sha256(a.thresholds.read_bytes()).hexdigest()
     a.output.mkdir(parents=True,exist_ok=True);target=a.output/'report.json';target.write_text(json.dumps(report,indent=2)+'\n')
     lines=markdown_lines(report)

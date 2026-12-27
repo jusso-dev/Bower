@@ -29,42 +29,54 @@ def _exact_int(value):
 
 
 def phase_checks(phases, windows=False):
-    if len(phases) != len(PHASES):
+    if not isinstance(phases, list) or len(phases) != len(PHASES):
         return False
     for phase, (name, rate, seconds) in zip(phases, PHASES):
+        if not isinstance(phase, dict):
+            return False
         count = phase.get('completed' if windows else 'sent')
+        declared_rate = phase.get('targetRate' if windows else 'rate')
         duration = phase.get('seconds', 0)
         actual_rate = phase.get('actualRate', 0)
         if (phase.get('name') != name or not _exact_int(count) or count != rate * seconds
-                or phase.get('targetRate' if windows else 'rate') != rate
+                or not _exact_int(declared_rate) or declared_rate != rate
                 or not _finite_number(duration) or duration < seconds
                 or not _finite_number(actual_rate) or not rate * .99 <= actual_rate <= rate * 1.01):
             return False
-        if windows and (not phase.get('allCallsCompleted')
-                        or phase.get('attempted') != count
+        if windows and (phase.get('allCallsCompleted') is not True
+                        or not _exact_int(phase.get('attempted')) or phase.get('attempted') != count
+                        or not _exact_int(phase.get('unexpectedSuccessfulLogons'))
                         or phase.get('unexpectedSuccessfulLogons') != 0
                         or phase.get('ldapResultCodes') != {'49': count}):
             return False
     return True
 
 
+def _valid_sha256_hex(value):
+    return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) is not None
+
+
 def destination_matches(group, count, digest):
-    return (count > 0 and isinstance(digest, str) and len(digest) == 64
-            and group.get('distinctIds') == count and group.get('rows') == count
+    return (isinstance(group, dict) and _exact_int(count) and count > 0 and _valid_sha256_hex(digest)
+            and _exact_int(group.get('distinctIds')) and group.get('distinctIds') == count
+            and _exact_int(group.get('rows')) and group.get('rows') == count
             and group.get('identitySetSha256') == digest
-            and group.get('duplicateRows') == 0 and group.get('rawPrivacyMatches') == 0)
+            and _exact_int(group.get('duplicateRows')) and group.get('duplicateRows') == 0
+            and _exact_int(group.get('rawPrivacyMatches')) and group.get('rawPrivacyMatches') == 0)
 
 
 def distinct_destination_matches(group, count, digest):
     """Supplemental at-least-once proof; never overrides the strict verdict."""
+    if not isinstance(group, dict):
+        return False
     rows = group.get('rows')
     duplicates = group.get('duplicateRows')
-    return (count > 0 and isinstance(digest, str) and len(digest) == 64
-            and group.get('distinctIds') == count
+    return (_exact_int(count) and count > 0 and _valid_sha256_hex(digest)
+            and _exact_int(group.get('distinctIds')) and group.get('distinctIds') == count
             and group.get('identitySetSha256') == digest
             and _exact_int(rows) and _exact_int(duplicates)
             and rows >= count and duplicates == rows - count
-            and group.get('rawPrivacyMatches') == 0)
+            and _exact_int(group.get('rawPrivacyMatches')) and group.get('rawPrivacyMatches') == 0)
 
 
 def same_window(*values):
@@ -101,33 +113,40 @@ def policy_hashes_match(expected, *observed):
 def assess(linux, generator, monitor, source, wec, destination, policies):
     """Require the whole declared envelope and independent destination identities."""
     linux_total = linux.get('finalAccepted', 0)
+    linux_initial = linux.get('initialAccepted', 0)
     windows_group = destination.get('windowsCampaign', {})
     linux_group = destination.get('groups', {}).get('network_connection_denied', {})
+    linux_campaign = destination.get('linuxCampaign', {})
     checks = {
         'linuxPhases': phase_checks(linux.get('phases', [])),
-        'linuxNativePopulation': linux.get('generated') == EXPECTED == linux.get('nativePackets')
-            and linux_total - linux.get('initialAccepted', 0) == EXPECTED,
+        'linuxNativePopulation': _exact_int(linux.get('generated')) and _exact_int(linux.get('nativePackets'))
+            and linux.get('generated') == EXPECTED == linux.get('nativePackets')
+            and _exact_int(linux_total) and _exact_int(linux_initial)
+            and linux_total - linux_initial == EXPECTED,
         'linuxHostChecks': host_checks(linux, LINUX_CHECKS,
             (linux.get('drain') or {}).get('secondsAfterRestore'))
+            and _exact_int(linux_total) and _exact_int(linux.get('finalDelivered'))
             and linux.get('finalDelivered') == linux_total,
         'linuxDestination': destination_matches(linux_group, linux_total, linux.get('identitySetSha256')),
         'linuxPolicyProvenance': policy_hashes_match(policies.get('linux'),
-            linux_group.get('policyHashes'), destination.get('linuxCampaign', {}).get('policyHashes')),
+            linux_group.get('policyHashes'), linux_campaign.get('policyHashes')),
         'linuxCampaignWindow': same_window(destination.get('linuxSince'), linux.get('startedAt'))
-            and destination.get('linuxCampaign', {}).get('rows') == EXPECTED
-            and destination.get('linuxCampaign', {}).get('distinctIds') == EXPECTED
-            and destination.get('linuxCampaign', {}).get('rawPrivacyMatches') == 0,
+            and _exact_int(linux_campaign.get('rows')) and linux_campaign.get('rows') == EXPECTED
+            and _exact_int(linux_campaign.get('distinctIds')) and linux_campaign.get('distinctIds') == EXPECTED
+            and _exact_int(linux_campaign.get('rawPrivacyMatches')) and linux_campaign.get('rawPrivacyMatches') == 0,
         'windowsPhases': phase_checks(generator.get('phases', []), windows=True),
         'windowsHostChecks': host_checks(monitor, WINDOWS_CHECKS, monitor.get('drainSeconds')),
-        'windowsNativePopulation': source.get('selectedNativeRecords') == EXPECTED
-            and wec.get('selectedNativeRecords') == EXPECTED
-            and source.get('distinctNativeIds') == EXPECTED
-            and wec.get('distinctNativeIds') == EXPECTED,
-        'windowsSourceToWec': source.get('rawNativeIdentitySetSha256') is not None
+        'windowsNativePopulation': _exact_int(source.get('selectedNativeRecords')) and source.get('selectedNativeRecords') == EXPECTED
+            and _exact_int(wec.get('selectedNativeRecords')) and wec.get('selectedNativeRecords') == EXPECTED
+            and _exact_int(source.get('distinctNativeIds')) and source.get('distinctNativeIds') == EXPECTED
+            and _exact_int(wec.get('distinctNativeIds')) and wec.get('distinctNativeIds') == EXPECTED,
+        'windowsSourceToWec': _valid_sha256_hex(source.get('rawNativeIdentitySetSha256'))
             and source.get('rawNativeIdentitySetSha256') == wec.get('rawNativeIdentitySetSha256')
+            and _valid_sha256_hex(source.get('nativeIdentitySetSha256'))
             and source.get('nativeIdentitySetSha256') == wec.get('nativeIdentitySetSha256')
             and source.get('noIdentityCollisions') is True and wec.get('noIdentityCollisions') is True,
         'windowsQueue': wec.get('nativeAndQueueMatch') is True
+            and _exact_int(wec.get('queueRows')) and _exact_int(wec.get('deliveredRows'))
             and wec.get('queueRows') == EXPECTED == wec.get('deliveredRows')
             and wec.get('sqliteIntegrity') is True,
         'windowsPrivacy': all(wec.get(key) is True for key in
@@ -135,17 +154,21 @@ def assess(linux, generator, monitor, source, wec, destination, policies):
         'windowsDestination': destination_matches(windows_group, EXPECTED, wec.get('queueIdentitySetSha256')),
         'windowsPolicyProvenance': policy_hashes_match(policies.get('windows'),
             wec.get('policyHashes'), windows_group.get('policyHashes')),
-        'independentQuery': destination.get('queryStatus') == 200
+        'independentQuery': _exact_int(destination.get('queryStatus')) and destination.get('queryStatus') == 200
             and destination.get('queryRole') == 'verifier'
             and destination.get('partialError') is False,
         'sameWindowsWindow': same_window(source.get('since'), wec.get('since'),
             destination.get('windowsSince'), generator.get('startedAt'), monitor.get('startedAt')),
-        'sameRun': bool(generator.get('runId'))
+        'sameRun': isinstance(generator.get('runId'), str) and bool(generator.get('runId'))
             and generator.get('runId') == monitor.get('runId') == linux.get('runId'),
-        'resourceMeasurements': all(bool(report.get('samples'))
-            and report.get('peakCollectorResidentBytes', 0) > 0
-            and report.get('minimumFreeDiskBytes', 0) >= 512 * 1024 * 1024
-            and report.get('maximumDbWalBytes', 0) > 0 for report in [linux, monitor]),
+        'resourceMeasurements': all(
+            isinstance(report.get('samples'), list) and bool(report.get('samples'))
+            and _finite_number(report.get('peakCollectorResidentBytes'))
+            and report['peakCollectorResidentBytes'] > 0
+            and _finite_number(report.get('minimumFreeDiskBytes'))
+            and report['minimumFreeDiskBytes'] >= 512 * 1024 * 1024
+            and _finite_number(report.get('maximumDbWalBytes'))
+            and report['maximumDbWalBytes'] > 0 for report in [linux, monitor]),
     }
     return {'profile': 'wec-firewall-sentinel-pilot-v1', 'expectedEventsPerCollector': EXPECTED,
             'checks': checks, 'passed': all(checks.values()),
@@ -166,7 +189,7 @@ def main():
     for name in ['linux', 'generator', 'monitor', 'source', 'wec', 'destination', 'policies']:
         parser.add_argument('--' + name, required=True, type=Path)
     args = parser.parse_args()
-    report = assess(**{name: json.loads(path.read_text()) for name, path in vars(args).items()})
+    report = assess(**{name: json.loads(path.read_text(encoding='utf-8-sig')) for name, path in vars(args).items()})
     print(json.dumps(report, indent=2))
     return 0 if report['passed'] else 1
 

@@ -29,7 +29,7 @@ def read_json(path, maximum=MAX_BYTES):
         content = stream.read(maximum + 1)
     if len(content) > maximum:
         raise ValueError('Oversized evidence input')
-    return json.loads(content)
+    return json.loads(content.decode('utf-8-sig'))
 
 
 def stamp(value):
@@ -63,7 +63,8 @@ def expected(plan):
             or not re.fullmatch(r'[ab]-[a-z0-9-]+', plan.get('scenario', ''))):
         raise ValueError('Invalid plan ownership or scope')
     start, end = plan['startEpoch'], plan['collectNotBeforeEpoch']
-    if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in (start, end)) or not 0 < end - start <= 14400:
+    if (not all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in (start, end))
+            or not 0 < end - start <= 14400):
         raise ValueError('Invalid scenario window')
     ids = set()
     for block in plan['expectedBlocks']:
@@ -92,15 +93,18 @@ def native_summary(plan, reports):
             if report.get(key) != generation[key]:
                 raise ValueError('Native generation scope mismatch')
         count = generation['count']
-        if (report.get('generator') != 'nft' or report.get('sent') != count
-                or report.get('nativeCounterDelta', {}).get('A') != count
-                or report.get('nativeCounterDelta', {}).get('B') != 0):
+        delta_a = report.get('nativeCounterDelta', {}).get('A')
+        delta_b = report.get('nativeCounterDelta', {}).get('B')
+        if (report.get('generator') != 'nft'
+                or type(report.get('sent')) is not int or report.get('sent') != count
+                or type(delta_a) is not int or delta_a != count
+                or type(delta_b) is not int or delta_b != 0):
             raise ValueError('Native counter reconciliation failed')
         began, ended = stamp(report['startedAt']), stamp(report['endedAt'])
         rate = report['actualRate']
         if (abs(began - generation['startEpoch']) > 5 or ended <= began
                 or began < plan['startEpoch'] - 2 or ended > plan['collectNotBeforeEpoch']
-                or not isinstance(rate, (int, float)) or not math.isfinite(rate)
+                or not isinstance(rate, (int, float)) or isinstance(rate, bool) or not math.isfinite(rate)
                 or not .95 * generation['rate'] <= rate <= 1.05 * generation['rate']
                 or abs(count / (ended - began) - rate) > max(1, rate * .05)):
             raise ValueError('Native generation timing or traffic rate failed')

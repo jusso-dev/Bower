@@ -360,3 +360,15 @@ class ScenarioNameTests(unittest.TestCase):
         for name in ('a-Outage', 'c-steady', 'a_steady', 'a-steady;x'):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 query.expected(dict(base, scenario=name))
+
+    def test_expected_and_native_reject_booleans_and_read_json_strips_bom(self):
+        base = {'schemaVersion': 1, 'runId': 'bower-fw-20330518-000000', 'collectorId': 'bower-fw-20330518-000000-linux',
+                'scenario': 'a-steady', 'listener': 'a13', 'startEpoch': False, 'collectNotBeforeEpoch': True,
+                'expectedBlocks': ['nft:A:0:1']}
+        with self.assertRaises(ValueError):
+            query.expected(base)
+
+        with tempfile.TemporaryDirectory() as folder:
+            bom_path = Path(folder) / 'bom.json'
+            bom_path.write_bytes(b'\xef\xbb\xbf{"ok": true}')
+            self.assertEqual({'ok': True}, query.read_json(bom_path))

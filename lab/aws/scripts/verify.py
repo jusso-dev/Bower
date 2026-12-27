@@ -25,7 +25,7 @@ def get_json(key):
     p=ROOT/'receipts'/Path(key).name
     p.parent.mkdir(exist_ok=True)
     subprocess.run(['aws','--region',REGION,'s3','cp','s3://'+BUCKET+'/'+key,str(p),'--only-show-errors'],capture_output=True,check=True)
-    return json.loads(p.read_text())
+    return json.loads(p.read_text(encoding='utf-8-sig'))
 
 def snapshot():
     events=Counter(); correlations=Counter(); positive=0; negative=0; detectors=Counter(); latencies=[]; leaks=Counter()
@@ -84,7 +84,7 @@ def crash_deadline(receipts):
     return max(receipt['recoveryDeadlineUnix'] for receipt in crashes.values())
 
 def consistency_passed(rows,events,integrity,*leak_counts):
-    return bool(rows) and integrity and not any(r["missing"] or r["duplicates"] or r["deniedInOutput"] for r in rows) and not any(v>1 for v in events.values()) and not any(any(counts.values()) for counts in leak_counts)
+    return bool(rows) and integrity is True and not any(r["missing"] or r["duplicates"] or r["deniedInOutput"] for r in rows) and not any(v>1 for v in events.values()) and not any(any(counts.values()) for counts in leak_counts)
 
 def validate_receipts(receipts):
     required={'Collector','Linux1','Linux2','Wec','Windows1','Windows2'}

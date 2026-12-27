@@ -148,3 +148,29 @@ class PilotAssessmentTests(unittest.TestCase):
         group['rows'] = True
         group['duplicateRows'] = False
         self.assertFalse(assessment.distinct_destination_matches(group, 1, 'a' * 64))
+
+        # Booleans, NaN/Inf, None, and non-hex digests fail closed in strict destination & resource checks.
+        for field in ('duplicateRows', 'rawPrivacyMatches'):
+            with self.subTest(strict_bool_field=field):
+                bad_group = copy.deepcopy(self.reports()['destination']['windowsCampaign'])
+                bad_group[field] = False
+                self.assertFalse(assessment.destination_matches(bad_group, 59400, 'a' * 64))
+        self.assertFalse(assessment.destination_matches(
+            self.reports()['destination']['windowsCampaign'], 59400, 'z' * 64))
+
+        for metric in ('peakCollectorResidentBytes', 'minimumFreeDiskBytes', 'maximumDbWalBytes'):
+            for bad_val in (True, None, float('nan'), float('inf')):
+                with self.subTest(metric=metric, bad_val=bad_val):
+                    data = copy.deepcopy(self.reports())
+                    data['linux'][metric] = bad_val
+                    result = assessment.assess(**data)
+                    self.assertFalse(result['checks']['resourceMeasurements'])
+                    self.assertFalse(result['passed'])
+
+        non_list_samples = copy.deepcopy(self.reports())
+        non_list_samples['linux']['samples'] = 'not-a-list'
+        self.assertFalse(assessment.assess(**non_list_samples)['checks']['resourceMeasurements'])
+
+        non_int_linux = copy.deepcopy(self.reports())
+        non_int_linux['linux']['finalAccepted'] = None
+        self.assertFalse(assessment.assess(**non_int_linux)['checks']['linuxNativePopulation'])

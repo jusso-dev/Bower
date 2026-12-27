@@ -44,6 +44,25 @@ class RelpEvidenceTests(unittest.TestCase):
             manifest = json.loads((public / "public-manifest.json").read_text())
             self.assertIn("scenarios/a-steady-attempt1/plan.json", manifest)
 
+    def test_outcome_fails_closed_when_identity_not_true_or_duplicate_counts_missing_or_invalid(self):
+        self.assertTrue(module.outcome({"identityComplete": "false", "sentinel": {"duplicateRows": 0}}).startswith("**FAIL**"))
+        self.assertTrue(module.outcome({"identityComplete": True, "sentinel": {}}).startswith("**FAIL**"))
+        self.assertTrue(module.outcome({"identityComplete": True, "sentinel": {"duplicateRows": False}}).startswith("**FAIL**"))
+        self.assertTrue(module.outcome({"identityComplete": True, "sentinel": {"duplicateRows": -1}}).startswith("**FAIL**"))
+        self.assertTrue(module.outcome({"identityComplete": True, "dedupProof": {"RawRows": 5, "DistinctIds": 10}}).startswith("**FAIL**"))
+        self.assertTrue(module.outcome({"identityComplete": True, "dedupProof": {"RawRows": True, "DistinctIds": 1}}).startswith("**FAIL**"))
+        self.assertEqual(
+            "PASS (strict: 0 missing, 0 duplicate rows)",
+            module.outcome({"identityComplete": True, "sentinel": {"duplicateRows": 0}}),
+        )
+        self.assertEqual(
+            "PASS: 0 missing; 2 duplicate Sentinel rows, collapse to 10",
+            module.outcome({
+                "identityComplete": True,
+                "dedupProof": {"RawRows": 12, "DistinctIds": 10, "CollapsedRows": 10, "collapses": True},
+            }),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
