@@ -502,9 +502,22 @@ public sealed record CollectorSettings
             throw new InvalidOperationException("BOWER_ENVIRONMENT must be non-empty and must not contain control characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(StreamName) || StreamName.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(StreamName) || StreamName.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
         {
-            throw new InvalidOperationException("BOWER_STREAM_NAME must be non-empty and must not contain control characters.");
+            throw new InvalidOperationException("BOWER_STREAM_NAME must be non-empty and must not contain whitespace or control characters.");
+        }
+
+        if (DcrImmutableId is not null && DcrImmutableId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+        {
+            throw new InvalidOperationException("BOWER_DCR_ID must not contain whitespace or control characters.");
+        }
+
+        if (string.IsNullOrWhiteSpace(PrivacyHmacKeyId)
+            || PrivacyHmacKeyId.Length > 128
+            || PrivacyHmacKeyId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ':'))
+        {
+            throw new InvalidOperationException(
+                "BOWER_PRIVACY_HMAC_KEY_ID must be 1-128 characters without colons, whitespace or control characters.");
         }
 
         if (!Enum.IsDefined(AzureCredential))

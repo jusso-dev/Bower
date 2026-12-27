@@ -299,9 +299,9 @@ public sealed record FunctionSettings
 
         if (string.IsNullOrWhiteSpace(PolicySources.PrivacyHmacKeyId)
             || PolicySources.PrivacyHmacKeyId.Length > 128
-            || PolicySources.PrivacyHmacKeyId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+            || PolicySources.PrivacyHmacKeyId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ':'))
         {
-            throw new InvalidOperationException("BOWER_PRIVACY_HMAC_KEY_ID must be 1-128 non-whitespace, non-control characters.");
+            throw new InvalidOperationException("BOWER_PRIVACY_HMAC_KEY_ID must be 1-128 characters without colons, whitespace or control characters.");
         }
 
         if (OperatorAudience is not null && (string.IsNullOrWhiteSpace(OperatorAudience) || OperatorAudience.Length > 256

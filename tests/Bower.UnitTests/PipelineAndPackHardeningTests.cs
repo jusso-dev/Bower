@@ -150,10 +150,11 @@ public sealed class PipelineAndPackHardeningTests
             Assert.Throws<InvalidDataException>(() => PackTester.Run(pack, PrivacyPolicy.CreateDefault()));
         }
 
-        // Deeply nested JSON beyond MaxDepth=64 fails with JsonException cleanly.
+        // Deeply nested JSON beyond MaxDepth=64 fails with InvalidDataException wrapping JsonException.
         string deep = new string('[', 80) + new string(']', 80);
         LoadedPack deepPack = new(manifest, "test-key", [], null, [], [], [$$"""{"name":"deep","expect":"accept","event":{{deep}}}"""], null);
-        Assert.ThrowsAny<JsonException>(() => PackTester.Run(deepPack, PrivacyPolicy.CreateDefault()));
+        InvalidDataException deepError = Assert.Throws<InvalidDataException>(() => PackTester.Run(deepPack, PrivacyPolicy.CreateDefault()));
+        Assert.IsAssignableFrom<JsonException>(deepError.InnerException);
     }
 
     [Fact]
@@ -458,6 +459,54 @@ public sealed class PipelineAndPackHardeningTests
         Assert.Contains(result.Issues, issue => issue.Code == "pipeline-tags");
         Assert.Contains(result.Issues, issue => issue.Code == "config-key-empty");
         Assert.Contains(result.Issues, issue => issue.Code == "config-invalid-value");
+
+        // Bounds on pipeline Name/Version/Description, node Id/Type, and additional secret prefixes.
+        TelemetryPipeline bounded = new(
+            "bounded",
+            new string('n', 257),
+            new string('v', 65),
+            "bad\0desc",
+            [
+                new PipelineNode(new string('i', 129), PipelineNodeKind.Source, "http-collector"),
+                new PipelineNode(
+                    "t",
+                    PipelineNodeKind.Normalise,
+                    new string('t', 129),
+                    new Dictionary<string, string>
+                    {
+                        ["endpoint"] = "SharedAccessSignature sr=example",
+                        ["mirror"] = "glpat-synthetic12345"
+                    }),
+                new PipelineNode("o", PipelineNodeKind.Output, "http")
+            ],
+            [new PipelineEdge("t", "o")]);
+        PipelineValidationResult boundedResult = PipelineValidator.Validate(bounded);
+        Assert.False(boundedResult.IsValid);
+        Assert.Contains(boundedResult.Issues, issue => issue.Code == "pipeline-name");
+        Assert.Contains(boundedResult.Issues, issue => issue.Code == "pipeline-version");
+        Assert.Contains(boundedResult.Issues, issue => issue.Code == "pipeline-description");
+        Assert.Contains(boundedResult.Issues, issue => issue.Code == "node-id");
+        Assert.Contains(boundedResult.Issues, issue => issue.Code == "node-type");
+        Assert.Equal(2, boundedResult.Issues.Count(issue => issue.Code == "secret-in-config"));
+    }
+
+    [Fact]
+    public void CollectorSettings_RejectsColonAndWhitespaceInHmacKeyIdStreamAndDcrId()
+    {
+        Bower.Collector.CollectorSettings baseSettings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = "queue.db",
+            PolicyDirectory = "policies",
+            CollectorId = "test-collector"
+        };
+        baseSettings.Validate();
+
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with { PrivacyHmacKeyId = "k1:bad" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with { PrivacyHmacKeyId = "k1 bad" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with { PrivacyHmacKeyId = new string('k', 129) }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with { StreamName = "Custom-Bower Security" }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with { DcrImmutableId = "dcr-abc 123" }).Validate());
     }
 
     [Fact]

@@ -179,6 +179,8 @@ public sealed class FunctionsHardeningTests
         Assert.Throws<InvalidOperationException>(() => (valid with { OperatorAudience = "op\0bad" }).Validate());
         Assert.Throws<InvalidOperationException>(() =>
             (valid with { PolicySources = valid.PolicySources with { PrivacyHmacKeyId = "k1\nbad" } }).Validate());
+        Assert.Throws<InvalidOperationException>(() =>
+            (valid with { PolicySources = valid.PolicySources with { PrivacyHmacKeyId = "k1:bad" } }).Validate());
 
         using Harness harness = new(
             durableQueue: new NoOpDurableBroker(),
@@ -194,10 +196,12 @@ public sealed class FunctionsHardeningTests
             new IngestRequest(null, "application/json", badReplayBody.Length, badReplayBody), ct);
         Assert.Equal(400, badReplay.StatusCode);
 
-        // Control characters in bearer token fail closed immediately as Invalid.
+        // Control characters and embedded whitespace in bearer token fail closed immediately as Invalid.
         using TestEntra entra = new();
         AuthenticationOutcome badToken = await entra.Authenticator().AuthenticateAsync("Bearer tok\0en", ct);
         Assert.Equal(AuthenticationFailure.Invalid, badToken.Failure);
+        AuthenticationOutcome spacedToken = await entra.Authenticator().AuthenticateAsync("Bearer part1 part2", ct);
+        Assert.Equal(AuthenticationFailure.Invalid, spacedToken.Failure);
 
         // ServiceBus metadata sanitization strips control chars and bounds length.
         Assert.False(ServiceBusEnvelopeCodec.TryDecode(null, 1024, out _));
@@ -270,6 +274,94 @@ public sealed class FunctionsHardeningTests
             "bower-events",
             ServiceBusTier.Standard,
             new StaticCredential()));
+
+        Assert.Throws<ArgumentException>(() => new AzureServiceBusIngestBroker(
+            "bower-test.servicebus.windows.net",
+            "bad/queue",
+            ServiceBusTier.Standard,
+            new StaticCredential()));
+
+        Assert.Throws<ArgumentException>(() => new AzureServiceBusIngestBroker(
+            "bower-test.servicebus.windows.net",
+            "bad..queue",
+            ServiceBusTier.Standard,
+            new StaticCredential()));
+    }
+
+    [Fact]
+    public async Task TableStore_ServiceBusBroker_AndDeadLetterRunner_HardenTokensDisposedStateAndTrimmedReasons()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // Whitespace in Table Storage bearer token fails closed as EventIdentityStoreUnavailableException (never raw FormatException).
+        using HttpClient client = new(new StubTableHandler([]));
+        using TableEventIdentityStore badTokenStore = new(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new LiteralCredential("bad token\r\n"),
+            client);
+        await Assert.ThrowsAsync<EventIdentityStoreUnavailableException>(() =>
+            badTokenStore.CheckAndRecordAsync("evt-1", "fp-1", "sha256:abc", DateTimeOffset.UtcNow, ct));
+
+        // Disposed TableEventIdentityStore fails fast with ObjectDisposedException and allows repeat Dispose.
+        TableEventIdentityStore disposedStore = new(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            client);
+        disposedStore.Dispose();
+        disposedStore.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            disposedStore.CheckAndRecordAsync("evt-1", "fp-1", "sha256:abc", DateTimeOffset.UtcNow, ct));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            disposedStore.MarkEnqueuedAsync("evt-1", DateTimeOffset.UtcNow, ct));
+
+        // Disposed AzureServiceBusIngestBroker fails fast with ObjectDisposedException across operations.
+        AzureServiceBusIngestBroker broker = new(
+            "bower-test.servicebus.windows.net",
+            "bower-events",
+            ServiceBusTier.Standard,
+            new StaticCredential());
+        await broker.DisposeAsync();
+        Bower.Abstractions.QueuedEvent sample = new("evt-1", "fp-1", """{"eventType":"auth.failure"}""", DateTimeOffset.UtcNow);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => broker.EnqueueAsync([sample], ct));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => broker.ScheduleRetryAsync(sample, "m1", DateTimeOffset.UtcNow.AddMinutes(1), 1, ct));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => broker.GetMetricsAsync(ct));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => broker.PeekDeadLettersAsync(10, ct));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => broker.ReplayDeadLettersAsync(new DurableDeadLetterReplayRequest(), "op-1", ct));
+
+        // DeadLetterReplayRunner trims stored dead-letter reasons to match PeekDeadLettersAsync display.
+        bool delivered = false;
+        List<long> completed = [];
+        DurableDeadLetterReplayResult replay = await DeadLetterReplayRunner.ReplayAsync(
+            new DurableDeadLetterReplayRequest(Reason: "payload-invalid-json", MaxCount: 5),
+            receiveBatchAsync: (_, _) =>
+            {
+                if (delivered)
+                {
+                    return Task.FromResult<IReadOnlyList<(long Seq, string? Reason)>>([]);
+                }
+
+                delivered = true;
+                return Task.FromResult<IReadOnlyList<(long Seq, string? Reason)>>([(42L, "  payload-invalid-json \r\n")]);
+            },
+            getSequenceNumber: item => item.Seq,
+            getDeadLetterReason: item => item.Reason,
+            resubmitAsync: (_, _) => Task.CompletedTask,
+            completeAsync: (item, _) => { completed.Add(item.Seq); return Task.CompletedTask; },
+            abandonAsync: (_, _) => Task.CompletedTask,
+            ct);
+        Assert.Equal(1, replay.Replayed);
+        Assert.Equal([42L], completed);
+    }
+
+    private sealed class LiteralCredential(string token) : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new(token, DateTimeOffset.UtcNow.AddMinutes(5));
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }
 
     private sealed class NoOpDurableBroker : IDurableIngestBroker

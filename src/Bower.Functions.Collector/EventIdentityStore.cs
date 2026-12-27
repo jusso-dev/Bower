@@ -216,6 +216,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
     private readonly HttpClient httpClient;
     private readonly TimeSpan operationTimeout;
     private readonly bool ownsClient;
+    private int disposed;
 
     public TableEventIdentityStore(
         Uri tableEndpoint,
@@ -290,6 +291,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         string? exactFingerprint = null,
         string? exactContentHash = null)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
         ArgumentException.ThrowIfNullOrWhiteSpace(fingerprint);
         ArgumentException.ThrowIfNullOrWhiteSpace(contentHash);
@@ -457,6 +459,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         CancellationToken cancellationToken,
         string? fingerprint = null)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(operationTimeout);
@@ -668,9 +671,10 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         try
         {
             AccessToken access = await credential.GetTokenAsync(StorageScope, opToken);
-            if (string.IsNullOrWhiteSpace(access.Token))
+            if (string.IsNullOrWhiteSpace(access.Token)
+                || access.Token.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
             {
-                throw new EventIdentityStoreUnavailableException("Identity table token was empty.");
+                throw new EventIdentityStoreUnavailableException("Identity table token was empty or invalid.");
             }
 
             return access.Token;
@@ -720,6 +724,11 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
         if (ownsClient)
         {
             httpClient.Dispose();

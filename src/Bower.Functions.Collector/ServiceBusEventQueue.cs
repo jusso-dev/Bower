@@ -312,6 +312,15 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
                 nameof(fullyQualifiedNamespace));
         }
 
+        if (queueName.Length > 260
+            || !queueName.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.')
+            || queueName.Contains("..", StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "Service Bus queue name must contain only ASCII letters, digits, hyphens, underscores or dots (1-260 characters).",
+                nameof(queueName));
+        }
+
         QueueName = queueName;
         MaximumMessageBytes = ServiceBusEnvelopeCodec.MaximumBodyBytes(tier);
         this.clock = clock ?? TimeProvider.System;
@@ -338,6 +347,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         IReadOnlyList<QueuedEvent> events,
         CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(events);
         if (events.Count == 0)
         {
@@ -450,6 +460,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         int deferredRetryAttempt,
         CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(item);
         (ServiceBusQueuedEnvelope envelope, byte[] bytes) = ServiceBusEnvelopeCodec.Encode(item);
         string baseMessageId = string.IsNullOrWhiteSpace(sourceMessageId)
@@ -475,6 +486,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
 
     public async Task<DurableQueueMetrics?> GetMetricsAsync(CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         try
         {
             QueueRuntimeProperties properties = (await adminClient.GetQueueRuntimePropertiesAsync(QueueName, cancellationToken)).Value;
@@ -495,6 +507,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
 
     public async Task<DurableDeadLetterSnapshot> PeekDeadLettersAsync(int maxCount, CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         int bounded = Math.Clamp(maxCount, 1, ServiceBusEnvelopeCodec.MaximumDeadLetterPeek);
         DurableQueueMetrics metrics = await GetMetricsAsync(cancellationToken) ?? new DurableQueueMetrics(0, 0, 0);
 
@@ -548,6 +561,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         string operatorId,
         CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(operatorId);
 
@@ -745,7 +759,7 @@ public static class DeadLetterReplayRunner
                     long sequenceNumber = getSequenceNumber(message);
                     bool matchesSequence = targetSequences is null || targetSequences.Contains(sequenceNumber);
                     string? rawReason = getDeadLetterReason(message);
-                    string messageReason = string.IsNullOrWhiteSpace(rawReason) ? "unknown" : rawReason;
+                    string messageReason = string.IsNullOrWhiteSpace(rawReason) ? "unknown" : rawReason.Trim();
                     bool matchesReason = reasonFilter is null || string.Equals(messageReason, reasonFilter, StringComparison.Ordinal);
 
                     if (!matchesSequence || !matchesReason || replayedSequences.Count >= boundedMax)

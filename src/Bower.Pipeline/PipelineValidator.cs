@@ -52,8 +52,8 @@ public static class PipelineValidator
 
     private static readonly string[] SecretValuePrefixes =
     [
-        "Bearer ", "Splunk ", "-----BEGIN ", "SharedAccessKey=", "AccountKey=", "@Microsoft.KeyVault(",
-        "DefaultEndpointsProtocol=", "ghp_", "github_pat_", "xoxb-", "xoxp-", "AKIA"
+        "Bearer ", "Splunk ", "SharedAccessSignature ", "-----BEGIN ", "SharedAccessKey=", "AccountKey=",
+        "@Microsoft.KeyVault(", "DefaultEndpointsProtocol=", "ghp_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "AKIA"
     ];
 
     public static PipelineValidationResult Validate(TelemetryPipeline pipeline)
@@ -68,14 +68,19 @@ public static class PipelineValidator
             issues.Add(new PipelineValidationIssue("pipeline-id", "Pipeline id is required, must be <= 128 chars and cannot contain control characters."));
         }
 
-        if (string.IsNullOrWhiteSpace(pipeline.Name) || pipeline.Name.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(pipeline.Name) || pipeline.Name.Length > 256 || pipeline.Name.Any(char.IsControl))
         {
-            issues.Add(new PipelineValidationIssue("pipeline-name", "Pipeline name is required and cannot contain control characters."));
+            issues.Add(new PipelineValidationIssue("pipeline-name", "Pipeline name is required, must be <= 256 chars and cannot contain control characters."));
         }
 
-        if (string.IsNullOrWhiteSpace(pipeline.Version) || pipeline.Version.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(pipeline.Version) || pipeline.Version.Length > 64 || pipeline.Version.Any(char.IsControl))
         {
-            issues.Add(new PipelineValidationIssue("pipeline-version", "Pipeline version is required and cannot contain control characters."));
+            issues.Add(new PipelineValidationIssue("pipeline-version", "Pipeline version is required, must be <= 64 chars and cannot contain control characters."));
+        }
+
+        if (pipeline.Description is { } description && (description.Length > 2048 || description.Contains('\0')))
+        {
+            issues.Add(new PipelineValidationIssue("pipeline-description", "Pipeline description must be <= 2048 chars and cannot contain NUL bytes."));
         }
 
         if (pipeline.Tags is { } tags)
@@ -109,9 +114,9 @@ public static class PipelineValidator
         Dictionary<string, PipelineNode> nodes = new(StringComparer.Ordinal);
         foreach (PipelineNode node in nodeList)
         {
-            if (node is null || string.IsNullOrWhiteSpace(node.Id) || node.Id.Any(char.IsControl) || !nodes.TryAdd(node.Id, node))
+            if (node is null || string.IsNullOrWhiteSpace(node.Id) || node.Id.Length > 128 || node.Id.Any(char.IsControl) || !nodes.TryAdd(node.Id, node))
             {
-                issues.Add(new PipelineValidationIssue("node-id", "Node ids must be unique, non-empty and cannot contain control characters.", node?.Id));
+                issues.Add(new PipelineValidationIssue("node-id", "Node ids must be unique, non-empty, <= 128 chars and cannot contain control characters.", node?.Id));
                 continue;
             }
 
@@ -344,9 +349,9 @@ public static class PipelineValidator
                     node.Id));
         }
 
-        if (string.IsNullOrWhiteSpace(node.Type) || node.Type.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(node.Type) || node.Type.Length > 128 || node.Type.Any(char.IsControl))
         {
-            issues.Add(new PipelineValidationIssue("node-type", "Node type is required and cannot contain control characters.", node.Id));
+            issues.Add(new PipelineValidationIssue("node-type", "Node type is required, must be <= 128 chars and cannot contain control characters.", node.Id));
         }
 
         if (node.Kind == PipelineNodeKind.Source &&
