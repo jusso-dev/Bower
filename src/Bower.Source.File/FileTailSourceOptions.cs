@@ -315,7 +315,7 @@ public static class FileTailSourceConfigurationLoader
             throw Invalid(id, "path is not below an allowed root.");
         }
 
-        if (input.Route is null || string.IsNullOrWhiteSpace(input.Route.Pack) || input.Route.Parser < 0)
+        if (input.Route is null || string.IsNullOrWhiteSpace(input.Route.Pack) || input.Route.Pack.Any(char.IsControl) || input.Route.Parser < 0)
         {
             throw Invalid(id, "route needs a pack and a parser index of 0 or more.");
         }

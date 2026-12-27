@@ -22,9 +22,13 @@ public sealed class BowerOptions
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Application.Name);
         ArgumentException.ThrowIfNullOrWhiteSpace(Application.Environment);
-        if (Application.Name.Any(char.IsControl) || Application.Environment.Any(char.IsControl))
+        if (Application.Name.Any(char.IsControl)
+            || Application.Environment.Any(char.IsControl)
+            || (Application.Version is not null && Application.Version.Any(char.IsControl))
+            || (Application.Instance is not null && Application.Instance.Any(char.IsControl))
+            || (Application.TenantId is not null && Application.TenantId.Any(char.IsControl)))
         {
-            throw new ArgumentException("Application name and environment must not contain control characters.");
+            throw new ArgumentException("Application metadata fields must not contain control characters.");
         }
         if (BufferCapacity is < 1 or > 1_000_000)
         {

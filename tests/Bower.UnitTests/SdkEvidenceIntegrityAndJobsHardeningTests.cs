@@ -68,6 +68,26 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
     }
 
     [Fact]
+    public void SdkOptions_RejectsControlCharactersInOptionalApplicationMetadata()
+    {
+        foreach (Action<BowerApplicationOptions> mutate in new Action<BowerApplicationOptions>[]
+        {
+            app => app.Version = "1.0\n0",
+            app => app.Instance = "host\0name",
+            app => app.TenantId = "tenant\r\nid"
+        })
+        {
+            ServiceCollection services = new();
+            Assert.Throws<ArgumentException>(() => services.AddBower(options =>
+            {
+                options.Application.Name = "app";
+                options.Application.Environment = "test";
+                mutate(options.Application);
+            }));
+        }
+    }
+
+    [Fact]
     public async Task SdkDelivery_HonoursRetryAfterHeaderAndDrainsErrorBodies()
     {
         CancellationToken cancellation = TestContext.Current.CancellationToken;

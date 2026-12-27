@@ -6,6 +6,8 @@ using Bower.Pipeline;
 using Bower.Pipeline.Transforms;
 using Bower.PolicyEngine;
 using Bower.Source.Docker;
+using Bower.Source.File;
+using Bower.Source.MicrosoftCloud;
 using Bower.Source.SqlServer;
 using Bower.Source.Syslog;
 using Bower.Source.WindowsEventLog;
@@ -364,6 +366,94 @@ public sealed class SourcePipelineAndPolicyHardeningTests
         SqlServerSourceCursor cursor = sqlAdapter.DeserializeCursor(
             "\uFEFF{\"schemaVersion\":3,\"kind\":0,\"sequence\":42,\"eventTime\":\"2026-12-27T00:00:00Z\"}");
         Assert.Equal(42, cursor.Sequence);
+    }
+
+    [Fact]
+    public async Task WindowsEventLogFileAndMicrosoftCloud_HardenBomBoundsControlCharsAndBearerWhitespace()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // WindowsEventLogSourceConfigurationLoader: BOM accepted, null/oversized/control-char pack rejected.
+        const string validWindowsConfig = """
+            {"apiVersion":"bower.security/v1","kind":"WindowsEventLogSource","subscriptions":[{"id":"sec-1","channel":"Security","eventIds":[4625],"pack":"windows-security-logon","parser":0}]}
+            """;
+        WindowsEventLogSourceConfiguration fromBom = WindowsEventLogSourceConfigurationLoader.Parse("\uFEFF" + validWindowsConfig);
+        Assert.Single(fromBom.Subscriptions);
+        Assert.Throws<ArgumentNullException>(() => WindowsEventLogSourceConfigurationLoader.Parse(null!));
+        Assert.Throws<ArgumentException>(() => WindowsEventLogSourceConfigurationLoader.LoadFile("   "));
+        Assert.Throws<InvalidDataException>(() => WindowsEventLogSourceConfigurationLoader.Parse(new string(' ', 262_145)));
+        Assert.Throws<InvalidDataException>(() => WindowsEventLogSourceConfigurationLoader.Parse(
+            validWindowsConfig.Replace("windows-security-logon", "windows\\nsecurity", StringComparison.Ordinal)));
+
+        // WindowsEventBookmark: BOM accepted, null rejected.
+        WindowsEventBookmark bookmark = WindowsEventBookmark.Deserialize(
+            "\uFEFF{\"schemaVersion\":2,\"channel\":\"Security\",\"recordId\":99}",
+            "Security");
+        Assert.Equal(99, bookmark.RecordId);
+        Assert.Throws<ArgumentNullException>(() => WindowsEventBookmark.Deserialize(null!, "Security"));
+
+        // FileTailSourceConfigurationLoader: rejects control characters in route.pack.
+        string root = Path.Combine(Path.GetTempPath(), "bower-file-root");
+        string file = Path.Combine(root, "auth.log");
+        string badFileConfig = JsonSerializer.Serialize(new
+        {
+            apiVersion = "bower.security/v1",
+            kind = "FileTailSource",
+            allowedRoots = new[] { root },
+            inputs = new[]
+            {
+                new
+                {
+                    id = "auth-1",
+                    path = file,
+                    route = new { pack = "bad\npack", parser = 0 }
+                }
+            }
+        });
+        Assert.Throws<InvalidDataException>(() => FileTailSourceConfigurationLoader.Parse(badFileConfig));
+
+        // MicrosoftCloudCursor: handles UTF-8 BOM and returns null for BOM-only whitespace.
+        string serializedCursor = new MicrosoftCloudCursor(
+            MicrosoftCloudCursor.CurrentSchemaVersion,
+            MicrosoftCloudKinds.IntuneAudit,
+            Committed: TestEvents.Now).Serialize();
+        MicrosoftCloudCursor? parsedCursor = MicrosoftCloudCursor.Deserialize("\uFEFF" + serializedCursor, MicrosoftCloudKinds.IntuneAudit);
+        Assert.NotNull(parsedCursor);
+        Assert.Equal(TestEvents.Now, parsedCursor!.Committed);
+        Assert.Null(MicrosoftCloudCursor.Deserialize("\uFEFF   ", MicrosoftCloudKinds.IntuneAudit));
+
+        // MicrosoftCloudHttp: rejects bearer token containing embedded whitespace as Unauthorised.
+        using HttpClient httpClient = new(new NeverCalledHandler());
+        MicrosoftCloudHttp cloudHttp = new(
+            httpClient,
+            new FixedMicrosoftCloudTokenProvider("token with space"),
+            TimeProvider.System);
+        MicrosoftCloudInputOptions input = new(
+            "intune-1",
+            MicrosoftCloudKinds.IntuneAudit,
+            "11111111-1111-1111-1111-111111111111",
+            new MicrosoftCloudRoute("microsoft-intune", 0));
+        MicrosoftCloudException authFailure = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+            cloudHttp.SendAsync(
+                HttpMethod.Get,
+                new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                input,
+                "https://graph.microsoft.com/.default",
+                "graph.microsoft.com",
+                ct));
+        Assert.Equal(MicrosoftCloudFailures.Unauthorised, authFailure.Code);
+    }
+
+    private sealed class FixedMicrosoftCloudTokenProvider(string token) : IMicrosoftCloudTokenProvider
+    {
+        public ValueTask<string> GetTokenAsync(MicrosoftCloudInputOptions input, string scope, bool forceRefresh, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(token);
+    }
+
+    private sealed class NeverCalledHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("HTTP handler must not be invoked when token validation fails.");
     }
 
     private sealed class NoopWindowsSink : IWindowsEventSink

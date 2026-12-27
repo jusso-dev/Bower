@@ -18,6 +18,12 @@ public sealed record WindowsEventBookmark(int SchemaVersion, string Channel, lon
     /// <summary>Recognizes legacy v1 for explicit replay migration; unknown versions and channels fail closed.</summary>
     public static WindowsEventBookmark Deserialize(string value, string channel)
     {
+        ArgumentNullException.ThrowIfNull(value);
+        if (value.Length > 0 && value[0] == '\uFEFF')
+        {
+            value = value[1..];
+        }
+
         WindowsEventBookmark? bookmark;
         try
         {

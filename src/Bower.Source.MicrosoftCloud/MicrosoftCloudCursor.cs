@@ -47,6 +47,15 @@ public sealed record MicrosoftCloudCursor(
             return null;
         }
 
+        if (value[0] == '\uFEFF')
+        {
+            value = value[1..];
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+        }
+
         MicrosoftCloudCursor? cursor;
         try
         {

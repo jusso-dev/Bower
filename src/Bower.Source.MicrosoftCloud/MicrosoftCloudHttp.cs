@@ -145,7 +145,7 @@ public sealed class MicrosoftCloudHttp(
                 token = await tokens.GetTokenAsync(input, scope, forceRefresh, cancellationToken);
                 // Refresh exactly once after a 401, never on the retries that follow it.
                 forceRefresh = false;
-                if (string.IsNullOrWhiteSpace(token) || token.Any(char.IsControl))
+                if (string.IsNullOrWhiteSpace(token) || token.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
                 {
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, innerException: null);
                 }

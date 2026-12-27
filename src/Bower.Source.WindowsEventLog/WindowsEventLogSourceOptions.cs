@@ -59,6 +59,7 @@ public static class WindowsEventLogSourceConfigurationLoader
 
     public static WindowsEventLogSourceConfiguration LoadFile(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         FileInfo info = new(path);
         if (!info.Exists)
         {
@@ -88,6 +89,17 @@ public static class WindowsEventLogSourceConfigurationLoader
 
     public static WindowsEventLogSourceConfiguration Parse(string json)
     {
+        ArgumentNullException.ThrowIfNull(json);
+        if (json.Length > 0 && json[0] == '\uFEFF')
+        {
+            json = json[1..];
+        }
+
+        if (Encoding.UTF8.GetByteCount(json) > MaximumBytes)
+        {
+            throw new InvalidDataException("Windows Event Log source configuration exceeds 256 KiB.");
+        }
+
         WindowsEventLogSourceConfiguration? configuration;
         try
         {
@@ -171,7 +183,7 @@ public static class WindowsEventLogSourceConfigurationLoader
             throw Invalid(id, $"providers must list 1–{MaximumProviders} distinct names of letters, digits, spaces or - _ . $ characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(subscription.Pack) || subscription.Parser < 0)
+        if (string.IsNullOrWhiteSpace(subscription.Pack) || subscription.Pack.Any(char.IsControl) || subscription.Parser < 0)
         {
             throw Invalid(id, "pack and a parser index of 0 or more are required.");
         }
