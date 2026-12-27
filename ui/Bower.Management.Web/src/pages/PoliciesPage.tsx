@@ -93,6 +93,24 @@ export function PoliciesPage() {
   const refreshInFlight = useRef(false);
   const previewInFlight = useRef(false);
   const templateRevision = useRef(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  function updateForm(next: PolicyForm) {
+    setForm(next);
+    if (error) {
+      setError(null);
+    }
+    if (statusMessage) {
+      setStatusMessage(null);
+    }
+  }
 
   async function refreshTemplates() {
     if (refreshInFlight.current) {
@@ -104,7 +122,9 @@ export function PoliciesPage() {
       await templates.revalidate();
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -194,7 +214,7 @@ export function PoliciesPage() {
         method: "POST",
         body: JSON.stringify({ content: baselineContent, form })
       });
-      if (requestRevision !== templateRevision.current) {
+      if (!mounted.current || requestRevision !== templateRevision.current) {
         return;
       }
       setResult(next);
@@ -208,12 +228,12 @@ export function PoliciesPage() {
         );
       }
     } catch (err) {
-      if (requestRevision === templateRevision.current) {
+      if (mounted.current && requestRevision === templateRevision.current) {
         setError(err instanceof Error ? err.message : "Policy check failed.");
       }
     } finally {
       previewInFlight.current = false;
-      if (requestRevision === templateRevision.current) {
+      if (mounted.current && requestRevision === templateRevision.current) {
         setBusy(false);
       }
     }
@@ -222,7 +242,7 @@ export function PoliciesPage() {
   function updateAction(action: string) {
     if (!form) return;
     const isAggregate = action === "aggregate";
-    setForm({
+    updateForm({
       ...form,
       action,
       neverSample: isAggregate ? false : form.neverSample,
@@ -320,7 +340,7 @@ export function PoliciesPage() {
                     type="text"
                     required
                     value={form.id}
-                    onChange={(event) => setForm({ ...form, id: event.target.value })}
+                    onChange={(event) => updateForm({ ...form, id: event.target.value })}
                   />
 
                   <label htmlFor="policy-version">Version</label>
@@ -329,7 +349,7 @@ export function PoliciesPage() {
                     type="text"
                     required
                     value={form.version}
-                    onChange={(event) => setForm({ ...form, version: event.target.value })}
+                    onChange={(event) => updateForm({ ...form, version: event.target.value })}
                   />
 
                   <label htmlFor="policy-event-types">Event types (comma-separated)</label>
@@ -339,7 +359,7 @@ export function PoliciesPage() {
                     required
                     value={form.eventTypes.join(", ")}
                     onChange={(event) =>
-                      setForm({
+                      updateForm({
                         ...form,
                         eventTypes: event.target.value
                           .split(",")
@@ -370,7 +390,7 @@ export function PoliciesPage() {
                     max={100}
                     value={form.minimumValueScore}
                     onChange={(event) =>
-                      setForm({
+                      updateForm({
                         ...form,
                         minimumValueScore: parseNumberOr(event.target.value, form.minimumValueScore)
                       })
@@ -382,7 +402,7 @@ export function PoliciesPage() {
                       type="checkbox"
                       checked={form.suppression?.enabled ?? false}
                       onChange={(event) =>
-                        setForm({
+                        updateForm({
                           ...form,
                           neverSample: event.target.checked ? false : form.neverSample,
                           suppression: {
@@ -410,7 +430,7 @@ export function PoliciesPage() {
                         type="text"
                         value={form.suppression.keyFields.join(", ")}
                         onChange={(event) =>
-                          setForm({
+                          updateForm({
                             ...form,
                             suppression: {
                               ...form.suppression!,
@@ -430,7 +450,7 @@ export function PoliciesPage() {
                         max={3600}
                         value={form.suppression.windowSeconds}
                         onChange={(event) =>
-                          setForm({
+                          updateForm({
                             ...form,
                             suppression: {
                               ...form.suppression!,
@@ -452,7 +472,7 @@ export function PoliciesPage() {
                         max={1000}
                         value={form.suppression.allowPerWindow}
                         onChange={(event) =>
-                          setForm({
+                          updateForm({
                             ...form,
                             suppression: {
                               ...form.suppression!,

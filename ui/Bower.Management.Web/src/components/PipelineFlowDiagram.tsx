@@ -1,5 +1,5 @@
 import { Activity, ArrowRight, Eye, RefreshCw } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import { EmptyState, ResourceState } from "./ui";
 import { useResource } from "../hooks/useResource";
@@ -22,7 +22,15 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
   const refreshInFlight = useRef(false);
   const tapInFlight = useRef(false);
   const tapGeneration = useRef(0);
+  const mounted = useRef(true);
   const api = useApi();
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function refreshFlow() {
     if (refreshInFlight.current) {
@@ -34,7 +42,9 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
       await flows.revalidate();
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -55,17 +65,19 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
           body: JSON.stringify({ limit: 10 })
         }
       );
-      if (tapGeneration.current === generation) {
+      if (mounted.current && tapGeneration.current === generation) {
         setTapResult(response);
       }
     } catch (error) {
-      if (tapGeneration.current === generation) {
+      if (mounted.current && tapGeneration.current === generation) {
         setTapError(error instanceof Error ? error.message : "Could not sample events.");
       }
     } finally {
       if (tapGeneration.current === generation) {
         tapInFlight.current = false;
-        setTapBusy(false);
+        if (mounted.current) {
+          setTapBusy(false);
+        }
       }
     }
   }

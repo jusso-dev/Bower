@@ -369,4 +369,42 @@ describe("PipelinesPage visual flow", () => {
     });
     expect(screen.queryByText(/NaN/)).toBeNull();
   });
+
+  it("shows a retryable permission error banner when /api/access/me fails instead of a misleading viewer note", async () => {
+    let accessCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          accessCalls += 1;
+          return accessCalls === 1
+            ? json({ error: "Access service unavailable" }, 503)
+            : json({ objectId: "u1", displayName: "Alex", roles: ["Bower.Operator"], developmentAuthentication: true });
+        }
+        if (path === "/api/pipelines/live") {
+          return json([sampleFlow]);
+        }
+        if (path === "/api/pipelines/templates") {
+          return json([]);
+        }
+        return json({ error: `Unexpected ${path}` }, 500);
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/Could not check your permissions\./)).toBeTruthy();
+    expect(screen.queryByText(/Viewing only\./)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
+    expect(await screen.findByLabelText("Sample records")).toBeTruthy();
+    expect(screen.queryByText(/Could not check your permissions\./)).toBeNull();
+  });
 });

@@ -29,7 +29,8 @@ const pageNames: Record<string, string> = {
 export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "reports" }) {
   const api = useApi();
   const { data, loading, error, refreshError, reload, revalidate } = useResource<Home>("/api/home");
-  const { canOperate } = useAccess();
+  const access = useAccess();
+  const canOperate = access.canOperate;
   const [mutingId, setMutingId] = useState<string | null>(null);
   const [muteDuration, setMuteDuration] = useState(240);
   const [muteReason, setMuteReason] = useState("");
@@ -153,6 +154,14 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
         : view === "reports" ? "Reported privacy protection this week and the latest destination proof."
         : "Is your data flowing, what was protected this week, and what needs your attention."}
     >
+      {access.error && (
+        <div className="alert alert--danger" role="alert">
+          Could not check your permissions. Alert mute actions are unavailable until this check succeeds.
+          <button className="button button--secondary" type="button" onClick={() => void access.reload()}>
+            Retry permission check
+          </button>
+        </div>
+      )}
       <ResourceState loading={loading} error={error} data={data} onRetry={() => void reload()}>
         {(home) => (
           <>
@@ -169,7 +178,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
             </div>
             {refreshError && (
               <div className="alert" role="status">
-                <strong>Could not refresh.</strong>
+                <strong>Could not refresh.</strong>{" "}
                 <span>Showing the status from {formatDate(home.generatedAt)}.</span>
               </div>
             )}

@@ -1,5 +1,5 @@
 import { Download, KeyRound, ShieldCheck } from "lucide-react";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import { ResourceState, VersionStatusBadge } from "../components/ui";
 import { useResource } from "../hooks/useResource";
@@ -151,6 +151,14 @@ function ReviewSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   if (version.status !== "PendingReview" || !access) {
     return null;
@@ -195,15 +203,21 @@ function ReviewSection({
         method: "POST",
         body: JSON.stringify({ reason: trimmed })
       });
-      setReason("");
-      onChanged(
-        `${action === "approve" ? "Approved" : "Rejected"} ${version.profileId}@${version.version}.`
-      );
+      if (mounted.current) {
+        setReason("");
+        onChanged(
+          `${action === "approve" ? "Approved" : "Rejected"} ${version.profileId}@${version.version}.`
+        );
+      }
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Decision failed.");
+      if (mounted.current) {
+        setError(requestError instanceof Error ? requestError.message : "Decision failed.");
+      }
     } finally {
       busyInFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -218,7 +232,7 @@ function ReviewSection({
     >
       <h3 id="privacy-review-title">Review</h3>
       {error && (
-        <div className="alert alert--danger" role="alert">
+        <div id="privacy-review-error" className="alert alert--danger" role="alert">
           {error}
         </div>
       )}
@@ -228,9 +242,15 @@ function ReviewSection({
         value={reason}
         maxLength={500}
         required
-        aria-describedby="privacy-review-help"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? "privacy-review-help privacy-review-error" : "privacy-review-help"}
         placeholder="Example: reviewed diff and preview against change BWR-210"
-        onChange={(event) => setReason(event.target.value)}
+        onChange={(event) => {
+          setReason(event.target.value);
+          if (error) {
+            setError(null);
+          }
+        }}
       />
       <span className="approval-help" id="privacy-review-help">
         Required. Recorded on the version and in management audit.
@@ -277,6 +297,14 @@ function AssignSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const assignInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   if (version.status !== "Approved" || !access) {
     return null;
@@ -335,6 +363,9 @@ function AssignSection({
           });
         }
       }
+      if (!mounted.current) {
+        return;
+      }
       onResults(outcome);
       setSelected(outcome.filter((item) => !item.ok).map((item) => item.collectorId));
       const assigned = outcome.filter((item) => item.ok).length;
@@ -346,7 +377,9 @@ function AssignSection({
       }
     } finally {
       assignInFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -358,7 +391,7 @@ function AssignSection({
     >
       <h3 id="privacy-assign-title">Assign to collectors</h3>
       {error && (
-        <div className="alert alert--danger" role="alert">
+        <div id="privacy-assign-error" className="alert alert--danger" role="alert">
           {error}
         </div>
       )}
@@ -371,13 +404,16 @@ function AssignSection({
                 type="checkbox"
                 checked={activeSelected.includes(collector.id)}
                 disabled={busy}
-                onChange={(event) =>
+                onChange={(event) => {
                   setSelected((current) =>
                     event.target.checked
                       ? [...current, collector.id]
                       : current.filter((value) => value !== collector.id)
-                  )
-                }
+                  );
+                  if (error) {
+                    setError(null);
+                  }
+                }}
               />
               <span>
                 <strong>{collector.machineName}</strong>
@@ -402,9 +438,15 @@ function AssignSection({
         value={reason}
         maxLength={500}
         required
-        aria-describedby="privacy-assign-help"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? "privacy-assign-help privacy-assign-error" : "privacy-assign-help"}
         placeholder="Example: roll out employee-id masking per change BWR-211"
-        onChange={(event) => setReason(event.target.value)}
+        onChange={(event) => {
+          setReason(event.target.value);
+          if (error) {
+            setError(null);
+          }
+        }}
       />
       <span className="approval-help" id="privacy-assign-help">
         Required. Each collector applies the version on its next sync and restart.

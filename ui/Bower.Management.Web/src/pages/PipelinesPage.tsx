@@ -1,5 +1,5 @@
 import { GitBranch, RefreshCw } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PipelineFlowDiagram } from "../components/PipelineFlowDiagram";
 import { Page, EmptyState, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
@@ -8,12 +8,21 @@ import type { PipelineTemplate } from "../types";
 import { CustomLogWorkbench } from "./CustomLogWorkbench";
 
 export function PipelinesPage() {
-  const { canOperate: canEdit } = useAccess();
+  const access = useAccess();
+  const canEdit = access.canOperate;
   const { data, loading, error, refreshError, reload, revalidate } = useResource<PipelineTemplate[]>(
     "/api/pipelines/templates"
   );
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function handleRefresh() {
     if (refreshInFlight.current || loading) {
@@ -25,7 +34,9 @@ export function PipelinesPage() {
       await revalidate();
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -34,11 +45,23 @@ export function PipelinesPage() {
       title="Pipeline builder"
       description="Inspect live five-stage collector flows, infer custom log parsers, validate transformed fields and use reusable pipeline templates."
     >
+      {access.error && (
+        <div className="alert alert--danger" role="alert">
+          Could not check your permissions. Operator tools are unavailable until this check succeeds.
+          <button className="button button--secondary" type="button" onClick={() => void access.reload()}>
+            Retry permission check
+          </button>
+        </div>
+      )}
       <PipelineFlowDiagram canOperate={canEdit} />
       <div className="section-gap">
-        {canEdit ? <CustomLogWorkbench /> : <p className="permission-note">
-          Viewing only. An operator can sample redacted events and generate parser configuration. You can inspect live pipeline counters and read the available templates below.
-        </p>}
+        {canEdit ? (
+          <CustomLogWorkbench />
+        ) : !access.error ? (
+          <p className="permission-note">
+            Viewing only. An operator can sample redacted events and generate parser configuration. You can inspect live pipeline counters and read the available templates below.
+          </p>
+        ) : null}
       </div>
       {refreshError && data && (
         <div className="alert section-gap" role="status">

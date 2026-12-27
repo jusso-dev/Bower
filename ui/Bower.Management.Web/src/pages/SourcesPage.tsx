@@ -32,6 +32,14 @@ export function SourcesPage() {
   const access = useAccess();
   const canOperate = access.canOperate;
   const refreshInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function refreshRequests() {
     if (refreshInFlight.current) {
@@ -43,7 +51,9 @@ export function SourcesPage() {
       await requests.revalidate();
     } finally {
       refreshInFlight.current = false;
-      setRefreshingRequests(false);
+      if (mounted.current) {
+        setRefreshingRequests(false);
+      }
     }
   }
 
@@ -187,9 +197,23 @@ function SourceSetupWizard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const type = types.find((item) => item.id === typeId) ?? null;
   const eligible = (collectors.data ?? []).filter((item) => item.status === "Approved" || item.status === "Active");
   const valid = result?.valid === true;
+
+  function goToStep(step: WizardStep) {
+    setCurrent(step);
+    setError(null);
+  }
 
   function choose(id: string) {
     const chosen = types.find((item) => item.id === id);
@@ -208,6 +232,9 @@ function SourceSetupWizard({
     setValues((previous) => ({ ...previous, [id]: value }));
     // Any change needs a fresh server check before it can be reviewed.
     setResult(null);
+    if (error) {
+      setError(null);
+    }
   }
 
   async function check() {
@@ -223,17 +250,19 @@ function SourceSetupWizard({
         method: "POST",
         body: JSON.stringify({ type: type.id, collectorId, values: visibleSourceValues(type, values) })
       });
-      if (checkedRevision !== revision.current) return;
+      if (!mounted.current || checkedRevision !== revision.current) return;
       setResult(planned);
       if (planned.valid) {
         setCurrent("review");
       }
     } catch (checkError) {
-      if (checkedRevision !== revision.current) return;
+      if (!mounted.current || checkedRevision !== revision.current) return;
       setError(checkError instanceof Error ? checkError.message : "The check failed.");
     } finally {
       busyInFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -258,12 +287,18 @@ function SourceSetupWizard({
           reason: reason.trim()
         })
       });
-      onSubmitted(created.id);
+      if (mounted.current) {
+        onSubmitted(created.id);
+      }
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "The request failed.");
+      if (mounted.current) {
+        setError(submitError instanceof Error ? submitError.message : "The request failed.");
+      }
     } finally {
       busyInFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -293,7 +328,7 @@ function SourceSetupWizard({
         </div>
       )}
       <div className="setup-layout">
-        <Stepper label="Source setup steps" steps={steps} current={current} onSelect={(id) => setCurrent(id as WizardStep)} />
+        <Stepper label="Source setup steps" steps={steps} current={current} onSelect={(id) => goToStep(id as WizardStep)} />
         <GuidedStep
           id={current}
           number={index + 1}
@@ -303,7 +338,7 @@ function SourceSetupWizard({
           why={whyFor(current, type)}
         >
           {error && (
-            <div className="alert alert--danger" role="alert">
+            <div id="source-wizard-error" className="alert alert--danger" role="alert">
               {error}
             </div>
           )}
@@ -332,7 +367,7 @@ function SourceSetupWizard({
                   className="button button--primary"
                   type="button"
                   disabled={!type}
-                  onClick={() => setCurrent("settings")}
+                  onClick={() => goToStep("settings")}
                 >
                   Continue
                 </button>
@@ -372,6 +407,9 @@ function SourceSetupWizard({
                   revision.current++;
                   setCollectorId(event.target.value);
                   setResult(null);
+                  if (error) {
+                    setError(null);
+                  }
                 }}
               >
                 <option value="">Choose a collector</option>
@@ -432,7 +470,7 @@ function SourceSetupWizard({
                   <p className="form-help">{type.checkDescription}</p>
                 </div>
                 <div className="button-row guided-step__nav">
-                  <button className="button button--primary" type="button" onClick={() => setCurrent("approval")}>
+                  <button className="button button--primary" type="button" onClick={() => goToStep("approval")}>
                     Continue
                   </button>
                 </div>
@@ -462,9 +500,15 @@ function SourceSetupWizard({
                   value={reason}
                   maxLength={500}
                   required
-                  aria-describedby="source-reason-help"
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "source-reason-help source-wizard-error" : "source-reason-help"}
                   placeholder="Example: SSH sign-in failures from the edge gateway, change BWR-210"
-                  onChange={(event) => setReason(event.target.value)}
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    if (error) {
+                      setError(null);
+                    }
+                  }}
                 />
                 <p className="form-help" id="source-reason-help">
                   Required. The approver sees it, and it is kept in the audit log.
@@ -523,10 +567,18 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
   const downloadInFlight = useRef(false);
   const checkInFlight = useRef(false);
   const tapInFlight = useRef(false);
+  const mounted = useRef(true);
   const data = request.data;
   const waiting =
     data !== null &&
     (data.status === "pending-review" || (data.status === "approved" && data.check.state !== "complete"));
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function downloadSignedCopy(requestDetailId: string) {
     if (downloadInFlight.current) {
@@ -541,14 +593,18 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
         `bower-source-setup-${requestDetailId}.json`
       );
     } catch (failure: unknown) {
-      setDownloadError(
-        failure instanceof ApiError && failure.status === 503
-          ? "Signing is not set up on the management server. Ask an administrator to configure a source setup signing key, or install from the approved text below."
-          : "The signed copy could not be downloaded."
-      );
+      if (mounted.current) {
+        setDownloadError(
+          failure instanceof ApiError && failure.status === 503
+            ? "Signing is not set up on the management server. Ask an administrator to configure a source setup signing key, or install from the approved text below."
+            : "The signed copy could not be downloaded."
+        );
+      }
     } finally {
       downloadInFlight.current = false;
-      setDownloading(false);
+      if (mounted.current) {
+        setDownloading(false);
+      }
     }
   }
 
@@ -567,12 +623,18 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
           body: JSON.stringify({ limit: 5 })
         }
       );
-      setTapResult(response);
+      if (mounted.current) {
+        setTapResult(response);
+      }
     } catch (error) {
-      setTapError(error instanceof Error ? error.message : "Could not load a live redacted sample.");
+      if (mounted.current) {
+        setTapError(error instanceof Error ? error.message : "Could not load a live redacted sample.");
+      }
     } finally {
       tapInFlight.current = false;
-      setTapBusy(false);
+      if (mounted.current) {
+        setTapBusy(false);
+      }
     }
   }
 
@@ -581,10 +643,18 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
     if (!waiting) {
       return undefined;
     }
+    let active = true;
     const timer = window.setTimeout(() => {
-      void revalidate().then(() => setPolls((count) => count + 1));
+      void revalidate().then(() => {
+        if (active && mounted.current) {
+          setPolls((count) => count + 1);
+        }
+      });
     }, POLL_MILLISECONDS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [waiting, revalidate, polls]);
 
   return (
@@ -741,7 +811,9 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
                             setChecking(true);
                             void revalidate().finally(() => {
                               checkInFlight.current = false;
-                              setChecking(false);
+                              if (mounted.current) {
+                                setChecking(false);
+                              }
                             });
                           }}
                         >

@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { SourcePlanView } from "../components/SourcePlanView";
@@ -86,8 +86,16 @@ function SourceSetupApproval({
   const [reason, setReason] = useState("");
   const [busyAction, setBusyAction] = useState<"approve" | "reject" | null>(null);
   const busyInFlight = useRef(false);
+  const mounted = useRef(true);
   const [error, setError] = useState<string | null>(null);
   const busy = busyAction !== null;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function decide(action: "approve" | "reject", label: string) {
     if (busyInFlight.current || busy) {
@@ -105,16 +113,22 @@ function SourceSetupApproval({
         method: "POST",
         body: JSON.stringify({ reason: reason.trim() })
       });
-      onDecided(
-        action === "approve"
-          ? `Recorded approval for ${label}.`
-          : `Recorded rejection for ${label}.`
-      );
+      if (mounted.current) {
+        onDecided(
+          action === "approve"
+            ? `Recorded approval for ${label}.`
+            : `Recorded rejection for ${label}.`
+        );
+      }
     } catch (decisionError) {
-      setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
+      if (mounted.current) {
+        setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
+      }
     } finally {
       busyInFlight.current = false;
-      setBusyAction(null);
+      if (mounted.current) {
+        setBusyAction(null);
+      }
     }
   }
 

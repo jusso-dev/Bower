@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useResource } from "../hooks/useResource";
 import { stepCopy } from "../lib/setupSteps";
@@ -11,6 +11,15 @@ export function SetupChecklist() {
   const setup = useResource<SetupStatus>("/api/setup");
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const refresh = async () => {
     if (refreshInFlight.current || setup.loading) {
       return;
@@ -19,7 +28,9 @@ export function SetupChecklist() {
     setRefreshing(true);
     try { await setup.revalidate(); } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   };
   return <section className="sheet section-gap" aria-labelledby="setup-checklist">

@@ -603,6 +603,40 @@ describe("Sources page", () => {
     const protocolGroup = await within(step).findByRole("group", { name: "Protocol" });
     await waitFor(() => expect(protocolGroup.getAttribute("aria-invalid")).toBe("true"));
   });
+
+  it("marks the approval reason invalid on blank submission and clears stale wizard errors when editing or changing steps", async () => {
+    stub({ plans: [validPlan] });
+    renderAt("/sources");
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Syslog/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const settingsStep = await screen.findByRole("region", { name: "Fill in the settings" });
+    fireEvent.change(within(settingsStep).getByLabelText("Collector"), { target: { value: "edge-01" } });
+    fireEvent.click(within(settingsStep).getByRole("button", { name: "Check settings" }));
+
+    const reviewStep = await screen.findByRole("region", { name: "Review and preview" });
+    fireEvent.click(within(reviewStep).getByRole("button", { name: "Continue" }));
+
+    const approvalStep = await screen.findByRole("region", { name: "Ask for approval" });
+    const reasonBox = within(approvalStep).getByLabelText("Why this source is needed");
+    fireEvent.change(reasonBox, { target: { value: "   " } });
+    fireEvent.submit(reasonBox.closest("form")!);
+
+    expect(await within(approvalStep).findByText("Enter a reason before asking for approval.")).toBeTruthy();
+    expect(reasonBox.getAttribute("aria-invalid")).toBe("true");
+    expect(reasonBox.getAttribute("aria-describedby")).toContain("source-wizard-error");
+
+    fireEvent.change(reasonBox, { target: { value: "Change BWR-300" } });
+    expect(within(approvalStep).queryByText("Enter a reason before asking for approval.")).toBeNull();
+    expect(reasonBox.getAttribute("aria-invalid")).toBeNull();
+
+    // Blank again, then navigating back to Review clears the stale error alert.
+    fireEvent.change(reasonBox, { target: { value: "   " } });
+    fireEvent.submit(reasonBox.closest("form")!);
+    expect(await within(approvalStep).findByText("Enter a reason before asking for approval.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Step 3: Review and preview/i }));
+    expect(screen.queryByText("Enter a reason before asking for approval.")).toBeNull();
+  });
 });
 
 describe("Source setup approvals", () => {

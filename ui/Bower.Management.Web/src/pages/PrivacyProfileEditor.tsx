@@ -1,5 +1,5 @@
 import { CheckCircle2, Eye, Send } from "lucide-react";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import type {
   PrivacyProfilePreview,
@@ -54,6 +54,14 @@ export function PrivacyProfileEditor({
   const busyInFlight = useRef(false);
   const contentRevision = useRef(0);
   const sampleRevision = useRef(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   function updateContent(value: string) {
     contentRevision.current += 1;
@@ -61,6 +69,9 @@ export function PrivacyProfileEditor({
     // Results describe the content they were produced from; never show them as current.
     setValidation(null);
     setPreview(null);
+    if (error) {
+      setError(null);
+    }
   }
 
   async function validate() {
@@ -76,16 +87,18 @@ export function PrivacyProfileEditor({
         method: "POST",
         body: JSON.stringify({ content })
       });
-      if (checkedContentRevision === contentRevision.current) {
+      if (mounted.current && checkedContentRevision === contentRevision.current) {
         setValidation(result);
       }
     } catch (requestError) {
-      if (checkedContentRevision === contentRevision.current) {
+      if (mounted.current && checkedContentRevision === contentRevision.current) {
         setError(requestError instanceof Error ? requestError.message : "Validation failed.");
       }
     } finally {
       busyInFlight.current = false;
-      setBusy(null);
+      if (mounted.current) {
+        setBusy(null);
+      }
     }
   }
 
@@ -112,6 +125,7 @@ export function PrivacyProfileEditor({
         body: JSON.stringify({ content, sample })
       });
       if (
+        mounted.current &&
         checkedContentRevision === contentRevision.current &&
         checkedSampleRevision === sampleRevision.current
       ) {
@@ -119,6 +133,7 @@ export function PrivacyProfileEditor({
       }
     } catch (requestError) {
       if (
+        mounted.current &&
         checkedContentRevision === contentRevision.current &&
         checkedSampleRevision === sampleRevision.current
       ) {
@@ -126,7 +141,9 @@ export function PrivacyProfileEditor({
       }
     } finally {
       busyInFlight.current = false;
-      setBusy(null);
+      if (mounted.current) {
+        setBusy(null);
+      }
     }
   }
 
@@ -152,12 +169,18 @@ export function PrivacyProfileEditor({
         method: "POST",
         body: JSON.stringify({ content, changeSummary: summary })
       });
-      onSubmitted(detail);
+      if (mounted.current) {
+        onSubmitted(detail);
+      }
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Submission failed.");
+      if (mounted.current) {
+        setError(requestError instanceof Error ? requestError.message : "Submission failed.");
+      }
     } finally {
       busyInFlight.current = false;
-      setBusy(null);
+      if (mounted.current) {
+        setBusy(null);
+      }
     }
   }
 
@@ -201,7 +224,12 @@ export function PrivacyProfileEditor({
               disabled={busy === "submit"}
               required
               aria-describedby="privacy-profile-summary-help"
-              onChange={(event) => setChangeSummary(event.target.value)}
+              onChange={(event) => {
+                setChangeSummary(event.target.value);
+                if (error) {
+                  setError(null);
+                }
+              }}
             />
             <p className="form-help" id="privacy-profile-summary-help">
               Required, up to 500 characters. Reviewers see it with the diff.
@@ -243,6 +271,9 @@ export function PrivacyProfileEditor({
                 sampleRevision.current += 1;
                 setSample(event.target.value);
                 setPreview(null);
+                if (error) {
+                  setError(null);
+                }
               }}
             />
             <p className="form-help" id="privacy-profile-sample-help">

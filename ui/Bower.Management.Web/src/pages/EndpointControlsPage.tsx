@@ -27,7 +27,8 @@ const BULK_COMMANDS = [
 
 export function EndpointControlsPage() {
   const api = useApi();
-  const { canApprove, canAdminister } = useAccess();
+  const access = useAccess();
+  const { canApprove, canAdminister } = access;
   const [tab, setTab] = useState<ControlTab>("scopes");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -164,6 +165,14 @@ export function EndpointControlsPage() {
           {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
+      {access.error && (
+        <div className="alert alert--danger" role="alert">
+          Could not check your permissions. Approval and administrator actions are unavailable until this check succeeds.
+          <button className="button button--secondary" type="button" onClick={() => void access.reload()}>
+            Retry permission check
+          </button>
+        </div>
+      )}
       {((scopes.refreshError && scopes.data) || (configs.refreshError && configs.data)) && (
         <div className="alert" role="status">
           Could not refresh endpoint controls. Showing what was last loaded.

@@ -1,4 +1,4 @@
-import { type ChangeEvent, useRef, useState } from "react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { downloadBlob } from "../lib/format";
 import { useApi } from "../api";
 import { EmptyState } from "../components/ui";
@@ -14,8 +14,16 @@ export function CustomLogWorkbench() {
   const [preview, setPreview] = useState<CustomLogPreview | null>(null);
   const [busy, setBusy] = useState<"generate" | "preview" | null>(null);
   const busyInFlight = useRef(false);
+  const mounted = useRef(true);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const input = {
     sample: sourceMode === "sample" ? sample : null,
@@ -70,17 +78,24 @@ export function CustomLogWorkbench() {
         method: "POST",
         body: JSON.stringify(input)
       });
+      if (!mounted.current) {
+        return;
+      }
       setGeneration(result);
       setConfiguration(JSON.stringify(result.configuration, null, 2));
       setPreview(result.preview);
       setStatusMessage(`Inferred ${result.format} parser with ${result.schema.fields.length} field(s).`);
     } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : "Parser generation failed."
-      );
+      if (mounted.current) {
+        setError(
+          requestError instanceof Error ? requestError.message : "Parser generation failed."
+        );
+      }
     } finally {
       busyInFlight.current = false;
-      setBusy(null);
+      if (mounted.current) {
+        setBusy(null);
+      }
     }
   }
 
@@ -102,6 +117,9 @@ export function CustomLogWorkbench() {
         method: "POST",
         body: JSON.stringify({ input, configuration: parsedConfiguration })
       });
+      if (!mounted.current) {
+        return;
+      }
       setPreview(result);
       setStatusMessage(
         result.isValid
@@ -109,33 +127,43 @@ export function CustomLogWorkbench() {
           : `Preview needs review: ${result.parsedLineCount} parsed, ${result.rejectedLineCount} rejected.`
       );
     } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : "Preview validation failed."
-      );
+      if (mounted.current) {
+        setError(
+          requestError instanceof Error ? requestError.message : "Preview validation failed."
+        );
+      }
     } finally {
       busyInFlight.current = false;
-      setBusy(null);
+      if (mounted.current) {
+        setBusy(null);
+      }
     }
   }
 
   async function selectFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+    const fileInput = event.target;
+    const file = fileInput.files?.[0];
     if (!file) {
       return;
     }
     if (file.size > 256 * 1024) {
       setStatusMessage(null);
       setError("Sample file cannot exceed 256 KiB.");
-      event.target.value = "";
+      fileInput.value = "";
       return;
     }
     setError(null);
     setStatusMessage(null);
     try {
-      setSample(await file.text());
+      const contents = await file.text();
+      if (mounted.current) {
+        setSample(contents);
+      }
     } catch {
-      setError("Could not read the selected sample file.");
-      event.target.value = "";
+      if (mounted.current) {
+        setError("Could not read the selected sample file.");
+        fileInput.value = "";
+      }
     }
   }
 
@@ -226,7 +254,12 @@ export function CustomLogWorkbench() {
                 <textarea
                   id="custom-log-sample"
                   value={sample}
-                  onChange={(event) => setSample(event.target.value)}
+                  onChange={(event) => {
+                    setSample(event.target.value);
+                    if (error) {
+                      setError(null);
+                    }
+                  }}
                   placeholder='{"timestamp":"2026-07-29T10:00:00Z","severity":"warning","user":"alex","source_ip":"192.0.2.10","action":"login"}'
                   spellCheck={false}
                 />
@@ -238,7 +271,12 @@ export function CustomLogWorkbench() {
                   id="custom-log-path"
                   type="text"
                   value={path}
-                  onChange={(event) => setPath(event.target.value)}
+                  onChange={(event) => {
+                    setPath(event.target.value);
+                    if (error) {
+                      setError(null);
+                    }
+                  }}
                   placeholder="/var/log/example/security.log"
                   spellCheck={false}
                 />

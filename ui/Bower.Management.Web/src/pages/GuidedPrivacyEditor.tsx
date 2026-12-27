@@ -39,6 +39,14 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
   const [summary, setSummary] = useState("");
   const revision = useRef(0);
   const busyInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -71,12 +79,12 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
       const next = await api<Result>("/api/privacy-profiles/form", {
         method: "POST", body: JSON.stringify({ content: initialContent, form })
       });
-      if (checked === revision.current) setResult(next);
+      if (mounted.current && checked === revision.current) setResult(next);
     } catch (failure) {
-      if (checked === revision.current) setError(failure instanceof Error ? failure.message : "The settings could not be checked.");
+      if (mounted.current && checked === revision.current) setError(failure instanceof Error ? failure.message : "The settings could not be checked.");
     } finally {
       busyInFlight.current = false;
-      setBusy(null);
+      if (mounted.current) setBusy(null);
     }
   }
 
@@ -89,12 +97,12 @@ export function GuidedPrivacyEditor({ initialContent, basedOn, onCancel, onSubmi
       const detail = await api<PrivacyProfileVersionDetail>("/api/privacy-profiles", {
         method: "POST", body: JSON.stringify({ content: result.content, changeSummary: summary.trim() })
       });
-      onSubmitted(detail);
+      if (mounted.current) onSubmitted(detail);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The version could not be submitted.");
+      if (mounted.current) setError(failure instanceof Error ? failure.message : "The version could not be submitted.");
     } finally {
       busyInFlight.current = false;
-      setBusy(null);
+      if (mounted.current) setBusy(null);
     }
   }
 

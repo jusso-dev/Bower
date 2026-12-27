@@ -209,6 +209,12 @@ describe("PoliciesPage", () => {
     ).toBeTruthy();
     expect(formPosts).toBe(1);
 
+    // Fixing the invalid field clears the stale validation alert immediately.
+    fireEvent.change(policyIdInput, { target: { value: "BWR-POL-AUTH-FAILURE" } });
+    expect(
+      screen.queryByText("Enter a policy ID, version, and at least one event type before checking.")
+    ).toBeNull();
+
     failTemplates = true;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("Policy templates may be out of date.")).toBeTruthy();

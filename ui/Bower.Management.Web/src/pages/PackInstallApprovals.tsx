@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
 import { EmptyState, ResourceState } from "../components/ui";
 import { useResource } from "../hooks/useResource";
@@ -79,9 +79,17 @@ function PackInstallApprovalCard({
   const [reason, setReason] = useState("");
   const [busyAction, setBusyAction] = useState<"approve" | "reject" | null>(null);
   const busyInFlight = useRef(false);
+  const mounted = useRef(true);
   const [error, setError] = useState<string | null>(null);
   const busy = busyAction !== null;
   const own = access !== null && access.objectId === item.requestedByObjectId;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function decide(action: "approve" | "reject") {
     if (busyInFlight.current || busy) {
@@ -99,16 +107,22 @@ function PackInstallApprovalCard({
         method: "POST",
         body: JSON.stringify({ reason: reason.trim() })
       });
-      onDecided(
-        action === "approve"
-          ? `Recorded approval for ${item.packName} v${item.packVersion}.`
-          : `Recorded rejection for ${item.packName} v${item.packVersion}.`
-      );
+      if (mounted.current) {
+        onDecided(
+          action === "approve"
+            ? `Recorded approval for ${item.packName} v${item.packVersion}.`
+            : `Recorded rejection for ${item.packName} v${item.packVersion}.`
+        );
+      }
     } catch (decisionError) {
-      setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
+      if (mounted.current) {
+        setError(decisionError instanceof Error ? decisionError.message : "Decision failed.");
+      }
     } finally {
       busyInFlight.current = false;
-      setBusyAction(null);
+      if (mounted.current) {
+        setBusyAction(null);
+      }
     }
   }
 

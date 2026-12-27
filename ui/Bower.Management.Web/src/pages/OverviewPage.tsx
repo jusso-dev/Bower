@@ -1,5 +1,5 @@
 import { ShieldCheck } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Page,
@@ -17,6 +17,14 @@ export function OverviewPage() {
   const { data, loading, error, refreshError, reload, revalidate } = useResource<Overview>("/api/overview");
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function refreshOverview() {
     if (refreshInFlight.current || loading) {
@@ -28,7 +36,9 @@ export function OverviewPage() {
       await revalidate();
     } finally {
       refreshInFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) {
+        setRefreshing(false);
+      }
     }
   }
 

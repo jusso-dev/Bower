@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthenticationProvider } from "../auth";
@@ -290,5 +290,44 @@ describe("EndpointControlsPage", () => {
     expect(screen.getByRole("tab", { name: "Collector endpoint & AMA config" }).getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(screen.getByRole("tab", { name: "Collector endpoint & AMA config" }), { key: "Home" });
     expect(screen.getByRole("tab", { name: "Producer scopes & onboarding" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("surfaces a retryable permission check error when /api/access/me fails", async () => {
+    let accessCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/access/me")) {
+          accessCalls += 1;
+          return accessCalls === 1
+            ? json({ error: "Access unavailable" }, 503)
+            : json({
+                objectId: "admin-1",
+                displayName: "Admin",
+                roles: ["Bower.Administrator"],
+                developmentAuthentication: true
+              });
+        }
+        if (url.includes("/api/producer-scopes") || url.includes("/api/endpoint-configs")) {
+          return json([]);
+        }
+        return json({});
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <EndpointControlsPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText(/Could not check your permissions\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
+    await waitFor(() => {
+      expect(screen.queryByText(/Could not check your permissions\./)).toBeNull();
+    });
   });
 });
