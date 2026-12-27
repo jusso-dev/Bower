@@ -370,6 +370,92 @@ public sealed class PacksPipelineAndRelayHardeningTests
         Assert.Equal(rawBomPrefixedKey, AirGappedBundle.ReadEncryptionKeyFile(rawBomPath));
     }
 
+    [Fact]
+    public async Task RelayIntake_And_PackDetectionRedactor_RejectDuplicateJsonProperties()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (RelayIntake intake, _) = await RelayUnitTests.IntakeAsync(directory, ct);
+        (string validPayload, string validFingerprint) = RelayUnitTests.Arranged("relay-dup-valid-1", "edge-01");
+
+        // Duplicate wrapper or item keys reject the whole relay batch as 400 malformed.
+        string dupBatchKey = $$"""
+            {
+              "schemaVersion": 1,
+              "collectorId": "edge-01",
+              "extra": 1,
+              "extra": 2,
+              "events": [{"eventId": "relay-dup-valid-1", "fingerprint": "{{validFingerprint}}", "payload": {{validPayload}}}]
+            }
+            """;
+        RelayIntakeOutcome dupBatchOutcome = await intake.AcceptAsync("edge-01", Encoding.UTF8.GetBytes(dupBatchKey), ct);
+        Assert.Equal(400, dupBatchOutcome.StatusCode);
+
+        string dupItemKey = $$"""
+            {
+              "schemaVersion": 1,
+              "collectorId": "edge-01",
+              "events": [{"eventId": "relay-dup-valid-1", "fingerprint": "{{validFingerprint}}", "extra": 1, "extra": 2, "payload": {{validPayload}}}]
+            }
+            """;
+        RelayIntakeOutcome dupItemOutcome = await intake.AcceptAsync("edge-01", Encoding.UTF8.GetBytes(dupItemKey), ct);
+        Assert.Equal(400, dupItemOutcome.StatusCode);
+
+        // Duplicate keys inside one candidate payload reject only that candidate as PayloadInvalid while accepting valid siblings.
+        (string secondPayload, string secondFingerprint) = RelayUnitTests.Arranged("relay-dup-payload-1", "edge-01");
+        string tamperedPayload = secondPayload[..^1] + ",\"attributes\":{\"k\":\"a\",\"k\":\"b\"}}";
+        string mixedBatch = $$"""
+            {
+              "schemaVersion": 1,
+              "collectorId": "edge-01",
+              "events": [
+                {
+                  "eventId": "relay-dup-payload-1",
+                  "fingerprint": "{{secondFingerprint}}",
+                  "payload": {{tamperedPayload}}
+                },
+                {
+                  "eventId": "relay-dup-valid-1",
+                  "fingerprint": "{{validFingerprint}}",
+                  "payload": {{validPayload}}
+                }
+              ]
+            }
+            """;
+        RelayIntakeOutcome mixed = await intake.AcceptAsync("edge-01", Encoding.UTF8.GetBytes(mixedBatch), ct);
+        Assert.Equal(200, mixed.StatusCode);
+        Assert.NotNull(mixed.Response);
+        Assert.Equal(2, mixed.Response!.Results.Count);
+        Assert.Equal(RelayEventStatuses.Rejected, mixed.Response.Results[0].Status);
+        Assert.Equal(RelayRejectCodes.PayloadInvalid, mixed.Response.Results[0].Code);
+        Assert.Equal(RelayEventStatuses.Accepted, mixed.Response.Results[1].Status);
+
+        // PackDetectionRedactor fails closed when an inner redactor damages valid JSON into duplicate keys,
+        // on both the fast path (no rules) and the rule-evaluation path.
+        string validOriginal = JsonSerializer.Serialize(TestEvents.AuthenticationFailure(TestEvents.Now), BowerJson.Envelope);
+        string corruptedWithDupKey = validOriginal[..^1] + ",\"attributes\":{\"a\":1,\"a\":2}}";
+        DeterministicPolicyEvaluator evaluator = new([TestEvents.AuthenticationPolicy()]);
+        DetectionRule rule = SigmaRuleLoader.LoadYaml("""
+            id: bwr-dup-det-1
+            title: Duplicate detection test
+            level: high
+            detection:
+              selection:
+                EventType: authentication_failure
+              condition: selection
+            """);
+
+        PackDetectionRedactor fastPath = new(new FixedOutputRedactor(corruptedWithDupKey), evaluator, []);
+        RedactionResult fastResult = fastPath.Redact(validOriginal);
+        Assert.False(fastResult.Succeeded);
+        Assert.Equal("pack-detection-failed", fastResult.FailureCode);
+
+        PackDetectionRedactor activePath = new(new FixedOutputRedactor(corruptedWithDupKey), evaluator, [rule]);
+        RedactionResult activeResult = activePath.Redact(validOriginal);
+        Assert.False(activeResult.Succeeded);
+        Assert.Equal("pack-detection-failed", activeResult.FailureCode);
+    }
+
     private sealed class FixedOutputRedactor(string output) : IEventRedactor
     {
         public RedactionResult Redact(string json) => new(true, output, [], [], null);

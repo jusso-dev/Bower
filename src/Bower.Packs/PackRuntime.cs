@@ -228,7 +228,9 @@ public static class PackRuntime
             throw new InvalidDataException("pack-record-invalid");
         }
 
-        return JsonDocument.Parse(output.RecordJson, new JsonDocumentOptions { MaxDepth = 64 });
+        return JsonDocument.Parse(
+            output.RecordJson,
+            new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
     }
 
     private static bool IsAddress(string text)

@@ -688,7 +688,9 @@ public sealed partial class FunctionCollector(
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(sourceJson, new JsonDocumentOptions { MaxDepth = 32 });
+            using JsonDocument document = JsonDocument.Parse(
+                sourceJson,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return null;

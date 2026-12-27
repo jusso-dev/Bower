@@ -107,7 +107,7 @@ public static class DockerContainerCatalog
         out bool unsupported)
     {
         unsupported = false;
-        JsonElement? config = ReadJson(Path.Combine(directory, "config.v2.json"));
+        JsonElement? config = ReadJson(Path.Combine(directory, "config.v2.json"), out _);
         if (config is not { } root || root.ValueKind != JsonValueKind.Object)
         {
             return null;
@@ -139,8 +139,14 @@ public static class DockerContainerCatalog
                 return null;
             }
 
-            // Only the json-file driver writes files Bower can tail.
-            JsonElement? hostConfig = ReadJson(Path.Combine(directory, "hostconfig.json"));
+            // Only the json-file driver writes files Bower can tail. If hostconfig.json is
+            // present on disk but malformed or unreadable, fail closed instead of assuming json-file.
+            JsonElement? hostConfig = ReadJson(Path.Combine(directory, "hostconfig.json"), out bool hostConfigMissing);
+            if (!hostConfigMissing && hostConfig is not { ValueKind: JsonValueKind.Object })
+            {
+                return null;
+            }
+
             string? driver = hostConfig is { ValueKind: JsonValueKind.Object } host
                 && host.TryGetProperty("LogConfig", out JsonElement logConfig)
                 && logConfig.ValueKind == JsonValueKind.Object
@@ -172,8 +178,9 @@ public static class DockerContainerCatalog
         }
     }
 
-    private static JsonElement? ReadJson(string path)
+    private static JsonElement? ReadJson(string path, out bool missing)
     {
+        missing = false;
         const int maximumRawBytes = MaximumMetadataBytes + 3;
         try
         {
@@ -197,8 +204,20 @@ public static class DockerContainerCatalog
                 return null;
             }
 
-            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
+            using JsonDocument document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
             return document.RootElement.Clone();
+        }
+        catch (FileNotFoundException)
+        {
+            missing = true;
+            return null;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            missing = true;
+            return null;
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {

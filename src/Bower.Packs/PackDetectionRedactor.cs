@@ -41,24 +41,18 @@ public sealed class PackDetectionRedactor(
         bool mayContainForgedEvidence =
             result.RedactedJson.Contains(EvidenceAttribute, StringComparison.OrdinalIgnoreCase)
             || result.RedactedJson.Contains("\\u", StringComparison.OrdinalIgnoreCase);
-        if (engine is null && !mayContainForgedEvidence)
-        {
-            try
-            {
-                using JsonDocument _ = JsonDocument.Parse(
-                    result.RedactedJson,
-                    new JsonDocumentOptions { MaxDepth = 64 });
-                return result;
-            }
-            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
-            {
-                // Fall through to distinguish malformed input from inner-damaged output.
-            }
-        }
 
         SecurityEventEnvelope envelope;
         try
         {
+            using JsonDocument _ = JsonDocument.Parse(
+                result.RedactedJson,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
+            if (engine is null && !mayContainForgedEvidence)
+            {
+                return result;
+            }
+
             envelope = JsonSerializer.Deserialize(result.RedactedJson, BowerJson.Envelope)
                 ?? throw new JsonException();
         }
@@ -68,6 +62,9 @@ public sealed class PackDetectionRedactor(
             // The former reaches the processor's normal schema check; the latter must retry.
             try
             {
+                using JsonDocument _ = JsonDocument.Parse(
+                    json,
+                    new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
                 if (JsonSerializer.Deserialize(json, BowerJson.Envelope) is null)
                 {
                     return result;

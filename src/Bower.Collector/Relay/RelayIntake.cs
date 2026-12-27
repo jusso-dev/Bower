@@ -66,6 +66,7 @@ public sealed class RelayIntake(
             {
                 JsonElement root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object
+                    || !HasUniquePropertyNames(root)
                     || !TryGetSingle(root, "schemaVersion", out JsonElement version)
                     || version.ValueKind != JsonValueKind.Number
                     || !version.TryGetInt32(out int schemaVersion)
@@ -92,6 +93,7 @@ public sealed class RelayIntake(
                 foreach (JsonElement item in events.EnumerateArray())
                 {
                     if (item.ValueKind != JsonValueKind.Object
+                        || !HasUniquePropertyNames(item)
                         || !TryGetSingle(item, "eventId", out JsonElement eventId)
                         || eventId.ValueKind != JsonValueKind.String
                         || !TryGetSingle(item, "fingerprint", out JsonElement fingerprint)
@@ -223,6 +225,12 @@ public sealed class RelayIntake(
         SecurityEventEnvelope? envelope;
         try
         {
+            // Reject duplicate JSON properties anywhere inside a candidate payload before
+            // deserialising, so an ambiguous envelope is isolated to this event and never stored
+            // byte for byte in the relay queue.
+            using JsonDocument _ = JsonDocument.Parse(
+                candidate.Payload,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
             envelope = JsonSerializer.Deserialize(candidate.Payload, BowerJson.Envelope);
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
@@ -290,6 +298,20 @@ public sealed class RelayIntake(
 
     private static RelayIntakeOutcome Malformed() =>
         RelayIntakeOutcome.Error(StatusCodes.Status400BadRequest, "Relay batch is malformed.");
+
+    private static bool HasUniquePropertyNames(JsonElement element)
+    {
+        HashSet<string> names = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            if (!names.Add(property.Name))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>Exactly one property with this name (a repeated key is refused, not last-wins).</summary>
     private static bool TryGetSingle(JsonElement element, string name, out JsonElement value)

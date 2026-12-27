@@ -270,7 +270,9 @@ public static class ServiceBusEnvelopeCodec
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 16 });
+            using JsonDocument document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
             if (document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("eventType", out JsonElement property)
                 && property.ValueKind == JsonValueKind.String)

@@ -930,6 +930,13 @@ public sealed class FunctionsHardeningTests
         }
     }
 
+    [Fact]
+    public void ServiceBusExtractEventType_RejectsDuplicateJsonProperties()
+    {
+        Assert.Equal("authentication_failure", ServiceBusEnvelopeCodec.ExtractEventType("""{"eventType":"authentication_failure"}"""));
+        Assert.Null(ServiceBusEnvelopeCodec.ExtractEventType("""{"eventType":"benign","eventType":"authentication_failure"}"""));
+    }
+
     private sealed class HangingTableHandler(TaskCompletionSource entered) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

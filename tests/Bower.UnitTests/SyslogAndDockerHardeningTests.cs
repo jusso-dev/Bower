@@ -374,4 +374,57 @@ public sealed class SyslogAndDockerHardeningTests
         Assert.Null(DockerLogCursor.Deserialize("""{"schemaVersion":"1","fingerprint":"","offset":0}"""));
         Assert.Null(DockerLogCursor.Deserialize("{\"schemaVersion\":1,\"fingerprint\":\"\uD800\",\"offset\":0}"));
     }
+
+    [Fact]
+    public void DockerContainerCatalog_And_FileTailRecord_RejectDuplicateJsonProperties()
+    {
+        using SqliteTemporaryDirectory temp = new();
+
+        // DockerContainerCatalog ignores containers whose config.v2.json or hostconfig.json carries duplicate keys.
+        const string badConfigId = "1111111111111111111111111111111111111111111111111111111111111111";
+        string badConfigDir = Path.Combine(temp.Path, badConfigId);
+        Directory.CreateDirectory(badConfigDir);
+        File.WriteAllText(
+            Path.Combine(badConfigDir, "config.v2.json"),
+            """{"Name":"/dup-config","Config":{"Image":"app:1","Labels":{"bower.collect":"false","bower.collect":"true"}}}""");
+        File.WriteAllText(
+            Path.Combine(badConfigDir, "hostconfig.json"),
+            """{"LogConfig":{"Type":"json-file"}}""");
+
+        const string badHostId = "2222222222222222222222222222222222222222222222222222222222222222";
+        string badHostDir = Path.Combine(temp.Path, badHostId);
+        Directory.CreateDirectory(badHostDir);
+        File.WriteAllText(
+            Path.Combine(badHostDir, "config.v2.json"),
+            """{"Name":"/dup-host","Config":{"Image":"app:1","Labels":{"bower.collect":"true"}}}""");
+        File.WriteAllText(
+            Path.Combine(badHostDir, "hostconfig.json"),
+            """{"LogConfig":{"Type":"syslog","Type":"json-file"}}""");
+
+        Assert.Empty(DockerContainerCatalog.Discover(new DockerCatalogOptions { Root = temp.Path }).Containers);
+
+        // FileTailRecord rejects json-lines entries containing duplicate JSON properties.
+        FileTailInputOptions jsonInput = new(
+            "app-json",
+            Path.Combine(temp.Path, "app.jsonl"),
+            new FileTailRoute("test-pack", 0),
+            Format: FileTailFormats.JsonLines);
+        byte[] dupJsonLine = """{"user":"guest","user":"admin","action":"login"}"""u8.ToArray();
+        string? record = FileTailRecord.TryBuild(
+            jsonInput,
+            new FileTailLine(dupJsonLine, new string('a', 64), 0, dupJsonLine.Length),
+            TestEvents.Now,
+            out string? failure);
+        Assert.Null(record);
+        Assert.Equal(FileTailRecord.InvalidJson, failure);
+
+        byte[] cleanJsonLine = """{"user":"guest","action":"login"}"""u8.ToArray();
+        string? cleanRecord = FileTailRecord.TryBuild(
+            jsonInput,
+            new FileTailLine(cleanJsonLine, new string('a', 64), 0, cleanJsonLine.Length),
+            TestEvents.Now,
+            out string? cleanFailure);
+        Assert.NotNull(cleanRecord);
+        Assert.Null(cleanFailure);
+    }
 }

@@ -405,7 +405,9 @@ public sealed partial class SqliteEventStore
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
+            using JsonDocument document = JsonDocument.Parse(
+                json,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 8 });
             if (document.RootElement.ValueKind != JsonValueKind.Array)
             {
                 throw new InvalidDataException("Suppression key values must be a JSON array.");

@@ -371,6 +371,20 @@ public sealed class CloudPermissionContextTests
         return Assert.Single(new AwsSecurityEventMapper(new AwsSourceOptions { SourceId = "aws:test", Kind = AwsTelemetrySourceKind.CloudTrail }).MapJsonDocument(record.ToJsonString(), TestEvents.Now));
     }
 
+    [Theory]
+    [InlineData("json")]
+    [InlineData("encoded")]
+    public void AwsTrustPolicyString_RejectsDuplicateJsonProperties(string shape)
+    {
+        const string duplicateEffectPolicy = """{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Effect":"Allow","Principal":"*","Action":"sts:AssumeRole"}]}""";
+        JsonNode document = shape == "encoded"
+            ? JsonValue.Create(Uri.EscapeDataString(duplicateEffectPolicy))!
+            : JsonValue.Create(duplicateEffectPolicy)!;
+
+        Assert.Throws<AwsTelemetryPermissionContextException>(() =>
+            Aws("UpdateAssumeRolePolicy", new JsonObject { ["roleName"] = "ProductionDeploy", ["policyDocument"] = document }));
+    }
+
     private static JsonObject TrustPolicy() => JsonNode.Parse("""
         {"Version":"2012-10-17","Statement":[
           {"Effect":"Allow","Principal":{"AWS":"LONG_MEMBER","Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole",

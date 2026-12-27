@@ -98,7 +98,7 @@ public sealed partial class AwsSecurityEventMapper
             try
             {
                 using JsonDocument parsed = JsonDocument.Parse(text.TrimStart().StartsWith('{') ? text : Uri.UnescapeDataString(text),
-                    new JsonDocumentOptions { MaxDepth = 32 });
+                    new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
                 ReadTrustPolicy(parsed.RootElement, entries, allowString: false);
                 return;
             }

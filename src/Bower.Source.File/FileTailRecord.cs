@@ -61,7 +61,9 @@ public static class FileTailRecord
             {
                 try
                 {
-                    document = JsonDocument.Parse(line.Bytes, new JsonDocumentOptions { MaxDepth = MaximumJsonDepth });
+                    document = JsonDocument.Parse(
+                        line.Bytes,
+                        new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = MaximumJsonDepth });
                 }
                 catch (JsonException)
                 {
