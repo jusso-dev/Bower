@@ -329,6 +329,7 @@ public sealed record FunctionSettings
         {
             if (ServiceBusNamespace.Length is < 4 or > 256
                 || ServiceBusNamespace.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+                || HasUnpairedSurrogate(ServiceBusNamespace)
                 || ServiceBusNamespace.Contains("Endpoint=", StringComparison.OrdinalIgnoreCase)
                 || ServiceBusNamespace.Contains("SharedAccessKey", StringComparison.OrdinalIgnoreCase)
                 || ServiceBusNamespace.Contains(';', StringComparison.Ordinal)

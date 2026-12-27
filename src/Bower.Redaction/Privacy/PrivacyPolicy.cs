@@ -111,15 +111,18 @@ public sealed class PrivacyPolicy
             throw new ArgumentException("Privacy policy DetectorActions contains an invalid PrivacyAction.");
         }
 
-        if (HmacKeyId is null || HmacKeyId.Length > 128 || HmacKeyId.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == ':'))
+        if (HmacKeyId is null
+            || HmacKeyId.Length > 128
+            || HmacKeyId.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == ':')
+            || KeyedFieldHasher.HasUnpairedSurrogate(HmacKeyId))
         {
-            throw new ArgumentException("Privacy policy HmacKeyId must be at most 128 characters and must not contain colons, whitespace or control characters.");
+            throw new ArgumentException("Privacy policy HmacKeyId must be at most 128 valid characters and must not contain colons, whitespace or control characters.");
         }
 
-        if (ReplacementText is null)
+        if (ReplacementText is null || KeyedFieldHasher.HasUnpairedSurrogate(ReplacementText))
         {
             // A null replacement would leave Replace matches unchanged (fail open).
-            throw new ArgumentException("Privacy policy ReplacementText must not be null.");
+            throw new ArgumentException("Privacy policy ReplacementText must not be null or contain unpaired surrogates.");
         }
 
         if (MaximumFieldLength < 0)

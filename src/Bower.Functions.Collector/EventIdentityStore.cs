@@ -571,7 +571,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
                 await using Stream stream = await lookupResponse.Content.ReadAsStreamAsync(opToken);
                 body = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
                     stream,
-                    MaximumResponseBytes,
+                    MaximumResponseBytes + 3,
                     opToken,
                     bufferSize: 4096);
             }
@@ -589,13 +589,17 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
                 throw new EventIdentityStoreUnavailableException("Identity table lookup exceeded the response bound.");
             }
 
+            ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+                ? body.AsMemory(3)
+                : body.AsMemory();
+            if (payload.Length > MaximumResponseBytes)
+            {
+                throw new EventIdentityStoreUnavailableException("Identity table lookup exceeded the response bound.");
+            }
+
             TableIdentityEntity? existing;
             try
             {
-                ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
-                    ? body.AsMemory(3)
-                    : body.AsMemory();
-
                 using (JsonDocument document = JsonDocument.Parse(
                     payload,
                     new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 }))

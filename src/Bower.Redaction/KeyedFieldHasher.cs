@@ -21,9 +21,10 @@ public sealed class KeyedFieldHasher
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         if (!string.IsNullOrEmpty(keyId)
-            && keyId.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == ':'))
+            && (keyId.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == ':')
+                || HasUnpairedSurrogate(keyId)))
         {
-            throw new ArgumentException("HMAC key id must not contain colons, whitespace or control characters.", nameof(keyId));
+            throw new ArgumentException("HMAC key id must not contain colons, whitespace, control or unpaired surrogate characters.", nameof(keyId));
         }
 
         byte[] input = Encoding.UTF8.GetBytes(value);
@@ -38,5 +39,27 @@ public sealed class KeyedFieldHasher
         {
             CryptographicOperations.ZeroMemory(input);
         }
+    }
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

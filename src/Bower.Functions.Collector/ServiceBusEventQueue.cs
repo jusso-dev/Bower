@@ -320,6 +320,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
 
         if (fullyQualifiedNamespace.Length is < 4 or > 256
             || fullyQualifiedNamespace.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+            || FunctionSettings.HasUnpairedSurrogate(fullyQualifiedNamespace)
             || fullyQualifiedNamespace.Contains("Endpoint=", StringComparison.OrdinalIgnoreCase)
             || fullyQualifiedNamespace.Contains("SharedAccessKey", StringComparison.OrdinalIgnoreCase)
             || fullyQualifiedNamespace.Contains(';', StringComparison.Ordinal)
@@ -706,7 +707,9 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
     private static string? ReadSafeProperty(ServiceBusReceivedMessage message, string key, int maxLength)
     {
         if (message.ApplicationProperties.TryGetValue(key, out object? raw) && raw is string text
-            && text.Length > 0 && text.Length <= maxLength && !text.Any(char.IsControl))
+            && text.Length > 0 && text.Length <= maxLength
+            && !text.Any(char.IsControl)
+            && !FunctionSettings.HasUnpairedSurrogate(text))
         {
             return text;
         }

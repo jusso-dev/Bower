@@ -196,13 +196,19 @@ public sealed partial class FunctionCollector(
             return Error(415, "Content-Type must be application/json.");
         }
 
-        if (request.ContentLength is > MaximumReplayRequestBytes)
+        if (request.ContentLength is > MaximumReplayRequestBytes + 3)
         {
             return Error(413, "Replay request exceeds the 64 KiB limit.");
         }
 
-        byte[]? body = await ReadBoundedAsync(request.Body, MaximumReplayRequestBytes, cancellationToken);
+        byte[]? body = await ReadBoundedAsync(request.Body, MaximumReplayRequestBytes + 3, cancellationToken);
         if (body is null)
+        {
+            return Error(413, "Replay request exceeds the 64 KiB limit.");
+        }
+
+        ReadOnlySpan<byte> replayPayload = StripUtf8Bom(body);
+        if (replayPayload.Length > MaximumReplayRequestBytes)
         {
             return Error(413, "Replay request exceeds the 64 KiB limit.");
         }
@@ -210,11 +216,7 @@ public sealed partial class FunctionCollector(
         DurableDeadLetterReplayRequest? replayRequest;
         try
         {
-            string replayJson = StrictUtf8.GetString(body);
-            if (replayJson.StartsWith('\uFEFF'))
-            {
-                replayJson = replayJson[1..];
-            }
+            string replayJson = StrictUtf8.GetString(replayPayload);
 
             using (JsonDocument replayDocument = JsonDocument.Parse(
                 replayJson,
@@ -324,14 +326,12 @@ public sealed partial class FunctionCollector(
             return Error(413, "Event exceeds the 1 MiB limit.");
         }
 
+        ReadOnlySpan<byte> ingestPayload = StripUtf8Bom(body);
+
         string candidateJson;
         try
         {
-            string ingestJson = StrictUtf8.GetString(body);
-            if (ingestJson.StartsWith('\uFEFF'))
-            {
-                ingestJson = ingestJson[1..];
-            }
+            string ingestJson = StrictUtf8.GetString(ingestPayload);
 
             using JsonDocument document = JsonDocument.Parse(
                 ingestJson,
@@ -817,6 +817,11 @@ public sealed partial class FunctionCollector(
         && (media.CharSet is null || string.Equals(media.CharSet.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Reads at most <paramref name="limit"/> bytes; null when the body is larger.</summary>
+    private static ReadOnlySpan<byte> StripUtf8Bom(byte[] bytes) =>
+        bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsSpan(3)
+            : bytes.AsSpan();
+
     private static Task<byte[]?> ReadBoundedAsync(Stream body, int limit, CancellationToken cancellationToken) =>
         HttpGuardHelpers.ReadBoundedAsync(body, limit, cancellationToken, bufferSize: 81920);
 

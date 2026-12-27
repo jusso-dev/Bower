@@ -528,6 +528,98 @@ public sealed class FunctionsHardeningTests
         Assert.True(completed);
     }
 
+    [Fact]
+    public async Task Post_bom_size_bounds_and_service_bus_namespace_surrogates_are_enforced()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string highSurrogate = ((char)0xD800).ToString();
+        string lowSurrogate = ((char)0xDC00).ToString();
+
+        Assert.Throws<ArgumentException>(() => new AzureServiceBusIngestBroker(
+            $"bower-{highSurrogate}.servicebus.windows.net",
+            "bower-events",
+            ServiceBusTier.Standard,
+            new StaticCredential()));
+
+        FunctionSettings settings = Harness.Settings() with
+        {
+            Environment = FunctionSettings.DevelopmentEnvironment,
+            ServiceBusNamespace = $"bower-{lowSurrogate}.servicebus.windows.net"
+        };
+        Assert.Throws<InvalidOperationException>(() => settings.Validate());
+
+        // BOM-prefixed ingest event within the 1 MiB wire limit succeeds; 1 byte past wire limit returns 413.
+        using Harness harness = new(
+            durableQueue: new NoOpDurableBroker(),
+            operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+        string producerToken = harness.Entra.Token();
+        byte[] eventJson = Encoding.UTF8.GetBytes(Harness.Event(eventId: "evt-bom-ingest-1", secret: false));
+        byte[] exactBomEvent = [0xEF, 0xBB, 0xBF, .. eventJson, .. Enumerable.Repeat((byte)' ', FunctionCollector.MaximumPayloadBytes - 3 - eventJson.Length)];
+        CollectorResponse exactIngest = await harness.PostAsync(exactBomEvent, producerToken, cancellationToken: ct);
+        Assert.Equal(202, exactIngest.StatusCode);
+
+        byte[] overBomEvent = [.. exactBomEvent, (byte)' '];
+        CollectorResponse overIngest = await harness.PostAsync(overBomEvent, producerToken, cancellationToken: ct);
+        Assert.Equal(413, overIngest.StatusCode);
+
+        // Exact-limit BOM-prefixed replay request succeeds (200); one byte past post-BOM cap returns 413.
+        byte[] replayJson = Encoding.UTF8.GetBytes("""{"maxCount":1}""");
+        byte[] exactBomReplay = [0xEF, 0xBB, 0xBF, .. replayJson, .. Enumerable.Repeat((byte)' ', FunctionCollector.MaximumReplayRequestBytes - replayJson.Length)];
+        using (MemoryStream exactStream = new(exactBomReplay))
+        {
+            CollectorResponse ok = await harness.Collector.ReplayDeadLettersAsync(
+                new IngestRequest(null, "application/json", exactStream.Length, exactStream), ct);
+            Assert.Equal(200, ok.StatusCode);
+        }
+
+        byte[] overBomReplay = [.. exactBomReplay, (byte)' '];
+        using (MemoryStream overStream = new(overBomReplay))
+        {
+            CollectorResponse tooLarge = await harness.Collector.ReplayDeadLettersAsync(
+                new IngestRequest(null, "application/json", overStream.Length, overStream), ct);
+            Assert.Equal(413, tooLarge.StatusCode);
+        }
+
+        // Exact-limit BOM-prefixed Table Storage lookup response (16 KiB post-BOM) succeeds; 1 byte past fails closed.
+        byte[] entityJson = Encoding.UTF8.GetBytes("""{"Fingerprint":"fp-1","ContentHash":"sha256:abc","Enqueued":true}""");
+        byte[] exactBomEntity = [0xEF, 0xBB, 0xBF, .. entityJson, .. Enumerable.Repeat((byte)' ', (16 * 1024) - entityJson.Length)];
+        byte[] overBomEntity = [.. exactBomEntity, (byte)' '];
+        int getCount = 0;
+        using HttpClient bomClient = new(new LambdaTableHandler(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                return new HttpResponseMessage(HttpStatusCode.Conflict)
+                {
+                    Content = new StringContent("""{"odata.error":{"code":"EntityAlreadyExists"}}""", Encoding.UTF8, "application/json")
+                };
+            }
+
+            getCount++;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(getCount == 1 ? exactBomEntity : overBomEntity)
+            };
+        }));
+        using TableEventIdentityStore bomStore = new(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            bomClient);
+
+        EventIdentityCheckOutcome duplicate = await bomStore.CheckAndRecordAsync("evt-bom-1", "fp-1", "sha256:abc", DateTimeOffset.UtcNow, ct);
+        Assert.Equal(EventIdentityCheckOutcome.DuplicateEnqueued, duplicate);
+
+        await Assert.ThrowsAsync<EventIdentityStoreUnavailableException>(() =>
+            bomStore.CheckAndRecordAsync("evt-bom-1", "fp-1", "sha256:abc", DateTimeOffset.UtcNow, ct));
+    }
+
+    private sealed class LambdaTableHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
     private sealed class StubOutputAdapter : Bower.Abstractions.IOutputAdapter
     {
         public string Id => "stub";
