@@ -20,9 +20,23 @@ public sealed class KeyedFieldHasher
     public string Hash(string value, string? keyId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
-        byte[] digest = HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(value));
-        return string.IsNullOrEmpty(keyId)
-            ? $"hmac-sha256:{Convert.ToHexStringLower(digest)}"
-            : $"hmac-sha256:{keyId}:{Convert.ToHexStringLower(digest)}";
+        if (!string.IsNullOrEmpty(keyId)
+            && keyId.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == ':'))
+        {
+            throw new ArgumentException("HMAC key id must not contain colons, whitespace or control characters.", nameof(keyId));
+        }
+
+        byte[] input = Encoding.UTF8.GetBytes(value);
+        try
+        {
+            byte[] digest = HMACSHA256.HashData(key, input);
+            return string.IsNullOrEmpty(keyId)
+                ? $"hmac-sha256:{Convert.ToHexStringLower(digest)}"
+                : $"hmac-sha256:{keyId}:{Convert.ToHexStringLower(digest)}";
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(input);
+        }
     }
 }

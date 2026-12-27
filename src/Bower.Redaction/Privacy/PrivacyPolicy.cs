@@ -101,6 +101,21 @@ public sealed class PrivacyPolicy
             throw new ArgumentException("Privacy policy custom detectors and secret field names must not be null.");
         }
 
+        if (!Enum.IsDefined(DefaultAction))
+        {
+            throw new ArgumentException("Privacy policy DefaultAction is not a valid PrivacyAction.");
+        }
+
+        if (DetectorActions.Values.Any(action => !Enum.IsDefined(action)))
+        {
+            throw new ArgumentException("Privacy policy DetectorActions contains an invalid PrivacyAction.");
+        }
+
+        if (HmacKeyId is null || HmacKeyId.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == ':'))
+        {
+            throw new ArgumentException("Privacy policy HmacKeyId must not contain colons, whitespace or control characters.");
+        }
+
         if (ReplacementText is null)
         {
             // A null replacement would leave Replace matches unchanged (fail open).
@@ -122,6 +137,11 @@ public sealed class PrivacyPolicy
             if (rule.Segments.Length == 0)
             {
                 throw new ArgumentException($"Privacy field rule path '{rule.Path}' has no segments.");
+            }
+
+            if (!Enum.IsDefined(rule.Action))
+            {
+                throw new ArgumentException($"Privacy field rule '{rule.Path}' has an invalid PrivacyAction.");
             }
 
             if (rule.Action == PrivacyAction.Truncate && rule.MaxLength < 0)

@@ -124,6 +124,11 @@ public sealed class CustomDetectorDefinition
     /// </summary>
     internal static void RequireRedactingAction(string id, PrivacyAction action)
     {
+        if (!Enum.IsDefined(action))
+        {
+            throw new InvalidDataException($"Custom detector '{id}' has an invalid action.");
+        }
+
         if (action == PrivacyAction.Allow)
         {
             throw new InvalidDataException(

@@ -35,6 +35,7 @@ public sealed class DeterministicPolicyEvaluator : ITelemetryPolicyEvaluator
 
     public DeterministicPolicyEvaluator(IEnumerable<LoadedPolicy> policies)
     {
+        ArgumentNullException.ThrowIfNull(policies);
         CompiledPolicy[] ordered = policies
             .OrderBy(item => item.Policy.Metadata.Id, StringComparer.Ordinal)
             .Select(Compile)

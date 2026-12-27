@@ -6,6 +6,7 @@ using Bower.Pipeline;
 using Bower.Pipeline.Transforms;
 using Bower.PolicyEngine;
 using Bower.Source.Docker;
+using Bower.Source.SqlServer;
 using Bower.Source.Syslog;
 using Bower.Source.WindowsEventLog;
 
@@ -325,6 +326,44 @@ public sealed class SourcePipelineAndPolicyHardeningTests
         PolicyDecision missingDecision = evaluator.Evaluate(missingMethod);
         Assert.Equal(DecisionAction.Quarantine, missingDecision.Action);
         Assert.Contains(missingDecision.Reasons, r => r.Contains("request.method", StringComparison.Ordinal));
+
+        Assert.Throws<ArgumentNullException>(() => new DeterministicPolicyEvaluator(null!));
+
+        const string badSuppressionYaml = """
+            apiVersion: bower.security/v1
+            kind: TelemetryPolicy
+            metadata:
+              id: BWR-POL-SUPP-BAD
+              version: 1.0.0
+            match:
+              eventCategories: [authentication]
+              eventTypes: [authentication_failure]
+            requirements:
+              requiredFields: [actor.username]
+            decision:
+              action: accept
+              minimumValueScore: 50
+            suppression:
+              keyFields: ["labels.   "]
+              windowSeconds: 60
+              allowPerWindow: 5
+            """;
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(badSuppressionYaml, "bad-supp.yaml"));
+
+        string controlSuppressionYaml = badSuppressionYaml.Replace("labels.   ", "labels.a\\nb", StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(controlSuppressionYaml, "ctrl-supp.yaml"));
+
+        SqlServerSourceAdapter sqlAdapter = new(
+            new SqlServerSourceOptions
+            {
+                SourceId = "sql-bom-test",
+                ConnectionString = "Server=localhost;Database=AuditDb;ApplicationIntent=ReadOnly;Encrypt=True;",
+                Table = "SecurityAudit"
+            },
+            new InMemoryCursorStore());
+        SqlServerSourceCursor cursor = sqlAdapter.DeserializeCursor(
+            "\uFEFF{\"schemaVersion\":3,\"kind\":0,\"sequence\":42,\"eventTime\":\"2026-12-27T00:00:00Z\"}");
+        Assert.Equal(42, cursor.Sequence);
     }
 
     private sealed class NoopWindowsSink : IWindowsEventSink

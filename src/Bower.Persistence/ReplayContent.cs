@@ -91,7 +91,7 @@ public static partial class ReplayContent
 
         foreach (char ch in hex)
         {
-            if (!Uri.IsHexDigit(ch))
+            if (!char.IsAsciiHexDigit(ch))
             {
                 return false;
             }
@@ -277,10 +277,16 @@ public static partial class ReplayContent
     {
         if (IsHmacPseudonym(redactedText))
         {
-            byte[] leafMac = HMACSHA256.HashData(
-                comparisonKey,
-                Encoding.UTF8.GetBytes($"{identityScope}\u001f{path}\u001f{rawSourceText}"));
-            return "hmac-cmp-v1:" + Convert.ToHexStringLower(leafMac);
+            byte[] preimage = Encoding.UTF8.GetBytes($"{identityScope}\u001f{path}\u001f{rawSourceText}");
+            try
+            {
+                byte[] leafMac = HMACSHA256.HashData(comparisonKey, preimage);
+                return "hmac-cmp-v1:" + Convert.ToHexStringLower(leafMac);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(preimage);
+            }
         }
 
         MatchCollection matches;
@@ -323,9 +329,16 @@ public static partial class ReplayContent
             }
 
             string rawSpan = rawSourceText[rawSpanStart..rawSpanEnd];
-            byte[] spanMac = HMACSHA256.HashData(
-                comparisonKey,
-                Encoding.UTF8.GetBytes($"{identityScope}\u001f{path}\u001fspan:{index}\u001f{rawSpan}"));
+            byte[] spanPreimage = Encoding.UTF8.GetBytes($"{identityScope}\u001f{path}\u001fspan:{index}\u001f{rawSpan}");
+            byte[] spanMac;
+            try
+            {
+                spanMac = HMACSHA256.HashData(comparisonKey, spanPreimage);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(spanPreimage);
+            }
 
             builder.Append(prefix);
             builder.Append("hmac-cmp-v1:");

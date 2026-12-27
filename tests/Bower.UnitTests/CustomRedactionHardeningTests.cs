@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Bower.Abstractions;
+using Bower.Redaction;
 using Bower.Redaction.Detectors;
 using Bower.Redaction.Privacy;
 
@@ -297,5 +298,43 @@ public sealed class CustomRedactionHardeningTests
         string json = """{"a":"x secret-42 y alice@example.test 4111111111111111"}""";
 
         Assert.Equal(new PrivacyEngine(yaml).RedactJson(json).RedactedJson, new PrivacyEngine(programmatic).RedactJson(json).RedactedJson);
+    }
+
+    [Fact]
+    public void PrivacyPolicy_Hasher_AndProfileMetadata_RejectUndefinedActionsBadKeyIdsAndOversizedMetadata()
+    {
+        Assert.Throws<ArgumentException>(() => new PrivacyPolicy { DefaultAction = (PrivacyAction)999 }.Validate());
+        Assert.Throws<ArgumentException>(() => new PrivacyPolicy
+        {
+            DetectorActions = new Dictionary<string, PrivacyAction>(StringComparer.Ordinal)
+            {
+                [DetectorIds.Email] = (PrivacyAction)999
+            }
+        }.Validate());
+        Assert.Throws<ArgumentException>(() => new PrivacyPolicy
+        {
+            FieldRules = [new PrivacyFieldRule("actor.username", (PrivacyAction)999)]
+        }.Validate());
+        Assert.Throws<ArgumentException>(() => new PrivacyPolicy { HmacKeyId = "k1:bad" }.Validate());
+        Assert.Throws<ArgumentException>(() => new PrivacyPolicy { HmacKeyId = "k1 bad" }.Validate());
+        Assert.Throws<ArgumentException>(() => new PrivacyPolicy { HmacKeyId = "k1\n" }.Validate());
+
+        Assert.Throws<InvalidDataException>(
+            () => CustomDetectorDefinition.Create("custom.d", "secret-\\d+", (PrivacyAction)999));
+
+        KeyedFieldHasher hasher = new(Key);
+        Assert.StartsWith("hmac-sha256:k1:", hasher.Hash("alice", "k1"), StringComparison.Ordinal);
+        Assert.Throws<ArgumentException>(() => hasher.Hash("alice", "k1:bad"));
+        Assert.Throws<ArgumentException>(() => hasher.Hash("alice", "k1 bad"));
+        Assert.Throws<ArgumentException>(() => hasher.Hash("alice", "k1\r\n"));
+
+        Assert.Equal(string.Empty, PolicyApplicator.Truncate("hello", 0));
+        Assert.Equal(string.Empty, PolicyApplicator.Truncate("hello", -5));
+
+        string oversizedId = $"apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: {new string('a', 257)}\n  version: 1.0.0\n";
+        Assert.Throws<InvalidDataException>(() => Load(oversizedId));
+
+        string oversizedVersion = $"apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: ok\n  version: {new string('1', 129)}\n";
+        Assert.Throws<InvalidDataException>(() => Load(oversizedVersion));
     }
 }

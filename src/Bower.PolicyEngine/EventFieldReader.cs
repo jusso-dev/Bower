@@ -92,8 +92,11 @@ internal static class EventFieldReader
 
     public static bool IsSuppressionKey(string? path) =>
         path is not null
+        && path.Length <= 256
+        && !path.Any(char.IsControl)
         && (SuppressionKeyPaths.Contains(path, StringComparer.Ordinal)
-            || (path.StartsWith(LabelsPrefix, StringComparison.Ordinal) && path.Length > LabelsPrefix.Length));
+            || (path.StartsWith(LabelsPrefix, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(path[LabelsPrefix.Length..])));
 
     /// <summary>Value of a suppression key path; an absent value is the empty string.</summary>
     public static string GetSuppressionKeyValue(SecurityEventEnvelope value, string path)

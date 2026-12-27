@@ -227,14 +227,14 @@ public static class PrivacyProfileLoader
         _ = new PolicyApplicator(policy);
         PrivacyProfileMetadata metadata = document.Metadata
             ?? throw new InvalidDataException("Privacy profile metadata is required.");
-        if (string.IsNullOrWhiteSpace(metadata.Id))
+        if (string.IsNullOrWhiteSpace(metadata.Id) || metadata.Id.Length > 256)
         {
-            throw new InvalidDataException("Privacy profile metadata.id is required.");
+            throw new InvalidDataException("Privacy profile metadata.id is required and must be at most 256 characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(metadata.Version))
+        if (string.IsNullOrWhiteSpace(metadata.Version) || metadata.Version.Length > 128)
         {
-            throw new InvalidDataException("Privacy profile metadata.version is required.");
+            throw new InvalidDataException("Privacy profile metadata.version is required and must be at most 128 characters.");
         }
 
         string hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(yaml.ReplaceLineEndings("\n"))));

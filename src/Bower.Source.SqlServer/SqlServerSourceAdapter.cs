@@ -308,6 +308,11 @@ public sealed class SqlServerSourceAdapter
                 throw new JsonException("Cursor payload is empty or exceeds maximum size.");
             }
 
+            if (value[0] == '\uFEFF')
+            {
+                value = value[1..];
+            }
+
             SqlServerSourceCursor cursor =
                 JsonSerializer.Deserialize<SqlServerSourceCursor>(value, CursorJsonOptions)
                 ?? throw new JsonException("Cursor is empty.");

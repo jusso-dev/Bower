@@ -191,6 +191,11 @@ public sealed class PolicyApplicator
 
     internal static string Truncate(string value, int maxLength)
     {
+        if (maxLength <= 0)
+        {
+            return string.Empty;
+        }
+
         if (value.Length <= maxLength)
         {
             return value;
@@ -222,8 +227,16 @@ public sealed class PolicyApplicator
 
     private static string Sha256(string value)
     {
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(value));
-        return "sha256:" + Convert.ToHexStringLower(digest);
+        byte[] input = Encoding.UTF8.GetBytes(value);
+        try
+        {
+            byte[] digest = SHA256.HashData(input);
+            return "sha256:" + Convert.ToHexStringLower(digest);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(input);
+        }
     }
 
     private string? Encrypt(string value)
@@ -234,16 +247,23 @@ public sealed class PolicyApplicator
         }
 
         byte[] plaintext = Encoding.UTF8.GetBytes(value);
-        byte[] nonce = new byte[12];
-        RandomNumberGenerator.Fill(nonce);
-        byte[] ciphertext = new byte[plaintext.Length];
-        byte[] tag = new byte[16];
-        using AesGcm aes = new(key, tag.Length);
-        aes.Encrypt(nonce, plaintext, ciphertext, tag);
-        return "enc:aesgcm:" +
-               Convert.ToBase64String(nonce) + ":" +
-               Convert.ToBase64String(tag) + ":" +
-               Convert.ToBase64String(ciphertext);
+        try
+        {
+            byte[] nonce = new byte[12];
+            RandomNumberGenerator.Fill(nonce);
+            byte[] ciphertext = new byte[plaintext.Length];
+            byte[] tag = new byte[16];
+            using AesGcm aes = new(key, tag.Length);
+            aes.Encrypt(nonce, plaintext, ciphertext, tag);
+            return "enc:aesgcm:" +
+                   Convert.ToBase64String(nonce) + ":" +
+                   Convert.ToBase64String(tag) + ":" +
+                   Convert.ToBase64String(ciphertext);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
     }
 
     /// <summary>
