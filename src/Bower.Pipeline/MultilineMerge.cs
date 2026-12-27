@@ -55,9 +55,11 @@ public sealed record CustomLogMultilineRule(
             issues.Add("Multiline mode must be Start or Continuation.");
         }
 
-        if (string.IsNullOrWhiteSpace(rule.Pattern) || rule.Pattern.Length > MaximumPatternLength)
+        if (string.IsNullOrWhiteSpace(rule.Pattern)
+            || rule.Pattern.Length > MaximumPatternLength
+            || PipelineValidator.HasUnpairedSurrogate(rule.Pattern))
         {
-            issues.Add($"Multiline pattern is required and cannot exceed {MaximumPatternLength} characters.");
+            issues.Add($"Multiline pattern is required, cannot exceed {MaximumPatternLength} characters and must not contain unpaired surrogates.");
         }
         else
         {
@@ -87,9 +89,12 @@ public sealed record CustomLogMultilineRule(
                 $"Multiline flushTimeoutMilliseconds must be between {MinimumFlushTimeoutMilliseconds} and {MaximumFlushTimeoutMilliseconds}.");
         }
 
-        if (rule.JoinSeparator is null || rule.JoinSeparator.Length > MaximumJoinSeparatorLength || rule.JoinSeparator.Contains('\0'))
+        if (rule.JoinSeparator is null
+            || rule.JoinSeparator.Length > MaximumJoinSeparatorLength
+            || rule.JoinSeparator.Contains('\0')
+            || PipelineValidator.HasUnpairedSurrogate(rule.JoinSeparator))
         {
-            issues.Add($"Multiline joinSeparator cannot be null, contain NUL bytes or exceed {MaximumJoinSeparatorLength} characters.");
+            issues.Add($"Multiline joinSeparator cannot be null, contain NUL bytes or unpaired surrogates, or exceed {MaximumJoinSeparatorLength} characters.");
         }
     }
 

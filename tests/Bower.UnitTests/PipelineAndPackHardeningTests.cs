@@ -1070,6 +1070,96 @@ public sealed class PipelineAndPackHardeningTests
         Assert.ThrowsAny<YamlDotNet.Core.YamlException>(() => PipelineDocument.ParseYaml(escapedSurrogatePipeline));
     }
 
+    [Fact]
+    public void CustomLogParserAndMultiline_EnforcePostBomSampleLimitAndRejectUnpairedSurrogates()
+    {
+        const string highSurrogate = "\uD800";
+        const string lowSurrogate = "\uDC00";
+
+        // Exact post-BOM MaximumSampleBytes (256 KiB) JSON Lines sample succeeds; 1 byte over fails closed.
+        const string recordPrefix = "{\"severity\":\"INFO\",";
+        const string recordSuffix = "\"action\":\"login\"}";
+        int baseRecordBytes = Encoding.UTF8.GetByteCount(recordPrefix) + Encoding.UTF8.GetByteCount(recordSuffix);
+        const int fullLineBytes = 30_000;
+        string fullLine = recordPrefix + new string(' ', fullLineBytes - baseRecordBytes) + recordSuffix;
+        string[] prefixLines = Enumerable.Repeat(fullLine, 8).ToArray();
+        int prefixBytes = Encoding.UTF8.GetByteCount(string.Join("\n", prefixLines) + "\n");
+        int lastLineBudget = CustomLogParser.MaximumSampleBytes - prefixBytes;
+        string lastLine = recordPrefix + new string(' ', lastLineBudget - baseRecordBytes) + recordSuffix;
+        string exactSample = string.Join("\n", [.. prefixLines, lastLine]);
+        Assert.Equal(CustomLogParser.MaximumSampleBytes, Encoding.UTF8.GetByteCount(exactSample));
+
+        CustomLogGenerationResult exactBom = CustomLogParser.Generate("\uFEFF" + exactSample);
+        Assert.Equal(CustomLogFormat.Json, exactBom.Format);
+        Assert.True(exactBom.Preview.IsValid);
+
+        Assert.Throws<InvalidDataException>(() => CustomLogParser.Generate("\uFEFF" + exactSample + " "));
+        Assert.False(CustomLogParser.Preview(exactBom.Configuration, "\uFEFF" + exactSample + " ").IsValid);
+
+        // Unpaired UTF-16 surrogates fail closed across non-JSON formats as well as JSON.
+        Assert.Throws<InvalidDataException>(() => CustomLogParser.Generate($"severity,action\nINFO,login{highSurrogate}"));
+        Assert.Throws<InvalidDataException>(() => CustomLogParser.Generate($"severity=INFO action=login{lowSurrogate}"));
+
+        // Configuration validation rejects unpaired surrogates in OCSF/ASIM, runtime metadata/match, regex pattern, and multiline rules.
+        CustomLogParserConfiguration badRuntimeAndFields = new(
+            "1.0",
+            CustomLogFormat.Json,
+            [
+                new CustomLogField("id", CustomLogValueType.Text, $"ocsf.{highSurrogate}", $"Asim{lowSurrogate}", false),
+                new CustomLogField("ts", CustomLogValueType.DateTime, null, null, false),
+                new CustomLogField("kind", CustomLogValueType.Text, null, null, false)
+            ],
+            Runtime: new CustomLogRuntimeMapping(
+                $"app-{highSurrogate}",
+                "prod",
+                "authentication",
+                "authentication_failure",
+                "login",
+                "failure",
+                new Dictionary<string, string> { ["kind"] = $"login-{lowSurrogate}" },
+                new Dictionary<string, string> { ["eventId"] = "id", ["timeGenerated"] = "ts" }),
+            Multiline: new CustomLogMultilineRule(MultilineMode.Start, $"^START{highSurrogate}", JoinSeparator: lowSurrogate));
+
+        IReadOnlyList<string> issues = CustomLogParser.ValidateConfiguration(badRuntimeAndFields);
+        Assert.Contains(issues, issue => issue.Contains("OCSF", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.Contains("ASIM", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.Contains("runtime semantic mapping", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.Contains("Multiline pattern", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.Contains("joinSeparator", StringComparison.Ordinal));
+
+        // NUL byte in runtime.Match value is also rejected.
+        CustomLogParserConfiguration nulMatchConfig = new(
+            "1.0",
+            CustomLogFormat.Json,
+            [
+                new CustomLogField("id", CustomLogValueType.Text, null, null, false),
+                new CustomLogField("ts", CustomLogValueType.DateTime, null, null, false),
+                new CustomLogField("kind", CustomLogValueType.Text, null, null, false)
+            ],
+            Runtime: new CustomLogRuntimeMapping(
+                "app",
+                "prod",
+                "authentication",
+                "authentication_failure",
+                "login",
+                "failure",
+                new Dictionary<string, string> { ["kind"] = "login\0bad" },
+                new Dictionary<string, string> { ["eventId"] = "id", ["timeGenerated"] = "ts" }));
+        Assert.Contains(
+            CustomLogParser.ValidateConfiguration(nulMatchConfig),
+            issue => issue.Contains("runtime semantic mapping", StringComparison.Ordinal));
+
+        // Regex pattern with unpaired surrogate fails validation cleanly.
+        CustomLogParserConfiguration badRegex = new(
+            "1.0",
+            CustomLogFormat.Regex,
+            [new CustomLogField("severity", CustomLogValueType.Text, null, null, false)],
+            Pattern: $"^(?<severity>INFO){highSurrogate}$");
+        Assert.Contains(
+            CustomLogParser.ValidateConfiguration(badRegex),
+            issue => issue.Contains("Regex pattern", StringComparison.Ordinal));
+    }
+
     private sealed class FixedOutputRedactor(string output) : Bower.Abstractions.IEventRedactor
     {
         public Bower.Abstractions.RedactionResult Redact(string json) =>

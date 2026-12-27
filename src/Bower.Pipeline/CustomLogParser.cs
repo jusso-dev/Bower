@@ -398,11 +398,17 @@ public static partial class CustomLogParser
             {
                 issues.Add($"Duplicate source field name '{field.SourceName}'.");
             }
-            if (field.OcsfPath is not null && (field.OcsfPath.Length > 128 || field.OcsfPath.Any(char.IsControl)))
+            if (field.OcsfPath is not null
+                && (field.OcsfPath.Length > 128
+                    || field.OcsfPath.Any(char.IsControl)
+                    || PipelineValidator.HasUnpairedSurrogate(field.OcsfPath)))
             {
                 issues.Add($"Invalid OCSF path on source field '{field.SourceName}'.");
             }
-            if (field.AsimField is not null && (field.AsimField.Length > 128 || field.AsimField.Any(char.IsControl)))
+            if (field.AsimField is not null
+                && (field.AsimField.Length > 128
+                    || field.AsimField.Any(char.IsControl)
+                    || PipelineValidator.HasUnpairedSurrogate(field.AsimField)))
             {
                 issues.Add($"Invalid ASIM field on source field '{field.SourceName}'.");
             }
@@ -447,7 +453,10 @@ public static partial class CustomLogParser
                         && IsValidLabelKey(target[7..])));
 
             if (configuration.Format != CustomLogFormat.Json
-                || metadata.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 128 || value.Any(char.IsControl))
+                || metadata.Any(value => string.IsNullOrWhiteSpace(value)
+                    || value.Length > 128
+                    || value.Any(char.IsControl)
+                    || PipelineValidator.HasUnpairedSurrogate(value))
                 || runtime.EventResult is not ("success" or "failure" or "denied" or "unknown")
                 || runtime.Match is null || runtime.Match.Count is < 1 or > 16
                 || runtime.Fields is null || runtime.Fields.Count is < 2 or > 16
@@ -455,7 +464,11 @@ public static partial class CustomLogParser
                 || runtime.Fields.Keys.Any(target => !IsValidRuntimeTarget(target, targets))
                 || runtime.Fields.Keys.Count(target => target.StartsWith("labels.", StringComparison.Ordinal)) > 8
                 || runtime.Fields.Values.Any(source => !names.Contains(source))
-                || runtime.Match.Any(pair => !names.Contains(pair.Key) || string.IsNullOrEmpty(pair.Value) || pair.Value.Length > 2048))
+                || runtime.Match.Any(pair => !names.Contains(pair.Key)
+                    || string.IsNullOrEmpty(pair.Value)
+                    || pair.Value.Length > 2048
+                    || pair.Value.Contains('\0')
+                    || PipelineValidator.HasUnpairedSurrogate(pair.Value)))
             {
                 issues.Add("Invalid runtime semantic mapping; only bounded, filtered JSON mappings are supported.");
             }
@@ -485,12 +498,7 @@ public static partial class CustomLogParser
         Detection? requested,
         out Detection detection)
     {
-        ValidateSample(sample);
-        if (sample.StartsWith('\uFEFF'))
-        {
-            sample = sample[1..];
-            ArgumentException.ThrowIfNullOrWhiteSpace(sample);
-        }
+        sample = NormalizeAndValidateSample(sample);
 
         string normalized = sample.Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace('\r', '\n');
@@ -1044,9 +1052,10 @@ public static partial class CustomLogParser
         List<string> issues)
     {
         if (string.IsNullOrWhiteSpace(configuration.Pattern)
-            || configuration.Pattern.Length > 2048)
+            || configuration.Pattern.Length > 2048
+            || PipelineValidator.HasUnpairedSurrogate(configuration.Pattern))
         {
-            issues.Add("Regex pattern is required and cannot exceed 2048 characters.");
+            issues.Add("Regex pattern is required, cannot exceed 2048 characters and must not contain unpaired surrogates.");
             return;
         }
 
@@ -1266,14 +1275,27 @@ public static partial class CustomLogParser
         return tests;
     }
 
-    private static void ValidateSample(string sample)
+    private static string NormalizeAndValidateSample(string sample)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sample);
+        if (sample.StartsWith('\uFEFF'))
+        {
+            sample = sample[1..];
+            ArgumentException.ThrowIfNullOrWhiteSpace(sample);
+        }
+
+        if (PipelineValidator.HasUnpairedSurrogate(sample))
+        {
+            throw new InvalidDataException("Sample contains invalid Unicode surrogate characters.");
+        }
+
         if (Encoding.UTF8.GetByteCount(sample) > MaximumSampleBytes)
         {
             throw new InvalidDataException(
                 $"Sample cannot exceed {MaximumSampleBytes} UTF-8 bytes.");
         }
+
+        return sample;
     }
 
     internal static bool IsValidFieldName([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) =>
