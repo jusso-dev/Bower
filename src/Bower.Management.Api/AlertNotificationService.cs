@@ -118,6 +118,14 @@ public sealed class AlertNotificationOptions
                 throw new InvalidOperationException($"{EmailUsernameSetting} and {EmailPasswordFileSetting} must be configured together.");
             }
 
+            if (username is not null
+                && (username.Length > 320
+                    || username.Any(char.IsControl)
+                    || HttpDurableIngestClient.HasUnpairedSurrogate(username)))
+            {
+                throw new InvalidOperationException($"{EmailUsernameSetting} must be at most 320 valid characters without control characters.");
+            }
+
             if (password is not null && !useTls)
             {
                 throw new InvalidOperationException($"{EmailUseTlsSetting} must be true when SMTP credentials are configured.");
@@ -335,8 +343,11 @@ public sealed class TeamsWebhookAlertChannel(
 public sealed record TeamsWebhookPayload(string Title, string Text);
 
 /// <summary>Sends metadata-only plain-language alerts via SMTP email (zero extra dependencies).</summary>
-public sealed class SmtpEmailAlertChannel(AlertNotificationOptions options) : IAlertNotificationChannel
+public sealed class SmtpEmailAlertChannel(AlertNotificationOptions options, TimeProvider? clock = null) : IAlertNotificationChannel
 {
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(15);
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
+
     public string Name => "email";
     public bool IsConfigured => options.EmailConfigured;
 
@@ -362,14 +373,19 @@ public sealed class SmtpEmailAlertChannel(AlertNotificationOptions options) : IA
         using SmtpClient smtp = new(options.EmailHost!, options.EmailPort)
         {
             EnableSsl = options.EmailUseTls,
-            Timeout = 15_000
+            Timeout = (int)SendTimeout.TotalMilliseconds
         };
         if (options.EmailUsername is not null && options.EmailPassword is not null)
         {
             smtp.Credentials = new NetworkCredential(options.EmailUsername, options.EmailPassword);
         }
 
-        await smtp.SendMailAsync(mail, cancellationToken);
+        // SmtpClient.Timeout applies only to synchronous Send; enforce an explicit async deadline.
+        using CancellationTokenSource timeoutCts = new(SendTimeout, this.clock);
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            timeoutCts.Token);
+        await smtp.SendMailAsync(mail, deadline.Token);
     }
 
     public static string SanitizeHeaderValue(string value)

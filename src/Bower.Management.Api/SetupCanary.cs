@@ -127,7 +127,7 @@ public sealed record SetupCanaryOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
         await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        int maximumRawBytes = maximumBytes + 3;
+        int maximumRawBytes = maximumBytes <= int.MaxValue - 3 ? maximumBytes + 3 : int.MaxValue;
         if (stream.CanSeek && stream.Length > maximumRawBytes)
         {
             throw new InvalidDataException("File is larger than allowed.");
@@ -564,7 +564,7 @@ internal sealed partial class SetupCanaryService(
             {
                 throw new SetupCanaryFailure(SetupOutcomes.VerifierCredentialUnavailable);
             }
-            catch (Exception exception) when (exception is TaskCanceledException or TimeoutException && !stopping.IsCancellationRequested)
+            catch (Exception exception) when (exception is OperationCanceledException or TimeoutException && !stopping.IsCancellationRequested)
             {
                 return new QueryRows([], ProbeOutcomes.QueryTimeoutCode);
             }
@@ -595,7 +595,7 @@ internal sealed partial class SetupCanaryService(
             }
             catch (Exception exception) when (
                 exception is HttpRequestException or TimeoutException
-                || (exception is TaskCanceledException && !stopping.IsCancellationRequested))
+                || (exception is OperationCanceledException && !stopping.IsCancellationRequested))
             {
                 throw new SetupCanaryFailure(SetupOutcomes.CollectorUnreachable);
             }

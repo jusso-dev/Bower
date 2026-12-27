@@ -612,6 +612,53 @@ public sealed partial class SetupApiTests
         Assert.False(status.LatestRun.CollectorAccepted);
     }
 
+    [Fact]
+    public async Task Canary_BaseOperationCanceledException_MapsToCollectorUnreachableAndDestinationTimeout()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        // 1. Collector non-shutdown OperationCanceledException maps to collector-unreachable (not generic canary-error).
+        using (TemporaryDirectory collectorDir = new())
+        {
+            FakeCollector timedOutCollector = new() { Throw = new OperationCanceledException("collector deadline expired") };
+            await using WebApplication app = await StartConfiguredAsync(collectorDir, timedOutCollector, new FakeQuery(), cancellationToken);
+            await ReadyAsync(app, ProbeProfiles.Generic, cancellationToken);
+            HttpClient admin = ManagementApiTests.Client(app, BowerRoles.Administrator);
+
+            await admin.PostAsync("/api/setup/canary", null, cancellationToken);
+            SetupStatus status = await CompletedAsync(admin, cancellationToken);
+
+            Assert.Equal(EvidenceModes.Failed, status.LatestRun!.Mode);
+            Assert.Equal(SetupOutcomes.CollectorUnreachable, status.LatestRun.Outcome);
+        }
+
+        // 2. Query non-shutdown OperationCanceledException maps to destination-timeout.
+        using (TemporaryDirectory queryDir = new())
+        {
+            ManualTimeProvider clock = new(DateTimeOffset.UtcNow);
+            FakeQuery timedOutQuery = new() { Throw = new OperationCanceledException("query deadline expired") };
+            await using WebApplication app = await StartConfiguredAsync(
+                queryDir, new FakeCollector(), timedOutQuery, cancellationToken,
+                "--Bower:Setup:Canary:TimeoutMinutes=1", clock: clock);
+            await ReadyAsync(app, ProbeProfiles.Generic, cancellationToken);
+            HttpClient admin = ManagementApiTests.Client(app, BowerRoles.Administrator);
+
+            await admin.PostAsync("/api/setup/canary", null, cancellationToken);
+            SetupStatus status;
+            do
+            {
+                await Task.Delay(50, cancellationToken);
+                clock.Advance(TimeSpan.FromSeconds(30));
+                status = await StatusAsync(admin, cancellationToken);
+            }
+            while (status.LatestRun!.State == SetupCanaryRunStates.Running);
+
+            Assert.Equal(EvidenceModes.Failed, status.LatestRun!.Mode);
+            Assert.True(status.LatestRun.CollectorAccepted);
+            Assert.Equal(ProbeOutcomes.DestinationTimeout, status.LatestRun.Outcome);
+        }
+    }
+
     private static async Task<WebApplication> StartConfiguredAsync(
         TemporaryDirectory directory,
         FakeCollector collector,
@@ -761,10 +808,17 @@ public sealed partial class SetupApiTests
 
         public bool CredentialFails { get; init; }
 
+        public Exception? Throw { get; init; }
+
         public string EventType { get; set; } = "authentication_failure";
 
         public Task<QueryRows> QueryAsync(string workspaceId, string kql, TimeSpan timespan, CancellationToken cancellationToken)
         {
+            if (Throw is not null)
+            {
+                throw Throw;
+            }
+
             if (CredentialFails)
             {
                 throw new Azure.Identity.CredentialUnavailableException("ManagedIdentityCredential secret-detail");

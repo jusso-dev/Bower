@@ -194,9 +194,9 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         Uri target = new(baseUri, string.Create(CultureInfo.InvariantCulture, $"v1/dead-letters?maxCount={bounded}"));
         using HttpRequestMessage request = new(HttpMethod.Get, target);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        await AttachBearerAsync(request, cancellationToken);
 
         using RequestDeadline deadline = CreateRequestDeadline(cancellationToken);
+        await AttachBearerAsync(request, deadline.Token, cancellationToken);
         HttpResponseMessage response = await SendAsync(request, deadline.Token, cancellationToken);
         using (response)
         {
@@ -234,12 +234,22 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             }
 
             if (snapshot is null
-                || string.IsNullOrWhiteSpace(snapshot.QueueName)
+                || !IsSafeText(snapshot.QueueName, 260, allowEmpty: false)
                 || snapshot.ActiveMessages < 0
                 || snapshot.DeadLetterMessages < 0
                 || snapshot.ScheduledMessages < 0
                 || snapshot.ReasonCounts is null
-                || snapshot.Items is null)
+                || snapshot.Items is null
+                || snapshot.ReasonCounts.Any(entry => entry is null || entry.Count < 0 || !IsSafeText(entry.Reason, 256, allowEmpty: false))
+                || snapshot.Items.Any(item =>
+                    item is null
+                    || item.SequenceNumber < 0
+                    || item.DeliveryCount < 0
+                    || item.SizeBytes < 0
+                    || !IsSafeText(item.MessageId, 256, allowEmpty: true)
+                    || (item.EventId is not null && !IsSafeText(item.EventId, 256, allowEmpty: true))
+                    || (item.EventType is not null && !IsSafeText(item.EventType, 256, allowEmpty: true))
+                    || !IsSafeText(item.Reason, 256, allowEmpty: false)))
             {
                 throw new DurableIngestUnavailableException("Dead-letter response was malformed.");
             }
@@ -275,6 +285,12 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             throw new ArgumentException("Replay reason must be at most 128 valid characters without control characters.", nameof(request));
         }
 
+        if (request.SequenceNumbers is { Count: > 200 }
+            || (request.SequenceNumbers is { } numbers && numbers.Any(value => value < 0)))
+        {
+            throw new ArgumentException("Replay sequence numbers must contain at most 200 non-negative values.", nameof(request));
+        }
+
         Uri target = new(baseUri, "v1/dead-letters/replay");
         FunctionDeadLetterWireReplayRequest wire = new(
             request.SequenceNumbers,
@@ -285,9 +301,9 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         using HttpRequestMessage httpRequest = new(HttpMethod.Post, target);
         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         httpRequest.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-        await AttachBearerAsync(httpRequest, cancellationToken);
 
         using RequestDeadline deadline = CreateRequestDeadline(cancellationToken);
+        await AttachBearerAsync(httpRequest, deadline.Token, cancellationToken);
         HttpResponseMessage response = await SendAsync(httpRequest, deadline.Token, cancellationToken);
         using (response)
         {
@@ -327,7 +343,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             if (result is null
                 || result.Replayed < 0
                 || result.Skipped < 0
-                || result.ReplayedSequenceNumbers is null)
+                || result.ReplayedSequenceNumbers is null
+                || result.ReplayedSequenceNumbers.Any(value => value < 0))
             {
                 throw new DurableIngestUnavailableException("Dead-letter replay response was malformed.");
             }
@@ -340,7 +357,10 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
     }
 
-    private async Task AttachBearerAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    private async Task AttachBearerAsync(
+        HttpRequestMessage request,
+        CancellationToken deadlineToken,
+        CancellationToken callerToken)
     {
         if (credential is null || tokenContext is null)
         {
@@ -349,7 +369,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
 
         try
         {
-            AccessToken token = await credential.GetTokenAsync(tokenContext.Value, cancellationToken);
+            AccessToken token = await credential.GetTokenAsync(tokenContext.Value, deadlineToken);
             if (string.IsNullOrWhiteSpace(token.Token)
                 || token.Token.Length > 16 * 1024
                 || token.Token.Any(ch => ch < 0x21 || ch > 0x7E))
@@ -359,7 +379,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
 
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
         {
             throw;
         }
@@ -372,6 +392,13 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             throw new DurableIngestUnavailableException("Failed to acquire managed identity token for durable ingest.");
         }
     }
+
+    private static bool IsSafeText(string? value, int maximumLength, bool allowEmpty) =>
+        value is not null
+        && (allowEmpty || !string.IsNullOrWhiteSpace(value))
+        && value.Length <= maximumLength
+        && !value.Any(char.IsControl)
+        && !HasUnpairedSurrogate(value);
 
     private static readonly TimeSpan MaximumCancelAfterTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
 

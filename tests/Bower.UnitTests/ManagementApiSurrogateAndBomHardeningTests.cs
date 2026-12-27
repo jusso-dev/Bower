@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using Azure.Core;
 using Bower.Management.Api;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
@@ -260,6 +261,105 @@ public sealed class ManagementApiSurrogateAndBomHardeningTests
         Assert.Equal(
             HttpStatusCode.NotFound,
             (await client.PostAsJsonAsync("/api/collectors/edge-01/credentials/not-hex/revoke", new ApprovalRequest("Cleanup"), ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task DurableIngestTokenAcquisitionBounds_MalformedDlqItems_AndSmtpUsername_AreHardened()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 12, 27, 14, 0, 0, TimeSpan.Zero);
+        ManualTimeProvider clock = new(now);
+        string loneHigh = "\uD800";
+
+        // 1. Hanging managed-identity token acquisition honours the injected TimeProvider deadline on both GET and replay.
+        TaskCompletionSource listEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (HttpClient http = new(new StaticJsonHandler(HttpStatusCode.OK, "{}")) { Timeout = TimeSpan.FromSeconds(5) })
+        using (HttpDurableIngestClient client = HttpDurableIngestClient.Create(
+            new Uri("https://bower-fn.example.test/"),
+            "api://bower-ingest",
+            new HangingTokenCredential(listEntered),
+            http,
+            clock: clock))
+        {
+            Task<DurableIngestDeadLetterResponse> pending = client.GetDeadLettersAsync(10, ct);
+            await listEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            clock.Advance(TimeSpan.FromSeconds(6));
+            await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        }
+
+        TaskCompletionSource replayEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (HttpClient http = new(new StaticJsonHandler(HttpStatusCode.OK, "{}")) { Timeout = TimeSpan.FromSeconds(5) })
+        using (HttpDurableIngestClient client = HttpDurableIngestClient.Create(
+            new Uri("https://bower-fn.example.test/"),
+            "api://bower-ingest",
+            new HangingTokenCredential(replayEntered),
+            http,
+            clock: clock))
+        {
+            Task<DurableIngestReplayResponse> pending = client.ReplayDeadLettersAsync(
+                new DurableIngestReplayRequest([1], null, 1, "Synthetic audit reason"), now, ct);
+            await replayEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            clock.Advance(TimeSpan.FromSeconds(6));
+            await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        }
+
+        // 2. Malformed DLQ snapshot fields (null entries, negative counts/sizes, control characters) and bad sequence numbers fail closed.
+        foreach (string badPayload in new[]
+        {
+            """{"queueName":"bower\nevents","activeMessages":0,"deadLetterMessages":0,"scheduledMessages":0,"reasonCounts":[],"items":[]}""",
+            """{"queueName":"bower-events","activeMessages":0,"deadLetterMessages":1,"scheduledMessages":0,"reasonCounts":[null],"items":[]}""",
+            """{"queueName":"bower-events","activeMessages":0,"deadLetterMessages":1,"scheduledMessages":0,"reasonCounts":[{"reason":"bad","count":-1}],"items":[]}""",
+            """{"queueName":"bower-events","activeMessages":0,"deadLetterMessages":1,"scheduledMessages":0,"reasonCounts":[],"items":[{"sequenceNumber":1,"messageId":"m1","eventId":"e1","eventType":"auth","reason":"bad\nreason","enqueuedAtUtc":"2026-12-27T00:00:00Z","deliveryCount":1,"sizeBytes":10}]}""",
+            """{"queueName":"bower-events","activeMessages":0,"deadLetterMessages":1,"scheduledMessages":0,"reasonCounts":[],"items":[{"sequenceNumber":1,"messageId":"m1","eventId":"e1","eventType":"auth","reason":"ok","enqueuedAtUtc":"2026-12-27T00:00:00Z","deliveryCount":1,"sizeBytes":-5}]}"""
+        })
+        {
+            using HttpClient badHttp = new(new StaticJsonHandler(HttpStatusCode.OK, badPayload));
+            using HttpDurableIngestClient client = HttpDurableIngestClient.Create(
+                new Uri("https://bower-fn.example.test/"), null, null, badHttp);
+            await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => client.GetDeadLettersAsync(10, ct));
+        }
+
+        using (HttpClient okHttp = new(new StaticJsonHandler(HttpStatusCode.OK, """{"replayed":0,"skipped":0,"replayedSequenceNumbers":[]}""")))
+        using (HttpDurableIngestClient client = HttpDurableIngestClient.Create(
+            new Uri("https://bower-fn.example.test/"), null, null, okHttp))
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() => client.ReplayDeadLettersAsync(
+                new DurableIngestReplayRequest([-1], null, 1, "Negative sequence"), now, ct));
+            await Assert.ThrowsAsync<ArgumentException>(() => client.ReplayDeadLettersAsync(
+                new DurableIngestReplayRequest(Enumerable.Range(1, 201).Select(i => (long)i).ToArray(), null, 1, "Too many"), now, ct));
+        }
+
+        // 3. AlertNotificationOptions rejects control chars, lone surrogates and overlong SMTP usernames.
+        using TemporaryDirectory directory = new();
+        string pwFile = Path.Combine(directory.Path, "smtp.pw");
+        File.WriteAllText(pwFile, "synthetic-smtp-password");
+        foreach (string badUser in new[] { "user\nname", $"user{loneHigh}", new string('u', 321) })
+        {
+            IConfiguration badConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [AlertNotificationOptions.EmailHostSetting] = "smtp.example.test",
+                    [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                    [AlertNotificationOptions.EmailToSetting] = "ops@example.test",
+                    [AlertNotificationOptions.EmailUsernameSetting] = badUser,
+                    [AlertNotificationOptions.EmailPasswordFileSetting] = pwFile
+                })
+                .Build();
+            Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badConfig));
+        }
+    }
+
+    private sealed class HangingTokenCredential(TaskCompletionSource entered) : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable.");
+        }
     }
 
     private sealed class HangingHandler : HttpMessageHandler
