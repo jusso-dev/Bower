@@ -978,6 +978,20 @@ public sealed class SyslogSourceTests
         Assert.Equal(0, status.ActiveConnections);
     }
 
+    [Fact]
+    public async Task NonCallerSinkCancellation_IsCountedAsSubmitFailure()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        FakeSink sink = new() { ThrowNonCallerCancel = true };
+        await using SyslogSource source = await Start("tcp", sink, cancellation);
+        using TcpClient client = await Connect(source, cancellation);
+        await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes("<38>Oct 11 22:14:15 gw01 sshd: internal timeout\n"), cancellation);
+
+        SyslogListenerStatus status = await WaitFor(source, value => value.SubmitFailures == 1, cancellation);
+        Assert.Equal(1, status.SubmitFailures);
+        Assert.Equal(0, status.Queued);
+    }
+
     internal static string Config(string listener) =>
         $$"""{"apiVersion": "bower.security/v1", "kind": "SyslogSource", "listeners": [{ {{listener}} }]}""";
 
@@ -1070,6 +1084,8 @@ public sealed class SyslogSourceTests
 
         public bool Throw { get; init; }
 
+        public bool ThrowNonCallerCancel { get; init; }
+
         public TaskCompletionSource? Block { get; set; }
 
         /// <summary>Ends any remaining unavailable responses: queue capacity is back.</summary>
@@ -1086,6 +1102,7 @@ public sealed class SyslogSourceTests
         {
             Interlocked.Increment(ref Attempts);
             if (Block is { } block) { await block.Task.WaitAsync(cancellationToken); }
+            if (ThrowNonCallerCancel) { throw new OperationCanceledException("Simulated internal sink timeout."); }
             if (Throw) { throw new IOException("synthetic-storage-failure"); }
             if (Interlocked.Decrement(ref unavailable) >= 0) { return SyslogSubmitOutcome.Unavailable; }
             records.Enqueue(record);

@@ -338,7 +338,7 @@ public sealed partial class CloudForwarderWorker(
                 return false;
             }
 
-            await TryAsync(settle);
+            await TryAsync(settle, cancellationToken);
             return true;
         }
         finally
@@ -356,13 +356,13 @@ public sealed partial class CloudForwarderWorker(
         }
     }
 
-    private async Task TryAsync(Func<Task> action)
+    private async Task TryAsync(Func<Task> action, CancellationToken cancellationToken)
     {
         try
         {
             await action();
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // A lost acknowledgement means redelivery, which the collector deduplicates.
             LogQueueCallFailure(logger, source.Name, exception.GetType().Name);

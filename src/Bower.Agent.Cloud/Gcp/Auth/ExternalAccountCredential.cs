@@ -300,7 +300,14 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
                     "Subject token request",
                     GoogleAuthHttp.MaximumSubjectTokenBytes,
                     cancellationToken);
-                return Extract(result.Body, json, field, "credential_source.url");
+                try
+                {
+                    return Extract(result.Body, json, field, "credential_source.url");
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(result.Body);
+                }
             };
         }
 
@@ -392,6 +399,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
             bool hasBom = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
             if ((hasBom ? raw.Length - 3 : raw.Length) > GoogleAuthHttp.MaximumSubjectTokenBytes)
             {
+                CryptographicOperations.ZeroMemory(raw);
                 throw new InvalidOperationException(
                     $"credential_source.file exceeds {GoogleAuthHttp.MaximumSubjectTokenBytes} bytes.");
             }

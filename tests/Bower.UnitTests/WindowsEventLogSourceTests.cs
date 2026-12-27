@@ -735,6 +735,35 @@ public sealed class WindowsEventLogSourceTests
             JsonSerializer.Serialize<IReadOnlyList<WindowsEventSubscriptionStatus>>([status], WindowsEventLogJsonContext.Default.IReadOnlyListWindowsEventSubscriptionStatus)[1..^1]);
     }
 
+    [Fact]
+    public async Task NonCallerSinkCancellation_IsCountedAsSubmitFailureAndWrapped()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory directory = new();
+        FakeWindowsEventChannelFactory channels = new();
+        channels["Application"].Add(WindowsEventFixtures.Event(1, 1000));
+        await using WindowsEventLogSource source = new(
+            Configuration(readExisting: true),
+            new NonCallerCancellingWindowsEventSink(),
+            await Cursors(directory),
+            channels);
+
+        WindowsEventChannelException error = await Assert.ThrowsAsync<WindowsEventChannelException>(
+            () => source.PollOnceAsync(Subscription, cancellation));
+
+        Assert.Equal(WindowsEventChannelFailures.SubmitFailed, error.Code);
+        Assert.Equal(1, source.Snapshot()[0].SubmitFailures);
+    }
+
+    private sealed class NonCallerCancellingWindowsEventSink : IWindowsEventSink
+    {
+        public ValueTask<WindowsEventSubmitOutcome> SubmitAsync(
+            WindowsEventSubscriptionOptions subscription,
+            string record,
+            CancellationToken cancellationToken) =>
+            throw new OperationCanceledException("Simulated internal sink timeout.");
+    }
+
     internal static async Task<EfSourceCursorStore> Cursors(SqliteTemporaryDirectory directory)
     {
         EfSourceCursorStore store = new(Path.Combine(directory.Path, "queue.db"));

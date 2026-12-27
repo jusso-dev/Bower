@@ -419,6 +419,123 @@ public sealed class ForwardingAndCloudHardeningTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => nonAsciiRespCredential.FetchAsync(ct));
     }
 
+    [Fact]
+    public async Task PubSub_BoundsHangingTokenAcquisition_MetadataRejectsSurrogateHost_AndWorkerIsolatesAckTimeout()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        const string subscription = "projects/bower-prod/subscriptions/audit";
+
+        // 1. PubSubMessageSource bounds a hanging token provider under its clock-driven request timeout.
+        using (HttpClient http = new(new BomJsonHandler(HttpStatusCode.OK, """{"receivedMessages":[]}"""))
+        {
+            BaseAddress = new Uri("https://pubsub.googleapis.com/"),
+            Timeout = TimeSpan.FromMilliseconds(100)
+        })
+        {
+            PubSubMessageSource hangingTokenSource = new(http, new HangingGoogleTokenSource(), subscription);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => hangingTokenSource.ReceiveAsync(5, ct));
+        }
+
+        // 2. MetadataServerCredential rejects unpaired surrogates in GCE_METADATA_HOST and GCE_METADATA_IP.
+        Assert.Throws<InvalidOperationException>(() =>
+            Bower.Agent.Cloud.Gcp.Auth.MetadataServerCredential.Root(name => name == "GCE_METADATA_HOST" ? "127.0.0.1\uD800" : null));
+        Assert.Throws<InvalidOperationException>(() =>
+            Bower.Agent.Cloud.Gcp.Auth.MetadataServerCredential.ProbeRoot(name => name == "GCE_METADATA_IP" ? "127.0.0.1\uDC00" : null));
+
+        // 3. CloudForwarderWorker isolates non-caller OperationCanceledException during settlement so later messages still settle.
+        string m1Json = """{"eventId":"evt-ack-1"}""";
+        string m2Json = """{"eventId":"evt-ack-2"}""";
+        TimeoutOnFirstAckSource source = new(
+            new CloudMessage("m1", "h1", Encoding.UTF8.GetBytes(m1Json), 1),
+            new CloudMessage("m2", "h2", Encoding.UTF8.GetBytes(m2Json), 1));
+        PassThroughTranslator translator = new();
+        using HttpClient collectorHttp = new(new AcceptedCollectorHandler())
+        {
+            BaseAddress = new Uri("http://127.0.0.1:4319/")
+        };
+        CollectorClient client = new(collectorHttp, "synthetic-token");
+        CloudAgentSettings settings = new()
+        {
+            AgentId = "cloud-timeout-test",
+            CollectorUrl = new Uri("http://127.0.0.1:4319/"),
+            IngestToken = "synthetic-token",
+            BatchSize = 2,
+            Lease = TimeSpan.FromSeconds(60)
+        };
+        CloudForwarderWorker worker = new(
+            source,
+            translator,
+            client,
+            settings,
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CloudForwarderWorker>.Instance);
+
+        CloudPassResult pass = await worker.ProcessOnceAsync(ct);
+
+        Assert.Equal(2, pass.Forwarded);
+        Assert.Equal(["m1", "m2"], source.AckAttempts);
+    }
+
+    private sealed class HangingGoogleTokenSource : IGoogleAccessTokenSource
+    {
+        public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return "unreachable";
+        }
+    }
+
+    private sealed class TimeoutOnFirstAckSource(params CloudMessage[] messages) : ICloudMessageSource
+    {
+        private bool received;
+        public string Name => "timeout-ack-source";
+        public List<string> AckAttempts { get; } = [];
+
+        public Task<IReadOnlyList<CloudMessage>> ReceiveAsync(int maximum, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<CloudMessage> batch = received ? [] : messages.Take(maximum).ToArray();
+            received = true;
+            return Task.FromResult(batch);
+        }
+
+        public Task AcknowledgeAsync(CloudMessage message, CancellationToken cancellationToken)
+        {
+            AckAttempts.Add(message.Id);
+            if (AckAttempts.Count == 1)
+            {
+                throw new TaskCanceledException("Simulated SQS/PubSub ack timeout.");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task ReleaseAsync(CloudMessage message, TimeSpan delay, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task ExtendAsync(CloudMessage message, TimeSpan lease, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class PassThroughTranslator : ICloudMessageTranslator
+    {
+        public Task<CloudTranslation> TranslateAsync(CloudMessage message, CancellationToken cancellationToken) =>
+            Task.FromResult(new CloudTranslation([Encoding.UTF8.GetString(message.Body)], 0, null));
+    }
+
+    private sealed class AcceptedCollectorHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                return ForwardingReceiptTests.Ready();
+            }
+
+            string body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return ForwardingReceiptTests.Receipt(body, HttpStatusCode.Accepted);
+        }
+    }
+
     private sealed class StaticGoogleTokenSource(string token) : IGoogleAccessTokenSource
     {
         public Task<string> GetAccessTokenAsync(CancellationToken cancellationToken) => Task.FromResult(token);

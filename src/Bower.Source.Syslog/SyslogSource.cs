@@ -1215,7 +1215,7 @@ public sealed class SyslogSource : IAsyncDisposable
 
                 outcome = await sink.SubmitAsync(options, route, record, cancellationToken);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 Interlocked.Increment(ref listener.Counters.SubmitFailures);
                 return FrameDisposition.Close;

@@ -84,19 +84,6 @@ public sealed class PubSubMessageSource(
         JsonTypeInfo<TResponse> responseType,
         CancellationToken cancellationToken)
     {
-        using HttpRequestMessage request = new(HttpMethod.Post, $"v1/{subscription}:{verb}")
-        {
-            Content = JsonContent.Create(body, requestType)
-        };
-        string token = await tokens.GetAccessTokenAsync(cancellationToken);
-        if (string.IsNullOrWhiteSpace(token)
-            || token.Length > MaximumBearerTokenLength
-            || token.Any(static c => c < 0x21 || c > 0x7E))
-        {
-            throw new InvalidOperationException("Google access token source returned an invalid bearer token.");
-        }
-
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         TimeSpan timeout = http.Timeout == Timeout.InfiniteTimeSpan ? TimeSpan.FromSeconds(100) : http.Timeout;
         if (timeout > MaximumRequestTimeout)
         {
@@ -109,6 +96,20 @@ public sealed class PubSubMessageSource(
         using CancellationTokenSource requestTimeout = timeoutCts is not null
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token)
             : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        string token = await tokens.GetAccessTokenAsync(requestTimeout.Token);
+        if (string.IsNullOrWhiteSpace(token)
+            || token.Length > MaximumBearerTokenLength
+            || token.Any(static c => c < 0x21 || c > 0x7E))
+        {
+            throw new InvalidOperationException("Google access token source returned an invalid bearer token.");
+        }
+
+        using HttpRequestMessage request = new(HttpMethod.Post, $"v1/{subscription}:{verb}")
+        {
+            Content = JsonContent.Create(body, requestType)
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         using HttpResponseMessage response = await http.SendAsync(
             request, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token);

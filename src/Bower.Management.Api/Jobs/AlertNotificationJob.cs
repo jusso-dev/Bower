@@ -60,7 +60,7 @@ public sealed partial class AlertNotificationJob(
                     await channel.SendAsync(message, cancellationToken);
                     deliveredAny = true;
                 }
-                catch (Exception exception) when (exception is not OperationCanceledException)
+                catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     LogChannelFailure(logger, channel.Name, attention.Id, exception.GetType().Name);
                 }

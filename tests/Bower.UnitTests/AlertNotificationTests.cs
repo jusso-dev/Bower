@@ -120,6 +120,55 @@ public sealed class AlertNotificationTests
         Assert.Contains(audits, a => a.Action == "alert.notification-sent" && a.TargetId == "offline:red");
     }
 
+    [Fact]
+    public async Task Notifications_IsolateChannelTimeoutCancellation_SoFallbackChannelStillDelivers()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory temp = new();
+        MutableClock clock = new(new DateTimeOffset(2026, 11, 22, 0, 0, 0, TimeSpan.Zero));
+        TimingOutChannel timingOut = new();
+        RecordingChannel fallback = new();
+
+        await using WebApplication app = await StartManagementAsync(temp.Path, clock, [timingOut, fallback], ct);
+        using HttpClient client = app.GetTestClient();
+
+        using (HttpRequestMessage reg = Request(HttpMethod.Post, "/api/collectors/register", "sp-1", "col-1", BowerRoles.Collector))
+        {
+            reg.Content = JsonContent.Create(
+                new CollectorRegistration("col-1", "host-1", "prod", "1.0.1", "cfg", "pol", [], []),
+                ManagementJsonContext.Default.CollectorRegistration);
+            Assert.Equal(HttpStatusCode.Accepted, (await client.SendAsync(reg, ct)).StatusCode);
+        }
+
+        using (HttpRequestMessage appr = Request(HttpMethod.Post, "/api/approvals/col-1/approve", "adm-1", "Admin", BowerRoles.Administrator))
+        {
+            appr.Content = JsonContent.Create(new ApprovalRequest("Approved"), ManagementJsonContext.Default.ApprovalRequest);
+            Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(appr, ct)).StatusCode);
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(20));
+
+        AlertNotificationJob job = app.Services.GetRequiredService<AlertNotificationJob>();
+        int sent = await job.RunAsync(ct);
+
+        Assert.True(sent >= 1);
+        Assert.True(timingOut.Attempts >= 1);
+        Assert.Contains(fallback.Sent, m => m.ConditionId == "offline");
+    }
+
+    private sealed class TimingOutChannel : IAlertNotificationChannel
+    {
+        public int Attempts { get; private set; }
+        public string Name => "timing-out";
+        public bool IsConfigured => true;
+
+        public Task SendAsync(AlertNotificationMessage message, CancellationToken cancellationToken)
+        {
+            Attempts++;
+            throw new OperationCanceledException("Simulated channel timeout.");
+        }
+    }
+
     private sealed class RecordingChannel : IAlertNotificationChannel
     {
         public List<AlertNotificationMessage> Sent { get; } = [];
@@ -140,10 +189,17 @@ public sealed class AlertNotificationTests
         public override DateTimeOffset GetUtcNow() => _now;
     }
 
-    private static async Task<WebApplication> StartManagementAsync(
+    private static Task<WebApplication> StartManagementAsync(
         string root,
         TimeProvider clock,
         IAlertNotificationChannel testChannel,
+        CancellationToken cancellationToken) =>
+        StartManagementAsync(root, clock, [testChannel], cancellationToken);
+
+    private static async Task<WebApplication> StartManagementAsync(
+        string root,
+        TimeProvider clock,
+        IReadOnlyList<IAlertNotificationChannel> testChannels,
         CancellationToken cancellationToken)
     {
         WebApplication app = ManagementApplication.Build(
@@ -158,7 +214,10 @@ public sealed class AlertNotificationTests
             {
                 builder.WebHost.UseTestServer();
                 builder.Services.AddSingleton(clock);
-                builder.Services.AddSingleton(testChannel);
+                foreach (IAlertNotificationChannel channel in testChannels)
+                {
+                    builder.Services.AddSingleton(channel);
+                }
                 builder.Services.AddAuthentication(options =>
                 {
                     options.DefaultAuthenticateScheme = "AlertTest";

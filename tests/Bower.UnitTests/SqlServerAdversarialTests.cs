@@ -115,6 +115,21 @@ public sealed partial class SqlServerSourceAdapterTests
         Assert.Equal("SQL Server connection string is invalid. (Parameter 'ConnectionString')", badKeyword.Message);
         Assert.Null(badKeyword.InnerException);
         Assert.DoesNotContain(syntheticSecret, badKeyword.Message, StringComparison.Ordinal);
+
+        // Control characters, unpaired surrogates, and oversized connection strings fail without echoing secrets.
+        foreach (string badConnection in new[]
+        {
+            $"Server=sql.example;Database=Audit;Password={syntheticSecret}\r\n;ApplicationIntent=ReadOnly",
+            $"Server=sql.example;Database=Audit;Password={syntheticSecret}\uD800;ApplicationIntent=ReadOnly",
+            $"Server=sql.example;Database=Audit;Password={syntheticSecret};Application Name={new string('a', 4_100)};ApplicationIntent=ReadOnly"
+        })
+        {
+            ArgumentException error = Assert.Throws<ArgumentException>(() =>
+                (ValidOptions() with { ConnectionString = badConnection }).Validate());
+            Assert.Equal("SQL Server connection string is invalid. (Parameter 'ConnectionString')", error.Message);
+            Assert.Null(error.InnerException);
+            Assert.DoesNotContain(syntheticSecret, error.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

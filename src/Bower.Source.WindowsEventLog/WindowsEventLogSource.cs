@@ -664,7 +664,7 @@ public sealed class WindowsEventLogSource : IAsyncDisposable
         {
             outcome = await sink.SubmitAsync(subscription.Options, record, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             Interlocked.Increment(ref counters.SubmitFailures);
             throw new WindowsEventChannelException(WindowsEventChannelFailures.SubmitFailed, exception);

@@ -173,6 +173,15 @@ public sealed partial record SqlServerSourceOptions
                 "Batch size multiplied by maximum record size cannot exceed 64 MiB.");
         }
 
+        if (ConnectionString.Length > 4_096
+            || ConnectionString.Any(char.IsControl)
+            || ContainsUnpairedSurrogate(ConnectionString))
+        {
+            throw new ArgumentException(
+                "SQL Server connection string is invalid.",
+                nameof(ConnectionString));
+        }
+
         SqlConnectionStringBuilder connection;
         try
         {
