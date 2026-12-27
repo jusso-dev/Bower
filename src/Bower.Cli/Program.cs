@@ -170,11 +170,11 @@ static async Task<int> EmitCanaryAsync(string[] args)
     }
 
     using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-    byte[]? responseBytes = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-        response.Content, 256 * 1024, CancellationToken.None);
+    byte[]? responseBytes = await CliOptions.ReadBoundedWithTimeoutAsync(
+        response.Content, 256 * 1024, TimeSpan.FromSeconds(30));
     string result = responseBytes is null
         ? "{\"error\":\"response-too-large\"}"
-        : System.Text.Encoding.UTF8.GetString(responseBytes);
+        : CliOptions.DecodeUtf8WithoutBom(responseBytes);
     Console.WriteLine(result);
     return response.IsSuccessStatusCode ? 0 : 2;
 }

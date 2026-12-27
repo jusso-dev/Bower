@@ -164,9 +164,14 @@ internal static class DoctorCommand
         // Region placement (sovereignty).
         foreach (string endpoint in CliOptions.All(args, "--ingestion-endpoint"))
         {
-            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
+            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri)
+                || uri.Scheme != Uri.UriSchemeHttps
+                || string.IsNullOrEmpty(uri.Host)
+                || !string.IsNullOrEmpty(uri.UserInfo)
+                || !string.IsNullOrEmpty(uri.Query)
+                || !string.IsNullOrEmpty(uri.Fragment))
             {
-                Fail("region", $"Ingestion endpoint '{endpoint}' is not a valid HTTPS URL.");
+                Fail("region", "Ingestion endpoint must be an HTTPS URL without credentials, query strings or fragments.");
                 continue;
             }
 
@@ -271,14 +276,14 @@ internal static class DoctorCommand
                 else
                 {
                     Report("dcr", DcrDrift.CompareRule(rule.ToJsonString(), schema), Pass, Warn, Fail);
-                    CheckRegion("dcr", rule["location"]?.GetValue<string>(), Pass, Warn);
+                    CheckRegion("dcr", TryGetString(rule["location"]), Pass, Warn);
                 }
             }
 
             if (workspaceId is not null)
             {
                 JsonObject? workspace = await AzureResources.GetWorkspaceAsync(arm, workspaceId);
-                CheckRegion("workspace", workspace?["location"]?.GetValue<string>(), Pass, Warn);
+                CheckRegion("workspace", TryGetString(workspace?["location"]), Pass, Warn);
                 JsonObject? table = await AzureResources.GetTableAsync(arm, workspaceId, schema.TableName);
                 if (table is null)
                 {
@@ -395,7 +400,7 @@ internal static class DoctorCommand
             JsonObject? status;
             try
             {
-                status = JsonNode.Parse(statusBody) as JsonObject;
+                status = JsonNode.Parse(statusBody, documentOptions: new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false }) as JsonObject;
             }
             catch (JsonException)
             {
@@ -514,7 +519,9 @@ internal static class DoctorCommand
 
         try
         {
-            return JsonNode.Parse(body) is JsonObject obj ? TryGetString(obj["status"]) : null;
+            return JsonNode.Parse(body, documentOptions: new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false }) is JsonObject obj
+                ? TryGetString(obj["status"])
+                : null;
         }
         catch (JsonException)
         {

@@ -17,12 +17,26 @@ internal static class WecCommands
         WindowsEventSubscriptionOptions subscription = configuration.Subscriptions.FirstOrDefault(item => item.Id == id)
             ?? throw new ArgumentException($"Subscription {id} is not in the configuration file.");
         string modeText = CliOptions.Get(args, "--mode") ?? nameof(WecDeliveryMode.MinLatency);
-        if (!Enum.TryParse(modeText, ignoreCase: false, out WecDeliveryMode mode) || !Enum.IsDefined(mode))
+        if (string.IsNullOrEmpty(modeText)
+            || !modeText.All(char.IsAsciiLetter)
+            || !Enum.TryParse(modeText, ignoreCase: false, out WecDeliveryMode mode)
+            || !Enum.IsDefined(mode))
         {
             throw new ArgumentException("--mode must be MinLatency, Normal, MinBandwidth or Custom.");
         }
 
-        int? Optional(string name) => CliOptions.Has(args, name) ? CliOptions.Int(args, name, 0) : null;
+        int? Optional(string name)
+        {
+            if (!CliOptions.Has(args, name))
+            {
+                return null;
+            }
+
+            string raw = CliOptions.Required(args, name);
+            return int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsed)
+                ? parsed
+                : throw new ArgumentException($"{name} must be an integer.");
+        }
         IReadOnlyList<string> issuers = CliOptions.All(args, "--issuer-ca");
         WecSubscriptionOptions options = new(
             mode,

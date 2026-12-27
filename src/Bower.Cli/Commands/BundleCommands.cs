@@ -121,9 +121,17 @@ internal static class BundleCommands
         string[] keys = trustedKeyPaths
             .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
             .ToArray();
-        long? expectedSeq = CliOptions.Has(args, "--expect-sequence")
-            ? CliOptions.Long(args, "--expect-sequence", 0)
-            : null;
+        long? expectedSeq = null;
+        if (CliOptions.Has(args, "--expect-sequence"))
+        {
+            string rawSeq = CliOptions.Required(args, "--expect-sequence");
+            if (!long.TryParse(rawSeq, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsedSeq) || parsedSeq < 1)
+            {
+                throw new ArgumentException("--expect-sequence must be a positive integer.");
+            }
+
+            expectedSeq = parsedSeq;
+        }
         string? expectedPrev = CliOptions.Get(args, "--expect-previous-hash");
         byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
             ? AirGappedBundle.ReadEncryptionKeyFile(decFile)
@@ -185,6 +193,12 @@ internal static class BundleCommands
         bool dryRun = CliOptions.Has(args, "--dry-run");
         string? collectorUrl = CliOptions.Get(args, "--collector-url");
         string? managementUrl = CliOptions.Get(args, "--management-url");
+        Uri? collectorBase = string.IsNullOrWhiteSpace(collectorUrl)
+            ? null
+            : CliOptions.ValidateEndpointUrl(collectorUrl, "--collector-url");
+        Uri? managementBase = string.IsNullOrWhiteSpace(managementUrl)
+            ? null
+            : CliOptions.ValidateEndpointUrl(managementUrl, "--management-url");
 
         AirGappedBundleVerification verification;
         IReadOnlyList<string>? verifiedEvents;
@@ -215,9 +229,8 @@ internal static class BundleCommands
         bool anyHttpFailure = false;
 
         TimeSpan requestTimeout = TimeSpan.FromSeconds(30);
-        if (!dryRun && !string.IsNullOrWhiteSpace(collectorUrl))
+        if (!dryRun && collectorBase is not null)
         {
-            Uri collectorBase = CliOptions.ValidateEndpointUrl(collectorUrl, "--collector-url");
             using HttpClient client = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
             {
                 BaseAddress = collectorBase,
@@ -243,9 +256,8 @@ internal static class BundleCommands
             }
         }
 
-        if (!dryRun && !string.IsNullOrWhiteSpace(managementUrl))
+        if (!dryRun && managementBase is not null)
         {
-            Uri managementBase = CliOptions.ValidateEndpointUrl(managementUrl, "--management-url");
             using HttpClient mgmt = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
             {
                 BaseAddress = managementBase,

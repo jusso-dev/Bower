@@ -361,4 +361,126 @@ public sealed class CliCommandTests
         Assert.DoesNotContain("never-print-this", json, StringComparison.Ordinal);
         Assert.DoesNotContain("test-user", json, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task CliHardening_RejectsDuplicateDoctorStatusJsonBareFlagsAndDryRunInvalidUrls()
+    {
+        using TemporaryDirectory directory = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string pubPath = Path.Combine(directory.Path, "pub.pem");
+        File.WriteAllText(pubPath, publicPem);
+        string bundlePath = Path.Combine(directory.Path, "b1.bowerbundle");
+        AirGappedBundle.Create(
+            bundlePath,
+            new AirGappedBundleManifest(
+                AirGappedBundleManifest.CurrentKind, "b1", "site-1", "host-1", "test",
+                "1.0.0", "sha256:p", "default", 1, AirGappedBundleManifest.GenesisBundleHash,
+                1, 1, "sha256:h", 1, 0, 0, string.Empty, false, TestEvents.Now.ToString("O")),
+            ["{\"eventId\":\"e1\"}"],
+            privatePem);
+
+        // Missing or non-positive --expect-sequence fails with ArgumentException instead of falling back to 0.
+        Assert.Throws<ArgumentException>(() => BundleCommands.Verify(["--bundle", bundlePath, "--trusted-key", pubPath, "--expect-sequence"]));
+        Assert.Throws<ArgumentException>(() => BundleCommands.Verify(["--bundle", bundlePath, "--trusted-key", pubPath, "--expect-sequence", "0"]));
+
+        // --dry-run still validates --collector-url and --management-url.
+        using StringWriter swOut = new();
+        using StringWriter swErr = new();
+        await Assert.ThrowsAsync<ArgumentException>(() => BundleCommands.ImportAsync(
+            ["--bundle", bundlePath, "--trusted-key", pubPath, "--dry-run", "--collector-url", "https://user:pass@collector.example/"],
+            handler: null,
+            swOut,
+            swErr));
+        await Assert.ThrowsAsync<ArgumentException>(() => BundleCommands.ImportAsync(
+            ["--bundle", bundlePath, "--trusted-key", pubPath, "--dry-run", "--management-url", "ftp://mgmt.example/"],
+            handler: null,
+            swOut,
+            swErr));
+
+        // Bare --dcr-resource-id reports missing argument before creating ARM client.
+        await Assert.ThrowsAsync<ArgumentException>(() => DcrCommands.DiffAsync(["--dcr-resource-id"]));
+
+        // Numeric --mode and bare --max-items fail cleanly in wec subscription generate.
+        string wecConfig = Path.Combine(directory.Path, "wec.json");
+        File.WriteAllText(wecConfig, """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "WindowsEventLogSource",
+              "subscriptions": [
+                { "id": "sub1", "channel": "ForwardedEvents", "eventIds": [4625], "pack": "windows-security-logon", "parser": 0 }
+              ]
+            }
+            """);
+        Assert.Throws<ArgumentException>(() => WecCommands.GenerateSubscription(["--config", wecConfig, "--subscription", "sub1", "--mode", "0"]));
+        Assert.Throws<ArgumentException>(() => WecCommands.GenerateSubscription(["--config", wecConfig, "--subscription", "sub1", "--mode", "Custom", "--max-items"]));
+
+        // Doctor handles duplicate-key JSON in /v1/status cleanly as a warning without throwing ArgumentException.
+        List<(string Status, string Detail)> doctorChecks = [];
+        using DuplicateStatusHandler dupHandler = new();
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromSeconds(5),
+            (_, d) => doctorChecks.Add(("PASS", d)),
+            (_, d) => doctorChecks.Add(("WARN", d)),
+            (_, d) => doctorChecks.Add(("FAIL", d)),
+            dupHandler,
+            _ => null);
+        Assert.Contains(doctorChecks, c => c.Status == "WARN" && c.Detail.Contains("unreadable JSON", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void OutputOptions_RejectUndefinedFormatsAndControlCharIds()
+    {
+        Assert.Throws<InvalidOperationException>(() => new Bower.Output.Http.HttpOutputOptions
+        {
+            Endpoint = new Uri("https://splunk.example:8088/services/collector/event"),
+            Format = (Bower.Output.Http.HttpOutputFormat)99,
+            HecHost = "collector-1"
+        }.Validate());
+
+        Assert.Throws<ArgumentException>(() => new Bower.Output.Http.HttpOutputOptions
+        {
+            Id = "http\nbad",
+            Endpoint = new Uri("https://splunk.example:8088/services/collector/event"),
+            HecHost = "collector-1"
+        }.Validate());
+
+        Assert.Throws<ArgumentException>(() => new Bower.Output.S3.S3OutputOptions
+        {
+            Id = "s3\rbad",
+            Bucket = "bower-audit-bucket",
+            Region = "ap-southeast-2",
+            CollectorId = "collector-1"
+        }.Validate());
+
+        using TemporaryDirectory directory = new();
+        Assert.Throws<ArgumentException>(() => new Bower.Output.AmaSpool.AmaSpoolOutput(new Bower.Output.AmaSpool.AmaSpoolOptions
+        {
+            Id = "ama\0bad",
+            CollectorId = "collector-1",
+            StreamName = "Custom-BowerSecurity",
+            ActiveDirectory = Path.Combine(directory.Path, "active"),
+            ReadyDirectory = Path.Combine(directory.Path, "ready")
+        }));
+
+        Assert.Throws<ArgumentException>(() => new Bower.Output.AmaSyslog.AmaSyslogOutput(new Bower.Output.AmaSyslog.AmaSyslogOutputOptions
+        {
+            Id = "syslog\tbad",
+            SocketPath = "/dev/log"
+        }));
+    }
+
+    private sealed class DuplicateStatusHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string body = request.RequestUri!.AbsolutePath.EndsWith("/health", StringComparison.Ordinal)
+                ? """{"status":"healthy","status":"degraded"}"""
+                : """{"policy":{"hash":"a"},"policy":{"hash":"b"}}""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
+            });
+        }
+    }
 }

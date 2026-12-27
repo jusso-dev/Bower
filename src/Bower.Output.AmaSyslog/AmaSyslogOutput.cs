@@ -568,6 +568,11 @@ public sealed record AmaSyslogOutputOptions
     internal void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Id);
+        if (Id.Any(char.IsControl))
+        {
+            throw new ArgumentException("Output id must not contain control characters.", nameof(Id));
+        }
+
         if (SocketPathProblem(SocketPath) is { } problem)
         {
             throw new ArgumentException($"The syslog socket path {problem}.", nameof(SocketPath));

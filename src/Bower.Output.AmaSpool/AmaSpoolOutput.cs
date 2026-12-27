@@ -345,6 +345,11 @@ public sealed record AmaSpoolOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(Id);
         ArgumentException.ThrowIfNullOrWhiteSpace(CollectorId);
         ArgumentException.ThrowIfNullOrWhiteSpace(StreamName);
+        if (Id.Any(char.IsControl) || CollectorId.Any(char.IsControl) || StreamName.Any(char.IsControl))
+        {
+            throw new ArgumentException("AMA spool identifiers must not contain control characters.");
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(ActiveDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(ReadyDirectory);
         if (ActiveDirectory.Contains('\0') || ReadyDirectory.Contains('\0'))

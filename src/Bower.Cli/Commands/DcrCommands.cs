@@ -41,15 +41,17 @@ internal static class DcrCommands
     {
         SentinelSchema schema = SentinelSchema.Default;
         List<DcrFinding> findings = [.. DcrDrift.LintSchema(schema)];
+        string? ruleId = CliOptions.Get(args, "--dcr-resource-id");
+        string? workspaceId = CliOptions.Get(args, "--workspace-resource-id");
         ArmReader? arm = null;
-        if (CliOptions.Has(args, "--dcr-resource-id") || CliOptions.Has(args, "--workspace-resource-id"))
+        if (ruleId is not null || workspaceId is not null)
         {
             arm = AzureResources.CreateReader(CliOptions.Get(args, "--credential"));
         }
 
         string? ruleJson = CliOptions.Get(args, "--rule") is { } ruleFile
             ? CliOptions.ReadBoundedText(ruleFile, CliOptions.MaximumJsonInputBytes, "DCR rule file")
-            : CliOptions.Get(args, "--dcr-resource-id") is { } ruleId
+            : ruleId is not null
                 ? (await AzureResources.GetRuleAsync(arm!, ruleId))?.ToJsonString()
                     ?? throw new InvalidOperationException("DCR not found or not readable with this credential.")
                 : null;
@@ -62,7 +64,7 @@ internal static class DcrCommands
 
         string? tableJson = CliOptions.Get(args, "--table") is { } tableFile
             ? CliOptions.ReadBoundedText(tableFile, CliOptions.MaximumJsonInputBytes, "Table file")
-            : CliOptions.Get(args, "--workspace-resource-id") is { } workspaceId
+            : workspaceId is not null
                 ? (await AzureResources.GetTableAsync(arm!, workspaceId, schema.TableName))?.ToJsonString()
                 : null;
         if (tableJson is not null)

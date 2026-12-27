@@ -73,6 +73,7 @@ internal static partial class InitCommands
             using ECDsa key = ECDsa.Create();
             key.ImportFromPem(privateKeyPem);
             publicKeyPem = key.ExportSubjectPublicKeyInfoPem();
+            _ = DetachedSigner.KeyIdFromPublicKeyPem(publicKeyPem);
             File.WriteAllText(publicKeyPath, publicKeyPem);
         }
         else

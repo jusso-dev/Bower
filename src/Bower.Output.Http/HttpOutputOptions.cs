@@ -71,7 +71,17 @@ public sealed record HttpOutputOptions
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Id);
+        if (Id.Any(char.IsControl))
+        {
+            throw new ArgumentException("Output id must not contain control characters.", nameof(Id));
+        }
+
         ArgumentNullException.ThrowIfNull(Endpoint);
+        if (!Enum.IsDefined(Format))
+        {
+            throw new InvalidOperationException("BOWER_HTTP_FORMAT must be splunk-hec or ndjson.");
+        }
+
         if (!IsValidEndpoint(Endpoint, AllowInsecureLoopback))
         {
             throw new InvalidOperationException(
