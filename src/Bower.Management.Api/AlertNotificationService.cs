@@ -207,6 +207,7 @@ public sealed class AlertNotificationOptions
         string raw = ReadBoundedSecretFile(path.Trim(), settingName);
         if (!Uri.TryCreate(raw, UriKind.Absolute, out Uri? uri)
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(uri.Host)
             || !string.IsNullOrEmpty(uri.UserInfo)
             || !string.IsNullOrEmpty(uri.Fragment))
         {
@@ -229,6 +230,7 @@ public sealed class AlertNotificationOptions
             || HttpDurableIngestClient.HasUnpairedSurrogate(trimmed)
             || !Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(uri.Host)
             || !string.IsNullOrEmpty(uri.UserInfo)
             || !string.IsNullOrEmpty(uri.Query)
             || !string.IsNullOrEmpty(uri.Fragment))
@@ -253,9 +255,12 @@ public interface IAlertNotificationChannel
 /// <summary>Posts metadata-only plain-language alerts to a Microsoft Teams webhook over HTTPS.</summary>
 public sealed class TeamsWebhookAlertChannel(
     AlertNotificationOptions options,
-    IHttpClientFactory httpClientFactory) : IAlertNotificationChannel
+    IHttpClientFactory httpClientFactory,
+    TimeProvider? clock = null) : IAlertNotificationChannel
 {
     public const string HttpClientName = "bower-alert-teams";
+
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
 
     public string Name => "teams";
     public bool IsConfigured => options.TeamsConfigured;
@@ -269,6 +274,9 @@ public sealed class TeamsWebhookAlertChannel(
 
         if (!options.TeamsWebhookUri.IsAbsoluteUri
             || !string.Equals(options.TeamsWebhookUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(options.TeamsWebhookUri.Host)
+            || options.TeamsWebhookUri.OriginalString.Any(char.IsControl)
+            || HttpDurableIngestClient.HasUnpairedSurrogate(options.TeamsWebhookUri.OriginalString)
             || !string.IsNullOrEmpty(options.TeamsWebhookUri.UserInfo)
             || !string.IsNullOrEmpty(options.TeamsWebhookUri.Fragment))
         {
@@ -290,12 +298,14 @@ public sealed class TeamsWebhookAlertChannel(
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         TimeSpan maxTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
         TimeSpan timeout = client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout > TimeSpan.Zero
             ? (client.Timeout > maxTimeout ? maxTimeout : client.Timeout)
             : TimeSpan.FromSeconds(15);
-        deadline.CancelAfter(timeout);
+        using CancellationTokenSource timeoutCts = new(timeout, this.clock);
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            timeoutCts.Token);
         using HttpResponseMessage response = await client.SendAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,

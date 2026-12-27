@@ -1215,7 +1215,10 @@ public sealed partial class ManagementStore(string databasePath)
     public const long MaximumReportedCount = 1_000_000_000_000;
 
     private static bool ValidText(string? value, int maximum) =>
-        !string.IsNullOrWhiteSpace(value) && value.Length <= maximum;
+        !string.IsNullOrWhiteSpace(value)
+        && value.Length <= maximum
+        && !value.Any(char.IsControl)
+        && !HttpDurableIngestClient.HasUnpairedSurrogate(value);
 
     private static bool ValidReports(IReadOnlyList<SourceReport>? sources, IReadOnlyList<OutputReport>? outputs) =>
         sources is { Count: <= 250 } && outputs is { Count: <= 50 }
@@ -1224,7 +1227,7 @@ public sealed partial class ManagementStore(string databasePath)
             && source.LagSeconds is not (< 0 or > MaximumReportedCount))
         && outputs.All(output => output is not null && ValidText(output.Id, 128)
             && ValidText(output.Type, 128) && ValidText(output.Status, 64)
-            && output.LastErrorCode?.Length is not > 128)
+            && (output.LastErrorCode is null || ValidText(output.LastErrorCode, 128)))
         && sources.Select(source => source.Id).Distinct(StringComparer.Ordinal).Count() == sources.Count
         && outputs.Select(output => output.Id).Distinct(StringComparer.Ordinal).Count() == outputs.Count;
 

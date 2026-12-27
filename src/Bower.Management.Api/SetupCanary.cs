@@ -47,6 +47,7 @@ public sealed record SetupCanaryOptions
                 || trimmed.Any(char.IsControl)
                 || HttpDurableIngestClient.HasUnpairedSurrogate(trimmed)
                 || !Uri.TryCreate(trimmed.EndsWith('/') ? trimmed : trimmed + "/", UriKind.Absolute, out collector)
+                || string.IsNullOrWhiteSpace(collector.Host)
                 || collector.Scheme is not ("http" or "https"))
             {
                 throw new InvalidOperationException($"{Section}:CollectorUrl must be an absolute http or https URL.");
@@ -71,6 +72,12 @@ public sealed record SetupCanaryOptions
         }
 
         string? ingestTokenFile = Trimmed(section["IngestTokenFile"]);
+        if (ingestTokenFile is not null
+            && (ingestTokenFile.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(ingestTokenFile)))
+        {
+            throw new InvalidOperationException($"{Section}:IngestTokenFile must not contain control characters or unpaired UTF-16 surrogates.");
+        }
+
         if ((collector is null) != (ingestTokenFile is null))
         {
             throw new InvalidOperationException($"{Section}:CollectorUrl and {Section}:IngestTokenFile must be configured together.");
@@ -97,13 +104,20 @@ public sealed record SetupCanaryOptions
             throw new InvalidOperationException($"{Section}:ClientId must be a non-empty GUID.");
         }
 
+        string? signingKeyFile = Trimmed(section["SigningKeyFile"]);
+        if (signingKeyFile is not null
+            && (signingKeyFile.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(signingKeyFile)))
+        {
+            throw new InvalidOperationException($"{Section}:SigningKeyFile must not contain control characters or unpaired UTF-16 surrogates.");
+        }
+
         return new SetupCanaryOptions
         {
             CollectorUrl = collector,
             IngestTokenFile = ingestTokenFile,
             Credential = credential,
             ClientId = clientId,
-            SigningKeyFile = Trimmed(section["SigningKeyFile"]),
+            SigningKeyFile = signingKeyFile,
             TimeoutMinutes = timeout
         };
     }
@@ -175,8 +189,9 @@ public interface ISetupEvidenceClientFactory
 }
 
 /// <summary>The same HTTP clients and verifier credential <c>bower evidence run</c> uses.</summary>
-internal sealed class SetupEvidenceClientFactory : ISetupEvidenceClientFactory, IDisposable
+internal sealed class SetupEvidenceClientFactory(TimeProvider? clock = null) : ISetupEvidenceClientFactory, IDisposable
 {
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
     // Each collector, query and ARM request times out after 30 seconds, as in the CLI.
     // Disable redirects so bearer tokens can never follow a redirect to another host.
     private readonly HttpClient http = new(CreateHttpHandler())
@@ -201,15 +216,15 @@ internal sealed class SetupEvidenceClientFactory : ISetupEvidenceClientFactory, 
 
     public SetupEvidenceClients Create(SetupCanaryOptions options)
     {
-        HttpCanarySender sender = new(http);
+        HttpCanarySender sender = new(http, clock);
         Azure.Core.TokenCredential? credential = options.VerifierConfigured
             ? VerifierCredential.Create(options.Credential, options.ClientId)
             : null;
         return new SetupEvidenceClients(
             sender,
             sender,
-            credential is null ? null : new LogAnalyticsQueryClient(http, credential),
-            credential is null ? null : new ArmReader(http, credential));
+            credential is null ? null : new LogAnalyticsQueryClient(http, credential, clock),
+            credential is null ? null : new ArmReader(http, credential, clock));
     }
 
     public void Dispose()

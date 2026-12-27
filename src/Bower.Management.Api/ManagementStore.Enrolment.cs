@@ -77,7 +77,7 @@ public sealed partial class ManagementStore
         int hours = request.ExpiresInHours ?? CollectorEnrolment.DefaultTokenLifetimeHours;
         string? collectorId = string.IsNullOrWhiteSpace(request.CollectorId) ? null : request.CollectorId.Trim();
         if (!ValidText(request.Environment, 128) || !ValidText(request.Reason, 500)
-            || collectorId is { Length: > 128 }
+            || (collectorId is not null && !ValidText(collectorId, 128))
             || hours is < 1 or > CollectorEnrolment.MaximumTokenLifetimeHours)
         {
             throw new ArgumentException("Enrolment token request is invalid.", nameof(request));

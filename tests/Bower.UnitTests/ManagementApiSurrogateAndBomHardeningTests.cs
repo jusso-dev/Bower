@@ -1,9 +1,12 @@
 using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text;
 using Bower.Management.Api;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Bower.UnitTests;
 
@@ -119,6 +122,158 @@ public sealed class ManagementApiSurrogateAndBomHardeningTests
             overTokenPath,
             SetupCanaryOptions.MaximumTokenBytes,
             ct));
+    }
+
+    [Fact]
+    public async Task ManagementStore_RejectsControlAndSurrogateText_AndSafelyEscapesOnboardingSnippets()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 12, 27, 13, 0, 0, TimeSpan.Zero);
+        using TemporaryDirectory directory = new();
+        ManagementStore store = new(Path.Combine(directory.Path, "mgmt.db"));
+        await store.InitializeAsync(ct);
+
+        string loneHigh = "\uD800";
+
+        // Collector registration rejects control chars and unpaired surrogates via ValidText.
+        await Assert.ThrowsAsync<ArgumentException>(() => store.RegisterAsync(
+            new CollectorRegistration("edge-01", "host\n01", "prod", "1.0", "cfg", "pol", [], []),
+            "principal-1", now, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.RegisterAsync(
+            new CollectorRegistration("edge-01", $"host{loneHigh}", "prod", "1.0", "cfg", "pol", [], []),
+            "principal-1", now, ct));
+
+        // Valid registration + approval, then heartbeat rejects control chars in LastErrorCode.
+        await store.RegisterAsync(
+            new CollectorRegistration("edge-01", "host-01", "prod", "1.0", "cfg", "pol", [], []),
+            "principal-1", now, ct);
+        await store.DecideAsync("edge-01", CollectorStatus.Approved, "approved", "Valid approval", "admin-1", "Admin", now, ct);
+        await Assert.ThrowsAsync<ArgumentException>(() => store.ExchangeHeartbeatAsync(
+            "edge-01",
+            new CollectorHeartbeat(
+                "1.0", "cfg", "pol", 0, "degraded", [],
+                [new OutputReport("sentinel", "azure-logs-ingestion", "degraded", null, $"err{loneHigh}")],
+                []),
+            "principal-1", now.AddMinutes(1), ct));
+
+        // Alert mute rejects control chars and unpaired surrogates via RequireText.
+        await Assert.ThrowsAsync<ArgumentException>(() => store.MuteAlertAsync(
+            AlertCatalogue.Entries[0].ConditionId, null, 60, "Reason\nwith-newline", "op-1", "Operator", now, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.MuteAlertAsync(
+            AlertCatalogue.Entries[0].ConditionId, null, 60, $"Reason{loneHigh}", "op-1", "Operator", now, ct));
+
+        // Enrolment token rejects control chars and unpaired surrogates in optional CollectorId.
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateEnrolmentTokenAsync(
+            new EnrolmentTokenRequest("prod", "Valid reason", $"edge{loneHigh}", 24),
+            "admin-1", "Admin", now, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateEnrolmentTokenAsync(
+            new EnrolmentTokenRequest("prod", "Valid reason", "edge\r\n01", 24),
+            "admin-1", "Admin", now, ct));
+
+        // Onboarding snippets escape quotes and backslashes for C# and JSON/POSIX shell.
+        ProducerScopeRecord created = await store.CreateProducerScopeAsync(
+            new ProducerScopeRequest("prod", "app-producer", "o'brien\"app\\v1", "prod'env", "Onboard tricky app"),
+            "op-1", "Operator", now, ct);
+        ProducerScopeOnboardingKit? kit = await store.BuildProducerScopeOnboardingKitAsync(created.Id, ct);
+        Assert.NotNull(kit);
+        Assert.Contains("options.ApplicationName = \"o'brien\\\"app\\\\v1\";", kit.DotNetSnippet, StringComparison.Ordinal);
+        Assert.Contains("o\\u0027brien\\u0022app\\\\v1", kit.CurlSnippet, StringComparison.Ordinal);
+        Assert.Contains("prod\\u0027env", kit.CurlSnippet, StringComparison.Ordinal);
+        Assert.DoesNotContain("o'brien", kit.CurlSnippet, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DurableIngestTeamsWebhookAndSetupCanary_UseInjectedClockAndRejectSurrogatePaths()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 12, 27, 13, 30, 0, TimeSpan.Zero);
+        ManualTimeProvider clock = new(now);
+        string loneHigh = "\uD800";
+
+        // Programmatic URI with lone surrogate rejected by HttpDurableIngestClient.Create and TeamsWebhookAlertChannel.
+        Assert.Throws<InvalidOperationException>(() => HttpDurableIngestClient.Create(
+            new Uri($"https://bower-fn.example.test/{loneHigh}"), null, null));
+
+        using HttpClient slowIngestHttp = new(new HangingHandler()) { Timeout = TimeSpan.FromSeconds(5) };
+        using HttpDurableIngestClient ingestClient = HttpDurableIngestClient.Create(
+            new Uri("https://bower-fn.example.test/"), null, null, slowIngestHttp, clock: clock);
+        Task<DurableIngestDeadLetterResponse> ingestTask = ingestClient.GetDeadLettersAsync(10, ct);
+        clock.Advance(TimeSpan.FromSeconds(6));
+        await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => ingestTask);
+
+        // TeamsWebhookAlertChannel rejects lone surrogate URI and honours injected TimeProvider deadline.
+        TeamsWebhookAlertChannel badTeams = new(
+            new AlertNotificationOptions { TeamsWebhookUri = new Uri($"https://hooks.example.test/{loneHigh}") },
+            new SingleClientFactory(() => new HttpClient(new HangingHandler())),
+            clock);
+        AlertNotificationMessage alert = new("collector-offline:fleet", "collector-offline", "high", "Summary", "Fix", 1, null, now);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => badTeams.SendAsync(alert, ct));
+
+        TeamsWebhookAlertChannel slowTeams = new(
+            new AlertNotificationOptions { TeamsWebhookUri = new Uri("https://hooks.example.test/webhook") },
+            new SingleClientFactory(() => new HttpClient(new HangingHandler()) { Timeout = TimeSpan.FromSeconds(5) }),
+            clock);
+        Task teamsTask = slowTeams.SendAsync(alert, ct);
+        clock.Advance(TimeSpan.FromSeconds(6));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => teamsTask);
+
+        // SetupCanaryOptions rejects control chars / unpaired surrogates in file paths.
+        IConfiguration badTokenPathConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{SetupCanaryOptions.Section}:CollectorUrl"] = "https://collector.example.test",
+                [$"{SetupCanaryOptions.Section}:IngestTokenFile"] = $"/etc/bower/token{loneHigh}"
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => SetupCanaryOptions.FromConfiguration(badTokenPathConfig));
+
+        IConfiguration badSigningKeyConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{SetupCanaryOptions.Section}:SigningKeyFile"] = "/etc/bower/key\n.pem"
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => SetupCanaryOptions.FromConfiguration(badSigningKeyConfig));
+    }
+
+    [Fact]
+    public async Task EndpointControlsAndEnrolment_ReturnNotFoundForMalformedNonHexIds()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        await using WebApplication app = ManagementApplication.Build(
+            [
+                "--BOWER_AUTH_MODE=development",
+                $"--BOWER_MANAGEMENT_DB_PATH={Path.Combine(directory.Path, "mgmt.db")}",
+                "--BOWER_MANAGEMENT_LISTEN_URL=http://127.0.0.1:0"
+            ],
+            environmentName: "Development");
+        await ManagementApplication.InitializeAsync(app, ct);
+        await app.StartAsync(ct);
+
+        using HttpClient client = new() { BaseAddress = new Uri(app.Urls.First()) };
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/producer-scopes/not-hex-id/onboarding", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/endpoint-configs/not-hex-id/env", ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await client.PostAsJsonAsync("/api/enrolment-tokens/not-hex/revoke", new ApprovalRequest("Cleanup"), ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await client.PostAsJsonAsync("/api/collectors/edge-01/credentials/not-hex/revoke", new ApprovalRequest("Cleanup"), ct)).StatusCode);
+    }
+
+    private sealed class HangingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable.");
+        }
+    }
+
+    private sealed class SingleClientFactory(Func<HttpClient> create) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => create();
     }
 
     private sealed class StaticJsonHandler(HttpStatusCode statusCode, string json) : HttpMessageHandler

@@ -37,14 +37,16 @@ internal static class EndpointControlEndpoints
 
         api.MapPost("/producer-scopes/{id}/revoke",
                 (string id, ApprovalRequest request, ClaimsPrincipal user, ManagementStore store, TimeProvider clock, CancellationToken ct) =>
-                    HandleOptionalAsync(() => store.RevokeProducerScopeAsync(
-                        id, request.Reason, ManagementApplication.ObjectId(user), ManagementApplication.DisplayName(user), clock.GetUtcNow(), ct)))
+                    !ApiResults.IsHexId(id)
+                        ? Task.FromResult(Results.NotFound())
+                        : HandleOptionalAsync(() => store.RevokeProducerScopeAsync(
+                            id, request.Reason, ManagementApplication.ObjectId(user), ManagementApplication.DisplayName(user), clock.GetUtcNow(), ct)))
             .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
             .RequireAuthorization("Administer");
 
         api.MapGet("/producer-scopes/{id}/onboarding",
                 async (string id, ManagementStore store, CancellationToken ct) =>
-                    await store.BuildProducerScopeOnboardingKitAsync(id, ct) is { } kit ? Results.Ok(kit) : Results.NotFound())
+                    ApiResults.IsHexId(id) && await store.BuildProducerScopeOnboardingKitAsync(id, ct) is { } kit ? Results.Ok(kit) : Results.NotFound())
             .RequireAuthorization("View");
 
         MapSignedDeployment(api, "/collectors/{id}/producer-scopes/deployment", notFound: true,
@@ -74,7 +76,7 @@ internal static class EndpointControlEndpoints
 
         api.MapGet("/endpoint-configs/{id}/env",
                 async (string id, ManagementStore store, CancellationToken ct) =>
-                    await store.BuildEndpointConfigEnvPreviewAsync(id, ct) is { } preview ? Results.Ok(preview) : Results.NotFound())
+                    ApiResults.IsHexId(id) && await store.BuildEndpointConfigEnvPreviewAsync(id, ct) is { } preview ? Results.Ok(preview) : Results.NotFound())
             .RequireAuthorization("View");
 
         MapSignedDeployment(api, "/collectors/{id}/endpoint-config/deployment", notFound: false,
@@ -127,7 +129,9 @@ internal static class EndpointControlEndpoints
         {
             api.MapPost($"{prefix}/{{id}}/{verb}",
                     (string id, ApprovalRequest request, ClaimsPrincipal user, ManagementStore store, TimeProvider clock, CancellationToken ct) =>
-                        HandleOptionalAsync(() => review(store, id, approve, request.Reason, user, clock, ct)))
+                        !ApiResults.IsHexId(id)
+                            ? Task.FromResult(Results.NotFound())
+                            : HandleOptionalAsync(() => review(store, id, approve, request.Reason, user, clock, ct)))
                 .WithMetadata(new RequestSizeLimitAttribute(BodyLimit))
                 .RequireAuthorization("Approve");
         }

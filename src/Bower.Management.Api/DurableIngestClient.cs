@@ -47,6 +47,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
     private readonly TokenCredential? credential;
     private readonly HttpClient? httpClient;
     private readonly bool ownsClient;
+    private readonly TimeProvider clock;
     private int disposed;
 
     private HttpDurableIngestClient(
@@ -54,13 +55,15 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         TokenRequestContext? tokenContext,
         TokenCredential? credential,
         HttpClient? httpClient,
-        bool ownsClient)
+        bool ownsClient,
+        TimeProvider? clock = null)
     {
         this.baseUri = baseUri;
         this.tokenContext = tokenContext;
         this.credential = credential;
         this.httpClient = httpClient;
         this.ownsClient = ownsClient;
+        this.clock = clock ?? TimeProvider.System;
     }
 
     public bool Configured => baseUri is not null;
@@ -74,10 +77,13 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         string? audience,
         TokenCredential? credential,
         HttpClient? httpClient = null,
-        bool allowLoopbackHttp = false)
+        bool allowLoopbackHttp = false,
+        TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(collectorBaseUri);
-        if (!collectorBaseUri.IsAbsoluteUri)
+        if (!collectorBaseUri.IsAbsoluteUri
+            || collectorBaseUri.OriginalString.Any(char.IsControl)
+            || HasUnpairedSurrogate(collectorBaseUri.OriginalString))
         {
             throw new InvalidOperationException(
                 $"{UrlSetting} must be an HTTPS URL without credentials, query parameters or fragments.");
@@ -120,7 +126,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         {
             Timeout = FallbackRequestTimeout
         };
-        return new HttpDurableIngestClient(normalized, scope, credential, client, ownsClient: httpClient is null);
+        return new HttpDurableIngestClient(normalized, scope, credential, client, ownsClient: httpClient is null, clock: clock);
     }
 
     internal static SocketsHttpHandler CreateHttpHandler()
@@ -137,7 +143,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         return handler;
     }
 
-    public static HttpDurableIngestClient FromConfiguration(IConfiguration configuration, bool isDevelopment)
+    public static HttpDurableIngestClient FromConfiguration(IConfiguration configuration, bool isDevelopment, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         string? rawUrl = configuration[UrlSetting];
@@ -173,7 +179,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
                     : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(trimmedClientId));
         }
 
-        return Create(uri, audience, credential, allowLoopbackHttp: isDevelopment);
+        return Create(uri, audience, credential, allowLoopbackHttp: isDevelopment, clock: clock);
     }
 
     public async Task<DurableIngestDeadLetterResponse> GetDeadLettersAsync(int maxCount, CancellationToken cancellationToken)
@@ -190,7 +196,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         await AttachBearerAsync(request, cancellationToken);
 
-        using CancellationTokenSource deadline = CreateRequestDeadline(cancellationToken);
+        using RequestDeadline deadline = CreateRequestDeadline(cancellationToken);
         HttpResponseMessage response = await SendAsync(request, deadline.Token, cancellationToken);
         using (response)
         {
@@ -281,7 +287,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         httpRequest.Content = new StringContent(payload, Encoding.UTF8, "application/json");
         await AttachBearerAsync(httpRequest, cancellationToken);
 
-        using CancellationTokenSource deadline = CreateRequestDeadline(cancellationToken);
+        using RequestDeadline deadline = CreateRequestDeadline(cancellationToken);
         HttpResponseMessage response = await SendAsync(httpRequest, deadline.Token, cancellationToken);
         using (response)
         {
@@ -369,9 +375,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
 
     private static readonly TimeSpan MaximumCancelAfterTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
 
-    private CancellationTokenSource CreateRequestDeadline(CancellationToken cancellationToken)
+    private RequestDeadline CreateRequestDeadline(CancellationToken cancellationToken)
     {
-        CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         TimeSpan timeout = httpClient is not null
             && httpClient.Timeout != Timeout.InfiniteTimeSpan
             && httpClient.Timeout > TimeSpan.Zero
@@ -382,8 +387,20 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             timeout = MaximumCancelAfterTimeout;
         }
 
-        deadline.CancelAfter(timeout);
-        return deadline;
+        CancellationTokenSource timer = new(timeout, clock);
+        CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
+        return new RequestDeadline(timer, linked);
+    }
+
+    private readonly struct RequestDeadline(CancellationTokenSource timer, CancellationTokenSource linked) : IDisposable
+    {
+        public CancellationToken Token => linked.Token;
+
+        public void Dispose()
+        {
+            linked.Dispose();
+            timer.Dispose();
+        }
     }
 
     internal static bool HasUnpairedSurrogate(string value)

@@ -70,6 +70,11 @@ public static class EnrolmentEndpoints
                     TimeProvider clock,
                     CancellationToken cancellationToken) =>
                 {
+                    if (!ApiResults.IsHexId(id, 16))
+                    {
+                        return Results.NotFound();
+                    }
+
                     try
                     {
                         EnrolmentTokenRecord? record = await store.RevokeEnrolmentTokenAsync(
@@ -206,6 +211,11 @@ public static class EnrolmentEndpoints
                     TimeProvider clock,
                     CancellationToken cancellationToken) =>
                 {
+                    if (!ApiResults.IsHexId(credentialId, 16))
+                    {
+                        return Results.NotFound();
+                    }
+
                     try
                     {
                         CollectorCredentialRecord? record = await store.RevokeCredentialAsync(

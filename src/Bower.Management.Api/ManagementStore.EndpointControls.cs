@@ -327,23 +327,27 @@ public sealed partial class ManagementStore
             ? $"Any active collector in environment '{scope.Environment}' (e.g. http://127.0.0.1:4319)"
             : $"Collector '{scope.CollectorId}' in environment '{scope.Environment}'";
 
+        string csharpAppName = EscapeCSharpString(scope.ApplicationName);
+        string csharpAppEnv = EscapeCSharpString(scope.ApplicationEnvironment);
         string dotNetSnippet =
             $$"""
             builder.Services.AddBower(options =>
             {
                 options.Endpoint = Environment.GetEnvironmentVariable("BOWER_COLLECTOR_URL") ?? "http://127.0.0.1:4319";
                 options.IngestToken = Environment.GetEnvironmentVariable("BOWER_INGEST_TOKEN");
-                options.ApplicationName = "{{scope.ApplicationName}}";
-                options.Environment = "{{scope.ApplicationEnvironment}}";
+                options.ApplicationName = "{{csharpAppName}}";
+                options.Environment = "{{csharpAppEnv}}";
             });
             """;
 
+        string shellJsonAppName = EscapeJsonForSingleQuotedShell(scope.ApplicationName);
+        string shellJsonAppEnv = EscapeJsonForSingleQuotedShell(scope.ApplicationEnvironment);
         string curlSnippet =
             $$$"""
             curl -fsS -X POST "${BOWER_COLLECTOR_URL:-http://127.0.0.1:4319}/v1/events" \
               -H "Authorization: Bearer ${BOWER_INGEST_TOKEN}" \
               -H "Content-Type: application/json" \
-              -d '{"schemaVersion":"1.0.0","eventId":"'"$(uuidgen)"'","timeGenerated":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'","eventCategory":"authentication","eventType":"authentication_failure","eventAction":"authentication.attempt","eventResult":"failure","eventOutcomeReason":"InvalidCredentials","application":{"name":"{{{scope.ApplicationName}}}","environment":"{{{scope.ApplicationEnvironment}}}"},"actor":{"username":"canary@example.test"},"source":{"ipAddress":"192.0.2.10"},"request":{"correlationId":"onboarding-smoke-1"}}'
+              -d '{"schemaVersion":"1.0.0","eventId":"'"$(uuidgen)"'","timeGenerated":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'","eventCategory":"authentication","eventType":"authentication_failure","eventAction":"authentication.attempt","eventResult":"failure","eventOutcomeReason":"InvalidCredentials","application":{"name":"{{{shellJsonAppName}}}","environment":"{{{shellJsonAppEnv}}}"},"actor":{"username":"canary@example.test"},"source":{"ipAddress":"192.0.2.10"},"request":{"correlationId":"onboarding-smoke-1"}}'
             """;
 
         return new ProducerScopeOnboardingKit(
@@ -966,6 +970,13 @@ public sealed partial class ManagementStore
 
         return row.Environment;
     }
+
+    private static string EscapeCSharpString(string value) =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal);
+
+    private static string EscapeJsonForSingleQuotedShell(string value) =>
+        JsonEncodedText.Encode(value).ToString().Replace("'", "'\\''", StringComparison.Ordinal);
 
     private static string RequireBoundedText(string? value, int maxLength, string name)
     {

@@ -509,7 +509,10 @@ public sealed partial class ManagementStore
         versions.Count == 0 ? null : versions.Max(item => item.Parsed).ToString();
 
     private static string RequireText(string? value, string name) =>
-        string.IsNullOrWhiteSpace(value) || value.Trim().Length > MaximumReasonLength
-            ? throw new ArgumentException("A value of 1–500 characters is required.", name)
+        string.IsNullOrWhiteSpace(value)
+        || value.Trim().Length > MaximumReasonLength
+        || value.Any(char.IsControl)
+        || HttpDurableIngestClient.HasUnpairedSurrogate(value)
+            ? throw new ArgumentException("A value of 1–500 valid characters without control characters is required.", name)
             : value.Trim();
 }
