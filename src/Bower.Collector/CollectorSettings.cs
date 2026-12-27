@@ -490,6 +490,7 @@ public sealed record CollectorSettings
     {
         if (string.IsNullOrWhiteSpace(ListenUrl)
             || ListenUrl.Any(char.IsControl)
+            || HasUnpairedSurrogate(ListenUrl)
             || !Uri.TryCreate(ListenUrl, UriKind.Absolute, out Uri? listen)
             || listen.Scheme is not ("http" or "https")
             || !string.IsNullOrEmpty(listen.UserInfo)
@@ -500,32 +501,33 @@ public sealed record CollectorSettings
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(CollectorId);
-        if (CollectorId.Any(char.IsControl))
+        if (CollectorId.Any(char.IsControl) || HasUnpairedSurrogate(CollectorId))
         {
-            throw new InvalidOperationException("BOWER_COLLECTOR_ID must not contain control characters.");
+            throw new InvalidOperationException("BOWER_COLLECTOR_ID must not contain control or unpaired surrogate characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl) || HasUnpairedSurrogate(Environment))
         {
-            throw new InvalidOperationException("BOWER_ENVIRONMENT must be non-empty and must not contain control characters.");
+            throw new InvalidOperationException("BOWER_ENVIRONMENT must be non-empty and must not contain control or unpaired surrogate characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(StreamName) || StreamName.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+        if (string.IsNullOrWhiteSpace(StreamName) || StreamName.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)) || HasUnpairedSurrogate(StreamName))
         {
-            throw new InvalidOperationException("BOWER_STREAM_NAME must be non-empty and must not contain whitespace or control characters.");
+            throw new InvalidOperationException("BOWER_STREAM_NAME must be non-empty and must not contain whitespace, control or unpaired surrogate characters.");
         }
 
-        if (DcrImmutableId is not null && DcrImmutableId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+        if (DcrImmutableId is not null && (DcrImmutableId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)) || HasUnpairedSurrogate(DcrImmutableId)))
         {
-            throw new InvalidOperationException("BOWER_DCR_ID must not contain whitespace or control characters.");
+            throw new InvalidOperationException("BOWER_DCR_ID must not contain whitespace, control or unpaired surrogate characters.");
         }
 
         if (string.IsNullOrWhiteSpace(PrivacyHmacKeyId)
             || PrivacyHmacKeyId.Length > 128
-            || PrivacyHmacKeyId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ':'))
+            || PrivacyHmacKeyId.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ':')
+            || HasUnpairedSurrogate(PrivacyHmacKeyId))
         {
             throw new InvalidOperationException(
-                "BOWER_PRIVACY_HMAC_KEY_ID must be 1-128 characters without colons, whitespace or control characters.");
+                "BOWER_PRIVACY_HMAC_KEY_ID must be 1-128 valid characters without colons, whitespace or control characters.");
         }
 
         if (!Enum.IsDefined(AzureCredential))
@@ -543,10 +545,10 @@ public sealed record CollectorSettings
                 "BOWER_INGEST_TOKEN contains an unresolved Key Vault or App Configuration reference.");
         }
 
-        if (IngestToken is not null && IngestToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (IngestToken is not null && (IngestToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) || HasUnpairedSurrogate(IngestToken)))
         {
             throw new InvalidOperationException(
-                "BOWER_INGEST_TOKEN must not contain whitespace or control characters.");
+                "BOWER_INGEST_TOKEN must not contain whitespace, control or unpaired surrogate characters.");
         }
 
         if (IngestToken is not null && IngestToken.Length < MinimumIngestTokenLength)
@@ -778,13 +780,14 @@ public sealed record CollectorSettings
         Range(TapMaximumDurationSeconds, 1, 3_600, "BOWER_TAP_MAX_DURATION_SECONDS");
         Range(TapMaximumEvents, 1, 10_000, "BOWER_TAP_MAX_EVENTS");
         Range(TapMaximumEventBytes, 1_024, 1_048_576, "BOWER_TAP_MAX_EVENT_BYTES");
-        if (TapProducers.Any(producer => producer.Length is < 1 or > 64 || producer.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))))
+        if (TapProducers.Any(producer => producer.Length is < 1 or > 64 || producer.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) || HasUnpairedSurrogate(producer)))
         {
             throw new InvalidOperationException("BOWER_TAP_PRODUCERS must list producer ids of 1 to 64 characters.");
         }
 
         if (OriginProducers.Any(producer => producer.Length is < 1 or > 64
             || producer.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            || HasUnpairedSurrogate(producer)
             || producer is "anonymous"))
         {
             throw new InvalidOperationException(
@@ -1205,7 +1208,7 @@ public sealed record CollectorSettings
         }
 
         // The value is never echoed: a proxy URL may carry credentials.
-        return !value.Any(char.IsControl) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? proxy)
+        return !value.Any(char.IsControl) && !HasUnpairedSurrogate(value) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? proxy)
             ? proxy
             : throw new InvalidOperationException("BOWER_MANAGEMENT_PROXY must be an absolute http:// or https:// URL.");
     }
@@ -1217,7 +1220,7 @@ public sealed record CollectorSettings
             return null;
         }
 
-        return !value.Any(char.IsControl) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? url)
+        return !value.Any(char.IsControl) && !HasUnpairedSurrogate(value) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? url)
             ? url
             : throw new InvalidOperationException($"{name} must be an absolute https:// URL.");
     }
@@ -1229,9 +1232,31 @@ public sealed record CollectorSettings
             return null;
         }
 
-        return !value.Any(char.IsControl) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? url)
+        return !value.Any(char.IsControl) && !HasUnpairedSurrogate(value) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? url)
             ? url
             : throw new InvalidOperationException($"{name} must be an absolute http:// or https:// URL.");
+    }
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static bool IsValidBearerToken(string? token) =>

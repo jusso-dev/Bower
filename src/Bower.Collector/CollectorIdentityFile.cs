@@ -111,5 +111,7 @@ public static class CollectorIdentityFile
         read("BOWER_QUEUE_PATH") is { Length: > 0 } configured ? configured : Path.Combine(AppContext.BaseDirectory, "data", "bower.db");
 
     public static bool IsValid(string value) =>
-        value.Length is > 0 and <= MaximumLength && value.All(character => !char.IsControl(character) && !char.IsWhiteSpace(character));
+        value.Length is > 0 and <= MaximumLength
+        && value.All(character => !char.IsControl(character) && !char.IsWhiteSpace(character))
+        && !CollectorSettings.HasUnpairedSurrogate(value);
 }

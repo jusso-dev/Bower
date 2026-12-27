@@ -102,9 +102,12 @@ internal static class TapAndTopCommands
         {
             if (CliOptions.Get(args, option) is { } value)
             {
-                if (string.IsNullOrWhiteSpace(value) || value.Length > 128 || CliOptions.ContainsControlCharacter(value))
+                if (string.IsNullOrWhiteSpace(value)
+                    || value.Length > 128
+                    || CliOptions.ContainsControlCharacter(value)
+                    || CliOptions.ContainsUnpairedSurrogate(value))
                 {
-                    throw new ArgumentException($"{option} must be 1 to 128 characters without control characters.");
+                    throw new ArgumentException($"{option} must be 1 to 128 valid characters without control characters.");
                 }
 
                 query.Add($"{name}={Uri.EscapeDataString(value)}");
@@ -214,14 +217,19 @@ internal static class TapAndTopCommands
                 : $"/v1/status returned HTTP {(int)response.StatusCode}.");
         }
 
-        byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 2 * 1024 * 1024, timeout)
+        const int maximumStatusBytes = 2 * 1024 * 1024;
+        byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, maximumStatusBytes + 3, timeout)
             ?? throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
-        return ParseStatusJson(bytes);
+        return ParseStatusJson(bytes, maximumStatusBytes);
     }
 
-    internal static JsonDocument ParseStatusJson(byte[] bytes)
+    internal static JsonDocument ParseStatusJson(byte[] bytes, int maximumBytes = 2 * 1024 * 1024)
     {
         ReadOnlyMemory<byte> payload = CliOptions.StripUtf8Bom(bytes);
+        if (payload.Length > maximumBytes)
+        {
+            throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
+        }
         JsonDocument document;
         try
         {

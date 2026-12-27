@@ -242,6 +242,7 @@ internal static partial class CliOptions
     {
         if (string.IsNullOrWhiteSpace(raw)
             || ContainsControlCharacter(raw)
+            || ContainsUnpairedSurrogate(raw)
             || !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out Uri? uri)
             || uri.Scheme is not ("http" or "https")
             || string.IsNullOrEmpty(uri.Host)

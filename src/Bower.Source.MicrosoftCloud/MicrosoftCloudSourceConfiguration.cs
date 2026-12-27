@@ -244,7 +244,12 @@ public static class MicrosoftCloudSourceConfigurationLoader
             throw Invalid(id, "tenantId must be a lowercase GUID.");
         }
 
-        if (input.Route is null || string.IsNullOrWhiteSpace(input.Route.Pack) || input.Route.Pack.Length > 64 || input.Route.Pack.Any(char.IsControl) || input.Route.Parser < 0)
+        if (input.Route is null
+            || string.IsNullOrWhiteSpace(input.Route.Pack)
+            || input.Route.Pack.Length > 64
+            || input.Route.Pack.Any(char.IsControl)
+            || HasUnpairedSurrogate(input.Route.Pack)
+            || input.Route.Parser < 0)
         {
             throw Invalid(id, "route needs a pack and a parser index of 0 or more.");
         }
@@ -259,6 +264,7 @@ public static class MicrosoftCloudSourceConfigurationLoader
             if (string.IsNullOrWhiteSpace(credential.CertificatePath)
                 || credential.CertificatePath.Length > 1_024
                 || credential.CertificatePath.Any(char.IsControl)
+                || HasUnpairedSurrogate(credential.CertificatePath)
                 || !Path.IsPathFullyQualified(credential.CertificatePath))
             {
                 throw Invalid(id, "credential.certificatePath must be an absolute path to a PEM or PFX certificate with its private key.");
@@ -392,6 +398,7 @@ public static class MicrosoftCloudSourceConfigurationLoader
         if (string.IsNullOrWhiteSpace(environmentUrl)
             || environmentUrl.Length > 256
             || environmentUrl.Any(char.IsControl)
+            || HasUnpairedSurrogate(environmentUrl)
             || !Uri.TryCreate(environmentUrl, UriKind.Absolute, out Uri? uri)
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
             || !uri.IsDefaultPort
@@ -440,6 +447,28 @@ public static class MicrosoftCloudSourceConfigurationLoader
         && id.All(character => char.IsAsciiLetterLower(character) || char.IsAsciiDigit(character) || character == '-');
 
     private static InvalidDataException Invalid(string id, string message) => new($"Microsoft cloud input {id}: {message}");
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     internal static string Format(DateTimeOffset value) =>
         value.UtcDateTime.ToString("yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fffffff'Z'", CultureInfo.InvariantCulture);

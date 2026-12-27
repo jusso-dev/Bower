@@ -188,6 +188,7 @@ internal static class DoctorCommand
         foreach (string endpoint in CliOptions.All(args, "--ingestion-endpoint"))
         {
             if (CliOptions.ContainsControlCharacter(endpoint)
+                || CliOptions.ContainsUnpairedSurrogate(endpoint)
                 || !Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri)
                 || uri.Scheme != Uri.UriSchemeHttps
                 || string.IsNullOrEmpty(uri.Host)

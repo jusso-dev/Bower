@@ -73,7 +73,10 @@ public sealed record MicrosoftCloudCursor(
             || (cursor.Page is not null && cursor.WindowStart is null && cursor.SnapshotDate is null)
             || (cursor.SnapshotDate is null) != (cursor.SnapshotAt is null)
             || cursor.Page?.Length > MicrosoftCloudHttp.MaximumUriLength
-            || (cursor.Page is not null && (cursor.Page.Any(char.IsControl) || !Uri.TryCreate(cursor.Page, UriKind.Absolute, out _)))
+            || (cursor.Page is not null
+                && (cursor.Page.Any(char.IsControl)
+                    || MicrosoftCloudSourceConfigurationLoader.HasUnpairedSurrogate(cursor.Page)
+                    || !Uri.TryCreate(cursor.Page, UriKind.Absolute, out _)))
             || !IsDate(cursor.CompletedDate)
             || !IsDate(cursor.SnapshotDate))
         {
@@ -103,6 +106,7 @@ public sealed record MicrosoftCloudCursor(
                 || cursor.PendingBlobs.Any(blob => string.IsNullOrWhiteSpace(blob)
                     || blob.Length > MicrosoftCloudHttp.MaximumUriLength
                     || blob.Any(char.IsControl)
+                    || MicrosoftCloudSourceConfigurationLoader.HasUnpairedSurrogate(blob)
                     || !Uri.TryCreate(blob, UriKind.Absolute, out _)))
             {
                 return null;

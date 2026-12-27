@@ -117,7 +117,8 @@ public sealed class MicrosoftCloudHttp(
         && string.IsNullOrEmpty(uri.Fragment)
         && string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase)
         && uri.OriginalString.Length <= MaximumUriLength
-        && !uri.OriginalString.Any(char.IsControl);
+        && !uri.OriginalString.Any(char.IsControl)
+        && !MicrosoftCloudSourceConfigurationLoader.HasUnpairedSurrogate(uri.OriginalString);
 
     public async Task<MicrosoftCloudResponse> SendAsync(
         HttpMethod method,
@@ -349,8 +350,9 @@ public sealed class MicrosoftCloudHttp(
         byte[]? bytes;
         try
         {
+            int maximumRawBytes = MaximumResponseBytes <= int.MaxValue - 3 ? MaximumResponseBytes + 3 : int.MaxValue;
             bytes = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-                response.Content, MaximumResponseBytes, cancellationToken);
+                response.Content, maximumRawBytes, cancellationToken);
         }
         catch (InvalidDataException)
         {
@@ -363,11 +365,16 @@ public sealed class MicrosoftCloudHttp(
             throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseTooLarge, response.StatusCode);
         }
 
+        ReadOnlyMemory<byte> payload = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsMemory(3)
+            : bytes;
+        if (payload.Length > MaximumResponseBytes)
+        {
+            throw new MicrosoftCloudException(MicrosoftCloudFailures.ResponseTooLarge, response.StatusCode);
+        }
+
         try
         {
-            ReadOnlyMemory<byte> payload = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
-                ? bytes.AsMemory(3)
-                : bytes;
             return JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
@@ -394,7 +401,7 @@ public sealed class MicrosoftCloudHttp(
         {
             const int maximumErrorBytes = 8_192;
             byte[]? bytes = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
-                response.Content, maximumErrorBytes, attemptToken);
+                response.Content, maximumErrorBytes + 3, attemptToken);
             if (bytes is null || bytes.Length == 0)
             {
                 return false;
@@ -403,6 +410,10 @@ public sealed class MicrosoftCloudHttp(
             ReadOnlyMemory<byte> payload = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
                 ? bytes.AsMemory(3)
                 : bytes;
+            if (payload.Length == 0 || payload.Length > maximumErrorBytes)
+            {
+                return false;
+            }
             using JsonDocument document = JsonDocument.Parse(
                 payload,
                 new JsonDocumentOptions { MaxDepth = 16 });

@@ -235,6 +235,7 @@ internal static partial class InitCommands
         }
 
         if (CliOptions.ContainsControlCharacter(value)
+            || CliOptions.ContainsUnpairedSurrogate(value)
             || !Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? uri)
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
             || string.IsNullOrWhiteSpace(uri.Host)

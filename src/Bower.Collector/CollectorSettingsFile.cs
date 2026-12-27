@@ -200,9 +200,9 @@ public static partial class CollectorSettingsFile
                 }
                 value = value[1..^1];
             }
-            if (value.Any(c => char.IsControl(c) && c != '\t'))
+            if (value.Any(c => char.IsControl(c) && c != '\t') || CollectorSettings.HasUnpairedSurrogate(value))
             {
-                throw new InvalidOperationException($"{Variable} line {index + 1} contains a control character.");
+                throw new InvalidOperationException($"{Variable} line {index + 1} contains an invalid control or unpaired surrogate character.");
             }
             if (!values.TryAdd(key, value))
             {
