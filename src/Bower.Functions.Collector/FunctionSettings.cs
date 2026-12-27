@@ -243,6 +243,8 @@ public sealed record FunctionSettings
 
         if (LogsIngestionEndpoint is null || !LogsIngestionEndpoint.IsAbsoluteUri
             || LogsIngestionEndpoint.Scheme != Uri.UriSchemeHttps
+            || LogsIngestionEndpoint.OriginalString.Any(char.IsControl)
+            || HasUnpairedSurrogate(LogsIngestionEndpoint.OriginalString)
             || !string.IsNullOrEmpty(LogsIngestionEndpoint.UserInfo)
             || !string.IsNullOrEmpty(LogsIngestionEndpoint.Query)
             || !string.IsNullOrEmpty(LogsIngestionEndpoint.Fragment)
@@ -402,6 +404,8 @@ public sealed record FunctionSettings
         {
             if (!IdentityTableEndpoint.IsAbsoluteUri
                 || IdentityTableEndpoint.Scheme != Uri.UriSchemeHttps
+                || IdentityTableEndpoint.OriginalString.Any(char.IsControl)
+                || HasUnpairedSurrogate(IdentityTableEndpoint.OriginalString)
                 || !string.IsNullOrEmpty(IdentityTableEndpoint.UserInfo)
                 || !string.IsNullOrEmpty(IdentityTableEndpoint.Query)
                 || !string.IsNullOrEmpty(IdentityTableEndpoint.Fragment))

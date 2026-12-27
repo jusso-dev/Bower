@@ -786,6 +786,164 @@ public sealed class FunctionsHardeningTests
         Assert.Throws<InvalidOperationException>(() => FunctionCollectorServices.LoadIdentityHashKey(overLimitNoBomPath));
     }
 
+    [Fact]
+    public async Task Programmatic_surrogate_endpoints_post_bom_servicebus_decode_and_table_clock_timeout_are_hardened()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string highSurrogate = ((char)0xD800).ToString();
+
+        // Programmatically constructed FunctionSettings and TableEventIdentityStore reject control/surrogate URIs.
+        FunctionSettings valid = Harness.Settings();
+        Assert.Throws<InvalidOperationException>(() => (valid with
+        {
+            LogsIngestionEndpoint = new Uri("https://dce.example.test/\t")
+        }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (valid with
+        {
+            IdentityTableEndpoint = new Uri($"https://example.table.core.windows.net/{highSurrogate}")
+        }).Validate());
+        Assert.Throws<ArgumentException>(() => new TableEventIdentityStore(
+            new Uri($"https://example.table.core.windows.net/{highSurrogate}"),
+            "BowerEventIdentities",
+            new StaticCredential()));
+
+        // ServiceBusEnvelopeCodec accepts exact-limit post-BOM envelopes, rejects 1 byte over and BOM-only, and rejects surrogate eventType.
+        (_, byte[] encoded) = ServiceBusEnvelopeCodec.Encode(
+            new Bower.Abstractions.QueuedEvent("evt-sb-bom", "fp-sb-bom", """{"eventType":"auth.failure"}""", DateTimeOffset.UtcNow));
+        const int customMax = 512;
+        byte[] exactPayload = [.. encoded, .. Enumerable.Repeat((byte)' ', customMax - encoded.Length)];
+        byte[] bomExact = [0xEF, 0xBB, 0xBF, .. exactPayload];
+        Assert.True(ServiceBusEnvelopeCodec.TryDecode(BinaryData.FromBytes(bomExact), customMax, out ServiceBusQueuedEnvelope? decoded));
+        Assert.Equal("evt-sb-bom", decoded?.EventId);
+        Assert.False(ServiceBusEnvelopeCodec.TryDecode(BinaryData.FromBytes([.. bomExact, (byte)' ']), customMax, out _));
+        Assert.False(ServiceBusEnvelopeCodec.TryDecode(BinaryData.FromBytes([0xEF, 0xBB, 0xBF]), customMax, out _));
+        Assert.False(ServiceBusEnvelopeCodec.TryDecode(
+            BinaryData.FromString("""{"eventId":"e1","fingerprint":"fp","payload":"{}","enqueuedAtUtc":"2026-12-27T00:00:00Z","eventType":"\uD800"}"""),
+            ServiceBusEnvelopeCodec.StandardMaxBodyBytes,
+            out _));
+
+        // TableEventIdentityStore drives operationTimeout from the injected TimeProvider.
+        ManualClock clock = new(DateTimeOffset.UtcNow);
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using HttpClient hangingClient = new(new HangingTableHandler(entered));
+        using TableEventIdentityStore timedStore = new(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            hangingClient,
+            operationTimeout: TimeSpan.FromSeconds(12),
+            clock: clock);
+
+        Task<EventIdentityCheckOutcome> pending = timedStore.CheckAndRecordAsync(
+            "evt-clock-1", "fp-clock-1", "sha256:abc", clock.GetUtcNow(), ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        clock.Advance(TimeSpan.FromSeconds(11));
+        await Task.Delay(20, ct);
+        Assert.False(pending.IsCompleted);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<EventIdentityStoreUnavailableException>(() =>
+            pending.WaitAsync(TimeSpan.FromSeconds(5), ct));
+    }
+
+    private sealed class HangingTableHandler(TaskCompletionSource entered) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable.");
+        }
+    }
+
+    private sealed class ManualClock(DateTimeOffset start) : TimeProvider
+    {
+        private readonly Lock gate = new();
+        private readonly List<Entry> timers = [];
+        private DateTimeOffset now = start;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            lock (gate)
+            {
+                return now;
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Entry entry = new(this, callback, state);
+            entry.Change(dueTime, period);
+            return entry;
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            DateTimeOffset target;
+            lock (gate)
+            {
+                target = now + delta;
+            }
+
+            while (true)
+            {
+                Entry? next;
+                lock (gate)
+                {
+                    next = timers.Where(item => item.Due <= target).MinBy(item => item.Due);
+                    if (next is null)
+                    {
+                        now = target;
+                        return;
+                    }
+
+                    now = next.Due!.Value > now ? next.Due.Value : now;
+                    next.Due = next.Period > TimeSpan.Zero ? now + next.Period : null;
+                }
+
+                next.Callback(next.State);
+            }
+        }
+
+        private sealed class Entry(ManualClock owner, TimerCallback callback, object? state) : ITimer
+        {
+            public TimerCallback Callback { get; } = callback;
+            public object? State { get; } = state;
+            public DateTimeOffset? Due { get; set; }
+            public TimeSpan Period { get; private set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (owner.gate)
+                {
+                    Due = dueTime == Timeout.InfiniteTimeSpan ? null : owner.now + dueTime;
+                    Period = period == Timeout.InfiniteTimeSpan ? TimeSpan.Zero : period;
+                    if (!owner.timers.Contains(this))
+                    {
+                        owner.timers.Add(this);
+                    }
+                }
+
+                return true;
+            }
+
+            public void Dispose()
+            {
+                lock (owner.gate)
+                {
+                    owner.timers.Remove(this);
+                }
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
     private sealed class SurrogateConflictTableHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

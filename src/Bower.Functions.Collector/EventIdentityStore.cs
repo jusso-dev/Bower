@@ -215,6 +215,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
     private readonly TokenCredential credential;
     private readonly HttpClient httpClient;
     private readonly TimeSpan operationTimeout;
+    private readonly TimeProvider clock;
     private readonly bool ownsClient;
     private int disposed;
 
@@ -223,18 +224,21 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         string tableName,
         TokenCredential credential,
         HttpClient? httpClient = null,
-        TimeSpan? operationTimeout = null)
+        TimeSpan? operationTimeout = null,
+        TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(tableEndpoint);
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
         ArgumentNullException.ThrowIfNull(credential);
         if (!tableEndpoint.IsAbsoluteUri
             || tableEndpoint.Scheme != Uri.UriSchemeHttps
+            || tableEndpoint.OriginalString.Any(char.IsControl)
+            || FunctionSettings.HasUnpairedSurrogate(tableEndpoint.OriginalString)
             || !string.IsNullOrEmpty(tableEndpoint.UserInfo)
             || !string.IsNullOrEmpty(tableEndpoint.Query)
             || !string.IsNullOrEmpty(tableEndpoint.Fragment))
         {
-            throw new ArgumentException("Table endpoint must be an HTTPS URL without credentials, query parameters or a fragment.", nameof(tableEndpoint));
+            throw new ArgumentException("Table endpoint must be an HTTPS URL without credentials, query parameters, control characters, unpaired surrogates or a fragment.", nameof(tableEndpoint));
         }
 
         if (tableName.Length is < 3 or > 63
@@ -254,6 +258,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         this.tableName = tableName;
         this.credential = credential;
         this.operationTimeout = operationTimeout ?? TimeSpan.FromSeconds(15);
+        this.clock = clock ?? TimeProvider.System;
         if (httpClient is null)
         {
             this.httpClient = new HttpClient(CreateHttpHandler(), disposeHandler: true)
@@ -300,8 +305,8 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         string effectiveExactFp = string.IsNullOrWhiteSpace(exactFingerprint) ? fingerprint : exactFingerprint;
         string effectiveExactHash = string.IsNullOrWhiteSpace(exactContentHash) ? contentHash : exactContentHash;
 
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(operationTimeout);
+        using CancellationTokenSource timeoutCts = new(operationTimeout, clock);
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         CancellationToken opToken = deadline.Token;
 
         (string eventPk, string eventRk) = EventIdentityKeys.PartitionAndRow(eventId);
@@ -462,8 +467,8 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(operationTimeout);
+        using CancellationTokenSource timeoutCts = new(operationTimeout, clock);
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         CancellationToken opToken = deadline.Token;
 
         string token = await AcquireTokenAsync(opToken, cancellationToken);
@@ -626,7 +631,11 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
                 throw new EventIdentityStoreUnavailableException("Identity table record was malformed.");
             }
 
-            if (existing is null || string.IsNullOrEmpty(existing.Fingerprint) || string.IsNullOrEmpty(existing.ContentHash))
+            if (existing is null
+                || string.IsNullOrEmpty(existing.Fingerprint)
+                || string.IsNullOrEmpty(existing.ContentHash)
+                || FunctionSettings.HasUnpairedSurrogate(existing.Fingerprint)
+                || FunctionSettings.HasUnpairedSurrogate(existing.ContentHash))
             {
                 throw new EventIdentityStoreUnavailableException("Identity table record was incomplete.");
             }

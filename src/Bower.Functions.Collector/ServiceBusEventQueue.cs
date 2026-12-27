@@ -207,7 +207,8 @@ public static class ServiceBusEnvelopeCodec
         }
 
         ReadOnlyMemory<byte> memory = body.ToMemory();
-        if (memory.Length == 0 || memory.Length > maxBytes)
+        int wireLimit = maxBytes <= int.MaxValue - 3 ? maxBytes + 3 : int.MaxValue;
+        if (memory.Length == 0 || memory.Length > wireLimit)
         {
             return false;
         }
@@ -218,6 +219,10 @@ public static class ServiceBusEnvelopeCodec
                 && memory.Span[0] == 0xEF && memory.Span[1] == 0xBB && memory.Span[2] == 0xBF
                 ? memory[3..]
                 : memory;
+            if (payload.Length == 0 || payload.Length > maxBytes)
+            {
+                return false;
+            }
 
             using (JsonDocument document = JsonDocument.Parse(
                 payload,
@@ -246,7 +251,8 @@ public static class ServiceBusEnvelopeCodec
                 || string.IsNullOrWhiteSpace(parsed.Payload)
                 || FunctionSettings.HasUnpairedSurrogate(parsed.EventId)
                 || FunctionSettings.HasUnpairedSurrogate(parsed.Fingerprint)
-                || FunctionSettings.HasUnpairedSurrogate(parsed.Payload))
+                || FunctionSettings.HasUnpairedSurrogate(parsed.Payload)
+                || (parsed.EventType is not null && FunctionSettings.HasUnpairedSurrogate(parsed.EventType)))
             {
                 return false;
             }
@@ -301,6 +307,8 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
     private readonly ServiceBusSender sender;
     private readonly ServiceBusAdministrationClient adminClient;
     private readonly TimeProvider clock;
+    private readonly Lock disposeGate = new();
+    private Task? disposeTask;
     private int disposed;
 
     public AzureServiceBusIngestBroker(
@@ -717,13 +725,25 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         return null;
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        Task pending;
+        lock (disposeGate)
         {
-            return;
+            if (disposeTask is null)
+            {
+                Volatile.Write(ref disposed, 1);
+                disposeTask = DisposeCoreAsync();
+            }
+
+            pending = disposeTask;
         }
 
+        return new ValueTask(pending);
+    }
+
+    private async Task DisposeCoreAsync()
+    {
         try
         {
             await sender.DisposeAsync();
