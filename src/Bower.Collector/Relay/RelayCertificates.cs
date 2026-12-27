@@ -78,9 +78,16 @@ public static class RelayCertificates
     {
         foreach (X509Extension extension in certificate.Extensions)
         {
-            if (extension is X509EnhancedKeyUsageExtension enhanced)
+            if (extension is X509KeyUsageExtension keyUsage
+                && (keyUsage.KeyUsages & X509KeyUsageFlags.DigitalSignature) == 0)
             {
-                return enhanced.EnhancedKeyUsages.Cast<Oid>().Any(oid => oid.Value == usage);
+                return false;
+            }
+
+            if (extension is X509EnhancedKeyUsageExtension enhanced
+                && !enhanced.EnhancedKeyUsages.Cast<Oid>().Any(oid => oid.Value == usage))
+            {
+                return false;
             }
         }
 

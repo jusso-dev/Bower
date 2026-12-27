@@ -24,6 +24,11 @@ public static class ManagementHttp
         ArgumentNullException.ThrowIfNull(settings);
         SocketsHttpHandler handler = new()
         {
+            // Never route cleartext or loopback management traffic (and enrolment/assertion tokens)
+            // through environment HTTP_PROXY/HTTPS_PROXY unless BOWER_MANAGEMENT_PROXY is explicit.
+            UseProxy = settings.ManagementEndpoint is null
+                || (string.Equals(settings.ManagementEndpoint.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && !settings.ManagementEndpoint.IsLoopback),
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(10),

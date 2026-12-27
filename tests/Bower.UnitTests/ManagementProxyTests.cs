@@ -167,6 +167,40 @@ public sealed class ManagementProxyTests
         Assert.Throws<InvalidOperationException>(() => ManagementHttp.ReadCaBundle(empty));
     }
 
+    [Fact]
+    public void CreateHandler_BypassesEnvironmentProxyForCleartextAndLoopbackEndpointsUnlessExplicitProxyConfigured()
+    {
+        CollectorSettings baseSettings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = "queue.db",
+            PolicyDirectory = "policies",
+            CollectorId = "edge-01",
+            ManagementScope = "api://bower/.default"
+        };
+
+        using SocketsHttpHandler cleartext = ManagementHttp.CreateHandler(
+            baseSettings with { ManagementEndpoint = new Uri("http://management.local:4320") });
+        Assert.False(cleartext.UseProxy);
+
+        using SocketsHttpHandler loopbackHttps = ManagementHttp.CreateHandler(
+            baseSettings with { ManagementEndpoint = new Uri("https://127.0.0.1:4320") });
+        Assert.False(loopbackHttps.UseProxy);
+
+        using SocketsHttpHandler remoteHttps = ManagementHttp.CreateHandler(
+            baseSettings with { ManagementEndpoint = new Uri("https://management.example.test") });
+        Assert.True(remoteHttps.UseProxy);
+
+        using SocketsHttpHandler explicitProxy = ManagementHttp.CreateHandler(
+            baseSettings with
+            {
+                ManagementEndpoint = new Uri("https://127.0.0.1:4320"),
+                ManagementProxy = new Uri("http://proxy.example.test:3128")
+            });
+        Assert.True(explicitProxy.UseProxy);
+        Assert.NotNull(explicitProxy.Proxy);
+    }
+
     private static async Task<string> GetAsync(CollectorSettings settings, CancellationToken ct)
     {
         using SocketsHttpHandler handler = ManagementHttp.CreateHandler(settings);

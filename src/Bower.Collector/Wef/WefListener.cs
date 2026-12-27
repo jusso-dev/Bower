@@ -234,12 +234,22 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
 
         try
         {
-            if (!IsAcceptedSoapContentType(context.Request.ContentType))
+            if (context.Request.Headers.ContentType.Count > 1
+                || !IsAcceptedSoapContentType(context.Request.ContentType))
             {
                 await WriteSoapAsync(
                     context,
                     StatusCodes.Status415UnsupportedMediaType,
                     WefSoapResponses.Fault(null, WefSoapFailures.SoapInvalid, "WEF request requires application/soap+xml or XML content type."));
+                return;
+            }
+
+            if (context.Request.ContentLength is < 0)
+            {
+                await WriteSoapAsync(
+                    context,
+                    StatusCodes.Status400BadRequest,
+                    WefSoapResponses.Fault(null, WefSoapFailures.XmlInvalid, "WEF request Content-Length header is invalid."));
                 return;
             }
 
@@ -328,7 +338,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         }
     }
 
-    private static bool IsAcceptedSoapContentType(string? contentType)
+    internal static bool IsAcceptedSoapContentType(string? contentType)
     {
         if (string.IsNullOrWhiteSpace(contentType))
         {

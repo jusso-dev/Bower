@@ -156,6 +156,21 @@ public sealed class WefCollectorEndpointTests
 
         // CA certificate itself cannot impersonate a forwarder host.
         Assert.Null(auth.ValidateAndIdentify(pki.CaCertificate, now));
+
+        // Leaf certificate whose KeyUsage omits DigitalSignature is rejected; DigitalSignature is accepted.
+        using X509Certificate2 encipherOnlyClient = pki.CreateClientCertificate(
+            "win-encipher.corp.test",
+            addDnsSan: true,
+            includePrivateKey: false,
+            keyUsage: X509KeyUsageFlags.DataEncipherment);
+        Assert.Null(auth.ValidateAndIdentify(encipherOnlyClient, now));
+
+        using X509Certificate2 digitalSigClient = pki.CreateClientCertificate(
+            "win-sig.corp.test",
+            addDnsSan: true,
+            includePrivateKey: false,
+            keyUsage: X509KeyUsageFlags.DigitalSignature);
+        Assert.Equal("win-sig.corp.test", auth.ValidateAndIdentify(digitalSigClient, now));
     }
 
     [Fact]
@@ -656,7 +671,8 @@ public sealed class WefCollectorEndpointTests
             DateTimeOffset? notAfter = null,
             string ekuOid = "1.3.6.1.5.5.7.3.2",
             string? extraDnsSan = null,
-            bool includePrivateKey = true)
+            bool includePrivateKey = true,
+            X509KeyUsageFlags? keyUsage = null)
         {
             using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             CertificateRequest req = new($"CN={commonName}", key, HashAlgorithmName.SHA256);
@@ -670,6 +686,11 @@ public sealed class WefCollectorEndpointTests
                 }
 
                 req.CertificateExtensions.Add(san.Build());
+            }
+
+            if (keyUsage is { } flags)
+            {
+                req.CertificateExtensions.Add(new X509KeyUsageExtension(flags, critical: true));
             }
 
             req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(ekuOid)], false));

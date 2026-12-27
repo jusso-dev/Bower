@@ -518,6 +518,25 @@ internal sealed partial class SetupCanaryService(
     private static Task<string> ReadBoundedAsync(string path, int maximumBytes, CancellationToken cancellationToken) =>
         SetupCanaryOptions.ReadBoundedFileAsync(path, maximumBytes, cancellationToken);
 
+    internal static string? TryReadSentId(string json, string property)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(
+                json,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty(property, out JsonElement value)
+                && value.ValueKind == JsonValueKind.String
+                    ? value.GetString()
+                    : null;
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Setup canary run {RunId} failed with {ExceptionType}.")]
     private static partial void LogRunFailed(ILogger logger, string runId, string exceptionType);
 
@@ -536,7 +555,7 @@ internal sealed partial class SetupCanaryService(
 
         public async Task<(int Status, JsonObject? Body)> SendAsync(Uri collector, string? token, string json, CancellationToken cancellationToken)
         {
-            EventId = SentId(json, "eventId");
+            EventId = TryReadSentId(json, "eventId");
             (int status, JsonObject? body) = await CollectorAsync(() => inner.Sender.SendAsync(collector, token, json, cancellationToken));
             Accepted = status is 200 or 202;
             return (status, body);
@@ -548,24 +567,12 @@ internal sealed partial class SetupCanaryService(
         public async Task<(int Status, JsonObject? Body)> SendRecordAsync(
             Uri collector, string? token, string packId, int parserIndex, string json, CancellationToken cancellationToken)
         {
-            EventId = SentId(json, "id");
+            EventId = TryReadSentId(json, "id");
             (int status, JsonObject? body) = await CollectorAsync(
                 () => inner.ParserSender.SendRecordAsync(collector, token, packId, parserIndex, json, cancellationToken));
             // Accepted as the same event and queued: duplicate, suppressed or unqueued records never arrive.
             Accepted = EventId is not null && ProbeOutcomes.Classify(status, body, EventId) is null;
             return (status, body);
-        }
-
-        private static string? SentId(string json, string property)
-        {
-            try
-            {
-                return JsonNode.Parse(json)?[property] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
-            }
-            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
-            {
-                return null;
-            }
         }
 
         public async Task<QueryRows> QueryAsync(string workspaceId, string kql, TimeSpan timespan, CancellationToken cancellationToken)

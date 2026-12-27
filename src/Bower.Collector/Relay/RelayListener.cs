@@ -228,6 +228,18 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
 
         try
         {
+            if (context.Request.ContentLength is < 0)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "Relay batch Content-Length header is invalid.");
+                return;
+            }
+
+            if (context.Request.ContentLength > RelayProtocol.MaximumRequestBytes + 3)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status413PayloadTooLarge, "Relay batch exceeds maximum size.");
+                return;
+            }
+
             byte[]? body;
             using (CancellationTokenSource readTimer = new(BatchReadTimeout, clock))
             using (CancellationTokenSource readTimeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, readTimer.Token))
@@ -314,7 +326,8 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
 
         IHttpUpgradeFeature? upgrade = context.Features.Get<IHttpUpgradeFeature>();
         if (upgrade is not { IsUpgradableRequest: true }
-            || !string.Equals(context.Request.Headers.Upgrade, RelayProtocol.TunnelUpgrade, StringComparison.OrdinalIgnoreCase))
+            || context.Request.Headers.Upgrade is not [string upgradeHeader]
+            || !string.Equals(upgradeHeader, RelayProtocol.TunnelUpgrade, StringComparison.OrdinalIgnoreCase))
         {
             await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "Expected an upgrade to " + RelayProtocol.TunnelUpgrade + ".");
             return;

@@ -1185,4 +1185,13 @@ public sealed class ManagementApiHardeningTests
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName)));
         }
     }
+
+    [Fact]
+    public void SetupCanary_TryReadSentId_RejectsDuplicateKeysAndExcessiveDepth()
+    {
+        Assert.Equal("evt-123", SetupCanaryService.TryReadSentId("""{"eventId":"evt-123"}""", "eventId"));
+        Assert.Null(SetupCanaryService.TryReadSentId("""{"eventId":"first","eventId":"second"}""", "eventId"));
+        string deep = new string('[', 40) + new string(']', 40);
+        Assert.Null(SetupCanaryService.TryReadSentId(deep, "eventId"));
+    }
 }
