@@ -190,7 +190,7 @@ public static class DetachedSigner
 
     private static string ReadBoundedPemText(string path)
     {
-        byte[] buffer = new byte[MaximumPemFileBytes + 1];
+        byte[] buffer = new byte[MaximumPemFileBytes + 3 + 1];
         try
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -206,12 +206,12 @@ public static class DetachedSigner
                 total += read;
             }
 
-            if (total > MaximumPemFileBytes)
+            int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            if (total - offset > MaximumPemFileBytes)
             {
                 throw new InvalidDataException($"PEM key file exceeds {MaximumPemFileBytes} bytes.");
             }
 
-            int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
             try
             {
                 return StrictUtf8.GetString(buffer, offset, total - offset);

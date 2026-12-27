@@ -166,7 +166,7 @@ public static class ManagementCommandVerifier
                 document = null;
             }
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             document = null;
         }

@@ -61,7 +61,7 @@ public static class PackTester
             {
                 document = JsonDocument.Parse(line, parseOptions);
             }
-            catch (Exception exception) when (exception is JsonException or ArgumentException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
                 throw new InvalidDataException($"Sample {index} is not valid JSON.", exception);
             }
@@ -73,16 +73,24 @@ public static class PackTester
                     throw new InvalidDataException($"Sample {index} is not a JSON object.");
                 }
 
-                HashSet<string> seen = new(StringComparer.Ordinal);
-                foreach (JsonProperty member in document.RootElement.EnumerateObject())
+                JsonObject sample;
+                try
                 {
-                    if (!Members.Contains(member.Name) || !seen.Add(member.Name))
+                    HashSet<string> seen = new(StringComparer.Ordinal);
+                    foreach (JsonProperty member in document.RootElement.EnumerateObject())
                     {
-                        throw new InvalidDataException($"Sample {index} member '{member.Name}' is unknown or duplicated.");
+                        if (!Members.Contains(member.Name) || !seen.Add(member.Name))
+                        {
+                            throw new InvalidDataException($"Sample {index} member '{member.Name}' is unknown or duplicated.");
+                        }
                     }
-                }
 
-                JsonObject sample = JsonNode.Parse(line, documentOptions: parseOptions)!.AsObject();
+                    sample = JsonNode.Parse(line, documentOptions: parseOptions)!.AsObject();
+                }
+                catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+                {
+                    throw new InvalidDataException($"Sample {index} is not valid JSON.", exception);
+                }
                 bool hasEvent = sample["event"] is not null;
                 bool hasRaw = sample["raw"] is not null;
                 bool hasRawLines = sample["rawLines"] is not null;
@@ -312,7 +320,14 @@ public static class PackTester
                 throw new InvalidDataException($"Sample '{sampleName}' 'rawLines[{index}]' must be a string.");
             }
 
-            lines[index] = value.GetValue<string>().Replace("{{now}}", nowText, StringComparison.Ordinal);
+            try
+            {
+                lines[index] = value.GetValue<string>().Replace("{{now}}", nowText, StringComparison.Ordinal);
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw new InvalidDataException($"Sample '{sampleName}' 'rawLines[{index}]' contains invalid Unicode characters.", exception);
+            }
         }
 
         return lines;
@@ -350,7 +365,17 @@ public static class PackTester
     {
         if (parser is JsonValue value && value.GetValueKind() == JsonValueKind.String)
         {
-            return ParserIndex(pack, value.GetValue<string>())
+            string parserName;
+            try
+            {
+                parserName = value.GetValue<string>();
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw new InvalidDataException("Raw sample parser name is unknown or ambiguous.", exception);
+            }
+
+            return ParserIndex(pack, parserName)
                 ?? throw new InvalidDataException("Raw sample parser name is unknown or ambiguous.");
         }
 
@@ -369,9 +394,16 @@ public static class PackTester
             return null;
         }
 
-        if (node is JsonValue value && value.TryGetValue(out string? text))
+        try
         {
-            return text;
+            if (node is JsonValue value && value.TryGetValue(out string? text))
+            {
+                return text;
+            }
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new InvalidDataException($"Sample '{sampleName}' field '{fieldName}' must be a string.", exception);
         }
 
         throw new InvalidDataException($"Sample '{sampleName}' field '{fieldName}' must be a string.");
@@ -392,12 +424,19 @@ public static class PackTester
         string[] result = new string[array.Count];
         for (int i = 0; i < array.Count; i++)
         {
-            if (array[i] is not JsonValue value || !value.TryGetValue(out string? text))
+            try
             {
-                throw new InvalidDataException($"Sample '{sampleName}' field '{fieldName}' must contain strings only.");
-            }
+                if (array[i] is not JsonValue value || !value.TryGetValue(out string? text))
+                {
+                    throw new InvalidDataException($"Sample '{sampleName}' field '{fieldName}' must contain strings only.");
+                }
 
-            result[i] = text;
+                result[i] = text;
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw new InvalidDataException($"Sample '{sampleName}' field '{fieldName}' must contain strings only.", exception);
+            }
         }
 
         return result;

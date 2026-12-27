@@ -50,54 +50,62 @@ public sealed class RelayIntake(
             // Envelope depth 32 plus the batch wrapper.
             document = JsonDocument.Parse(jsonBody, new JsonDocumentOptions { MaxDepth = 40 });
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return Malformed();
         }
 
         using (document)
         {
-            JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !TryGetSingle(root, "schemaVersion", out JsonElement version)
-                || version.ValueKind != JsonValueKind.Number
-                || !version.TryGetInt32(out int schemaVersion)
-                || schemaVersion != RelayProtocol.SchemaVersion
-                || !TryGetSingle(root, "collectorId", out JsonElement collector)
-                || collector.ValueKind != JsonValueKind.String
-                || !TryGetSingle(root, "events", out JsonElement events)
-                || events.ValueKind != JsonValueKind.Array
-                || events.GetArrayLength() is < 1 or > RelayProtocol.MaximumBatchEvents)
+            List<Candidate> candidates;
+            try
             {
-                return Malformed();
-            }
-
-            // A downstream acts only as the collector its certificate pin names.
-            if (!string.Equals(collector.GetString(), downstreamId, StringComparison.Ordinal))
-            {
-                return RelayIntakeOutcome.Error(
-                    StatusCodes.Status403Forbidden,
-                    "Relay batch names a collector other than the authenticated downstream.");
-            }
-
-            List<Candidate> candidates = new(events.GetArrayLength());
-            HashSet<string> seen = new(StringComparer.Ordinal);
-            foreach (JsonElement item in events.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object
-                    || !TryGetSingle(item, "eventId", out JsonElement eventId)
-                    || eventId.ValueKind != JsonValueKind.String
-                    || !TryGetSingle(item, "fingerprint", out JsonElement fingerprint)
-                    || fingerprint.ValueKind != JsonValueKind.String
-                    || !TryGetSingle(item, "payload", out JsonElement payload)
-                    || payload.ValueKind != JsonValueKind.Object
-                    || string.IsNullOrEmpty(eventId.GetString())
-                    || !seen.Add(eventId.GetString()!))
+                JsonElement root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object
+                    || !TryGetSingle(root, "schemaVersion", out JsonElement version)
+                    || version.ValueKind != JsonValueKind.Number
+                    || !version.TryGetInt32(out int schemaVersion)
+                    || schemaVersion != RelayProtocol.SchemaVersion
+                    || !TryGetSingle(root, "collectorId", out JsonElement collector)
+                    || collector.ValueKind != JsonValueKind.String
+                    || !TryGetSingle(root, "events", out JsonElement events)
+                    || events.ValueKind != JsonValueKind.Array
+                    || events.GetArrayLength() is < 1 or > RelayProtocol.MaximumBatchEvents)
                 {
                     return Malformed();
                 }
 
-                candidates.Add(new Candidate(eventId.GetString()!, fingerprint.GetString() ?? string.Empty, payload.GetRawText()));
+                // A downstream acts only as the collector its certificate pin names.
+                if (!string.Equals(collector.GetString(), downstreamId, StringComparison.Ordinal))
+                {
+                    return RelayIntakeOutcome.Error(
+                        StatusCodes.Status403Forbidden,
+                        "Relay batch names a collector other than the authenticated downstream.");
+                }
+
+                candidates = new(events.GetArrayLength());
+                HashSet<string> seen = new(StringComparer.Ordinal);
+                foreach (JsonElement item in events.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object
+                        || !TryGetSingle(item, "eventId", out JsonElement eventId)
+                        || eventId.ValueKind != JsonValueKind.String
+                        || !TryGetSingle(item, "fingerprint", out JsonElement fingerprint)
+                        || fingerprint.ValueKind != JsonValueKind.String
+                        || !TryGetSingle(item, "payload", out JsonElement payload)
+                        || payload.ValueKind != JsonValueKind.Object
+                        || string.IsNullOrEmpty(eventId.GetString())
+                        || !seen.Add(eventId.GetString()!))
+                    {
+                        return Malformed();
+                    }
+
+                    candidates.Add(new Candidate(eventId.GetString()!, fingerprint.GetString() ?? string.Empty, payload.GetRawText()));
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                return Malformed();
             }
 
             DateTimeOffset now = clock.GetUtcNow();
@@ -213,7 +221,7 @@ public sealed class RelayIntake(
         {
             envelope = JsonSerializer.Deserialize(candidate.Payload, BowerJson.Envelope);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             envelope = null;
         }

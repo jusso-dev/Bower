@@ -135,6 +135,12 @@ public sealed class QueueMigrationPreflightTests
         Assert.True(report.Complete);
         Assert.Equal(2, report.OpaqueRows);
         Assert.Empty(report.Collisions);
+
+        await ExecuteAsync(writer, """UPDATE queue_events SET payload='{"\uD800":"bad"}';""");
+        MigrationCheckReport surrogateReport = await MigrationPreflight.CheckAsync(path, Token);
+        Assert.True(surrogateReport.Complete);
+        Assert.Equal(2, surrogateReport.OpaqueRows);
+        Assert.Empty(surrogateReport.Collisions);
         using CancellationTokenSource cancelled = new();
         await cancelled.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => MigrationPreflight.CheckAsync(path, cancelled.Token));

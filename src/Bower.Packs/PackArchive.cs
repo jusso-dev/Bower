@@ -547,7 +547,7 @@ public static partial class PackArchive
                             text,
                             documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
                     }
-                    catch (Exception exception) when (exception is JsonException or ArgumentException)
+                    catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
                     {
                         throw new InvalidDataException($"DCR template '{path}' is not valid JSON.", exception);
                     }

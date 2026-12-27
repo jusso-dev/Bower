@@ -119,7 +119,7 @@ internal sealed class PackRecordIntake(
         {
             return PackRecordOutcome.TooLarge;
         }
-        catch (Exception exception) when (exception is JsonException or InvalidDataException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or InvalidDataException or ArgumentException or InvalidOperationException)
         {
             return PackRecordOutcome.Invalid;
         }

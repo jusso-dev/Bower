@@ -100,7 +100,7 @@ public static class MigrationPreflight
                     {
                         envelope = JsonSerializer.Deserialize(reader.GetString(3), BowerJson.Envelope);
                     }
-                    catch (JsonException)
+                    catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
                     {
                         // Match migration: opaque legacy rows keep their fingerprint.
                     }

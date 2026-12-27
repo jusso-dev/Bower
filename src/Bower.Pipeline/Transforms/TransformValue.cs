@@ -99,7 +99,17 @@ internal sealed class TransformValue
                             throw new TransformException(TransformErrorCodes.InputInvalid);
                         }
 
-                        string name = ValidText(property.Name);
+                        string rawName;
+                        try
+                        {
+                            rawName = property.Name;
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            throw new TransformException(TransformErrorCodes.InputInvalid);
+                        }
+
+                        string name = ValidText(rawName);
                         if (!names.Add(name))
                         {
                             throw new TransformException(TransformErrorCodes.InputInvalid);

@@ -29,7 +29,7 @@ internal sealed class DetectionSemantics
             {
                 clauses = JsonSerializer.Deserialize(encoded, DetectionJsonContext.Default.StringArrayArray) ?? throw Invalid();
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
                 throw Invalid();
             }

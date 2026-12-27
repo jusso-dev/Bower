@@ -127,7 +127,7 @@ public static class HttpGuardHelpers
             }
 
             TimeSpan bounded = delta > maximumDelay ? maximumDelay : delta;
-            return now.Add(bounded);
+            return AddClamped(now, bounded);
         }
 
         if (header.Date is { } date)
@@ -137,11 +137,24 @@ public static class HttpGuardHelpers
                 return null;
             }
 
-            DateTimeOffset cap = now.Add(maximumDelay);
+            DateTimeOffset cap = AddClamped(now, maximumDelay);
             return date > cap ? cap : date;
         }
 
         return null;
+    }
+
+    private static DateTimeOffset AddClamped(DateTimeOffset timestamp, TimeSpan delay)
+    {
+        DateTimeOffset utc = timestamp.ToUniversalTime();
+        TimeSpan remainingUtc = DateTimeOffset.MaxValue - utc;
+        if (delay >= remainingUtc)
+        {
+            return DateTimeOffset.MaxValue;
+        }
+
+        TimeSpan remainingLocal = DateTime.MaxValue - timestamp.DateTime;
+        return delay <= remainingLocal ? timestamp.Add(delay) : utc.Add(delay);
     }
 
     /// <summary>

@@ -145,7 +145,7 @@ public sealed class TransformProgram
         {
             document = JsonDocument.Parse(recordJson, new JsonDocumentOptions { MaxDepth = 64 });
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new TransformException(TransformErrorCodes.InputInvalid);
         }

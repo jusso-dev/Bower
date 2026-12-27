@@ -574,8 +574,7 @@ public static class AirGappedBundle
     public static byte[] ReadEncryptionKeyFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        byte[] bytes;
-        byte[] buffer = new byte[MaximumKeyFileBytes + 1];
+        byte[] buffer = new byte[MaximumKeyFileBytes + 3 + 1];
         try
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -591,37 +590,27 @@ public static class AirGappedBundle
                 total += read;
             }
 
-            if (total > MaximumKeyFileBytes)
+            if (total == AesKeyBytes)
+            {
+                return buffer.AsSpan(0, total).ToArray();
+            }
+
+            int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            if (total - offset > MaximumKeyFileBytes)
             {
                 throw new ArgumentException($"Encryption key file exceeds {MaximumKeyFileBytes} bytes.", nameof(path));
             }
 
-            bytes = buffer.AsSpan(0, total).ToArray();
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(buffer);
-        }
-
-        if (bytes.Length == AesKeyBytes)
-        {
-            return bytes;
-        }
-
-        try
-        {
-            ReadOnlySpan<byte> textSpan = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
-                ? bytes.AsSpan(3)
-                : bytes;
             string text;
             try
             {
-                text = StrictUtf8.GetString(textSpan).Trim();
+                text = StrictUtf8.GetString(buffer, offset, total - offset).Trim();
             }
             catch (DecoderFallbackException exception)
             {
                 throw new ArgumentException("Encryption key file must contain 32 raw bytes, 64 hex chars, or 32-byte base64.", exception);
             }
+
             if (text.Length == 64 && text.All(char.IsAsciiHexDigit))
             {
                 return Convert.FromHexString(text);
@@ -645,7 +634,7 @@ public static class AirGappedBundle
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(bytes);
+            CryptographicOperations.ZeroMemory(buffer);
         }
     }
 

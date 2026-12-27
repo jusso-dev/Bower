@@ -30,53 +30,60 @@ public static partial class PackFieldAssertions
     /// <summary>Parses and validates <c>expectFields</c>; <c>null</c> when the sample has none.</summary>
     public static IReadOnlyList<PackFieldExpectation>? Parse(JsonElement sample, string name)
     {
-        if (!sample.TryGetProperty("expectFields", out JsonElement fields) || fields.ValueKind == JsonValueKind.Null)
+        try
         {
-            return null;
-        }
-
-        if (fields.ValueKind != JsonValueKind.Object)
-        {
-            throw new InvalidDataException($"Sample '{name}' expectFields must be an object.");
-        }
-
-        List<PackFieldExpectation> expectations = [];
-        HashSet<string> paths = new(StringComparer.Ordinal);
-        foreach (JsonProperty field in fields.EnumerateObject())
-        {
-            string[] segments = field.Name.Split('.');
-            if (field.Name.Length > MaximumPathLength || segments.Length > MaximumSegments
-                || !segments.All(segment => Segment().IsMatch(segment)))
+            if (!sample.TryGetProperty("expectFields", out JsonElement fields) || fields.ValueKind == JsonValueKind.Null)
             {
-                throw new InvalidDataException($"Sample '{name}' expectFields has an invalid path.");
+                return null;
             }
 
-            if (!paths.Add(field.Name))
+            if (fields.ValueKind != JsonValueKind.Object)
             {
-                throw new InvalidDataException($"Sample '{name}' expectFields has a duplicate path.");
+                throw new InvalidDataException($"Sample '{name}' expectFields must be an object.");
             }
 
-            JsonElement value = field.Value;
-            PackFieldExpectation expectation = value.ValueKind switch
+            List<PackFieldExpectation> expectations = [];
+            HashSet<string> paths = new(StringComparer.Ordinal);
+            foreach (JsonProperty field in fields.EnumerateObject())
             {
-                JsonValueKind.String when value.GetString() is PackFieldExpectation.Present or PackFieldExpectation.Absent =>
-                    new(field.Name, segments, value.GetString()!, null),
-                JsonValueKind.String or JsonValueKind.True or JsonValueKind.False =>
-                    new(field.Name, segments, PackFieldExpectation.Exact, value.Clone()),
-                JsonValueKind.Number when value.TryGetDouble(out double number) && double.IsFinite(number) =>
-                    new(field.Name, segments, PackFieldExpectation.Exact, value.Clone()),
-                _ => throw new InvalidDataException(
-                    $"Sample '{name}' expectFields '{field.Name}' must be a string, finite number or boolean.")
-            };
-            expectations.Add(expectation);
-        }
+                string[] segments = field.Name.Split('.');
+                if (field.Name.Length > MaximumPathLength || segments.Length > MaximumSegments
+                    || !segments.All(segment => Segment().IsMatch(segment)))
+                {
+                    throw new InvalidDataException($"Sample '{name}' expectFields has an invalid path.");
+                }
 
-        if (expectations.Count is 0 or > MaximumExpectations)
+                if (!paths.Add(field.Name))
+                {
+                    throw new InvalidDataException($"Sample '{name}' expectFields has a duplicate path.");
+                }
+
+                JsonElement value = field.Value;
+                PackFieldExpectation expectation = value.ValueKind switch
+                {
+                    JsonValueKind.String when value.GetString() is PackFieldExpectation.Present or PackFieldExpectation.Absent =>
+                        new(field.Name, segments, value.GetString()!, null),
+                    JsonValueKind.String or JsonValueKind.True or JsonValueKind.False =>
+                        new(field.Name, segments, PackFieldExpectation.Exact, value.Clone()),
+                    JsonValueKind.Number when value.TryGetDouble(out double number) && double.IsFinite(number) =>
+                        new(field.Name, segments, PackFieldExpectation.Exact, value.Clone()),
+                    _ => throw new InvalidDataException(
+                        $"Sample '{name}' expectFields '{field.Name}' must be a string, finite number or boolean.")
+                };
+                expectations.Add(expectation);
+            }
+
+            if (expectations.Count is 0 or > MaximumExpectations)
+            {
+                throw new InvalidDataException($"Sample '{name}' expectFields must have 1 to {MaximumExpectations} paths.");
+            }
+
+            return expectations;
+        }
+        catch (InvalidOperationException exception)
         {
-            throw new InvalidDataException($"Sample '{name}' expectFields must have 1 to {MaximumExpectations} paths.");
+            throw new InvalidDataException($"Sample '{name}' expectFields contains invalid Unicode characters.", exception);
         }
-
-        return expectations;
     }
 
     /// <summary>
@@ -196,7 +203,17 @@ public static partial class PackFieldAssertions
         switch (element.ValueKind)
         {
             case JsonValueKind.String:
-                values.Add(element.GetString()!);
+                try
+                {
+                    if (element.GetString() is { } text)
+                    {
+                        values.Add(text);
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    // Skip un-decodable lone-surrogate strings while still collecting all valid strings.
+                }
                 break;
             case JsonValueKind.Object:
                 foreach (JsonProperty property in element.EnumerateObject())

@@ -67,7 +67,14 @@ public static class PackRuntime
         CustomLogRuntimeMapping mapping = compiled.Mapping;
         using JsonDocument document = ParseRecordDocument(raw);
         JsonElement root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() > 64 || HasDuplicates(root))
+        try
+        {
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() > 64 || HasDuplicates(root))
+            {
+                throw new InvalidDataException("pack-record-invalid");
+            }
+        }
+        catch (InvalidOperationException)
         {
             throw new InvalidDataException("pack-record-invalid");
         }
@@ -246,7 +253,7 @@ public static class PackRuntime
         {
             return JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 16 });
         }
-        catch (ArgumentException)
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException("pack-record-invalid");
         }

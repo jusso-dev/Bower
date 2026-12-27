@@ -136,18 +136,18 @@ public sealed class DetectionEngine
         }
 
         if (System.Text.Encoding.UTF8.GetByteCount(eventJson) > 1024 * 1024) { throw DetectionSemantics.Invalid(); }
+        SecurityEventEnvelope? envelope;
         try
         {
             using JsonDocument _ = JsonDocument.Parse(
                 eventJson,
                 new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
+            envelope = JsonSerializer.Deserialize(eventJson, BowerJson.Envelope);
         }
-        catch (ArgumentException exception)
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException("Event JSON contains invalid Unicode characters.", exception);
         }
-
-        SecurityEventEnvelope? envelope = JsonSerializer.Deserialize(eventJson, BowerJson.Envelope);
         if (envelope is null)
         {
             throw new InvalidDataException("Event JSON did not deserialize to SecurityEventEnvelope.");
@@ -217,7 +217,7 @@ public sealed class DetectionEngine
                 values.Remove(field);
                 string? scalar = value.ValueKind switch
                 {
-                    JsonValueKind.String => "s:" + value.GetString(),
+                    JsonValueKind.String => "s:" + ReadAttributeString(value),
                     JsonValueKind.True => "b:true",
                     JsonValueKind.False => "b:false",
                     JsonValueKind.Number when value.TryGetInt64(out long number) => "n:" + number.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -227,6 +227,18 @@ public sealed class DetectionEngine
             }
         }
         return values;
+    }
+
+    private static string? ReadAttributeString(JsonElement value)
+    {
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            throw InvalidEvent();
+        }
     }
 
     private static int RiskScore(string level)

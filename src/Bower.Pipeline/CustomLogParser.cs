@@ -713,7 +713,7 @@ public static partial class CustomLogParser
                 return true;
             }
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             // JSON Lines is checked below.
         }
@@ -733,7 +733,7 @@ public static partial class CustomLogParser
                 }
                 parsed.Add(new SourceRecord(index + 1, FlattenJson(document.RootElement)));
             }
-            catch (Exception exception) when (exception is JsonException or ArgumentException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
                 records = [];
                 return false;

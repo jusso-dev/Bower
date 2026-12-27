@@ -50,7 +50,7 @@ public sealed class PackDetectionRedactor(
                     new JsonDocumentOptions { MaxDepth = 64 });
                 return result;
             }
-            catch (Exception exception) when (exception is JsonException or ArgumentException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
                 // Fall through to distinguish malformed input from inner-damaged output.
             }
@@ -62,7 +62,7 @@ public sealed class PackDetectionRedactor(
             envelope = JsonSerializer.Deserialize(result.RedactedJson, BowerJson.Envelope)
                 ?? throw new JsonException();
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             // Distinguish a malformed original from a valid original damaged by redaction.
             // The former reaches the processor's normal schema check; the latter must retry.
@@ -73,7 +73,7 @@ public sealed class PackDetectionRedactor(
                     return result;
                 }
             }
-            catch (Exception innerException) when (innerException is JsonException or ArgumentException)
+            catch (Exception innerException) when (innerException is JsonException or ArgumentException or InvalidOperationException)
             {
                 return result;
             }
@@ -119,7 +119,7 @@ public sealed class PackDetectionRedactor(
 
             return modified ? result with { RedactedJson = JsonSerializer.Serialize(envelope, BowerJson.Envelope) } : result;
         }
-        catch (Exception exception) when (exception is JsonException or InvalidDataException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or InvalidDataException or ArgumentException or InvalidOperationException)
         {
             return new RedactionResult(false, null, [], [], "pack-detection-failed");
         }
