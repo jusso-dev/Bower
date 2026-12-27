@@ -19,7 +19,16 @@ internal static class TapAndTopCommands
     internal const int MaximumSseLineChars = 256 * 1024;
     private static readonly TimeSpan TapHeaderTimeout = TimeSpan.FromSeconds(30);
 
-    public static async Task<int> TapAsync(string[] args)
+    public static Task<int> TapAsync(string[] args) =>
+        TapAsync(args, handler: null, Console.Out, Console.Error);
+
+    internal static async Task<int> TapAsync(
+        string[] args,
+        HttpMessageHandler? handler,
+        TextWriter output,
+        TextWriter error,
+        TimeSpan? headerTimeout = null,
+        Func<string, string?>? readEnv = null)
     {
         string collector = Collector(args);
         string queryString;
@@ -29,57 +38,74 @@ internal static class TapAndTopCommands
         }
         catch (ArgumentException exception)
         {
-            return Fail(exception.Message);
+            return Fail(exception.Message, error);
         }
 
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector");
-        using HttpClient http = CliOptions.CreateHttpClient(collectorUri, Timeout.InfiniteTimeSpan);
-        using HttpRequestMessage request = new(HttpMethod.Get, "v1/tap?" + queryString);
-        Authorize(request);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-        using CancellationTokenSource headerCts = new(TapHeaderTimeout);
-        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
-        if (!response.IsSuccessStatusCode)
+        using HttpClient http = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
         {
-            return Fail(TapRefusal(response.StatusCode, await ErrorCodeAsync(response)));
+            BaseAddress = collectorUri,
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+        using HttpRequestMessage request = new(HttpMethod.Get, "v1/tap?" + queryString);
+        Authorize(request, readEnv);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        TimeSpan timeout = headerTimeout ?? TapHeaderTimeout;
+        using CancellationTokenSource headerCts = new(timeout);
+        HttpResponseMessage response;
+        try
+        {
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
+        }
+        catch (OperationCanceledException) when (headerCts.IsCancellationRequested)
+        {
+            return Fail($"Tap request timed out after {timeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} seconds.", error);
         }
 
-        await using Stream body = await response.Content.ReadAsStreamAsync();
-        using StreamReader reader = new(
-            body,
-            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
-            detectEncodingFromByteOrderMarks: false);
-        string? eventName = null;
-        bool firstLine = true;
-        while (await ReadBoundedLineAsync(reader, MaximumSseLineChars) is { } line)
+        using (response)
         {
-            if (firstLine)
+            if (!response.IsSuccessStatusCode)
             {
-                firstLine = false;
-                if (line.StartsWith('\uFEFF'))
-                {
-                    line = line[1..];
-                }
+                return Fail(TapRefusal(response.StatusCode, await ErrorCodeAsync(response)), error);
             }
 
-            if (line.StartsWith("event: ", StringComparison.Ordinal))
+            await using Stream body = await response.Content.ReadAsStreamAsync();
+            using StreamReader reader = new(
+                body,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+                detectEncodingFromByteOrderMarks: false);
+            string? eventName = null;
+            bool firstLine = true;
+            while (await ReadBoundedLineAsync(reader, MaximumSseLineChars) is { } line)
             {
-                eventName = line["event: ".Length..];
-            }
-            else if (line.StartsWith("data: ", StringComparison.Ordinal))
-            {
-                string data = line["data: ".Length..];
-                switch (eventName)
+                if (firstLine)
                 {
-                    case "frame":
-                        Console.WriteLine(data);
-                        break;
-                    case "start":
-                        Console.Error.WriteLine($"tap started: {data}");
-                        break;
-                    case "end":
-                        Console.Error.WriteLine($"tap ended: {data}");
-                        return 0;
+                    firstLine = false;
+                    if (line.StartsWith('\uFEFF'))
+                    {
+                        line = line[1..];
+                    }
+                }
+
+                if (line.StartsWith("event: ", StringComparison.Ordinal))
+                {
+                    eventName = line["event: ".Length..];
+                }
+                else if (line.StartsWith("data: ", StringComparison.Ordinal))
+                {
+                    string data = line["data: ".Length..];
+                    switch (eventName)
+                    {
+                        case "frame":
+                            output.WriteLine(data);
+                            break;
+                        case "start":
+                            error.WriteLine($"tap started: {data}");
+                            break;
+                        case "end":
+                            error.WriteLine($"tap ended: {data}");
+                            return 0;
+                    }
                 }
             }
         }
@@ -312,9 +338,9 @@ internal static class TapAndTopCommands
         }
     }
 
-    private static void Authorize(HttpRequestMessage request)
+    private static void Authorize(HttpRequestMessage request, Func<string, string?>? readEnv = null)
     {
-        if (CliOptions.ReadIngestToken() is { Length: > 0 } token)
+        if (CliOptions.ReadIngestToken(readEnv) is { Length: > 0 } token)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
@@ -372,9 +398,9 @@ internal static class TapAndTopCommands
         }
     }
 
-    private static int Fail(string message)
+    private static int Fail(string message, TextWriter? error = null)
     {
-        Console.Error.WriteLine(message);
+        (error ?? Console.Error).WriteLine(message);
         return 1;
     }
 }

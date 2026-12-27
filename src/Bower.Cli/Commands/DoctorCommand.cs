@@ -401,9 +401,13 @@ internal static class DoctorCommand
                 return;
             }
 
-            (string? healthBody, _, bool healthInvalidUtf8) = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes, timeout);
+            (string? healthBody, bool healthOversized, bool healthInvalidUtf8) = await ReadBoundedTextAsync(health, MaximumHealthResponseBytes, timeout);
 
-            if (healthInvalidUtf8)
+            if (healthOversized)
+            {
+                warn("collector", "/health response exceeded the 64 KiB limit.");
+            }
+            else if (healthInvalidUtf8)
             {
                 warn("collector", "/health returned invalid UTF-8.");
             }
@@ -565,8 +569,9 @@ internal static class DoctorCommand
         int maximumBytes,
         TimeSpan timeout)
     {
-        byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, maximumBytes, timeout);
-        if (bytes is null)
+        int readLimit = maximumBytes <= int.MaxValue - 3 ? maximumBytes + 3 : int.MaxValue;
+        byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, readLimit, timeout);
+        if (bytes is null || CliOptions.StripUtf8Bom(bytes).Length > maximumBytes)
         {
             return (null, true, false);
         }
@@ -786,6 +791,12 @@ internal static class DoctorCommand
 
         try
         {
+            if (roots.Count == 0)
+            {
+                fail("wef", "WEF client CA bundle does not contain any certificates.");
+                return;
+            }
+
             int expired = 0;
             int expiringSoon = 0;
             int nonCa = 0;

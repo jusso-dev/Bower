@@ -239,7 +239,7 @@ internal static class PolicyFormEndpoints
             || string.IsNullOrWhiteSpace(form.Version) || form.Version.Length > 64 || form.Version.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(form.Version)
             || string.IsNullOrWhiteSpace(form.Owner) || form.Owner.Length > 200 || form.Owner.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(form.Owner))
         {
-            error = "Policy id, name, version and owner are required and must not contain control or unpaired surrogate characters.";
+            error = "Policy id, name, version and owner are required and must not contain control characters or unpaired surrogates.";
             return false;
         }
 

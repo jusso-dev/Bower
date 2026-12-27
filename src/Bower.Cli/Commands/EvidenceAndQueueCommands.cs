@@ -265,7 +265,8 @@ internal static class TokenCommands
         if (producer is not null
             && (string.IsNullOrWhiteSpace(producer)
                 || producer.Length > 64
-                || CliOptions.ContainsControlOrWhitespaceCharacter(producer)))
+                || CliOptions.ContainsControlOrWhitespaceCharacter(producer)
+                || CliOptions.ContainsUnpairedSurrogate(producer)))
         {
             throw new ArgumentException("--id must be 1 to 64 characters without whitespace or control characters.");
         }

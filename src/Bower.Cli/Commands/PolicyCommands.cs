@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Bower.Abstractions;
 using Bower.Core;
 using Bower.Detection;
@@ -59,30 +60,36 @@ internal static class PolicyCommands
             PrivacyHmacKeyFile = CliOptions.Get(args, "--hmac-key-file"),
             PrivacyHmacKeyId = CliOptions.Get(args, "--hmac-key-id") ?? "k1"
         });
-
-        List<(string File, string Json)> events = [];
-        foreach (string file in files)
+        try
         {
-            try
+            List<(string File, string Json)> events = [];
+            foreach (string file in files)
             {
-                string content = CliOptions.ReadBoundedText(file, JsonEventRedactor.MaximumPayloadBytes, "Event file");
-                events.Add((file, content));
+                try
+                {
+                    string content = CliOptions.ReadBoundedText(file, JsonEventRedactor.MaximumPayloadBytes, "Event file");
+                    events.Add((file, content));
+                }
+                catch (FileNotFoundException)
+                {
+                    Console.Error.WriteLine($"Event file not found: {file}");
+                    return 1;
+                }
+                catch (InvalidDataException exception)
+                {
+                    Console.Error.WriteLine($"{exception.Message}: {file}");
+                    return 1;
+                }
             }
-            catch (FileNotFoundException)
-            {
-                Console.Error.WriteLine($"Event file not found: {file}");
-                return 1;
-            }
-            catch (InvalidDataException exception)
-            {
-                Console.Error.WriteLine($"{exception.Message}: {file}");
-                return 1;
-            }
-        }
 
-        PolicyTestOutput output = await EvaluateAsync(bundle, events, TimeProvider.System);
-        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(output, CliJsonContext.Default.PolicyTestOutput));
-        return expect is not null && output.Results.Any(result => result.Decision != expect) ? 3 : 0;
+            PolicyTestOutput output = await EvaluateAsync(bundle, events, TimeProvider.System);
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(output, CliJsonContext.Default.PolicyTestOutput));
+            return expect is not null && output.Results.Any(result => result.Decision != expect) ? 3 : 0;
+        }
+        finally
+        {
+            ClearBundleSecrets(bundle);
+        }
     }
 
     /// <summary>
@@ -127,24 +134,44 @@ internal static class PolicyCommands
         if (IsBundleComparison(args))
         {
             DateTimeOffset at = ParseAt(args) ?? TimeProvider.System.GetUtcNow();
-            PolicyBundle baselineBundle = PolicyBundle.Load(BundleSources(args, "baseline"));
-            PolicyBundle candidateBundle = PolicyBundle.Load(BundleSources(args, "candidate"));
-            PolicyBundleDiffOutput compared = await ComputeBundleDiffAsync(baselineBundle, candidateBundle, events, at);
-            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(compared, CliJsonContext.Default.PolicyBundleDiffOutput));
-            return compared.Changed > 0 && CliOptions.Has(args, FailOnChange) ? 3 : 0;
+            PolicyBundle? baselineBundle = null;
+            PolicyBundle? candidateBundle = null;
+            try
+            {
+                baselineBundle = PolicyBundle.Load(BundleSources(args, "baseline"));
+                candidateBundle = PolicyBundle.Load(BundleSources(args, "candidate"));
+                PolicyBundleDiffOutput compared = await ComputeBundleDiffAsync(baselineBundle, candidateBundle, events, at);
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(compared, CliJsonContext.Default.PolicyBundleDiffOutput));
+                return compared.Changed > 0 && CliOptions.Has(args, FailOnChange) ? 3 : 0;
+            }
+            finally
+            {
+                ClearBundleSecrets(baselineBundle);
+                ClearBundleSecrets(candidateBundle);
+            }
         }
 
-        PolicyBundle baseline = PolicyBundle.Load(new PolicyBundleSources
+        PolicyBundle? baseline = null;
+        PolicyBundle? candidate = null;
+        try
         {
-            PolicyDirectory = CliOptions.Required(args, "--baseline")
-        });
-        PolicyBundle candidate = PolicyBundle.Load(new PolicyBundleSources
+            baseline = PolicyBundle.Load(new PolicyBundleSources
+            {
+                PolicyDirectory = CliOptions.Required(args, "--baseline")
+            });
+            candidate = PolicyBundle.Load(new PolicyBundleSources
+            {
+                PolicyDirectory = CliOptions.Required(args, "--candidate")
+            });
+            PolicyDiffOutput output = await ComputeDiffAsync(baseline, candidate, events, TimeProvider.System);
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(output, CliJsonContext.Default.PolicyDiffOutput));
+            return output.Changed > 0 && CliOptions.Has(args, FailOnChange) ? 3 : 0;
+        }
+        finally
         {
-            PolicyDirectory = CliOptions.Required(args, "--candidate")
-        });
-        PolicyDiffOutput output = await ComputeDiffAsync(baseline, candidate, events, TimeProvider.System);
-        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(output, CliJsonContext.Default.PolicyDiffOutput));
-        return output.Changed > 0 && CliOptions.Has(args, FailOnChange) ? 3 : 0;
+            ClearBundleSecrets(baseline);
+            ClearBundleSecrets(candidate);
+        }
     }
 
     /// <summary>Population diff of <paramref name="events"/> between two loaded bundles.</summary>
@@ -477,6 +504,14 @@ internal static class PolicyCommands
             PrivacyScanResult scan = engine.RedactJson(json);
             Findings = scan.Findings;
             return scan.ToRedactionResult();
+        }
+    }
+
+    private static void ClearBundleSecrets(PolicyBundle? bundle)
+    {
+        if (bundle?.Privacy.HmacKey is { } hmacKey)
+        {
+            CryptographicOperations.ZeroMemory(hmacKey);
         }
     }
 
