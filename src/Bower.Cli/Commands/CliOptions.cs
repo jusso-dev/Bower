@@ -326,6 +326,20 @@ internal static partial class CliOptions
         return false;
     }
 
+    /// <summary>Returns true when <paramref name="value"/> contains any non-ASCII, whitespace or control character.</summary>
+    public static bool ContainsInvalidTokenCharacter(string value)
+    {
+        foreach (char character in value)
+        {
+            if (!char.IsAscii(character) || char.IsControl(character) || char.IsWhiteSpace(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Reads the ingest bearer token from BOWER_INGEST_TOKEN_FILE (bounded 4 KiB) or BOWER_INGEST_TOKEN.</summary>
     public static string? ReadIngestToken(Func<string, string?>? readEnvironment = null)
     {
@@ -339,9 +353,9 @@ internal static partial class CliOptions
                 return null;
             }
 
-            if (ContainsControlOrWhitespaceCharacter(trimmed))
+            if (ContainsInvalidTokenCharacter(trimmed))
             {
-                throw new ArgumentException("BOWER_INGEST_TOKEN_FILE contains invalid whitespace or control characters.");
+                throw new ArgumentException("BOWER_INGEST_TOKEN_FILE contains invalid non-ASCII, whitespace or control characters.");
             }
 
             return trimmed;
@@ -354,9 +368,14 @@ internal static partial class CliOptions
         }
 
         string trimmedDirect = token.Trim();
-        if (ContainsControlOrWhitespaceCharacter(trimmedDirect))
+        if (trimmedDirect.Length > MaximumTokenFileBytes)
         {
-            throw new ArgumentException("BOWER_INGEST_TOKEN contains invalid whitespace or control characters.");
+            throw new ArgumentException($"BOWER_INGEST_TOKEN exceeds the {MaximumTokenFileBytes}-byte limit.");
+        }
+
+        if (ContainsInvalidTokenCharacter(trimmedDirect))
+        {
+            throw new ArgumentException("BOWER_INGEST_TOKEN contains invalid non-ASCII, whitespace or control characters.");
         }
 
         return trimmedDirect;

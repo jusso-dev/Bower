@@ -22,8 +22,9 @@ internal static class TopView
         DateTimeOffset now)
     {
         StringBuilder text = new();
-        string Rate(long value, long before) => RateText(value, before, previous is not null, elapsedMilliseconds);
-        string interval = previous is null ? "-" : $"{Decimal((elapsedMilliseconds + 50) / 100)} s";
+        long clampedElapsed = Math.Max(0, elapsedMilliseconds);
+        string Rate(long value, long before) => RateText(value, before, previous is not null, clampedElapsed);
+        string interval = previous is null ? "-" : $"{Decimal((clampedElapsed + 50) / 100)} s";
         Line(text, $"bower top  {collector}  status {Text(current, "status")}  interval {interval}");
         text.Append('\n');
 
@@ -113,9 +114,7 @@ internal static class TopView
             + $"  undelivered bytes {Number(queue, "undeliveredBytes")}  oldest undelivered {oldest}");
 
         JsonElement delivery = Property(current, "delivery");
-        string latency = Property(delivery, "latencyEwmaMilliseconds") is { ValueKind: JsonValueKind.Number } ewma
-            ? $"{ewma.GetInt64()} ms"
-            : "-";
+        string latency = FormatLatencyMilliseconds(Property(delivery, "latencyEwmaMilliseconds"));
         Line(text, delivery.ValueKind == JsonValueKind.Object
             ? $"Delivery  output {Text(delivery, "outputId")}  limit {Number(delivery, "limit")}"
                 + $" ({Number(delivery, "minimumLimit")}-{Number(delivery, "maximumLimit")})"
@@ -148,10 +147,41 @@ internal static class TopView
     }
 
     /// <summary>Per-second rate in tenths; "-" without a previous sample or after a counter reset.</summary>
-    internal static string RateText(long current, long previous, bool hasPrevious, long elapsedMilliseconds) =>
-        !hasPrevious || elapsedMilliseconds <= 0 || current < previous
-            ? "-"
-            : Decimal((((current - previous) * 10_000) + (elapsedMilliseconds / 2)) / elapsedMilliseconds);
+    internal static string RateText(long current, long previous, bool hasPrevious, long elapsedMilliseconds)
+    {
+        if (!hasPrevious || elapsedMilliseconds <= 0 || current < previous)
+        {
+            return "-";
+        }
+
+        Int128 delta = (Int128)current - previous;
+        Int128 tenths = ((delta * 10_000) + (elapsedMilliseconds / 2)) / elapsedMilliseconds;
+        return Decimal(tenths > long.MaxValue ? long.MaxValue : (long)tenths);
+    }
+
+    private static string FormatLatencyMilliseconds(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Number)
+        {
+            return "-";
+        }
+
+        if (element.TryGetInt64(out long whole))
+        {
+            return $"{whole.ToString(CultureInfo.InvariantCulture)} ms";
+        }
+
+        if (element.TryGetDouble(out double fractional)
+            && double.IsFinite(fractional)
+            && fractional >= long.MinValue
+            && fractional <= long.MaxValue)
+        {
+            long rounded = (long)Math.Round(fractional, MidpointRounding.AwayFromZero);
+            return $"{rounded.ToString(CultureInfo.InvariantCulture)} ms";
+        }
+
+        return "-";
+    }
 
     private static string Decimal(long tenths) =>
         string.Create(CultureInfo.InvariantCulture, $"{tenths / 10}.{tenths % 10}");

@@ -275,8 +275,30 @@ internal static class PackTestReport
     private static string Xml(string value)
     {
         System.Text.StringBuilder text = new(value.Length);
-        foreach (char character in value)
+        for (int index = 0; index < value.Length; index++)
         {
+            char character = value[index];
+            if (char.IsHighSurrogate(character))
+            {
+                if (index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
+                {
+                    text.Append(character);
+                    text.Append(value[++index]);
+                }
+                else
+                {
+                    text.Append('\uFFFD');
+                }
+
+                continue;
+            }
+
+            if (char.IsLowSurrogate(character))
+            {
+                text.Append('\uFFFD');
+                continue;
+            }
+
             text.Append(character switch
             {
                 '&' => "&amp;",

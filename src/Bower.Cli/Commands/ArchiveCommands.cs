@@ -61,6 +61,10 @@ internal static class ArchiveCommands
 
         DateTimeOffset? from = CliOptions.Timestamp(CliOptions.Get(args, "--from"), "--from");
         DateTimeOffset? to = CliOptions.Timestamp(CliOptions.Get(args, "--to"), "--to");
+        if (from is not null && to is not null && from > to)
+        {
+            throw new ArgumentException("--from must be earlier than or equal to --to.");
+        }
         HashSet<string> eventTypes = CliOptions.All(args, "--event-type").ToHashSet(StringComparer.Ordinal);
         string? collectorId = CliOptions.Get(args, "--collector-id");
         bool dryRun = CliOptions.Has(args, "--dry-run");
@@ -83,13 +87,28 @@ internal static class ArchiveCommands
         long selected = 0;
         await foreach (ArchivedEvent item in archive.ReadAllAsync())
         {
-            JsonObject envelope = JsonNode.Parse(item.Payload, documentOptions: new JsonDocumentOptions { MaxDepth = 64 })?.AsObject()
-                ?? throw new InvalidDataException($"Archived event {item.Sequence} is not a JSON object.");
-            DateTimeOffset generated = DateTimeOffset.Parse(
-                envelope["timeGenerated"]?.GetValue<string>() ?? string.Empty,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.RoundtripKind);
-            string eventType = envelope["eventType"]?.GetValue<string>() ?? string.Empty;
+            string payloadText = item.Payload.StartsWith('\uFEFF') ? item.Payload[1..] : item.Payload;
+            JsonObject envelope;
+            try
+            {
+                envelope = JsonNode.Parse(payloadText, documentOptions: new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false })?.AsObject()
+                    ?? throw new InvalidDataException($"Archived event {item.Sequence} is not a JSON object.");
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
+            {
+                throw new InvalidDataException($"Archived event {item.Sequence} is not a valid JSON object.", exception);
+            }
+
+            if (envelope["timeGenerated"] is not JsonValue timeNode
+                || !timeNode.TryGetValue(out string? timeText)
+                || !DateTimeOffset.TryParse(timeText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset generated))
+            {
+                throw new InvalidDataException($"Archived event {item.Sequence} is missing a valid timeGenerated timestamp.");
+            }
+
+            string eventType = envelope["eventType"] is JsonValue typeNode && typeNode.TryGetValue(out string? parsedType)
+                ? parsedType
+                : string.Empty;
             string? origin = (envelope["collector"] as JsonObject)?["id"] is JsonValue stamped
                 && stamped.TryGetValue(out string? stampedId) && stampedId.Length > 0 ? stampedId : null;
             if ((from is not null && generated < from)

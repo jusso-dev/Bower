@@ -321,9 +321,9 @@ internal static class BundleCommands
                 return null;
             }
 
-            if (CliOptions.ContainsControlOrWhitespaceCharacter(trimmed))
+            if (CliOptions.ContainsInvalidTokenCharacter(trimmed))
             {
-                throw new ArgumentException($"{fileEnvName} contains invalid whitespace or control characters.");
+                throw new ArgumentException($"{fileEnvName} contains invalid non-ASCII, whitespace or control characters.");
             }
 
             return trimmed;
@@ -336,9 +336,14 @@ internal static class BundleCommands
         }
 
         string trimmedDirect = direct.Trim();
-        if (CliOptions.ContainsControlOrWhitespaceCharacter(trimmedDirect))
+        if (trimmedDirect.Length > MaximumTokenFileBytes)
         {
-            throw new ArgumentException($"{envName} contains invalid whitespace or control characters.");
+            throw new ArgumentException($"{envName} exceeds the {MaximumTokenFileBytes}-byte limit.");
+        }
+
+        if (CliOptions.ContainsInvalidTokenCharacter(trimmedDirect))
+        {
+            throw new ArgumentException($"{envName} contains invalid non-ASCII, whitespace or control characters.");
         }
 
         return trimmedDirect;

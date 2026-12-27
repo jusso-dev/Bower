@@ -223,6 +223,7 @@ internal static partial class InitCommands
 
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? uri)
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(uri.Host)
             || !string.IsNullOrEmpty(uri.UserInfo)
             || !string.IsNullOrEmpty(uri.Query)
             || !string.IsNullOrEmpty(uri.Fragment))
@@ -256,9 +257,9 @@ internal static partial class InitCommands
             return null;
         }
 
-        if (!Guid.TryParse(value.Trim(), out Guid parsed))
+        if (!Guid.TryParse(value.Trim(), out Guid parsed) || parsed == Guid.Empty)
         {
-            throw new ArgumentException("--azure-client-id must be a valid GUID (user-assigned Managed Identity client ID).");
+            throw new ArgumentException("--azure-client-id must be a non-zero GUID (user-assigned Managed Identity client ID).");
         }
 
         return parsed.ToString("D");

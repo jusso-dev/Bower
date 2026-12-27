@@ -545,6 +545,103 @@ public sealed class CliHardeningTests
         Assert.DoesNotContain("\"unreachable\"", output.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task CliHardening_TopViewFractionalLatencyAndOverflow_JUnitSurrogates_TokenBounds_AndArchiveRangeValidation()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // 1. TopView handles fractional EWMA latency and huge counter deltas without throwing or overflowing.
+        using (System.Text.Json.JsonDocument statusDoc = System.Text.Json.JsonDocument.Parse("""
+            {
+              "status": "healthy",
+              "intake": { "attemptedRequests": 10000000000000000 },
+              "pipeline": { "eventsIn": 0, "rows": [] },
+              "activity": [],
+              "queue": { "queued": 0, "retrying": 0, "uploading": 0, "deadLettered": 0, "undeliveredBytes": 0 },
+              "delivery": { "outputId": "azure", "limit": 4, "minimumLimit": 1, "maximumLimit": 8, "inFlight": 0, "latencyEwmaMilliseconds": 12.6, "throttles": 0, "serverErrors": 0, "timeouts": 0 }
+            }
+            """))
+        {
+            string rendered = TopView.Render("http://127.0.0.1:4319", null, statusDoc.RootElement, -50, TestEvents.Now);
+            Assert.Contains("latency 13 ms", rendered, StringComparison.Ordinal);
+        }
+
+        Assert.Equal("100000000000000000.0", TopView.RateText(10_000_000_000_000_000, 0, hasPrevious: true, elapsedMilliseconds: 100));
+
+        // 2. JUnit report replaces unpaired UTF-16 surrogates with U+FFFD while keeping valid surrogate pairs so XML parses cleanly.
+        PackManifest manifest = new(
+            "bower.security/v1",
+            PackManifest.CurrentKind,
+            "test-pack",
+            "1.0.0",
+            "Test",
+            null,
+            "owner",
+            TestEvents.Now,
+            [],
+            [],
+            "sha256:abc");
+        string junit = PackTestReport.JUnit(
+            manifest,
+            parser: null,
+            [new PackSampleResult("bad\uD800sample-\U0001F6E1", false, "accept", "reject", ["lone\uDC00surrogate"])]);
+        System.Xml.Linq.XDocument parsedJunit = System.Xml.Linq.XDocument.Parse(junit);
+        Assert.NotNull(parsedJunit.Root);
+        Assert.Contains("\uFFFD", junit, StringComparison.Ordinal);
+        Assert.Contains("\U0001F6E1", junit, StringComparison.Ordinal);
+
+        // 3. CLI token readers reject non-ASCII and >4096-byte tokens cleanly without echoing secrets.
+        Assert.Throws<ArgumentException>(() => CliOptions.ReadIngestToken(name => name == "BOWER_INGEST_TOKEN" ? "tok\u00e9n" : null));
+        Assert.Throws<ArgumentException>(() => CliOptions.ReadIngestToken(name => name == "BOWER_INGEST_TOKEN" ? new string('a', 4097) : null));
+
+        List<(string Status, string Area, string Detail)> checks = [];
+        using StubStatusHandler okHandler = new("""{"policy":{"hash":"sha256:abc"},"queue":{"deadLettered":0}}""");
+        await DoctorCommand.CheckCollectorAsync(
+            "http://127.0.0.1:4319",
+            TimeSpan.FromSeconds(5),
+            (a, d) => checks.Add(("PASS", a, d)),
+            (a, d) => checks.Add(("WARN", a, d)),
+            (a, d) => checks.Add(("FAIL", a, d)),
+            okHandler,
+            name => name == "BOWER_INGEST_TOKEN" ? "tok\u00e9n" : null);
+        Assert.Contains(checks, item => item.Status == "WARN" && item.Detail.Contains("non-ASCII", StringComparison.Ordinal));
+
+        // 4. TapAndTop ErrorCodeAsync rejects duplicate JSON keys.
+        using HttpResponseMessage dupError = new(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("""{"error":"first","error":"second"}""", Encoding.UTF8, "application/json")
+        };
+        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(dupError));
+
+        // 5. Archive replay rejects inverted --from/--to window cleanly.
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(TestEvents.Now);
+        Bower.Persistence.SqliteEventStore store = await QueueArchiveTests.CreateStoreAsync(directory, clock, ct);
+        await store.EnqueueAsync(
+            new Bower.Abstractions.QueuedEvent(
+                "evt-range",
+                "fp-range",
+                """{"schemaVersion":"1.0.0","eventId":"evt-range","timeGenerated":"2026-05-01T10:00:00+00:00","eventType":"authentication_failure"}""",
+                clock.GetUtcNow()),
+            ct);
+        string archiveDir = Path.Combine(directory.Path, "archive");
+        await new Bower.Persistence.QueueArchive(archiveDir, "edge-a", clock).ArchiveAsync(store, ct);
+        await Assert.ThrowsAsync<ArgumentException>(() => ArchiveCommands.ReplayAsync(
+            ["--archive", archiveDir, "--collector-url", "http://127.0.0.1:4329", "--from", "2026-05-02T00:00:00Z", "--to", "2026-05-01T00:00:00Z"],
+            okHandler,
+            new StringWriter(),
+            new StringWriter()));
+
+        // 6. InitCommands rejects zero-GUID --azure-client-id.
+        ArgumentException clientIdEx = Assert.Throws<ArgumentException>(() => InitCommands.LinuxSyslog(
+            [
+                "--out-dir", Path.Combine(directory.Path, "init"),
+                "--pack-source", Path.Combine(AppContext.BaseDirectory, "packs", "linux-syslog-security"),
+                "--azure-client-id", "00000000-0000-0000-0000-000000000000"
+            ]));
+        Assert.Contains("non-zero GUID", clientIdEx.Message, StringComparison.Ordinal);
+    }
+
     private sealed class StalledStatusHandler(HttpStatusCode healthStatus, HttpStatusCode statusCode) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

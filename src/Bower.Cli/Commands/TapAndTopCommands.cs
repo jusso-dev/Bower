@@ -169,7 +169,9 @@ internal static class TapAndTopCommands
 
         byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, 2 * 1024 * 1024, timeout)
             ?? throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
-        return JsonDocument.Parse(CliOptions.StripUtf8Bom(bytes), new JsonDocumentOptions { MaxDepth = 64 });
+        return JsonDocument.Parse(
+            CliOptions.StripUtf8Bom(bytes),
+            new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false });
     }
 
     internal static string TapRefusal(HttpStatusCode status, string? error) => status switch
@@ -191,7 +193,9 @@ internal static class TapAndTopCommands
                 return null;
             }
 
-            using JsonDocument document = JsonDocument.Parse(CliOptions.StripUtf8Bom(bytes), new JsonDocumentOptions { MaxDepth = 32 });
+            using JsonDocument document = JsonDocument.Parse(
+                CliOptions.StripUtf8Bom(bytes),
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             if (document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("error", out JsonElement error)
                 && error.ValueKind == JsonValueKind.String)
@@ -205,7 +209,7 @@ internal static class TapAndTopCommands
 
             return null;
         }
-        catch (Exception exception) when (exception is JsonException or IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception))
+        catch (Exception exception) when (exception is JsonException or ArgumentException or IOException or HttpRequestException || CliFailures.IsHttpTimeout(exception))
         {
             return null;
         }

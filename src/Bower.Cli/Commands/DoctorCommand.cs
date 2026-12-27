@@ -553,9 +553,9 @@ internal static class DoctorCommand
                     return null;
                 }
 
-                if (CliOptions.ContainsControlOrWhitespaceCharacter(trimmed))
+                if (CliOptions.ContainsInvalidTokenCharacter(trimmed))
                 {
-                    warn("collector", $"{fileEnvName} contains invalid whitespace or control characters.");
+                    warn("collector", $"{fileEnvName} contains invalid non-ASCII, whitespace or control characters.");
                     return null;
                 }
 
@@ -580,9 +580,15 @@ internal static class DoctorCommand
         }
 
         string trimmedDirect = direct.Trim();
-        if (CliOptions.ContainsControlOrWhitespaceCharacter(trimmedDirect))
+        if (trimmedDirect.Length > MaximumTokenFileBytes)
         {
-            warn("collector", $"{envName} contains invalid whitespace or control characters.");
+            warn("collector", $"{envName} exceeds the {MaximumTokenFileBytes}-byte limit.");
+            return null;
+        }
+
+        if (CliOptions.ContainsInvalidTokenCharacter(trimmedDirect))
+        {
+            warn("collector", $"{envName} contains invalid non-ASCII, whitespace or control characters.");
             return null;
         }
 
