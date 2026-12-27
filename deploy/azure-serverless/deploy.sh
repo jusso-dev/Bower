@@ -33,13 +33,13 @@ package_storage=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --resource-group|-g) rg="$2"; shift 2 ;;
-    --location|-l) location="$2"; shift 2 ;;
-    --params|-p) params="$2"; shift 2 ;;
-    --subscription|-s) subscription="$2"; shift 2 ;;
+    --resource-group|-g) [[ $# -ge 2 ]] || { echo "ERROR: --resource-group requires a value." >&2; exit 2; }; rg="$2"; shift 2 ;;
+    --location|-l) [[ $# -ge 2 ]] || { echo "ERROR: --location requires a value." >&2; exit 2; }; location="$2"; shift 2 ;;
+    --params|-p) [[ $# -ge 2 ]] || { echo "ERROR: --params requires a value." >&2; exit 2; }; params="$2"; shift 2 ;;
+    --subscription|-s) [[ $# -ge 2 ]] || { echo "ERROR: --subscription requires a value." >&2; exit 2; }; subscription="$2"; shift 2 ;;
     --apply) apply=1; shift ;;
     --publish-function) publish_function=1; shift ;;
-    --package-storage) package_storage="$2"; shift 2 ;;
+    --package-storage) [[ $# -ge 2 ]] || { echo "ERROR: --package-storage requires a value." >&2; exit 2; }; package_storage="$2"; shift 2 ;;
     -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac

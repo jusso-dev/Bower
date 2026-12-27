@@ -21,9 +21,9 @@ skip_azure_checks=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --params|-p) params="$2"; shift 2 ;;
-    --resource-group|-g) rg="$2"; shift 2 ;;
-    --subscription|-s) subscription="$2"; shift 2 ;;
+    --params|-p) [[ $# -ge 2 ]] || { echo "ERROR: --params requires a value." >&2; exit 2; }; params="$2"; shift 2 ;;
+    --resource-group|-g) [[ $# -ge 2 ]] || { echo "ERROR: --resource-group requires a value." >&2; exit 2; }; rg="$2"; shift 2 ;;
+    --subscription|-s) [[ $# -ge 2 ]] || { echo "ERROR: --subscription requires a value." >&2; exit 2; }; subscription="$2"; shift 2 ;;
     --offline) skip_azure_checks=1; shift ;;
     -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;

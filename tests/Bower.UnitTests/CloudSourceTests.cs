@@ -370,6 +370,52 @@ public sealed class CloudSourceTests
             () => mapper.Map(Encoding.UTF8.GetBytes(AuditLogEntry + new string(' ', 2048)), TestEvents.Now));
     }
 
+    [Fact]
+    public void AwsAndGcpMappers_HandleUtf8BomAndRejectControlCharactersInOptions()
+    {
+        AwsQueueMessageParser queueParser = new(QueueOptions);
+        AwsQueueMessage bomGuardDuty = queueParser.Parse("\uFEFF" + GuardDutyEvent, TestEvents.Now);
+        Assert.Equal(AwsQueueMessageKind.Events, bomGuardDuty.Kind);
+        Assert.Single(bomGuardDuty.Events);
+
+        AwsSecurityEventMapper ctMapper = new(new AwsSourceOptions
+        {
+            SourceId = "aws:ct-bom",
+            Kind = AwsTelemetrySourceKind.CloudTrail
+        });
+        IReadOnlyList<SecurityEventEnvelope> mappedCt = ctMapper.MapJsonDocument(
+            "\uFEFF" + """{"eventID":"ct-bom-1","eventTime":"2026-11-22T00:00:00Z","eventSource":"iam.amazonaws.com","eventName":"CreateAccessKey","awsRegion":"ap-southeast-2","userIdentity":{"type":"IAMUser","userName":"alice","accountId":"123456789012"}}""",
+            TestEvents.Now);
+        Assert.Single(mappedCt);
+        Assert.Equal("ct-bom-1", mappedCt[0].EventOriginalId);
+
+        byte[] bomGcp = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(AuditLogEntry)];
+        GcpMappedMessage mappedGcp = Gcp().Map(bomGcp, TestEvents.Now);
+        Assert.NotNull(mappedGcp.Event);
+        Assert.Equal(GcpEventTypes.CloudAudit, mappedGcp.Event.EventType);
+
+        Assert.Throws<ArgumentException>(() => new AwsSourceOptions
+        {
+            SourceId = "aws:bad\nid",
+            Kind = AwsTelemetrySourceKind.CloudTrail
+        }.Validate());
+        Assert.Throws<ArgumentException>(() => new AwsSourceOptions
+        {
+            SourceId = "aws:ok",
+            Kind = AwsTelemetrySourceKind.CloudTrail,
+            Environment = " "
+        }.Validate());
+        Assert.Throws<ArgumentException>(() => new GcpSourceOptions
+        {
+            SourceId = "gcp:bad\rid"
+        }.Validate());
+        Assert.Throws<ArgumentException>(() => new GcpSourceOptions
+        {
+            SourceId = "gcp:ok",
+            ApplicationName = "\t"
+        }.Validate());
+    }
+
     private static GcpSecurityEventMapper Gcp() => new(new GcpSourceOptions { SourceId = "gcp:bower-prod" });
 
     private static string Subscription(string type, params string[] messages) =>

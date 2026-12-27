@@ -131,7 +131,8 @@ internal sealed class LocalCollectorTransport : IDisposable
 
     private static string EnsureTrailingSlash(string value)
     {
-        return value.EndsWith('/') ? value : $"{value}/";
+        string trimmed = value.Trim();
+        return trimmed.EndsWith('/') ? trimmed : $"{trimmed}/";
     }
 }
 

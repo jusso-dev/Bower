@@ -90,6 +90,10 @@ internal sealed partial class BufferedBowerClient
         RequireAtLeastOne(securityEvent.ActorUserId, securityEvent.ActorUsername, nameof(securityEvent), "ActorUserId or ActorUsername is required.");
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.TargetUserId);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.CorrelationId);
+        if (!Enum.IsDefined(securityEvent.Result))
+        {
+            throw new ArgumentOutOfRangeException(nameof(securityEvent));
+        }
 
         (string eventType, string action) = securityEvent.Action switch
         {
@@ -132,6 +136,10 @@ internal sealed partial class BufferedBowerClient
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.ActorUserId);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.TargetUserId);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.CorrelationId);
+        if (!Enum.IsDefined(securityEvent.Result))
+        {
+            throw new ArgumentOutOfRangeException(nameof(securityEvent));
+        }
 
         string action = securityEvent.Action switch
         {
@@ -173,6 +181,11 @@ internal sealed partial class BufferedBowerClient
         if (securityEvent.SessionsTerminated is < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(securityEvent), "SessionsTerminated cannot be negative.");
+        }
+
+        if (!Enum.IsDefined(securityEvent.Result))
+        {
+            throw new ArgumentOutOfRangeException(nameof(securityEvent));
         }
 
         (string eventType, string action) = securityEvent.Action switch
@@ -293,6 +306,11 @@ internal sealed partial class BufferedBowerClient
             throw new ArgumentOutOfRangeException(nameof(securityEvent), "RecordCount cannot be negative.");
         }
 
+        if (!Enum.IsDefined(securityEvent.Result))
+        {
+            throw new ArgumentOutOfRangeException(nameof(securityEvent));
+        }
+
         (string eventType, string action) = securityEvent.Operation switch
         {
             SensitiveDataOperation.Read => ("sensitive_data_accessed", "data.read"),
@@ -338,6 +356,10 @@ internal sealed partial class BufferedBowerClient
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.Action);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.TargetType);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.CorrelationId);
+        if (!Enum.IsDefined(securityEvent.Result))
+        {
+            throw new ArgumentOutOfRangeException(nameof(securityEvent));
+        }
 
         string eventType = securityEvent.Kind switch
         {
@@ -428,6 +450,10 @@ internal sealed partial class BufferedBowerClient
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.Action);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.Reason);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.CorrelationId);
+        if (!Enum.IsDefined(securityEvent.Severity))
+        {
+            throw new ArgumentOutOfRangeException(nameof(securityEvent));
+        }
 
         string eventType = securityEvent.Kind switch
         {
@@ -470,6 +496,10 @@ internal sealed partial class BufferedBowerClient
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.DbEngine);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.TargetType);
         RequireAtLeastOne(securityEvent.ActorUsername, securityEvent.ActorUserId, nameof(securityEvent), "ActorUsername or ActorUserId is required.");
+        if (!Enum.IsDefined(securityEvent.Result))
+        {
+            throw new ArgumentOutOfRangeException(nameof(securityEvent));
+        }
 
         (string category, string action) = securityEvent.Action switch
         {
@@ -500,7 +530,7 @@ internal sealed partial class BufferedBowerClient
             },
             new TargetContext { Type = securityEvent.TargetType, Name = securityEvent.TargetName },
             securityEvent.SourceIpAddress is null ? null : new SourceContext { IpAddress = securityEvent.SourceIpAddress.ToString() },
-            securityEvent.CorrelationId ?? Guid.CreateVersion7().ToString(),
+            string.IsNullOrWhiteSpace(securityEvent.CorrelationId) ? Guid.CreateVersion7().ToString() : securityEvent.CorrelationId,
             null) with
         {
             Labels = BuildLabels(

@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Azure.Core;
+using Bower.Contracts;
 using Bower.Core;
 using Bower.Dcr;
 using Bower.Detection;
@@ -772,6 +773,73 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
         Assert.Equal(2, attempts);
         Assert.Equal(1, diagnostics.DeliveryStatus.Delivered);
         Assert.Equal(1, diagnostics.DeliveryStatus.Retries);
+    }
+
+    [Fact]
+    public async Task SdkClient_ValidatesExportFormatDefinedEnumsControlCharsAndWhitespaceEndpoint()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        ServiceCollection badName = new();
+        Assert.Throws<ArgumentException>(() => badName.AddBower(options =>
+        {
+            options.Application.Name = "app\nname";
+            options.Application.Environment = "prod";
+        }));
+
+        // Trimmed endpoint constructs LocalCollectorTransport cleanly and rejects invalid emit inputs synchronously.
+        ServiceCollection services = new();
+        services.AddBower(options =>
+        {
+            options.Application.Name = "sdk-validation";
+            options.Application.Environment = "test";
+            options.LocalCollector.Endpoint = "  http://127.0.0.1:4319  ";
+            options.ShutdownFlushTimeout = TimeSpan.FromMilliseconds(50);
+        });
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IBowerTelemetry telemetry = provider.GetRequiredService<IBowerTelemetry>();
+        IAsvsTelemetry asvs = provider.GetRequiredService<IAsvsTelemetry>();
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(async () =>
+            await telemetry.SensitiveDataExportedAsync(new SensitiveDataExportedEvent
+            {
+                ActorUserId = "u-1",
+                RecordCount = 5,
+                ExportFormat = "   ",
+                DataClassification = "confidential",
+                ExportId = "exp-1",
+                CorrelationId = "corr-1"
+            }, ct));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
+            await asvs.AccountStatusChangedAsync(new AccountStatusChangedEvent
+            {
+                ActorUserId = "u-admin",
+                TargetUserId = "u-2",
+                Action = AccountStatusAction.Disable,
+                Result = (EventResult)999,
+                CorrelationId = "corr-2"
+            }, ct));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
+            await asvs.SecurityErrorAsync(new SecurityErrorEvent
+            {
+                Kind = SecurityErrorKind.ApplicationError,
+                Action = "auth.error",
+                Reason = "unexpected",
+                Severity = (EventSeverity)999,
+                CorrelationId = "corr-3"
+            }, ct));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
+            await asvs.DatabaseAuditAsync(new DatabaseAuditEvent
+            {
+                DbEngine = "postgresql",
+                Action = DatabaseAuditAction.Ddl,
+                TargetType = "table",
+                ActorUsername = "dba",
+                Result = (EventResult)999
+            }, ct));
     }
 
     private sealed class StalledBodyHandler : HttpMessageHandler

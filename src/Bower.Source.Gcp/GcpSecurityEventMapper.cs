@@ -30,9 +30,15 @@ public sealed record GcpSourceOptions
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(SourceId);
-        if (SourceId.Length > 128)
+        if (SourceId.Length > 128 || SourceId.Any(char.IsControl))
         {
-            throw new ArgumentException("Source identifier cannot exceed 128 characters.");
+            throw new ArgumentException("Source identifier cannot exceed 128 characters or contain control characters.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl)
+            || string.IsNullOrWhiteSpace(ApplicationName) || ApplicationName.Any(char.IsControl))
+        {
+            throw new ArgumentException("Environment and application name are required and cannot contain control characters.");
         }
 
         if (MaximumMessageBytes is < 1_024 or > 10_485_760)
@@ -90,6 +96,11 @@ public sealed partial class GcpSecurityEventMapper
         if (data.Length > options.MaximumMessageBytes)
         {
             throw new GcpTelemetryPayloadTooLargeException(options.SourceId, data.Length, options.MaximumMessageBytes);
+        }
+
+        if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
+        {
+            data = data[3..];
         }
 
         JsonDocument document;

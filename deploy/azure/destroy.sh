@@ -12,7 +12,7 @@ confirm=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --resource-group|-g) rg="$2"; shift 2 ;;
+    --resource-group|-g) [[ $# -ge 2 ]] || { echo "ERROR: --resource-group requires a value." >&2; exit 2; }; rg="$2"; shift 2 ;;
     --confirm) confirm=1; shift ;;
     -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;

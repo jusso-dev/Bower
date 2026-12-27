@@ -272,6 +272,11 @@ public sealed class AwsQueueMessageParser
 
     private JsonDocument ParseDocument(string json)
     {
+        if (json.StartsWith('\uFEFF'))
+        {
+            json = json[1..];
+        }
+
         try
         {
             return JsonDocument.Parse(json, DocumentOptions);

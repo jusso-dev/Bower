@@ -60,9 +60,15 @@ public sealed record AwsSourceOptions
             throw new ArgumentOutOfRangeException(nameof(Kind), "AWS telemetry source kind is unsupported.");
         }
 
-        if (SourceId.Length > 128)
+        if (SourceId.Length > 128 || SourceId.Any(char.IsControl))
         {
-            throw new ArgumentException("Source identifier cannot exceed 128 characters.");
+            throw new ArgumentException("Source identifier cannot exceed 128 characters or contain control characters.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Environment) || Environment.Any(char.IsControl)
+            || string.IsNullOrWhiteSpace(ApplicationName) || ApplicationName.Any(char.IsControl))
+        {
+            throw new ArgumentException("Environment and application name are required and cannot contain control characters.");
         }
 
         if (MaximumRecordBytes is < 1_024 or > 1_048_576)

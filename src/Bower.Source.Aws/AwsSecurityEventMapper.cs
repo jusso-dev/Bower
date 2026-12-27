@@ -28,6 +28,12 @@ public sealed partial class AwsSecurityEventMapper
         DateTimeOffset? observedAt = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        if (json.StartsWith('\uFEFF'))
+        {
+            json = json[1..];
+            ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        }
+
         long maximumDocumentBytes = (long)options.MaximumRecordBytes * options.MaximumBatchEvents;
         int actualBytes = Encoding.UTF8.GetByteCount(json);
         if (actualBytes > maximumDocumentBytes)

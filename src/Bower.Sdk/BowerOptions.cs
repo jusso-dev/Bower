@@ -22,6 +22,10 @@ public sealed class BowerOptions
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Application.Name);
         ArgumentException.ThrowIfNullOrWhiteSpace(Application.Environment);
+        if (Application.Name.Any(char.IsControl) || Application.Environment.Any(char.IsControl))
+        {
+            throw new ArgumentException("Application name and environment must not contain control characters.");
+        }
         if (BufferCapacity is < 1 or > 1_000_000)
         {
             throw new ArgumentOutOfRangeException(nameof(BufferCapacity));
@@ -38,7 +42,8 @@ public sealed class BowerOptions
                 $"Transport '{Transport}' is not implemented in this release.");
         }
 
-        if (!Uri.TryCreate(LocalCollector.Endpoint, UriKind.Absolute, out Uri? endpoint)
+        if (string.IsNullOrWhiteSpace(LocalCollector.Endpoint)
+            || !Uri.TryCreate(LocalCollector.Endpoint.Trim(), UriKind.Absolute, out Uri? endpoint)
             || endpoint.Scheme is not ("http" or "https"))
         {
             throw new ArgumentException("Local collector endpoint must be an absolute HTTP URI.");

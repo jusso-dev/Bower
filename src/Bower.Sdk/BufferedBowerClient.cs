@@ -118,6 +118,7 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
         ArgumentNullException.ThrowIfNull(securityEvent);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.ActorUserId);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.ExportId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.ExportFormat);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.DataClassification);
         ArgumentException.ThrowIfNullOrWhiteSpace(securityEvent.CorrelationId);
         if (securityEvent.RecordCount < 0)

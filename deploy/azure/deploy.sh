@@ -23,10 +23,10 @@ apply=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --resource-group|-g) rg="$2"; shift 2 ;;
-    --location|-l) location="$2"; shift 2 ;;
-    --params|-p) params="$2"; shift 2 ;;
-    --acr-name) acr_name="$2"; shift 2 ;;
+    --resource-group|-g) [[ $# -ge 2 ]] || { echo "ERROR: --resource-group requires a value." >&2; exit 2; }; rg="$2"; shift 2 ;;
+    --location|-l) [[ $# -ge 2 ]] || { echo "ERROR: --location requires a value." >&2; exit 2; }; location="$2"; shift 2 ;;
+    --params|-p) [[ $# -ge 2 ]] || { echo "ERROR: --params requires a value." >&2; exit 2; }; params="$2"; shift 2 ;;
+    --acr-name) [[ $# -ge 2 ]] || { echo "ERROR: --acr-name requires a value." >&2; exit 2; }; acr_name="$2"; shift 2 ;;
     --build-images) build_images=1; shift ;;
     --apply) apply=1; shift ;;
     -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
