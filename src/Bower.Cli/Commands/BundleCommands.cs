@@ -251,7 +251,7 @@ internal static class BundleCommands
         TimeSpan requestTimeout = TimeSpan.FromSeconds(30);
         if (!dryRun && collectorBase is not null)
         {
-            using HttpClient client = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
+            using HttpClient client = new(handler ?? CliOptions.CreateDefaultHandler(collectorBase), disposeHandler: handler is null)
             {
                 BaseAddress = collectorBase,
                 Timeout = requestTimeout
@@ -292,7 +292,7 @@ internal static class BundleCommands
 
         if (!dryRun && managementBase is not null)
         {
-            using HttpClient mgmt = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
+            using HttpClient mgmt = new(handler ?? CliOptions.CreateDefaultHandler(managementBase), disposeHandler: handler is null)
             {
                 BaseAddress = managementBase,
                 Timeout = requestTimeout

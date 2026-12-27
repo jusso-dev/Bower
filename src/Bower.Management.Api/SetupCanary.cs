@@ -193,17 +193,25 @@ internal sealed class SetupEvidenceClientFactory(TimeProvider? clock = null) : I
 {
     private readonly TimeProvider clock = clock ?? TimeProvider.System;
     // Each collector, query and ARM request times out after 30 seconds, as in the CLI.
-    // Disable redirects so bearer tokens can never follow a redirect to another host.
+    // Disable redirects so bearer tokens can never follow a redirect to another host, and
+    // use a direct (no-proxy) client for loopback or cleartext collector URLs.
     private readonly HttpClient http = new(CreateHttpHandler())
+    {
+        Timeout = TimeSpan.FromSeconds(30)
+    };
+    private readonly HttpClient directHttp = new(CreateHttpHandler(new Uri("http://127.0.0.1/")))
     {
         Timeout = TimeSpan.FromSeconds(30)
     };
     private int disposed;
 
-    internal static SocketsHttpHandler CreateHttpHandler()
+    internal static SocketsHttpHandler CreateHttpHandler(Uri? endpoint = null)
     {
         SocketsHttpHandler handler = new()
         {
+            UseProxy = endpoint is null
+                || (string.Equals(endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && !endpoint.IsLoopback),
             AllowAutoRedirect = false,
             AutomaticDecompression = System.Net.DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(10),
@@ -214,9 +222,14 @@ internal sealed class SetupEvidenceClientFactory(TimeProvider? clock = null) : I
         return handler;
     }
 
+    internal static bool UsesDirectCollectorClient(Uri? collectorUrl) =>
+        collectorUrl is not null
+        && (!string.Equals(collectorUrl.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || collectorUrl.IsLoopback);
+
     public SetupEvidenceClients Create(SetupCanaryOptions options)
     {
-        HttpCanarySender sender = new(http, clock);
+        HttpCanarySender sender = new(UsesDirectCollectorClient(options.CollectorUrl) ? directHttp : http, clock);
         Azure.Core.TokenCredential? credential = options.VerifierConfigured
             ? VerifierCredential.Create(options.Credential, options.ClientId)
             : null;
@@ -232,6 +245,7 @@ internal sealed class SetupEvidenceClientFactory(TimeProvider? clock = null) : I
         if (Interlocked.Exchange(ref disposed, 1) == 0)
         {
             http.Dispose();
+            directHttp.Dispose();
         }
     }
 }

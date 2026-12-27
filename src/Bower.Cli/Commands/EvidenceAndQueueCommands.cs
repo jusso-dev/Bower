@@ -31,17 +31,18 @@ internal static class EvidenceCommands
             ? CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true)
             : null;
         string? workspaceId = CliOptions.Get(args, "--workspace-id");
-        using HttpClient http = CliOptions.CreateHttpClient(null, TimeSpan.FromSeconds(30));
+        Uri collectorUri = CliOptions.ValidateEndpointUrl(CliOptions.Required(args, "--collector-url"), "--collector-url");
+        using HttpClient collectorHttp = CliOptions.CreateHttpClient(collectorUri, TimeSpan.FromSeconds(30));
+        using HttpClient azureHttp = CliOptions.CreateHttpClient(null, TimeSpan.FromSeconds(30));
         Azure.Core.TokenCredential? credential = workspaceId is null && CliOptions.Get(args, "--workspace-resource-id") is null
             ? null
             : VerifierCredential.Create(CliOptions.Get(args, "--credential"), CliOptions.Get(args, "--client-id"));
-        HttpCanarySender sender = new(http);
+        HttpCanarySender sender = new(collectorHttp);
         EvidenceRunner runner = new(
             sender,
-            workspaceId is null || credential is null ? null : new LogAnalyticsQueryClient(http, credential),
-            credential is null ? null : new ArmReader(http, credential),
+            workspaceId is null || credential is null ? null : new LogAnalyticsQueryClient(azureHttp, credential),
+            credential is null ? null : new ArmReader(azureHttp, credential),
             parserSender: sender);
-        Uri collectorUri = CliOptions.ValidateEndpointUrl(CliOptions.Required(args, "--collector-url"), "--collector-url");
         EvidenceBundle bundle = await runner.RunAsync(
             new EvidenceOptions
             {
@@ -333,7 +334,7 @@ internal static class CanaryCommands
             SchemaVersion = SecurityEventEnvelope.CurrentSchemaVersion,
             EventId = Guid.CreateVersion7().ToString(),
             EventOriginalId = canaryId,
-            TimeGenerated = DateTimeOffset.UtcNow,
+            TimeGenerated = (clock ?? TimeProvider.System).GetUtcNow(),
             EventCategory = SecurityEventCategories.Authentication,
             EventType = SecurityEventTypes.AuthenticationFailure,
             EventAction = "authentication.attempt",
@@ -353,7 +354,7 @@ internal static class CanaryCommands
 
         string? token = CliOptions.ReadIngestToken(readEnv);
         Uri endpointUri = CliOptions.ValidateEndpointUrl(endpoint, "--endpoint");
-        using HttpClient client = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
+        using HttpClient client = new(handler ?? CliOptions.CreateDefaultHandler(endpointUri), disposeHandler: handler is null)
         {
             BaseAddress = endpointUri,
             Timeout = TimeSpan.FromSeconds(30)

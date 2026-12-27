@@ -72,7 +72,7 @@ internal static class ArchiveCommands
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector-url");
         TimeSpan requestTimeout = TimeSpan.FromSeconds(30);
         using HttpClient client = new(
-            handler ?? CliOptions.CreateDefaultHandler(),
+            handler ?? CliOptions.CreateDefaultHandler(collectorUri),
             disposeHandler: handler is null)
         {
             BaseAddress = collectorUri,

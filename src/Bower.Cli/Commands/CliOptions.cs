@@ -258,11 +258,18 @@ internal static partial class CliOptions
         return new Uri(text.EndsWith('/') ? text : text + "/");
     }
 
-    /// <summary>Creates a hardened CLI <see cref="SocketsHttpHandler"/> with TLS 1.2/1.3 and redirects, cookies, and decompression disabled.</summary>
-    public static SocketsHttpHandler CreateDefaultHandler()
+    /// <summary>
+    /// Creates a hardened CLI <see cref="SocketsHttpHandler"/> with TLS 1.2/1.3 and redirects,
+    /// cookies, and decompression disabled. Disables environment proxy routing for cleartext HTTP
+    /// and loopback targets so bearer tokens are never sent through <c>HTTP_PROXY</c>.
+    /// </summary>
+    public static SocketsHttpHandler CreateDefaultHandler(Uri? baseAddress = null)
     {
         SocketsHttpHandler handler = new()
         {
+            UseProxy = baseAddress is null
+                || (string.Equals(baseAddress.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && !baseAddress.IsLoopback),
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
@@ -275,7 +282,7 @@ internal static partial class CliOptions
 
     /// <summary>Creates a CLI <see cref="HttpClient"/> that never follows HTTP redirects with bearer tokens.</summary>
     public static HttpClient CreateHttpClient(Uri? baseAddress, TimeSpan timeout) =>
-        new(CreateDefaultHandler(), disposeHandler: true)
+        new(CreateDefaultHandler(baseAddress), disposeHandler: true)
         {
             BaseAddress = baseAddress,
             Timeout = timeout

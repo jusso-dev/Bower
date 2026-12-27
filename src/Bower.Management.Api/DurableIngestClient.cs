@@ -122,17 +122,20 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             scope = new TokenRequestContext([scopeValue]);
         }
 
-        HttpClient client = httpClient ?? new HttpClient(CreateHttpHandler())
+        HttpClient client = httpClient ?? new HttpClient(CreateHttpHandler(normalized))
         {
             Timeout = FallbackRequestTimeout
         };
         return new HttpDurableIngestClient(normalized, scope, credential, client, ownsClient: httpClient is null, clock: clock);
     }
 
-    internal static SocketsHttpHandler CreateHttpHandler()
+    internal static SocketsHttpHandler CreateHttpHandler(Uri? endpoint = null)
     {
         SocketsHttpHandler handler = new()
         {
+            UseProxy = endpoint is null
+                || (string.Equals(endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && !endpoint.IsLoopback),
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(10),

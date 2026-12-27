@@ -1,5 +1,3 @@
-using System.Net;
-using System.Security.Authentication;
 using Bower.Abstractions;
 using Bower.Agent.Docker;
 using Bower.Forwarding;
@@ -31,19 +29,7 @@ try
     {
         client.BaseAddress = settings.CollectorUrl;
         client.Timeout = TimeSpan.FromSeconds(10);
-    }).ConfigurePrimaryHttpMessageHandler(() =>
-    {
-        SocketsHttpHandler handler = new()
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-            ConnectTimeout = TimeSpan.FromSeconds(10)
-        };
-        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
-        return handler;
-    });
+    }).ConfigurePrimaryHttpMessageHandler(() => SidecarSettings.CreateCollectorHandler(settings.CollectorUrl));
     builder.Services.AddSingleton(services => new CollectorClient(
         services.GetRequiredService<IHttpClientFactory>().CreateClient("bower-collector"),
         settings.IngestToken));

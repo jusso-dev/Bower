@@ -42,7 +42,7 @@ internal static class TapAndTopCommands
         }
 
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector");
-        using HttpClient http = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
+        using HttpClient http = new(handler ?? CliOptions.CreateDefaultHandler(collectorUri), disposeHandler: handler is null)
         {
             BaseAddress = collectorUri,
             Timeout = Timeout.InfiniteTimeSpan
@@ -195,7 +195,7 @@ internal static class TapAndTopCommands
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector");
         TimeSpan statusTimeout = TimeSpan.FromSeconds(10);
         TimeProvider time = clock ?? TimeProvider.System;
-        using HttpClient http = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
+        using HttpClient http = new(handler ?? CliOptions.CreateDefaultHandler(collectorUri), disposeHandler: handler is null)
         {
             BaseAddress = collectorUri,
             Timeout = statusTimeout

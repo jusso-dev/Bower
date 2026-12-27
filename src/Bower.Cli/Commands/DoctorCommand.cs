@@ -387,7 +387,7 @@ internal static class DoctorCommand
             return;
         }
 
-        using HttpClient http = new(handler ?? CliOptions.CreateDefaultHandler(), disposeHandler: handler is null)
+        using HttpClient http = new(handler ?? CliOptions.CreateDefaultHandler(baseAddress), disposeHandler: handler is null)
         {
             BaseAddress = baseAddress,
             Timeout = timeout

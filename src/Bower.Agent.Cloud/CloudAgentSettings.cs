@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -65,6 +67,27 @@ public sealed partial record CloudAgentSettings
     public string HeartbeatDirectory { get; init; } = "/tmp/bower-cloud";
 
     public string HeartbeatPath(string sourceName) => Path.Combine(HeartbeatDirectory, sourceName);
+
+    /// <summary>
+    /// Builds a cloud-agent HTTP handler, disabling environment proxy routing for cleartext HTTP
+    /// and loopback targets so bearer tokens are never sent through <c>HTTP_PROXY</c>.
+    /// </summary>
+    internal static SocketsHttpHandler CreateHttpHandler(Uri endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        SocketsHttpHandler handler = new()
+        {
+            UseProxy = string.Equals(endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                && !endpoint.IsLoopback,
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        return handler;
+    }
 
     private const int MaximumSecretFileBytes = 4096;
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

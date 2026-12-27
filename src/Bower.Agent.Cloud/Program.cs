@@ -1,5 +1,3 @@
-using System.Net;
-using System.Security.Authentication;
 using Amazon;
 using Amazon.S3;
 using Amazon.SQS;
@@ -34,19 +32,7 @@ try
     {
         client.BaseAddress = settings.CollectorUrl;
         client.Timeout = TimeSpan.FromSeconds(10);
-    }).ConfigurePrimaryHttpMessageHandler(() =>
-    {
-        SocketsHttpHandler handler = new()
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-            ConnectTimeout = TimeSpan.FromSeconds(10)
-        };
-        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
-        return handler;
-    });
+    }).ConfigurePrimaryHttpMessageHandler(() => CloudAgentSettings.CreateHttpHandler(settings.CollectorUrl));
     builder.Services.AddSingleton(services => new CollectorClient(
         services.GetRequiredService<IHttpClientFactory>().CreateClient("bower-collector"),
         settings.IngestToken));
@@ -70,11 +56,11 @@ try
                 }),
                 aws.AllowedBuckets.Count == 0 ? null : new S3ObjectReader(services.GetRequiredService<IAmazonS3>()),
                 aws,
-                TimeProvider.System,
+                services.GetRequiredService<TimeProvider>(),
                 services.GetRequiredService<ILogger<AwsMessageTranslator>>()),
             services.GetRequiredService<CollectorClient>(),
             settings,
-            TimeProvider.System,
+            services.GetRequiredService<TimeProvider>(),
             services.GetRequiredService<ILogger<CloudForwarderWorker>>()));
     }
 
@@ -88,24 +74,13 @@ try
             client.BaseAddress = gcp.Endpoint;
             // Pull holds the request open while it waits for messages.
             client.Timeout = TimeSpan.FromSeconds(90);
-        }).ConfigurePrimaryHttpMessageHandler(() =>
-        {
-            SocketsHttpHandler handler = new()
-            {
-                AllowAutoRedirect = false,
-                UseCookies = false,
-                AutomaticDecompression = DecompressionMethods.None,
-                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-                ConnectTimeout = TimeSpan.FromSeconds(10)
-            };
-            handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
-            return handler;
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => CloudAgentSettings.CreateHttpHandler(gcp.Endpoint));
         builder.Services.AddSingleton<IHostedService>(services => new CloudForwarderWorker(
             new PubSubMessageSource(
                 services.GetRequiredService<IHttpClientFactory>().CreateClient("pubsub"),
                 googleTokens!,
-                gcp.Subscription),
+                gcp.Subscription,
+                services.GetRequiredService<TimeProvider>()),
             new PubSubMessageTranslator(
                 new GcpSecurityEventMapper(new GcpSourceOptions
                 {
@@ -113,10 +88,10 @@ try
                     Environment = settings.Environment,
                     IncludeRawRecord = settings.IncludeRawRecords
                 }),
-                TimeProvider.System),
+                services.GetRequiredService<TimeProvider>()),
             services.GetRequiredService<CollectorClient>(),
             settings,
-            TimeProvider.System,
+            services.GetRequiredService<TimeProvider>(),
             services.GetRequiredService<ILogger<CloudForwarderWorker>>()));
     }
 

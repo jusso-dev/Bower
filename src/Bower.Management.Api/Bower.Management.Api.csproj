@@ -26,4 +26,7 @@
     <ProjectReference Include="..\Bower.Redaction\Bower.Redaction.csproj" />
     <ProjectReference Include="..\Bower.ServiceDefaults\Bower.ServiceDefaults.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Bower.UnitTests" />
+  </ItemGroup>
 </Project>
