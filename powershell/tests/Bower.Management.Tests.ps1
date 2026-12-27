@@ -506,4 +506,19 @@ Describe 'Management input validation hardening' {
         { Submit-BowerPrivacyProfile -Path $invalidUtf8 -ChangeSummary 'Invalid UTF-8 test' -Confirm:$false -ErrorAction Stop } | Should -Throw
         Disconnect-BowerManagement
     }
+
+    It 'rejects control characters in query parameters and accepts an exact-256-KiB BOM profile' {
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ objectId = 'oid-1'; displayName = 'Alex'; roles = @() } } -ParameterFilter { $Uri.AbsolutePath -eq '/api/access/me' }
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ id = 'ver-1' } } -ParameterFilter { $Method -eq 'POST' }
+        Connect-TestManagement
+        { InModuleScope Bower.Management { Invoke-BowerManagementApi -Method GET -Path /collectors -Query @{ environment = "prod`n" } } } | Should -Throw '*control characters*'
+        { InModuleScope Bower.Management { Invoke-BowerManagementApi -Method GET -Path /collectors -Query @{ "env`t" = 'prod' } } } | Should -Throw '*control characters*'
+
+        $bomProfile = Join-Path $TestDrive 'exact-bom-profile.yaml'
+        $payload = ('a' * 262144)
+        [System.IO.File]::WriteAllBytes($bomProfile, ([byte[]](0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::UTF8.GetBytes($payload)))
+        Submit-BowerPrivacyProfile -Path $bomProfile -ChangeSummary 'Exact BOM limit' -Confirm:$false | Out-Null
+        Should -Invoke -ModuleName Bower.Management Invoke-RestMethod -Times 1 -ParameterFilter { $Method -eq 'POST' }
+        Disconnect-BowerManagement
+    }
 }

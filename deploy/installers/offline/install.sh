@@ -67,13 +67,18 @@ if [ -f "$seed/settings.env" ]; then
     line="${line%$'\r'}"
     line="${line#$'\xEF\xBB\xBF'}"
     case "$line" in ''|'#'*) continue ;; esac
+    [[ "$line" == *=* ]] || die "seed/settings.env: expected KEY=VALUE line" 2
     key="${line%%=*}"
     value="${line#*=}"
     [[ "$key" =~ ^BOWER_[A-Z0-9_]+$ ]] || die "seed/settings.env: not a BOWER_ setting: $key" 2
     [ "$key" != BOWER_INGEST_TOKEN ] || die "seed/settings.env: use BOWER_INGEST_TOKEN_FILE, never an inline token" 2
     [ "$key" != BOWER_HTTP_TOKEN ] || die "seed/settings.env: use BOWER_HTTP_TOKEN_FILE, never an inline token" 2
+    [ "$key" != BOWER_RELAY_TOKEN ] || die "seed/settings.env: use BOWER_RELAY_TOKEN_FILE, never an inline token" 2
     [ "$key" != BOWER_MANAGEMENT_ENROLMENT_TOKEN ] || die "seed/settings.env: use BOWER_MANAGEMENT_ENROLMENT_TOKEN_FILE, never an inline token" 2
     [ "$key" != BOWER_WEF_SERVER_CERT_PASSWORD ] || die "seed/settings.env: use BOWER_WEF_SERVER_CERT_PASSWORD_FILE, never an inline password" 2
+    [ "$key" != BOWER_PRIVACY_HMAC_KEY ] || die "seed/settings.env: use BOWER_PRIVACY_HMAC_KEY_FILE, never an inline key" 2
+    [ "$key" != BOWER_S3_SECRET_ACCESS_KEY ] || die "seed/settings.env: never put AWS secret keys in settings.env" 2
+    [ "$key" != BOWER_S3_SESSION_TOKEN ] || die "seed/settings.env: never put AWS session tokens in settings.env" 2
     safe "$value" || die "seed/settings.env: unsupported characters in $key" 2
     settings["$key"]="$value"
   done <"$seed/settings.env"
@@ -85,11 +90,35 @@ for key in "${!settings[@]}"; do
   safe "${settings[$key]}" || die "unsupported characters in $key" 2
 done
 
+valid_management_endpoint() {
+  local url="$1"
+  [[ "$url" != *'@'* && "$url" != *'?'* && "$url" != *'#'* ]] || return 1
+  if [[ "$url" =~ ^https://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:[0-9]+)?(/.*)?$ ]]; then
+    return 0
+  fi
+  if [[ "$url" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/.*)?$ ]]; then
+    return 0
+  fi
+  return 1
+}
+
+if [ -n "${settings[BOWER_MANAGEMENT_ENDPOINT]:-}" ]; then
+  valid_management_endpoint "${settings[BOWER_MANAGEMENT_ENDPOINT]}" \
+    || die "BOWER_MANAGEMENT_ENDPOINT must be an HTTPS URL (HTTP only to loopback) without credentials, a query or a fragment" 2
+fi
+
 token=""
 if [ -f "$token_file" ]; then
-  [ "$(stat -c %s "$token_file")" -le 1024 ] || die "enrolment token file is too large" 2
-  token="$(tr -d '[:space:]' <"$token_file")"
+  token_size="$(wc -c <"$token_file" | tr -d '[:space:]')"
+  [ "$token_size" -gt 0 ] && [ "$token_size" -le 1027 ] || die "enrolment token file is empty or too large" 2
+  if [ "$(LC_ALL=C tr -cd '\0' <"$token_file" | wc -c | tr -d '[:space:]')" -gt 0 ]; then
+    die "enrolment token file does not hold a bwe1 token" 2
+  fi
+  token="$(cat "$token_file")"
   token="${token#$'\xEF\xBB\xBF'}"
+  [ "${#token}" -le 1024 ] || die "enrolment token file is too large" 2
+  token="${token#"${token%%[![:space:]]*}"}"
+  token="${token%"${token##*[![:space:]]}"}"
   [[ "$token" =~ ^bwe1\.[A-Za-z0-9]+\.[A-Za-z0-9_-]+$ ]] || die "enrolment token file does not hold a bwe1 token" 2
   [ -n "${settings[BOWER_MANAGEMENT_ENDPOINT]:-}" ] || die "an enrolment token needs --endpoint or BOWER_MANAGEMENT_ENDPOINT" 2
 fi

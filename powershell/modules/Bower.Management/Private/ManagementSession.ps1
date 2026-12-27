@@ -104,9 +104,15 @@ function Invoke-BowerManagementApi {
     $builder = [System.UriBuilder]::new($connection.Endpoint)
     $builder.Path = ($builder.Path.TrimEnd('/') + '/api' + $Path)
     if ($Query -and $Query.Count -gt 0) {
-        $builder.Query = (@(foreach ($key in $Query.Keys) {
-                    '{0}={1}' -f [uri]::EscapeDataString([string]$key), [uri]::EscapeDataString([string]$Query[$key])
-                }) -join '&')
+        $pairs = foreach ($key in $Query.Keys) {
+            $keyText = [string]$key
+            $valueText = [string]$Query[$key]
+            if ($keyText -match '[\x00-\x1F\x7F]' -or $valueText -match '[\x00-\x1F\x7F]') {
+                throw [System.ArgumentException]::new('Query parameters must not contain control characters.')
+            }
+            '{0}={1}' -f [uri]::EscapeDataString($keyText), [uri]::EscapeDataString($valueText)
+        }
+        $builder.Query = (@($pairs) -join '&')
     }
     $uri = $builder.Uri
 
@@ -194,11 +200,14 @@ function Read-BowerProfileContent {
             throw [System.IO.FileNotFoundException]::new("Privacy profile '$Path' was not found.")
         }
         $fileInfo = [System.IO.FileInfo]::new($resolved.ProviderPath)
-        if ($fileInfo.Length -gt 262144) {
+        if ($fileInfo.Length -gt (262144 + 3)) {
             throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
         }
         $bytes = [System.IO.File]::ReadAllBytes($resolved.ProviderPath)
         $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+        if (($bytes.Length - $offset) -gt 262144) {
+            throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
+        }
         $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
         return $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
     }

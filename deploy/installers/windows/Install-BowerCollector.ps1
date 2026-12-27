@@ -94,10 +94,16 @@ function Read-BowerEnrolmentToken {
     [OutputType([string])]
     param([Parameter(Mandatory)][string] $Path)
     $item = Get-Item -LiteralPath $Path
-    if ($item.Length -eq 0 -or $item.Length -gt $script:MaximumTokenBytes) {
+    if ($item.Length -eq 0 -or $item.Length -gt ($script:MaximumTokenBytes + 3)) {
         throw 'The enrolment token file is empty or too large.'
     }
-    $token = ([System.IO.File]::ReadAllText($item.FullName)).TrimStart([char]0xFEFF).Trim()
+    $bytes = [System.IO.File]::ReadAllBytes($item.FullName)
+    $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+    if (($bytes.Length - $offset) -eq 0 -or ($bytes.Length - $offset) -gt $script:MaximumTokenBytes) {
+        throw 'The enrolment token file is empty or too large.'
+    }
+    $strictUtf8 = New-Object System.Text.UTF8Encoding($false, $true)
+    $token = ($strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)).Trim()
     if ($token -notmatch $script:TokenPattern) {
         throw 'The enrolment token file does not hold a bwe1 token.'
     }
@@ -147,16 +153,16 @@ function Get-BowerMsiArgument {
         [Parameter(Mandatory)][string] $Log,
         [Parameter(Mandatory)][System.Collections.IDictionary] $Property
     )
-    if ($Msi -match '["\x00-\x1F\x7F]') {
+    if ($Msi -match '["\x00-\x1F\x7F]' -or $Msi.EndsWith('\')) {
         throw 'Unsupported characters in MSI path.'
     }
-    if ($Log -match '["\x00-\x1F\x7F]') {
+    if ($Log -match '["\x00-\x1F\x7F]' -or $Log.EndsWith('\')) {
         throw 'Unsupported characters in MSI log path.'
     }
     $arguments = @('/i', ('"{0}"' -f $Msi), '/qn', '/norestart', '/l*v', ('"{0}"' -f $Log))
     foreach ($name in ($Property.Keys | Sort-Object)) {
         $value = [string] $Property[$name]
-        if ($name -notmatch '^[A-Z]+$' -or -not (Test-BowerSafeValue -Value $value)) {
+        if ($name -cnotmatch '^[A-Z]+\z' -or -not (Test-BowerSafeValue -Value $value)) {
             throw "Unsupported characters in MSI property $name."
         }
         if ($value) {

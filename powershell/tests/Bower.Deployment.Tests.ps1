@@ -345,6 +345,12 @@ Describe 'New-BowerEntraApplication' {
 
         [System.IO.File]::WriteAllBytes((Join-Path $directory 'api-app-manifest.json'), [byte[]]@(0xFF, 0xFE, 0xFD))
         { New-BowerEntraApplication -RedirectUri https://bower.example.gov.au -ManifestDirectory $directory } | Should -Throw
+
+        $apiJson = Get-Content (Join-Path $script:RepositoryRoot 'deploy/entra/api-app-manifest.json') -Raw
+        $padLength = 1048576 - [System.Text.Encoding]::UTF8.GetByteCount($apiJson)
+        $paddedApiBytes = [byte[]](0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::UTF8.GetBytes($apiJson + (' ' * $padLength))
+        [System.IO.File]::WriteAllBytes((Join-Path $directory 'api-app-manifest.json'), $paddedApiBytes)
+        (New-BowerEntraApplication -RedirectUri https://bower.example.gov.au -ManifestDirectory $directory).Mode | Should -Be 'Plan'
     }
 }
 

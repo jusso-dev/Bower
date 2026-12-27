@@ -224,5 +224,9 @@ Describe 'ConvertTo-BowerSecretFieldName' {
         [System.IO.File]::WriteAllText($oversized, ('a' * 270000))
         { Test-BowerPrivacyProfile -Remote -Path $oversized } | Should -Throw '*256 KiB*'
         { Test-BowerPrivacyProfile -Remote -Content ('a' * 270000) } | Should -Throw '*256 KiB*'
+
+        $exactBom = Join-Path $TestDrive 'remote-exact-bom.yaml'
+        [System.IO.File]::WriteAllBytes($exactBom, ([byte[]](0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::UTF8.GetBytes('a' * 262144)))
+        (Test-BowerPrivacyProfile -Remote -Path $exactBom).valid | Should -BeTrue
     }
 }

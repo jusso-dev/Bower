@@ -83,11 +83,14 @@ function Invoke-BowerRemotePrivacyValidation {
     }
     $text = if ($Path) {
         $existingPath = Resolve-BowerExistingFile -Path $Path -Name 'Privacy profile'
-        if ([System.IO.FileInfo]::new($existingPath).Length -gt 262144) {
+        if ([System.IO.FileInfo]::new($existingPath).Length -gt (262144 + 3)) {
             throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
         }
         $bytes = [System.IO.File]::ReadAllBytes($existingPath)
         $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+        if (($bytes.Length - $offset) -gt 262144) {
+            throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
+        }
         $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
         $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
     }
