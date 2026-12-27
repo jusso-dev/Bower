@@ -438,11 +438,16 @@ public static class WefSoapResponses
     public static string Ack(string? relatesToMessageId, string? responseMessageId = null) =>
         BuildEnvelope(WefSoapEnvelopeParser.ActionAck, relatesToMessageId, responseMessageId, bodyContent: null);
 
-    public static string Fault(string? relatesToMessageId, string subcode, string reason, string? responseMessageId = null)
+    public static string Fault(
+        string? relatesToMessageId,
+        string subcode,
+        string reason,
+        string? responseMessageId = null,
+        bool serverFault = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subcode);
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
-        string safeSubcode = SanitizeXmlText(subcode, 128, "InvalidMessage");
+        string safeSubcode = SanitizeXmlLocalName(subcode, 128, "InvalidMessage");
         string safeReason = SanitizeXmlText(reason, 512, "WEF request rejected.");
         XNamespace soap = WefSoapEnvelopeParser.SoapEnvelopeNamespace;
         XNamespace wsman = WefSoapEnvelopeParser.WsManNamespace;
@@ -450,7 +455,7 @@ public static class WefSoapResponses
             soap + "Fault",
             new XElement(
                 soap + "Code",
-                new XElement(soap + "Value", "s:Sender"),
+                new XElement(soap + "Value", serverFault ? "s:Receiver" : "s:Sender"),
                 new XElement(soap + "Subcode", new XElement(soap + "Value", $"w:{safeSubcode}"))),
             new XElement(
                 soap + "Reason",
@@ -494,6 +499,42 @@ public static class WefSoapResponses
         }
 
         return true;
+    }
+
+    private static string SanitizeXmlLocalName(string value, int maxLength, string fallback)
+    {
+        StringBuilder cleaned = new(Math.Min(value.Length, maxLength));
+        bool previousUnderscore = false;
+        foreach (char current in value)
+        {
+            if (cleaned.Length >= maxLength)
+            {
+                break;
+            }
+
+            if (char.IsAsciiLetterOrDigit(current) || current is '-' or '_' or '.')
+            {
+                if (cleaned.Length == 0 && !(char.IsAsciiLetter(current) || current == '_'))
+                {
+                    cleaned.Append('_');
+                    if (cleaned.Length >= maxLength)
+                    {
+                        break;
+                    }
+                }
+
+                cleaned.Append(current);
+                previousUnderscore = current == '_';
+            }
+            else if (cleaned.Length > 0 && !previousUnderscore)
+            {
+                cleaned.Append('_');
+                previousUnderscore = true;
+            }
+        }
+
+        string result = cleaned.ToString().TrimEnd('_');
+        return result.Length == 0 || result == "_" ? fallback : result;
     }
 
     private static string SanitizeXmlText(string value, int maxLength, string fallback)

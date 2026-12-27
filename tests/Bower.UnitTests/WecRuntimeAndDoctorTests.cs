@@ -369,6 +369,177 @@ public sealed class WecRuntimeAndDoctorTests
         }
     }
 
+    [Fact]
+    public void WecParsers_ParseHexLastErrorAndAllServiceStates()
+    {
+        const string output = """
+            Subscription: bower-security-logon
+                RunTimeStatus: Active
+                EventSources:
+                    dc01.corp.example
+                        RunTimeStatus: Active
+                        LastError: 0x0
+                    dc02.corp.example
+                        RunTimeStatus: Active
+                        LastError: 0x80070005
+            """;
+
+        WecSubscriptionRuntimeStatus parsed = WecRuntimeStatusParser.Parse("bower-security-logon", output, Now);
+        Assert.Equal(1, parsed.ActiveClients);
+        Assert.Equal(1, parsed.ErrorClients);
+        Assert.Equal(0L, parsed.Sources[0].LastErrorCode);
+        Assert.Equal("active", parsed.Sources[0].State);
+        Assert.Equal(0x80070005L, parsed.Sources[1].LastErrorCode);
+        Assert.Equal("error", parsed.Sources[1].State);
+
+        Assert.Equal("Stopping", WecDoctorEvaluator.ParseServiceState("STATE : 3 STOP_PENDING"));
+        Assert.Equal("Starting", WecDoctorEvaluator.ParseServiceState("STATE : 2 START_PENDING"));
+        Assert.Equal("Pausing", WecDoctorEvaluator.ParseServiceState("STATE : 6 PAUSE_PENDING"));
+        Assert.Equal("Resuming", WecDoctorEvaluator.ParseServiceState("STATE : 5 CONTINUE_PENDING"));
+        Assert.Equal("Paused", WecDoctorEvaluator.ParseServiceState("STATE : 7 PAUSED"));
+    }
+
+    [Fact]
+    public async Task WindowsWecRuntimeReader_RunFixedProcessAsync_HonoursClockTimeoutAndCallerCancellation()
+    {
+        CancellationToken testCancellation = TestContext.Current.CancellationToken;
+        string command = OperatingSystem.IsWindows() ? "ping.exe" : "/bin/sleep";
+        string[] args = OperatingSystem.IsWindows() ? ["-n", "30", "127.0.0.1"] : ["30"];
+
+        // ManualTimerClock timeout fires deterministically without waiting 10 real seconds.
+        ManualTimerClock manualClock = new(Now);
+        Task<(int ExitCode, string Stdout)> timedOutTask = WindowsWecRuntimeReader.RunFixedProcessAsync(
+            command,
+            args,
+            TimeSpan.FromSeconds(10),
+            1024,
+            testCancellation,
+            manualClock);
+        await manualClock.TimerCreated.WaitAsync(TimeSpan.FromSeconds(5), testCancellation);
+        manualClock.FireTimers();
+        (int exitCode, string stdout) = await timedOutTask.WaitAsync(TimeSpan.FromSeconds(5), testCancellation);
+        Assert.Equal(-2, exitCode);
+        Assert.Equal(string.Empty, stdout);
+
+        // Caller cancellation kills the child process and throws OperationCanceledException promptly.
+        using CancellationTokenSource callerCts = CancellationTokenSource.CreateLinkedTokenSource(testCancellation);
+        Task<(int ExitCode, string Stdout)> cancelledTask = WindowsWecRuntimeReader.RunFixedProcessAsync(
+            command,
+            args,
+            TimeSpan.FromSeconds(30),
+            1024,
+            callerCts.Token);
+        await Task.Delay(100, testCancellation);
+        await callerCts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => cancelledTask.WaitAsync(TimeSpan.FromSeconds(5), testCancellation));
+    }
+
+    [Fact]
+    public async Task WindowsEventLogSource_ConcurrentDisposeAsync_AwaitsInFlightPollTeardown()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        TaskCompletionSource enteredPoll = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releasePoll = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        WindowsEventLogSourceConfiguration config = new(
+            "bower.security/v1",
+            "WindowsEventLogSource",
+            [
+                new WindowsEventSubscriptionOptions(
+                    Id: "sec-concurrent",
+                    Channel: "Security",
+                    EventIds: [4625],
+                    Pack: "windows-security-logon",
+                    Parser: 0,
+                    PollIntervalSeconds: 1)
+            ]);
+
+        await using WindowsEventLogSource source = new(
+            config,
+            new NoOpWindowsEventSink(),
+            new BlockingCursorStore(enteredPoll, releasePoll),
+            new EmptyChannelFactory());
+        await source.StartAsync(cancellation);
+        await enteredPoll.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellation);
+
+        Task firstDispose = source.DisposeAsync().AsTask();
+        Task secondDispose = source.DisposeAsync().AsTask();
+        Assert.False(firstDispose.IsCompleted);
+        Assert.False(secondDispose.IsCompleted);
+
+        releasePoll.TrySetResult();
+        await Task.WhenAll(firstDispose, secondDispose).WaitAsync(TimeSpan.FromSeconds(5), cancellation);
+        Assert.Equal("stopped", source.Snapshot()[0].State);
+    }
+
+    private sealed class NoOpWindowsEventSink : IWindowsEventSink
+    {
+        public ValueTask<WindowsEventSubmitOutcome> SubmitAsync(
+            WindowsEventSubscriptionOptions subscription,
+            string record,
+            CancellationToken cancellationToken) =>
+            ValueTask.FromResult(WindowsEventSubmitOutcome.Queued);
+    }
+
+    private sealed class BlockingCursorStore(TaskCompletionSource entered, TaskCompletionSource release) : ISourceCursorStore
+    {
+        public async Task<SourceCursorSnapshot?> ReadAsync(string sourceId, CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await release.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+
+        public Task<bool> TryAdvanceAsync(string sourceId, long expectedVersion, string value, DateTimeOffset updatedAt, CancellationToken cancellationToken) =>
+            Task.FromResult(true);
+    }
+
+    private sealed class ManualTimerClock(DateTimeOffset now) : TimeProvider
+    {
+        private readonly Lock gate = new();
+        private readonly List<(TimerCallback Callback, object? State)> timers = [];
+        private readonly TaskCompletionSource timerCreated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task TimerCreated => timerCreated.Task;
+
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            lock (gate)
+            {
+                timers.Add((callback, state));
+            }
+
+            timerCreated.TrySetResult();
+            return new ManualTimer();
+        }
+
+        public void FireTimers()
+        {
+            (TimerCallback Callback, object? State)[] snapshot;
+            lock (gate)
+            {
+                snapshot = [.. timers];
+                timers.Clear();
+            }
+
+            foreach ((TimerCallback callback, object? state) in snapshot)
+            {
+                callback(state);
+            }
+        }
+
+        private sealed class ManualTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class StaticWecProbe(WecHostSnapshot snapshot) : IWecHostProbe
     {
         public Task<WecHostSnapshot> ProbeAsync(IReadOnlyList<string> subscriptions, string channelName, CancellationToken cancellationToken) =>

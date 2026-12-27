@@ -44,8 +44,9 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
     private readonly CollectorIntakeGate? intakeGate;
     private readonly ManagedPrivacyProfileState? managedPrivacy;
     private readonly SemaphoreSlim requestSlots = new(MaximumConcurrentRequests, MaximumConcurrentRequests);
+    private readonly Lock disposeGate = new();
     private WebApplication? app;
-    private int disposed;
+    private Task? disposeTask;
 
     internal WefListener(
         CollectorSettings settings,
@@ -153,21 +154,34 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        Task? pending;
+        lock (disposeGate)
         {
-            return;
+            disposeTask ??= DisposeCoreAsync();
+            pending = disposeTask;
         }
 
-        if (app is not null)
-        {
-            await app.DisposeAsync();
-            app = null;
-        }
+        return new ValueTask(pending);
+    }
 
-        certificate.Dispose();
-        // requestSlots is not disposed: an in-flight request still running after a forced shutdown releases it.
+    private async Task DisposeCoreAsync()
+    {
+        try
+        {
+            if (app is not null)
+            {
+                WebApplication active = app;
+                app = null;
+                await active.DisposeAsync();
+            }
+        }
+        finally
+        {
+            certificate.Dispose();
+            // requestSlots is not disposed: an in-flight request still running after a forced shutdown releases it.
+        }
     }
 
     private async Task HandleRequestAsync(HttpContext context)
@@ -188,7 +202,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
             await WriteSoapAsync(
                 context,
                 StatusCodes.Status503ServiceUnavailable,
-                WefSoapResponses.Fault(null, WefEndpointFailures.Backpressure, "Collector intake is paused; retry later."));
+                WefSoapResponses.Fault(null, WefEndpointFailures.Backpressure, "Collector intake is paused; retry later.", serverFault: true));
             return;
         }
 
@@ -198,7 +212,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
             await WriteSoapAsync(
                 context,
                 StatusCodes.Status503ServiceUnavailable,
-                WefSoapResponses.Fault(null, WefEndpointFailures.Backpressure, "Collector privacy profile is not ready; retry later."));
+                WefSoapResponses.Fault(null, WefEndpointFailures.Backpressure, "Collector privacy profile is not ready; retry later.", serverFault: true));
             return;
         }
 
@@ -208,7 +222,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
             await WriteSoapAsync(
                 context,
                 StatusCodes.Status503ServiceUnavailable,
-                WefSoapResponses.Fault(null, WefEndpointFailures.Backpressure, "WEF listener is busy; retry shortly."));
+                WefSoapResponses.Fault(null, WefEndpointFailures.Backpressure, "WEF listener is busy; retry shortly.", serverFault: true));
             return;
         }
 
@@ -233,9 +247,9 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
             }
 
             byte[]? body;
-            using (CancellationTokenSource readTimeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted))
+            using (CancellationTokenSource timeoutCts = new(BodyReadTimeout, clock))
+            using (CancellationTokenSource readTimeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeoutCts.Token))
             {
-                readTimeout.CancelAfter(BodyReadTimeout);
                 try
                 {
                     body = await HttpGuardHelpers.ReadBoundedAsync(
@@ -254,7 +268,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
                     await WriteSoapAsync(context, statusCode, WefSoapResponses.Fault(null, code, "WEF request body could not be read."));
                     return;
                 }
-                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested && readTimeout.IsCancellationRequested)
+                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested && timeoutCts.IsCancellationRequested)
                 {
                     await WriteSoapAsync(
                         context,
@@ -299,7 +313,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
                 await WriteSoapAsync(
                     context,
                     StatusCodes.Status503ServiceUnavailable,
-                    WefSoapResponses.Fault(null, WefEndpointFailures.SubmitFailed, "WEF collector is temporarily unavailable; retry later."));
+                    WefSoapResponses.Fault(null, WefEndpointFailures.SubmitFailed, "WEF collector is temporarily unavailable; retry later.", serverFault: true));
             }
         }
         finally

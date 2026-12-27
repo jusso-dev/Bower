@@ -558,7 +558,7 @@ public sealed class WefSubscriptionEndpointHandler
     }
 
     private static WefEndpointResponse Fault(int statusCode, string? relatesTo, string code, string reason) =>
-        new(statusCode, SoapMediaType, WefSoapResponses.Fault(relatesTo, code, reason), code);
+        new(statusCode, SoapMediaType, WefSoapResponses.Fault(relatesTo, code, reason, serverFault: statusCode >= 500), code);
 
     private sealed class ClientTracker(string subscriptionId, string machineId, long lastSeenTicks)
     {

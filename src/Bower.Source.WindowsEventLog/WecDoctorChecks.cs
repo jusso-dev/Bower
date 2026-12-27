@@ -233,6 +233,31 @@ public static class WecDoctorEvaluator
                 continue;
             }
 
+            if (trimmed.Contains("STOP_PENDING", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Stopping";
+            }
+
+            if (trimmed.Contains("START_PENDING", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Starting";
+            }
+
+            if (trimmed.Contains("PAUSE_PENDING", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Pausing";
+            }
+
+            if (trimmed.Contains("CONTINUE_PENDING", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Resuming";
+            }
+
+            if (trimmed.Contains("PAUSED", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Paused";
+            }
+
             if (trimmed.Contains("RUNNING", StringComparison.OrdinalIgnoreCase))
             {
                 return "Running";
@@ -241,11 +266,6 @@ public static class WecDoctorEvaluator
             if (trimmed.Contains("STOPPED", StringComparison.OrdinalIgnoreCase))
             {
                 return "Stopped";
-            }
-
-            if (trimmed.Contains("START_PENDING", StringComparison.OrdinalIgnoreCase))
-            {
-                return "Starting";
             }
         }
 
@@ -403,6 +423,7 @@ public static class WecDoctorEvaluator
 public sealed class WindowsWecHostProbe(TimeProvider? clock = null) : IWecHostProbe
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
     private readonly WindowsWecRuntimeReader runtimeReader = new(clock);
 
     public async Task<WecHostSnapshot> ProbeAsync(
@@ -421,7 +442,7 @@ public sealed class WindowsWecHostProbe(TimeProvider? clock = null) : IWecHostPr
         }
 
         (int scExit, string scOutput) = await WindowsWecRuntimeReader.RunFixedProcessAsync(
-            "sc.exe", ["query", "Wecsvc"], Timeout, 65_536, cancellationToken);
+            "sc.exe", ["query", "Wecsvc"], Timeout, 65_536, cancellationToken, clock);
         string serviceState = scExit == 0 ? WecDoctorEvaluator.ParseServiceState(scOutput) : "Missing";
 
         List<WecDoctorSubscriptionSnapshot> subscriptionSnapshots = [];
@@ -434,7 +455,7 @@ public sealed class WindowsWecHostProbe(TimeProvider? clock = null) : IWecHostPr
             }
 
             (int gsExit, string gsOutput) = await WindowsWecRuntimeReader.RunFixedProcessAsync(
-                "wecutil.exe", ["gs", name], Timeout, 131_072, cancellationToken);
+                "wecutil.exe", ["gs", name], Timeout, 131_072, cancellationToken, clock);
             if (gsExit != 0)
             {
                 subscriptionSnapshots.Add(new WecDoctorSubscriptionSnapshot(name, false, false, null));
@@ -446,12 +467,12 @@ public sealed class WindowsWecHostProbe(TimeProvider? clock = null) : IWecHostPr
             subscriptionSnapshots.Add(new WecDoctorSubscriptionSnapshot(name, true, enabled, runtime));
         }
 
-        WecChannelSnapshot channel = await ProbeChannelAsync(channelName, cancellationToken);
-        WecWinRmListenerSnapshot winrm = await ProbeWinRmAsync(cancellationToken);
+        WecChannelSnapshot channel = await ProbeChannelAsync(channelName, clock, cancellationToken);
+        WecWinRmListenerSnapshot winrm = await ProbeWinRmAsync(clock, cancellationToken);
         return new WecHostSnapshot(true, serviceState, subscriptionSnapshots, channel, winrm);
     }
 
-    private static async Task<WecChannelSnapshot> ProbeChannelAsync(string channelName, CancellationToken cancellationToken)
+    private static async Task<WecChannelSnapshot> ProbeChannelAsync(string channelName, TimeProvider clock, CancellationToken cancellationToken)
     {
         if (!WindowsEventLogSourceConfigurationLoader.IsName(channelName, allowSlash: true))
         {
@@ -459,23 +480,23 @@ public sealed class WindowsWecHostProbe(TimeProvider? clock = null) : IWecHostPr
         }
 
         (int glExit, string glOutput) = await WindowsWecRuntimeReader.RunFixedProcessAsync(
-            "wevtutil.exe", ["gl", channelName], Timeout, 65_536, cancellationToken);
+            "wevtutil.exe", ["gl", channelName], Timeout, 65_536, cancellationToken, clock);
         if (glExit != 0)
         {
             return new WecChannelSnapshot(channelName, false, false, null, null, "wec-channel-unreadable");
         }
 
         (int gliExit, string gliOutput) = await WindowsWecRuntimeReader.RunFixedProcessAsync(
-            "wevtutil.exe", ["gli", channelName], Timeout, 65_536, cancellationToken);
+            "wevtutil.exe", ["gli", channelName], Timeout, 65_536, cancellationToken, clock);
         (bool enabled, long? maxSize, long? fileSize) = WecDoctorEvaluator.ParseChannelProperties(
             glOutput, gliExit == 0 ? gliOutput : string.Empty);
         return new WecChannelSnapshot(channelName, true, enabled, maxSize, fileSize);
     }
 
-    private static async Task<WecWinRmListenerSnapshot> ProbeWinRmAsync(CancellationToken cancellationToken)
+    private static async Task<WecWinRmListenerSnapshot> ProbeWinRmAsync(TimeProvider clock, CancellationToken cancellationToken)
     {
         (int exit, string output) = await WindowsWecRuntimeReader.RunFixedProcessAsync(
-            "winrm.cmd", ["enumerate", "winrm/config/listener"], Timeout, 131_072, cancellationToken);
+            "winrm.cmd", ["enumerate", "winrm/config/listener"], Timeout, 131_072, cancellationToken, clock);
         if (exit != 0)
         {
             return new WecWinRmListenerSnapshot(false, null, null, false, null, "winrm-query-failed");

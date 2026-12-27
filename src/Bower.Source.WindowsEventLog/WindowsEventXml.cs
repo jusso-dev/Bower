@@ -188,7 +188,8 @@ public static class WindowsEventXml
             int index = 0;
             foreach (XElement item in eventData.Elements(ns + "Data"))
             {
-                string name = item.Attribute("Name")?.Value ?? index.ToString(CultureInfo.InvariantCulture);
+                string name = EscapeUnpairedSurrogates(item.Attribute("Name")?.Value)
+                    ?? index.ToString(CultureInfo.InvariantCulture);
                 Add("data." + name, item.Value);
                 index++;
             }

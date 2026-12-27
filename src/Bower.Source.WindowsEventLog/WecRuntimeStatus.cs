@@ -150,7 +150,7 @@ public static partial class WecRuntimeStatusParser
                 }
                 else if (propKey.Equals("LastError", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (long.TryParse(propValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out long code))
+                    if (TryParseErrorCode(propValue, out long code))
                     {
                         currentError = code;
                         if (code != 0 && currentState is "unknown" or "active")
@@ -213,6 +213,24 @@ public static partial class WecRuntimeStatusParser
         return key.Length > 0 && key.All(ch => char.IsAsciiLetter(ch) || ch is '_' or '-');
     }
 
+    private static bool TryParseErrorCode(string value, out long code)
+    {
+        if (value.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            if (ulong.TryParse(value.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong hex)
+                && hex <= long.MaxValue)
+            {
+                code = (long)hex;
+                return true;
+            }
+
+            code = 0;
+            return false;
+        }
+
+        return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out code);
+    }
+
     private static string NormaliseState(string raw) =>
         raw.Trim().ToLowerInvariant() switch
         {
@@ -247,7 +265,13 @@ public sealed class WindowsWecRuntimeReader(TimeProvider? clock = null) : IWecRu
             return new WecSubscriptionRuntimeStatus(subscriptionId, "unavailable", 0, 0, 0, now, [], "wec-platform-unsupported");
         }
 
-        (int exitCode, string stdout) = await RunFixedProcessAsync("wecutil.exe", ["gr", subscriptionId], CommandTimeout, MaximumOutputBytes, cancellationToken);
+        (int exitCode, string stdout) = await RunFixedProcessAsync(
+            "wecutil.exe",
+            ["gr", subscriptionId],
+            CommandTimeout,
+            MaximumOutputBytes,
+            cancellationToken,
+            clock);
         if (exitCode == -2)
         {
             return new WecSubscriptionRuntimeStatus(subscriptionId, "error", 0, 0, 0, now, [], "wec-command-timeout");
@@ -266,7 +290,8 @@ public sealed class WindowsWecRuntimeReader(TimeProvider? clock = null) : IWecRu
         IReadOnlyList<string> arguments,
         TimeSpan timeout,
         int maximumBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null)
     {
         ProcessStartInfo start = new(fileName)
         {
@@ -294,8 +319,8 @@ public sealed class WindowsWecRuntimeReader(TimeProvider? clock = null) : IWecRu
             return (-1, string.Empty);
         }
 
-        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        linked.CancelAfter(timeout);
+        using CancellationTokenSource timeoutCts = new(timeout, clock ?? TimeProvider.System);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
         Task<string> stdoutTask = ReadBoundedAsync(process.StandardOutput, maximumBytes, linked.Token);
         Task<string> stderrTask = ReadBoundedAsync(process.StandardError, 16_384, linked.Token);
@@ -306,7 +331,7 @@ public sealed class WindowsWecRuntimeReader(TimeProvider? clock = null) : IWecRu
             _ = await stderrTask;
             return (process.ExitCode, stdout);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             try
             {
@@ -314,10 +339,30 @@ public sealed class WindowsWecRuntimeReader(TimeProvider? clock = null) : IWecRu
             }
             catch (Exception)
             {
-                // Best effort on timeout.
+                // Best effort on timeout or cancellation.
+            }
+
+            await ObserveDrainAsync(stdoutTask);
+            await ObserveDrainAsync(stderrTask);
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
 
             return (-2, string.Empty);
+        }
+    }
+
+    private static async Task ObserveDrainAsync(Task<string> drainTask)
+    {
+        try
+        {
+            await drainTask;
+        }
+        catch (Exception)
+        {
+            // Expected cancellation or broken pipe after killing the child process.
         }
     }
 

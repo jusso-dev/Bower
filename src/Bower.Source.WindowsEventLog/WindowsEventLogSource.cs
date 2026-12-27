@@ -180,6 +180,8 @@ public sealed class WindowsEventLogSource : IAsyncDisposable
     private readonly Dictionary<string, Subscription> subscriptions;
     private readonly CancellationTokenSource stopping = new();
     private readonly List<Task> running = [];
+    private readonly Lock disposeGate = new();
+    private Task? disposeTask;
     private int started;
     private int disposed;
 
@@ -278,13 +280,21 @@ public sealed class WindowsEventLogSource : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        Task pending;
+        lock (disposeGate)
         {
-            return;
+            Volatile.Write(ref disposed, 1);
+            disposeTask ??= DisposeCoreAsync();
+            pending = disposeTask;
         }
 
+        return new ValueTask(pending);
+    }
+
+    private async Task DisposeCoreAsync()
+    {
         await stopping.CancelAsync();
         try
         {

@@ -248,6 +248,7 @@ public sealed class WefCollectorEndpointTests
         {
             Assert.Equal(HttpStatusCode.Forbidden, spoofedResponse.StatusCode);
             string fault = await spoofedResponse.Content.ReadAsStringAsync(cancellation);
+            Assert.Contains("s:Sender", fault, StringComparison.Ordinal);
             Assert.Contains(WefEndpointFailures.MachineIdentityMismatch, fault, StringComparison.Ordinal);
         }
 
@@ -293,6 +294,8 @@ public sealed class WefCollectorEndpointTests
         {
             Assert.Equal(HttpStatusCode.ServiceUnavailable, pausedResponse.StatusCode);
             Assert.NotNull(pausedResponse.Headers.RetryAfter);
+            string pausedFault = await pausedResponse.Content.ReadAsStringAsync(cancellation);
+            Assert.Contains("s:Receiver", pausedFault, StringComparison.Ordinal);
         }
 
         app.Services.GetRequiredService<CollectorIntakeGate>().Resume();

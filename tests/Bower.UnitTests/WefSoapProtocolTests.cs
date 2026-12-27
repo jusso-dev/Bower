@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Xml;
 using System.Xml.Linq;
 using Bower.Source.WindowsEventLog;
 
@@ -209,7 +210,31 @@ public sealed class WefSoapProtocolTests
         string faultWithBadFields = WefSoapResponses.Fault("uuid:bad\uD800", "Bad\0Code", "Reason \uD800 \uFFFE text", "uuid:resp\x01");
         XDocument faultDoc = XDocument.Parse(faultWithBadFields);
         Assert.Null(faultDoc.Root!.Element(soap + "Header")!.Element(wsa + "RelatesTo"));
-        Assert.NotNull(faultDoc.Root!.Element(soap + "Body")!.Element(soap + "Fault"));
+        XElement faultElement = faultDoc.Root!.Element(soap + "Body")!.Element(soap + "Fault")!;
+        Assert.Equal("s:Sender", faultElement.Element(soap + "Code")!.Element(soap + "Value")!.Value);
+        string subcodeQName = faultElement.Element(soap + "Code")!.Element(soap + "Subcode")!.Element(soap + "Value")!.Value;
+        Assert.StartsWith("w:", subcodeQName, StringComparison.Ordinal);
+        Assert.Equal(subcodeQName[2..], XmlConvert.VerifyNCName(subcodeQName[2..]));
+
+        // 5xx server faults emit SOAP 1.2 s:Receiver and leading-digit/punctuation subcodes stay valid NCNames.
+        string serverFaultXml = WefSoapResponses.Fault("uuid:req-503", "503:busy now", "Queue busy.", "uuid:resp-503", serverFault: true);
+        XDocument serverFaultDoc = XDocument.Parse(serverFaultXml);
+        XElement serverFaultElement = serverFaultDoc.Root!.Element(soap + "Body")!.Element(soap + "Fault")!;
+        Assert.Equal("s:Receiver", serverFaultElement.Element(soap + "Code")!.Element(soap + "Value")!.Value);
+        string serverSubcode = serverFaultElement.Element(soap + "Code")!.Element(soap + "Subcode")!.Element(soap + "Value")!.Value;
+        Assert.Equal("w:_503_busy_now", serverSubcode);
+        Assert.Equal(serverSubcode[2..], XmlConvert.VerifyNCName(serverSubcode[2..]));
+
+        // EventData/Data@Name with an unpaired UTF-16 surrogate is escaped in WindowsEvent.Data keys too.
+        string eventWithSurrogateAttrName = SampleEventXml(4625, 299)
+            .Replace("Name=\"TargetUserName\"", "Name=\"Target&#xD800;User\"", StringComparison.Ordinal);
+        WindowsEvent parsedSurrogateName = WindowsEventXml.Parse(eventWithSurrogateAttrName);
+        Assert.All(parsedSurrogateName.Data, pair =>
+        {
+            Assert.DoesNotContain((char)0xD800, pair.Key);
+            Assert.DoesNotContain((char)0xD800, pair.Value);
+        });
+        Assert.Contains(parsedSurrogateName.Data, pair => pair.Key == "data.Target\uFFFDD800User");
 
         // WecSubscription.Generate rejects undefined delivery modes, duplicate thumbprints, and lone surrogates.
         Assert.Throws<ArgumentException>(() => WecSubscription.Generate(
