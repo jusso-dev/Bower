@@ -290,7 +290,10 @@ export function PacksPage() {
                                   autoFocus
                                   value={effectiveEnvironment}
                                   disabled={busy}
-                                  onChange={(event) => setTargetEnvironment(event.target.value)}
+                                  onChange={(event) => {
+                                    setTargetEnvironment(event.target.value);
+                                    setError(null);
+                                  }}
                                 >
                                   {data.groups.map((group) => (
                                     <option key={group.environment} value={group.environment}>
@@ -318,7 +321,10 @@ export function PacksPage() {
                                   maxLength={500}
                                   required
                                   placeholder="Example: enable SSH gateway monitoring for production Linux hosts"
-                                  onChange={(event) => setReason(event.target.value)}
+                                  onChange={(event) => {
+                                    setReason(event.target.value);
+                                    setError(null);
+                                  }}
                                 />
                                 <div className="button-row">
                                   <button className="button button--primary" type="submit" disabled={busy}>

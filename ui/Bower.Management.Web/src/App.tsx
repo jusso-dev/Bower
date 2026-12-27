@@ -82,11 +82,23 @@ export function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const authInFlight = useRef(false);
+  const mounted = useRef(true);
   const { accountName, authenticated, development, signIn, signOut } = useAuth();
   const view = useConsoleView(authenticated);
   const location = useLocation();
   const simplePaths = ["/", "/alerts", "/reports", "/help"];
   const technical = !simplePaths.includes(location.pathname.replace(/\/+$/, "") || "/");
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setAuthError(null);
+  }, [authenticated]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -102,10 +114,14 @@ export function App() {
     try {
       await action();
     } catch (caught) {
-      setAuthError(caught instanceof Error && caught.message.trim() ? caught.message : fallbackMessage);
+      if (mounted.current) {
+        setAuthError(caught instanceof Error && caught.message.trim() ? caught.message : fallbackMessage);
+      }
     } finally {
       authInFlight.current = false;
-      setAuthBusy(false);
+      if (mounted.current) {
+        setAuthBusy(false);
+      }
     }
   }
 
@@ -251,7 +267,7 @@ export function App() {
           </div>
         )}
         {view.error && <div className="alert alert--danger" role="alert">
-          Your access could not be checked. Technical pages are unavailable.
+          Your access could not be checked. Technical pages are unavailable.{" "}
           <button className="button button--secondary" type="button" onClick={view.retry}>Retry access check</button>
         </div>}
         {view.loading && technical ? <p role="status" aria-label="Loading">Checking your access…</p> : !view.detailed && technical ? (

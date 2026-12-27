@@ -401,6 +401,11 @@ describe("PacksPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install to group" }));
     fireEvent.submit(screen.getByRole("button", { name: "Submit for approval" }).closest("form")!);
     expect(await screen.findByText(/Enter a short reason before submitting for approval\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Reason for change"), { target: { value: "Approved rollout" } });
+    expect(screen.queryByText(/Enter a short reason before submitting for approval\./)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Reason for change"), { target: { value: "   " } });
+    fireEvent.submit(screen.getByRole("button", { name: "Submit for approval" }).closest("form")!);
+    expect(await screen.findByText(/Enter a short reason before submitting for approval\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByText(/Enter a short reason before submitting for approval\./)).toBeNull();
   });

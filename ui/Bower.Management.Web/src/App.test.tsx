@@ -229,6 +229,20 @@ describe("Bower management shell", () => {
     expect(restoredButton.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(restoredButton);
   });
+
+  it("keeps spacing in the access-check alert and updates document.title per page", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ error: "Access lookup timed out." }), { status: 503 }))
+    );
+
+    renderApp("/help");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Technical pages are unavailable. Retry access check");
+    expect(await screen.findByRole("heading", { name: "Help" })).toBeTruthy();
+    expect(document.title).toBe("Help - Bower Management");
+  });
 });
 
 function renderApp(path: string) {

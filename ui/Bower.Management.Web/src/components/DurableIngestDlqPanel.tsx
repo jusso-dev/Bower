@@ -11,7 +11,8 @@ import type {
 
 export function DurableIngestDlqPanel() {
   const api = useApi();
-  const { canOperate: canReplay } = useAccess();
+  const access = useAccess();
+  const canReplay = access.canOperate;
   const dlq = useResource<DurableIngestDeadLetterResponse>("/api/durable-ingest/dead-letters");
   const [selected, setSelected] = useState<number[]>([]);
   const [reasonFilter, setReasonFilter] = useState("");
@@ -32,6 +33,7 @@ export function DurableIngestDlqPanel() {
   }, []);
 
   const toggleSequence = useCallback((sequenceNumber: number) => {
+    setReplayError(null);
     setSelected((current) =>
       current.includes(sequenceNumber)
         ? current.filter((item) => item !== sequenceNumber)
@@ -184,6 +186,15 @@ export function DurableIngestDlqPanel() {
         </div>
       )}
 
+      {access.error && (
+        <div className="alert alert--danger" role="alert">
+          <ShieldAlert aria-hidden="true" size={16} />{" "}
+          <strong>Permission check failed:</strong> {access.error}{" "}
+          <button className="inline-action" type="button" onClick={() => access.reload()}>
+            Retry permission check
+          </button>
+        </div>
+      )}
       {dlq.refreshError && (
         <div className="alert alert--danger" role="alert">
           <ShieldAlert aria-hidden="true" size={16} />{" "}
@@ -196,7 +207,7 @@ export function DurableIngestDlqPanel() {
         </div>
       )}
       {replayError && (
-        <div className="alert alert--danger" role="alert">
+        <div id="dlq-replay-error" className="alert alert--danger" role="alert">
           <ShieldAlert aria-hidden="true" size={16} /> <span>{replayError}</span>
         </div>
       )}
@@ -250,7 +261,12 @@ export function DurableIngestDlqPanel() {
                   maxLength={500}
                   value={justification}
                   disabled={replaying}
-                  onChange={(event) => setJustification(event.target.value)}
+                  aria-invalid={Boolean(replayError)}
+                  aria-describedby={replayError ? "dlq-replay-error" : undefined}
+                  onChange={(event) => {
+                    setJustification(event.target.value);
+                    setReplayError(null);
+                  }}
                   placeholder="Why these dead letters are safe to replay"
                 />
               </div>
@@ -263,11 +279,15 @@ export function DurableIngestDlqPanel() {
                     : "Replay matching dead letters"}
               </button>
             </form>
-          ) : (
+          ) : access.loading ? (
+            <p className="home-card__note" role="status">
+              Checking your permissions…
+            </p>
+          ) : !access.error ? (
             <p className="home-card__note">
               Viewing only. Someone with <code>Bower.Operator</code> or <code>Bower.Administrator</code> is required to replay dead letters.
             </p>
-          )}
+          ) : null}
         </>
       ) : snapshot.items.length > 0 && reasonFilter ? (
         <div className="fleet-filters">

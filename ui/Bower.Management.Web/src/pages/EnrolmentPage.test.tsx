@@ -62,7 +62,9 @@ describe("Token enrolment page", () => {
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "New gateway" } });
     fireEvent.click(screen.getByRole("button", { name: "Create token" }));
 
-    expect(await screen.findByText(secret)).toBeTruthy();
+    const tokenPre = await screen.findByLabelText("Enrolment token");
+    expect(tokenPre.textContent).toContain(secret);
+    expect(tokenPre.getAttribute("tabindex")).toBe("0");
     expect(screen.getByText(/Shown once/)).toBeTruthy();
     const create = fetchMock.mock.calls.find(
       ([input, init]) =>
@@ -202,7 +204,13 @@ describe("Token enrolment page", () => {
     );
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Revoke" }))[0]!);
-    fireEvent.submit(screen.getByLabelText("Revocation reason").closest("form")!);
+    const revokeReason = screen.getByLabelText("Revocation reason");
+    fireEvent.submit(revokeReason.closest("form")!);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.change(revokeReason, { target: { value: "Rotated key" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.change(revokeReason, { target: { value: "   " } });
+    fireEvent.submit(revokeReason.closest("form")!);
     expect(await screen.findByRole("alert")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alert")).toBeNull();

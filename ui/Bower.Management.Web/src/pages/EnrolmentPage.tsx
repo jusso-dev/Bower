@@ -215,7 +215,7 @@ export function EnrolmentPage() {
               ) : null}
               , until {formatDate(issued.record.expiresAt)}.
             </p>
-            <pre className="code-block token-value" aria-label="Enrolment token">
+            <pre className="code-block token-value" aria-label="Enrolment token" tabIndex={0}>
               {issued.token}
             </pre>
             <div className="button-row">
@@ -230,7 +230,11 @@ export function EnrolmentPage() {
 
       {canAdminister ? (
         <section className="sheet section-gap" aria-labelledby="create-token-heading">
-          <form className="sheet-body parser-form" onSubmit={(event) => void create(event)}>
+          <form
+            className="sheet-body parser-form"
+            onSubmit={(event) => void create(event)}
+            onChange={() => setMessage((current) => (current?.tone === "danger" ? null : current))}
+          >
             <h2 id="create-token-heading">Create an enrolment token</h2>
             <label htmlFor="token-environment">Environment</label>
             <input id="token-environment" name="environment" type="text" maxLength={128} required />
@@ -272,7 +276,11 @@ export function EnrolmentPage() {
 
       {revoking && (
         <section className="sheet section-gap" aria-labelledby="revoke-heading">
-          <form className="sheet-body parser-form" onSubmit={(event) => void revoke(event)}>
+          <form
+            className="sheet-body parser-form"
+            onSubmit={(event) => void revoke(event)}
+            onChange={() => setMessage((current) => (current?.tone === "danger" ? null : current))}
+          >
             <h2 id="revoke-heading">
               Revoke {revoking.kind === "token" ? "token" : "credential"}{" "}
               <span className="mono">{revoking.id}</span>

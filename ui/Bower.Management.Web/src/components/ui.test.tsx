@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Collector } from "../types";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { CollectorTable, CopyButton, CoverageRow, Metric, ResourceState } from "./ui";
+import { CollectorTable, CopyButton, CoverageRow, Metric, Page, ResourceState } from "./ui";
 
 const base: Collector = {
   id: "c1",
@@ -58,9 +59,22 @@ describe("Collector table policy and dead-letter state", () => {
         {() => <div>loaded</div>}
       </ResourceState>
     );
-    expect(screen.getByRole("alert").textContent).toContain("Management API unavailable.");
+    expect(screen.getByRole("alert").textContent).toContain("Could not load this view. Management API unavailable.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates document.title in Page and restores the default title on unmount", () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/overview"]}>
+        <Page title="Fleet posture" description="Overview description">
+          <div>content</div>
+        </Page>
+      </MemoryRouter>
+    );
+    expect(document.title).toBe("Fleet posture - Bower Management");
+    unmount();
+    expect(document.title).toBe("Bower Management");
   });
 
   it("resets CopyButton status when text changes and clamps CoverageRow percentages", async () => {

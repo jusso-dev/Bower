@@ -340,6 +340,9 @@ describe("Setup page", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/Enter a workspace ID/i);
     expect(requests.some((req) => req.path === "/api/setup/destination")).toBe(false);
 
+    fireEvent.change(workspaceInput, { target: { value: "6f1c2b9e-3d4a-4e5f-8a7b-9c0d1e2f3a4b" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+
     fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
     expect(await screen.findByText(/Could not refresh setup progress/i)).toBeTruthy();
     expect(screen.getByRole("region", { name: "Choose where events go" })).toBeTruthy();

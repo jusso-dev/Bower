@@ -311,6 +311,15 @@ function useAction(onChanged: () => Promise<unknown>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   async function run(action: () => Promise<unknown>) {
     if (inFlight.current) {
       return;
@@ -322,10 +331,14 @@ function useAction(onChanged: () => Promise<unknown>) {
       await action();
       await onChanged();
     } catch (actionError) {
-      setError(actionError instanceof Error ? actionError.message : "The request failed.");
+      if (mounted.current) {
+        setError(actionError instanceof Error ? actionError.message : "The request failed.");
+      }
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
   return { busy, error, setError, run };
@@ -353,9 +366,17 @@ function DestinationBody({
   const [downloading, setDownloading] = useState(false);
   const checkInFlight = useRef(false);
   const downloadInFlight = useRef(false);
+  const mounted = useRef(true);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [result, setResult] = useState<SetupCheckResult | null>(null);
   const destination = status.destination;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -389,13 +410,20 @@ function DestinationBody({
     setChecking(true);
     setCheckError(null);
     try {
-      setResult(await api<SetupCheckResult>("/api/setup/destination/check", { method: "POST" }));
+      const nextResult = await api<SetupCheckResult>("/api/setup/destination/check", { method: "POST" });
+      if (mounted.current) {
+        setResult(nextResult);
+      }
     } catch (error) {
-      setResult(null);
-      setCheckError(error instanceof Error ? error.message : "The check failed.");
+      if (mounted.current) {
+        setResult(null);
+        setCheckError(error instanceof Error ? error.message : "The check failed.");
+      }
     } finally {
       checkInFlight.current = false;
-      setChecking(false);
+      if (mounted.current) {
+        setChecking(false);
+      }
     }
   }
 
@@ -409,10 +437,14 @@ function DestinationBody({
     try {
       await download("/api/setup/dcr-template", "bower-dcr.json");
     } catch (error: unknown) {
-      setCheckError(error instanceof Error ? error.message : "The download failed.");
+      if (mounted.current) {
+        setCheckError(error instanceof Error ? error.message : "The download failed.");
+      }
     } finally {
       downloadInFlight.current = false;
-      setDownloading(false);
+      if (mounted.current) {
+        setDownloading(false);
+      }
     }
   }
 
@@ -424,7 +456,15 @@ function DestinationBody({
   return (
     <>
       {status.canChange ? (
-        <form className="parser-form setup-form" onSubmit={submit}>
+        <form
+          className="parser-form setup-form"
+          onSubmit={submit}
+          onChange={() => {
+            if (save.error) {
+              save.setError(null);
+            }
+          }}
+        >
           <ActionError error={save.error} />
           <label htmlFor="setup-workspace-id">Workspace ID</label>
           <input
@@ -570,7 +610,15 @@ function ProbeBody({ status, onChanged }: { status: SetupStatus; onChanged: () =
   }
 
   return (
-    <form className="setup-form" onSubmit={submit}>
+    <form
+      className="setup-form"
+      onSubmit={submit}
+      onChange={() => {
+        if (save.error) {
+          save.setError(null);
+        }
+      }}
+    >
       <ActionError error={save.error} />
       <fieldset className="choice-list">
         <legend>Test to run</legend>
@@ -657,6 +705,19 @@ function ProofBody({ run }: { run: SetupCanaryRun | null }) {
   const [error, setError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const downloadInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setError(null);
+  }, [run?.id]);
+
   if (!run || run.state === "running") {
     return null;
   }
@@ -674,12 +735,16 @@ function ProofBody({ run }: { run: SetupCanaryRun | null }) {
         `bower-evidence-${run.id}.json`
       );
     } catch (downloadError: unknown) {
-      setError(
-        downloadError instanceof Error ? downloadError.message : "The download failed."
-      );
+      if (mounted.current) {
+        setError(
+          downloadError instanceof Error ? downloadError.message : "The download failed."
+        );
+      }
     } finally {
       downloadInFlight.current = false;
-      setDownloading(false);
+      if (mounted.current) {
+        setDownloading(false);
+      }
     }
   }
 

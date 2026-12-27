@@ -48,7 +48,11 @@ closing listener sockets, or interrupting queue delivery:
   `previousPolicyHash`, `ledgerSequence`, or `errorType` on HTTP 422).
 - **Optional file watcher:** set `BOWER_POLICY_WATCH=true` (off by default) to watch
   the configured policy directory, privacy profile and pack files and coalesce rapid saves
-  using `BOWER_POLICY_WATCH_DEBOUNCE_MS` (default `500`, range `100`–`30000`).
+  using `BOWER_POLICY_WATCH_DEBOUNCE_MS` (default `500`, range `100`–`30000`). The watcher
+  also polls canonical symlink targets (including nested directory symlinks used by
+  Kubernetes ConfigMap mounts) and automatically falls back to metadata polling with a
+  metadata-only warning (`EventId 1706`) if operating-system watch limits or permissions
+  prevent native directory watching.
 
 Before swapping the active snapshot, the collector validates every policy, pack signature,
 privacy profile, source route (syslog, Windows Event Log, file tail) and health-record

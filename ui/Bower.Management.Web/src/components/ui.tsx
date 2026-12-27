@@ -103,6 +103,12 @@ export function Page({
   children: ReactNode;
 }) {
   const guide = guideForPath(useLocation().pathname);
+  useEffect(() => {
+    document.title = `${title} - Bower Management`;
+    return () => {
+      document.title = "Bower Management";
+    };
+  }, [title]);
   return (
     <section className="page">
       <header className="page-heading">
@@ -327,7 +333,7 @@ export function ResourceState<T>({
   if (error) {
     return (
       <div className="alert alert--danger" role="alert">
-        <strong>Could not load this view.</strong>
+        <strong>Could not load this view.</strong>{" "}
         <span>{error}</span>
         {onRetry && (
           <div className="button-row">

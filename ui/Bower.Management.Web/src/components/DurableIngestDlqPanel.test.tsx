@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthenticationProvider } from "../auth";
+import { AccessProvider } from "../hooks/useAccess";
 import { DurableIngestDlqPanel } from "./DurableIngestDlqPanel";
 import type { DurableIngestDeadLetterResponse } from "../types";
 
@@ -415,16 +416,66 @@ describe("DurableIngestDlqPanel", () => {
       expect(filter.disabled).toBe(false);
     });
 
-    // Submitting a too-short justification clears the prior replay success banner, and
-    // changing the reason filter clears the validation error.
-    fireEvent.change(screen.getByLabelText("Audit justification"), {
+    // Submitting a too-short justification clears the prior replay success banner, sets
+    // aria-invalid/aria-describedby, and editing the justification or changing the filter clears the error.
+    const justificationInput = screen.getByLabelText("Audit justification");
+    fireEvent.change(justificationInput, {
       target: { value: "no" }
     });
     fireEvent.click(screen.getByRole("button", { name: /Replay matching dead letters/i }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/at least 3 characters/i);
+    const validationAlert = await screen.findByRole("alert");
+    expect(validationAlert.textContent).toMatch(/at least 3 characters/i);
+    expect(validationAlert.id).toBe("dlq-replay-error");
+    expect(justificationInput.getAttribute("aria-invalid")).toBe("true");
+    expect(justificationInput.getAttribute("aria-describedby")).toBe("dlq-replay-error");
     expect(screen.queryByText(/Replay audited/i)).toBeNull();
 
+    fireEvent.change(justificationInput, { target: { value: "now" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(justificationInput.getAttribute("aria-invalid")).toBe("false");
+
+    fireEvent.change(justificationInput, { target: { value: "no" } });
+    fireEvent.click(screen.getByRole("button", { name: /Replay matching dead letters/i }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.click(checkbox);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Replay selected/i }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
     fireEvent.change(filter, { target: { value: "azure-http-400-isolated" } });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("surfaces a retryable permission check error instead of misleading viewer-only copy", async () => {
+    const reloadAccess = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/durable-ingest/dead-letters") {
+          return respond(sampleDlq);
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <AccessProvider
+          data={null}
+          loading={false}
+          error="Could not check your permissions."
+          reload={reloadAccess}
+        >
+          <DurableIngestDlqPanel />
+        </AccessProvider>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText("Azure durable ingest queue")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/Permission check failed:/i);
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
+    expect(reloadAccess).toHaveBeenCalledTimes(1);
   });
 });
