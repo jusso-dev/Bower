@@ -316,9 +316,13 @@ public static class SyslogSourceConfigurationLoader
                     || tls.CertificateFile.Length > 1_024
                     || tls.PrivateKeyFile.Length > 1_024
                     || tls.CertificateFile.Any(char.IsControl)
+                    || HasUnpairedSurrogate(tls.CertificateFile)
                     || tls.PrivateKeyFile.Any(char.IsControl)
-                    || (tls.ClientCertificateAuthorityFile is { } caFile && (caFile.Length > 1_024 || caFile.Any(char.IsControl)))
-                    || (tls.ClientCertificateRevocationListFile is { } crlFile && (crlFile.Length > 1_024 || crlFile.Any(char.IsControl))))))
+                    || HasUnpairedSurrogate(tls.PrivateKeyFile)
+                    || (tls.ClientCertificateAuthorityFile is { } caFile
+                        && (caFile.Length > 1_024 || caFile.Any(char.IsControl) || HasUnpairedSurrogate(caFile)))
+                    || (tls.ClientCertificateRevocationListFile is { } crlFile
+                        && (crlFile.Length > 1_024 || crlFile.Any(char.IsControl) || HasUnpairedSurrogate(crlFile))))))
         {
             throw Invalid(id, "tls settings are required for protocol tls, optional for relp and not allowed otherwise.");
         }
@@ -374,7 +378,12 @@ public static class SyslogSourceConfigurationLoader
         List<SyslogRoute> routes = [];
         foreach (SyslogRoute route in listener.Routes)
         {
-            if (route is null || string.IsNullOrWhiteSpace(route.Pack) || route.Pack.Length > 64 || route.Pack.Any(char.IsControl) || route.Parser < 0)
+            if (route is null
+                || string.IsNullOrWhiteSpace(route.Pack)
+                || route.Pack.Length > 64
+                || route.Pack.Any(char.IsControl)
+                || HasUnpairedSurrogate(route.Pack)
+                || route.Parser < 0)
             {
                 throw Invalid(id, "each route needs a pack id and a parser index of 0 or more.");
             }
@@ -449,6 +458,28 @@ public static class SyslogSourceConfigurationLoader
 
     private static bool IsPrintable(string value, int maximum) =>
         value.Length >= 1 && value.Length <= maximum && value.All(character => character is >= '!' and <= '~');
+
+    private static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static InvalidDataException Invalid(string id, string message) =>
         new($"Syslog listener {id}: {message}");

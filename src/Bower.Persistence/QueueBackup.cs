@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Bower.Abstractions;
@@ -74,6 +75,8 @@ public static class QueueBackup
 
     private const int SqliteBusy = 5;
     private const int SqliteLocked = 6;
+    private const int MaximumManifestBytes = 65_536;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public static async Task<QueueBackupManifest> CreateAsync(
         string databasePath,
@@ -85,9 +88,9 @@ public static class QueueBackup
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
-        if (collectorId is not null && (collectorId.Length > 128 || collectorId.Any(char.IsControl)))
+        if (collectorId is not null && (collectorId.Length > 128 || collectorId.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(collectorId)))
         {
-            throw new ArgumentException("Collector id must be at most 128 non-control characters.", nameof(collectorId));
+            throw new ArgumentException("Collector id must be at most 128 valid non-control characters.", nameof(collectorId));
         }
 
         if (busyTimeout is { } configuredTimeout && configuredTimeout <= TimeSpan.Zero)
@@ -266,24 +269,40 @@ public static class QueueBackup
     public static Task<QueueBackupManifest> ReadManifestAsync(string path, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        string? json;
+        byte[]? bytes;
         try
         {
-            json = HttpGuardHelpers.ReadBoundedFileUtf8(path, 65_536);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumManifestBytes + 3);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             throw new InvalidDataException("Queue backup manifest is missing or too large.", exception);
         }
 
-        if (json is null)
+        if (bytes is null)
         {
             throw new InvalidDataException("Queue backup manifest is missing or too large.");
         }
 
-        if (json.StartsWith('\uFEFF'))
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
         {
-            json = json[1..];
+            span = span[3..];
+        }
+
+        if (span.Length > MaximumManifestBytes)
+        {
+            throw new InvalidDataException("Queue backup manifest is missing or too large.");
+        }
+
+        string json;
+        try
+        {
+            json = StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("Queue backup manifest is invalid.", exception);
         }
 
         QueueBackupManifest? manifest;
@@ -309,6 +328,9 @@ public static class QueueBackup
         if (manifest is null || manifest.ApiVersion != ApiVersion || manifest.Kind != Kind
             || manifest.SchemaVersion <= 0
             || string.IsNullOrWhiteSpace(manifest.DatabaseFile)
+            || manifest.DatabaseFile.Any(char.IsControl)
+            || QueueArchive.HasUnpairedSurrogate(manifest.DatabaseFile)
+            || (manifest.CollectorId is not null && (manifest.CollectorId.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(manifest.CollectorId)))
             || manifest.DatabaseBytes <= 0 || string.IsNullOrEmpty(manifest.DatabaseSha256)
             || (!manifest.Damaged && (manifest.Counts is null || string.IsNullOrEmpty(manifest.LedgerHash))))
         {

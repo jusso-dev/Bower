@@ -42,6 +42,7 @@ public sealed class QueueArchive
     private const int GzipHeaderBytes = 10;
     private const int GzipTrailerBytes = 8;
     private const int MaximumTemporaryCleanup = 1_000;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly string directory;
     private readonly string collectorId;
@@ -52,9 +53,9 @@ public sealed class QueueArchive
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         ArgumentException.ThrowIfNullOrWhiteSpace(collectorId);
-        if (collectorId.Any(char.IsControl))
+        if (collectorId.Any(char.IsControl) || HasUnpairedSurrogate(collectorId))
         {
-            throw new ArgumentException("Collector ID contains invalid control characters.", nameof(collectorId));
+            throw new ArgumentException("Collector ID contains invalid control or unpaired surrogate characters.", nameof(collectorId));
         }
 
         this.directory = Path.GetFullPath(directory);
@@ -711,11 +712,27 @@ public sealed class QueueArchive
         List<ArchiveManifest> manifests = [];
         foreach (string path in Directory.EnumerateFiles(directory, "segment-*" + ManifestSuffix))
         {
-            string manifestJson = HttpGuardHelpers.ReadBoundedFileUtf8(path, (int)MaximumManifestBytes)
+            byte[] manifestBytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumManifestBytes + 3)
                 ?? throw new InvalidDataException($"Archive manifest too large: {Path.GetFileName(path)}");
-            if (manifestJson.StartsWith('\uFEFF'))
+            ReadOnlySpan<byte> manifestSpan = manifestBytes;
+            if (manifestSpan.Length >= 3 && manifestSpan[0] == 0xEF && manifestSpan[1] == 0xBB && manifestSpan[2] == 0xBF)
             {
-                manifestJson = manifestJson[1..];
+                manifestSpan = manifestSpan[3..];
+            }
+
+            if (manifestSpan.Length > MaximumManifestBytes)
+            {
+                throw new InvalidDataException($"Archive manifest too large: {Path.GetFileName(path)}");
+            }
+
+            string manifestJson;
+            try
+            {
+                manifestJson = StrictUtf8.GetString(manifestSpan);
+            }
+            catch (DecoderFallbackException exception)
+            {
+                throw new InvalidDataException($"Archive manifest invalid: {Path.GetFileName(path)}", exception);
             }
 
             ArchiveManifest manifest;
@@ -742,10 +759,17 @@ public sealed class QueueArchive
             }
             if (!string.Equals(manifest.ApiVersion, "bower.security/v1", StringComparison.Ordinal)
                 || !string.Equals(manifest.Kind, ManifestKind, StringComparison.Ordinal)
+                || (manifest.CollectorId is not null && (manifest.CollectorId.Any(char.IsControl) || HasUnpairedSurrogate(manifest.CollectorId)))
                 || !IsSafeSegmentFileName(manifest.SegmentFile)
                 || string.IsNullOrWhiteSpace(manifest.SegmentSha256)
+                || manifest.SegmentSha256.Any(char.IsControl)
+                || HasUnpairedSurrogate(manifest.SegmentSha256)
                 || string.IsNullOrWhiteSpace(manifest.PreviousChainHash)
+                || manifest.PreviousChainHash.Any(char.IsControl)
+                || HasUnpairedSurrogate(manifest.PreviousChainHash)
                 || string.IsNullOrWhiteSpace(manifest.LastChainHash)
+                || manifest.LastChainHash.Any(char.IsControl)
+                || HasUnpairedSurrogate(manifest.LastChainHash)
                 || manifest.FirstSequence < 1
                 || manifest.LastSequence < manifest.FirstSequence
                 || manifest.LastSequence == long.MaxValue
@@ -774,10 +798,48 @@ public sealed class QueueArchive
         !string.IsNullOrEmpty(name)
         && name is not ("." or "..")
         && !name.Any(char.IsControl)
+        && !HasUnpairedSurrogate(name)
         && !name.Contains('/', StringComparison.Ordinal)
         && !name.Contains('\\', StringComparison.Ordinal)
         && name.EndsWith(SegmentSuffix, StringComparison.Ordinal)
         && string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal);
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static async Task<int> ReadCharsStrictAsync(
+        StreamReader reader,
+        Memory<char> buffer,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await reader.ReadAsync(buffer, cancellationToken);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("Archived segment contains invalid UTF-8.", exception);
+        }
+    }
 
     private static async IAsyncEnumerable<ArchivedEvent> ReadSegmentAsync(
         string path,
@@ -796,12 +858,12 @@ public sealed class QueueArchive
         }
 
         await using CountingReadStream gzip = new(new GZipStream(file, CompressionMode.Decompress));
-        using StreamReader reader = new(gzip, Encoding.UTF8);
+        using StreamReader reader = new(gzip, StrictUtf8);
         StringBuilder line = new();
         char[] buffer = new char[8192];
         bool pendingCr = false;
         int read;
-        while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
+        while ((read = await ReadCharsStrictAsync(reader, buffer.AsMemory(), cancellationToken)) > 0)
         {
             for (int index = 0; index < read; index++)
             {

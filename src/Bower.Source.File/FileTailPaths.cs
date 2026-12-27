@@ -43,12 +43,13 @@ public static class FileTailPaths
     private static StringComparison Comparison =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    /// <summary>Absolute and already normalised: no <c>.</c>, <c>..</c>, repeated or trailing separators, wildcards or control characters.</summary>
+    /// <summary>Absolute and already normalised: no <c>.</c>, <c>..</c>, repeated or trailing separators, wildcards, control characters or unpaired surrogates.</summary>
     public static bool IsCanonical(string? path)
     {
         if (path is not { Length: >= 1 and <= FileTailSourceConfigurationLoader.MaximumPathLength }
             || path.AsSpan().ContainsAny(Wildcards)
             || path.Any(char.IsControl)
+            || HasUnpairedSurrogate(path)
             || !Path.IsPathFullyQualified(path))
         {
             return false;
@@ -134,7 +135,7 @@ public static class FileTailPaths
 
             if (target is not null)
             {
-                if (++hops > 40 || target.Any(char.IsControl))
+                if (++hops > 40 || target.Any(char.IsControl) || HasUnpairedSurrogate(target))
                 {
                     return null;
                 }
@@ -192,7 +193,7 @@ public static class FileTailPaths
 
         if (target is not null)
         {
-            if (!allowSymlink || target.Any(char.IsControl))
+            if (!allowSymlink || target.Any(char.IsControl) || HasUnpairedSurrogate(target))
             {
                 return (FileTailPathState.Refused, path);
             }
@@ -322,5 +323,27 @@ public static class FileTailPaths
         }
 
         return FileTailPathState.Ready;
+    }
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
