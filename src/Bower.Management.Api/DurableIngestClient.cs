@@ -200,8 +200,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
                 throw new DurableIngestUnavailableException("Durable Azure ingest collector returned an error for dead-letter listing.");
             }
 
-            byte[]? body = await ReadBodyOrThrowUnavailableAsync(response.Content, deadline.Token, cancellationToken);
-            if (body is null)
+            ReadOnlyMemory<byte>? json = await ReadBodyOrThrowUnavailableAsync(response.Content, deadline.Token, cancellationToken);
+            if (json is null)
             {
                 throw new DurableIngestUnavailableException("Dead-letter response exceeded the maximum allowed size.");
             }
@@ -209,9 +209,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             FunctionDeadLetterWireSnapshot? snapshot;
             try
             {
-                ReadOnlyMemory<byte> json = StripUtf8Bom(body);
                 using (JsonDocument document = JsonDocument.Parse(
-                    json,
+                    json.Value,
                     new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
                 {
                     if (document.RootElement.ValueKind != JsonValueKind.Object
@@ -221,7 +220,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
                     }
                 }
 
-                snapshot = JsonSerializer.Deserialize(json.Span, ManagementJsonContext.Default.FunctionDeadLetterWireSnapshot);
+                snapshot = JsonSerializer.Deserialize(json.Value.Span, ManagementJsonContext.Default.FunctionDeadLetterWireSnapshot);
             }
             catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
@@ -264,9 +263,10 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
 
         string? cleanedReason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
-        if (cleanedReason is not null && (cleanedReason.Length > 128 || cleanedReason.Any(char.IsControl)))
+        if (cleanedReason is not null
+            && (cleanedReason.Length > 128 || cleanedReason.Any(char.IsControl) || HasUnpairedSurrogate(cleanedReason)))
         {
-            throw new ArgumentException("Replay reason must be at most 128 characters without control characters.", nameof(request));
+            throw new ArgumentException("Replay reason must be at most 128 valid characters without control characters.", nameof(request));
         }
 
         Uri target = new(baseUri, "v1/dead-letters/replay");
@@ -291,8 +291,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
                 throw new DurableIngestUnavailableException("Durable Azure ingest collector refused or failed dead-letter replay.");
             }
 
-            byte[]? body = await ReadBodyOrThrowUnavailableAsync(response.Content, deadline.Token, cancellationToken);
-            if (body is null)
+            ReadOnlyMemory<byte>? json = await ReadBodyOrThrowUnavailableAsync(response.Content, deadline.Token, cancellationToken);
+            if (json is null)
             {
                 throw new DurableIngestUnavailableException("Dead-letter replay response exceeded the maximum allowed size.");
             }
@@ -300,9 +300,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             FunctionDeadLetterWireReplayResult? result;
             try
             {
-                ReadOnlyMemory<byte> json = StripUtf8Bom(body);
                 using (JsonDocument document = JsonDocument.Parse(
-                    json,
+                    json.Value,
                     new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
                 {
                     if (document.RootElement.ValueKind != JsonValueKind.Object
@@ -312,7 +311,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
                     }
                 }
 
-                result = JsonSerializer.Deserialize(json.Span, ManagementJsonContext.Default.FunctionDeadLetterWireReplayResult);
+                result = JsonSerializer.Deserialize(json.Value.Span, ManagementJsonContext.Default.FunctionDeadLetterWireReplayResult);
             }
             catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
@@ -443,14 +442,21 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
     }
 
-    private static async Task<byte[]?> ReadBodyOrThrowUnavailableAsync(
+    private static async Task<ReadOnlyMemory<byte>?> ReadBodyOrThrowUnavailableAsync(
         HttpContent content,
         CancellationToken deadlineToken,
         CancellationToken callerToken)
     {
         try
         {
-            return await HttpGuardHelpers.ReadBoundedAsync(content, MaximumResponseBytes, deadlineToken);
+            byte[]? raw = await HttpGuardHelpers.ReadBoundedAsync(content, MaximumResponseBytes + 3, deadlineToken);
+            if (raw is null)
+            {
+                return null;
+            }
+
+            ReadOnlyMemory<byte> payload = StripUtf8Bom(raw);
+            return payload.Length <= MaximumResponseBytes ? payload : null;
         }
         catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
         {

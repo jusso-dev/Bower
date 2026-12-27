@@ -88,9 +88,10 @@ internal static partial class DurableIngestEndpoints
                         return Results.BadRequest(new ErrorResponse("Reason filter must be 128 characters or fewer."));
                     }
 
-                    if (request.Reason is not null && request.Reason.Any(char.IsControl))
+                    if (request.Reason is not null
+                        && (request.Reason.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(request.Reason)))
                     {
-                        return Results.BadRequest(new ErrorResponse("Reason filter must not contain control characters."));
+                        return Results.BadRequest(new ErrorResponse("Reason filter must not contain control or unpaired surrogate characters."));
                     }
 
                     DateTimeOffset now = clock.GetUtcNow();

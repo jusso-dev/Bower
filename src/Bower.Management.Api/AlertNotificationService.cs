@@ -82,12 +82,17 @@ public sealed class AlertNotificationOptions
                     $"Incomplete SMTP alert configuration: {EmailHostSetting}, {EmailFromSetting} and {EmailToSetting} must all be set together.");
             }
 
-            if (host.Length > 255 || host.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
+            if (host.Length > 255
+                || host.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch))
+                || HttpDurableIngestClient.HasUnpairedSurrogate(host))
             {
-                throw new InvalidOperationException($"{EmailHostSetting} must be at most 255 characters without whitespace or control characters.");
+                throw new InvalidOperationException($"{EmailHostSetting} must be at most 255 valid characters without whitespace or control characters.");
             }
 
-            if (from.Length > 320 || from.Any(char.IsControl) || !MailAddress.TryCreate(from, out _))
+            if (from.Length > 320
+                || from.Any(char.IsControl)
+                || HttpDurableIngestClient.HasUnpairedSurrogate(from)
+                || !MailAddress.TryCreate(from, out _))
             {
                 throw new InvalidOperationException($"{EmailFromSetting} must be a valid email address.");
             }
@@ -99,7 +104,10 @@ public sealed class AlertNotificationOptions
 
             foreach (string recipient in recipients)
             {
-                if (recipient.Length > 320 || recipient.Any(char.IsControl) || !MailAddress.TryCreate(recipient, out _))
+                if (recipient.Length > 320
+                    || recipient.Any(char.IsControl)
+                    || HttpDurableIngestClient.HasUnpairedSurrogate(recipient)
+                    || !MailAddress.TryCreate(recipient, out _))
                 {
                     throw new InvalidOperationException($"{EmailToSetting} contains an invalid email address.");
                 }
@@ -166,9 +174,11 @@ public sealed class AlertNotificationOptions
             string value = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
                 .GetString(buffer, offset, total - offset)
                 .Trim();
-            if (string.IsNullOrEmpty(value) || value.Any(char.IsControl))
+            if (string.IsNullOrEmpty(value)
+                || value.Any(char.IsControl)
+                || HttpDurableIngestClient.HasUnpairedSurrogate(value))
             {
-                throw new InvalidOperationException($"{settingName} file must contain a non-empty value without control characters.");
+                throw new InvalidOperationException($"{settingName} file must contain a non-empty valid value without control characters.");
             }
 
             return value;

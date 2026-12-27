@@ -975,9 +975,9 @@ public sealed partial class ManagementStore
         }
 
         string trimmed = value.Trim();
-        if (trimmed.Length > maxLength || trimmed.Any(char.IsControl))
+        if (trimmed.Length > maxLength || trimmed.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(trimmed))
         {
-            throw new ArgumentException($"{name} exceeds {maxLength} characters or contains control characters.", name);
+            throw new ArgumentException($"{name} exceeds {maxLength} characters or contains invalid control or unpaired surrogate characters.", name);
         }
 
         return trimmed;

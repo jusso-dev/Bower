@@ -127,7 +127,8 @@ public static class ManagementApplication
             string audience = RequiredConfiguration(builder.Configuration, "Bower:Entra:Audience");
             if (audience.Length > 256
                 || audience.Contains('*', StringComparison.Ordinal)
-                || audience.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+                || audience.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
+                || HttpDurableIngestClient.HasUnpairedSurrogate(audience))
             {
                 throw new InvalidOperationException(
                     "Bower:Entra:Audience must be an exact application ID or URI without wildcards, whitespace or control characters.");

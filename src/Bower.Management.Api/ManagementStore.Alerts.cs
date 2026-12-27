@@ -70,9 +70,10 @@ public sealed partial class ManagementStore
 
         string trimmedReason = RequireText(reason, nameof(reason));
         string? trimmedCollector = string.IsNullOrWhiteSpace(collectorId) ? null : collectorId.Trim();
-        if (trimmedCollector is { Length: > 128 } || (trimmedCollector is not null && trimmedCollector.Any(char.IsControl)))
+        if (trimmedCollector is { Length: > 128 }
+            || (trimmedCollector is not null && (trimmedCollector.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(trimmedCollector))))
         {
-            throw new ArgumentException("Collector id must be at most 128 non-control characters.", nameof(collectorId));
+            throw new ArgumentException("Collector id must be at most 128 valid non-control characters.", nameof(collectorId));
         }
 
         string id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));

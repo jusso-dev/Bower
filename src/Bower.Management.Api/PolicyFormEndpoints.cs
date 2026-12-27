@@ -234,12 +234,12 @@ internal static class PolicyFormEndpoints
         updatedYaml = originalYaml;
         error = null;
 
-        if (string.IsNullOrWhiteSpace(form.Id) || form.Id.Length > 128 || form.Id.Any(char.IsControl)
-            || string.IsNullOrWhiteSpace(form.Name) || form.Name.Length > 200 || form.Name.Any(char.IsControl)
-            || string.IsNullOrWhiteSpace(form.Version) || form.Version.Length > 64 || form.Version.Any(char.IsControl)
-            || string.IsNullOrWhiteSpace(form.Owner) || form.Owner.Length > 200 || form.Owner.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(form.Id) || form.Id.Length > 128 || form.Id.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(form.Id)
+            || string.IsNullOrWhiteSpace(form.Name) || form.Name.Length > 200 || form.Name.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(form.Name)
+            || string.IsNullOrWhiteSpace(form.Version) || form.Version.Length > 64 || form.Version.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(form.Version)
+            || string.IsNullOrWhiteSpace(form.Owner) || form.Owner.Length > 200 || form.Owner.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(form.Owner))
         {
-            error = "Policy id, name, version and owner are required and must not contain control characters.";
+            error = "Policy id, name, version and owner are required and must not contain control or unpaired surrogate characters.";
             return false;
         }
 
@@ -331,7 +331,7 @@ internal static class PolicyFormEndpoints
     }
 
     private static bool HasInvalidListItems(string[] items) =>
-        items.Length > 64 || items.Any(item => item.Length > 128 || item.Any(char.IsControl));
+        items.Length > 64 || items.Any(item => item.Length > 128 || item.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(item));
 
     private static PolicyForm ToForm(TelemetryPolicy policy) => new(
         policy.Metadata.Id,

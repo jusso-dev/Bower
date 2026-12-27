@@ -65,10 +65,11 @@ public static class PrivacyProfileInspector
 
         if (string.IsNullOrWhiteSpace(loaded.Id)
             || loaded.Id.Length > MaximumProfileIdLength
-            || loaded.Id.Any(char.IsControl))
+            || loaded.Id.Any(char.IsControl)
+            || HttpDurableIngestClient.HasUnpairedSurrogate(loaded.Id))
         {
             throw new PrivacyProfileValidationException(
-                $"Privacy profile metadata.id must be 1-{MaximumProfileIdLength} non-control characters.");
+                $"Privacy profile metadata.id must be 1-{MaximumProfileIdLength} valid non-control characters.");
         }
 
         if (!ProfileSemanticVersion.TryParse(loaded.Version, out _))

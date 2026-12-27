@@ -33,13 +33,14 @@ internal static class PrivacyProfileForm
                 YamlMappingNode metadata = (YamlMappingNode)root.Children[new YamlScalarNode("metadata")];
                 if (request.Form is { } form)
                 {
-                    if (form.Id is not { Length: > 0 and <= 128 } || form.Id.Any(char.IsControl)
-                        || form.Version is not { Length: > 0 and <= 64 } || form.Version.Any(char.IsControl)
-                        || form.Description is not { Length: <= 2000 } || form.Description.Contains('\0', StringComparison.Ordinal)
+                    if (form.Id is not { Length: > 0 and <= 128 } || form.Id.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(form.Id)
+                        || form.Version is not { Length: > 0 and <= 64 } || form.Version.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(form.Version)
+                        || form.Description is not { Length: <= 2000 } || form.Description.Contains('\0', StringComparison.Ordinal) || HttpDurableIngestClient.HasUnpairedSurrogate(form.Description)
                         || form.Fields is null || form.Fields.Count > 128
                         || form.Fields.Any(field => field is null
                             || field.Path is not { Length: > 0 and <= 256 }
                             || field.Path.Any(char.IsControl)
+                            || HttpDurableIngestClient.HasUnpairedSurrogate(field.Path)
                             || field.Action is not ("replace" or "mask" or "hmac" or "truncate" or "remove" or "allow" or "alertonly" or "sha256" or "encrypt")))
                     {
                         return Results.BadRequest(new ErrorResponse("Use a profile name, a version and at most 128 supported field rules."));
