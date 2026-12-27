@@ -210,4 +210,94 @@ describe("Alerts page mute controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("disables mute duration and reason controls while submitting a mute request", async () => {
+    let resolveMute!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                objectId: "op-1",
+                displayName: "Alex Operator",
+                roles: ["Bower.Operator"],
+                developmentAuthentication: true
+              }),
+              { status: 200 }
+            )
+          );
+        }
+        if (path === "/api/alerts/mute" && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveMute = resolve;
+          });
+        }
+        if (path === "/api/home") {
+          const home: Home = {
+            generatedAt: "2026-11-22T00:00:00Z",
+            state: "red",
+            flow: {
+              state: "red",
+              summary: "No.",
+              sending: 0,
+              enrolled: 1,
+              lastAcceptedAt: null,
+              proof: { state: "verified", message: "Proven.", at: "2026-11-22T00:00:00Z", fix: null }
+            },
+            protection: {
+              since: "2026-11-16T00:00:00Z",
+              summary: "Protected.",
+              byType: [],
+              collectorsReporting: 1,
+              collectorsNotReporting: 0
+            },
+            attention: [
+              {
+                id: "offline",
+                state: "red",
+                message: "1 collector offline.",
+                fix: { action: "Check the collector.", page: "/collectors" },
+                count: 1,
+                muted: false,
+                muteId: null,
+                mutedUntil: null,
+                muteReason: null
+              }
+            ],
+            groups: [],
+            groupsTotal: 0
+          };
+          return Promise.resolve(new Response(JSON.stringify(home), { status: 200 }));
+        }
+        return Promise.resolve(new Response("Not found", { status: 404 }));
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/alerts"]}>
+          <App />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Mute alert" }));
+    const durationSelect = screen.getByLabelText("Mute duration") as HTMLSelectElement;
+    const reasonInput = screen.getByLabelText("Reason for muting (audited)") as HTMLInputElement;
+    fireEvent.change(reasonInput, { target: { value: "Maintenance CHG-701" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm mute" }));
+
+    await waitFor(() => {
+      expect(durationSelect.disabled).toBe(true);
+      expect(reasonInput.disabled).toBe(true);
+    });
+    resolveMute(new Response(JSON.stringify({ error: "Busy" }), { status: 503 }));
+    await waitFor(() => {
+      expect(durationSelect.disabled).toBe(false);
+      expect(reasonInput.disabled).toBe(false);
+    });
+  });
 });

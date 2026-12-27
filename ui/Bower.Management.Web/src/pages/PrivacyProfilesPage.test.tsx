@@ -393,6 +393,13 @@ describe("Privacy profiles page", () => {
 
     await screen.findByText("No privacy profile versions");
     fireEvent.click(await screen.findByRole("button", { name: "Submit new version" }));
+    const summaryInput = screen.getByLabelText("Change summary");
+    fireEvent.submit(summaryInput.closest("form")!);
+    expect(await screen.findByText("Enter a change summary before submitting for review.")).toBeTruthy();
+    expect(summaryInput.getAttribute("aria-invalid")).toBe("true");
+    expect(summaryInput.getAttribute("aria-describedby")).toContain("privacy-editor-error");
+    fireEvent.change(summaryInput, { target: { value: "Add custom detector" } });
+    expect(summaryInput.getAttribute("aria-invalid")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Validate" }));
     expect(
       await screen.findByText("Custom detector 'custom.x' did not match tests.match[0].")

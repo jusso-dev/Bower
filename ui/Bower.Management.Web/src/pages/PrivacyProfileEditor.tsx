@@ -192,7 +192,7 @@ export function PrivacyProfileEditor({
       </div>
       <div className="sheet-body">
         {error && (
-          <div className="alert alert--danger" role="alert">
+          <div id="privacy-editor-error" className="alert alert--danger" role="alert">
             {error}
           </div>
         )}
@@ -207,7 +207,10 @@ export function PrivacyProfileEditor({
               spellCheck={false}
               autoCapitalize="off"
               autoComplete="off"
-              aria-describedby="privacy-profile-content-help"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={
+                error ? "privacy-profile-content-help privacy-editor-error" : "privacy-profile-content-help"
+              }
               onChange={(event) => updateContent(event.target.value)}
             />
             <p className="form-help" id="privacy-profile-content-help">
@@ -223,7 +226,10 @@ export function PrivacyProfileEditor({
               maxLength={500}
               disabled={busy === "submit"}
               required
-              aria-describedby="privacy-profile-summary-help"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={
+                error ? "privacy-profile-summary-help privacy-editor-error" : "privacy-profile-summary-help"
+              }
               onChange={(event) => {
                 setChangeSummary(event.target.value);
                 if (error) {
@@ -265,7 +271,10 @@ export function PrivacyProfileEditor({
               value={sample}
               disabled={busy === "submit"}
               spellCheck={false}
-              aria-describedby="privacy-profile-sample-help"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={
+                error ? "privacy-profile-sample-help privacy-editor-error" : "privacy-profile-sample-help"
+              }
               placeholder='{"message":"user EMP-123456 logged in"}'
               onChange={(event) => {
                 sampleRevision.current += 1;

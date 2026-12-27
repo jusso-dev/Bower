@@ -485,5 +485,14 @@ describe("PipelinesPage visual flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Validate live preview" }));
     expect(await screen.findByText("Paste or upload sample records before inferring.")).toBeTruthy();
     expect(previewCalls).toBe(0);
+
+    // Invalid configuration JSON error clears immediately when editing the configuration textarea.
+    fireEvent.change(sampleInput, { target: { value: '{"action":"newer"}' } });
+    const configTextarea = screen.getByLabelText("Parser configuration");
+    fireEvent.change(configTextarea, { target: { value: "{invalid json" } });
+    fireEvent.click(screen.getByRole("button", { name: "Validate live preview" }));
+    expect(await screen.findByText("Parser configuration is not valid JSON.")).toBeTruthy();
+    fireEvent.change(configTextarea, { target: { value: '{"version":"1.0","format":"json","fields":[]}' } });
+    expect(screen.queryByText("Parser configuration is not valid JSON.")).toBeNull();
   });
 });

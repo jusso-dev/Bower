@@ -233,7 +233,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                                   <tr key={`${source.application}/${source.environment}`}>
                                     <td data-label="Application">{source.application}</td>
                                     <td data-label="Environment">{source.environment}</td>
-                                    <td data-label="Events">{source.eventCount.toLocaleString()}</td>
+                                    <td data-label="Events">{safeCount(source.eventCount)}</td>
                                     <td data-label="Last seen">{formatDate(source.lastSeenAt)}</td>
                                   </tr>
                                 ))}
@@ -272,7 +272,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                           {active.redactions.map((item) => (
                             <li key={item.type}>
                               <strong>{item.label}</strong> (<span className="mono">{item.type}</span>):{" "}
-                              {item.events.toLocaleString()} event(s) protected
+                              {safeCount(item.events)} event(s) protected
                             </li>
                           ))}
                         </ul>
@@ -309,9 +309,9 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                                   <td data-label="Stage">{row.stage}</td>
                                   <td data-label="Policy" className="mono">{row.policyId}</td>
                                   <td data-label="Action">{row.action}</td>
-                                  <td data-label="Events">{row.events.toLocaleString()}</td>
-                                  <td data-label="Queued">{row.queued.toLocaleString()}</td>
-                                  <td data-label="Suppressed">{row.suppressed.toLocaleString()}</td>
+                                  <td data-label="Events">{safeCount(row.events)}</td>
+                                  <td data-label="Queued">{safeCount(row.queued)}</td>
+                                  <td data-label="Suppressed">{safeCount(row.suppressed)}</td>
                                 </tr>
                               ))}
                             </tbody>

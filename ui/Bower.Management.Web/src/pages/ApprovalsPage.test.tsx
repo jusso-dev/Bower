@@ -262,9 +262,11 @@ describe("ApprovalsPage", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "Reject" })[0]!);
     expect(reasonInput.getAttribute("aria-invalid")).toBe("true");
+    expect(reasonInput.getAttribute("aria-describedby")).toContain("approvals-error");
 
     fireEvent.change(reasonInput, { target: { value: "Unknown server hostname" } });
     expect(reasonInput.getAttribute("aria-invalid")).toBeNull();
+    expect(reasonInput.getAttribute("aria-describedby")).not.toContain("approvals-error");
 
     fireEvent.click(screen.getAllByRole("button", { name: "Reject" })[0]!);
     await waitFor(() => {

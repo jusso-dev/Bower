@@ -134,7 +134,7 @@ export function ApprovalsPage() {
         </div>
       )}
       {statusMessage && <div className="alert" role="status">{statusMessage}</div>}
-      {actionError && <div className="alert alert--danger" role="alert">{actionError}</div>}
+      {actionError && <div id="approvals-error" className="alert alert--danger" role="alert">{actionError}</div>}
       <ResourceState loading={pending.loading} error={pending.error} data={pending.data} onRetry={() => void pending.reload()}>
         {(collectors) =>
           collectors.length ? (
@@ -174,7 +174,11 @@ export function ApprovalsPage() {
                       maxLength={500}
                       disabled={busyAction?.id === collector.id}
                       aria-invalid={invalidCollectorId === collector.id ? true : undefined}
-                      aria-describedby={`reason-help-${collector.id}`}
+                      aria-describedby={
+                        invalidCollectorId === collector.id && actionError
+                          ? `reason-help-${collector.id} approvals-error`
+                          : `reason-help-${collector.id}`
+                      }
                       placeholder="Example: matched approved server inventory request BWR-142"
                       required
                       onChange={() => {

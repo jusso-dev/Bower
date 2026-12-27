@@ -418,7 +418,12 @@ export function CustomLogWorkbench() {
                 disabled={busy !== null}
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? "custom-log-error" : undefined}
-                onChange={(event) => setConfiguration(event.target.value)}
+                onChange={(event) => {
+                  setConfiguration(event.target.value);
+                  if (error) {
+                    setError(null);
+                  }
+                }}
                 spellCheck={false}
               />
               <div className="button-row">

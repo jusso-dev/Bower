@@ -287,6 +287,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                                 <select
                                   id={`mute-duration-${item.id}`}
                                   value={muteDuration}
+                                  disabled={muteBusy}
                                   onChange={(event) => setMuteDuration(Number(event.target.value))}
                                 >
                                   <option value={60}>1 hour</option>
@@ -301,6 +302,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                                   maxLength={500}
                                   required
                                   autoFocus
+                                  disabled={muteBusy}
                                   value={muteReason}
                                   aria-invalid={muteError ? true : undefined}
                                   aria-describedby={muteError ? "alert-mute-error" : undefined}
