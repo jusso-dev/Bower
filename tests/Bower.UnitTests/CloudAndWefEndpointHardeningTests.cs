@@ -8,6 +8,7 @@ using Bower.Output.S3;
 using Bower.Source.Aws;
 using Bower.Source.File;
 using Bower.Source.Gcp;
+using Bower.Source.MicrosoftCloud;
 using Bower.Source.WindowsEventLog;
 
 namespace Bower.UnitTests;
@@ -614,5 +615,171 @@ public sealed class CloudAndWefEndpointHardeningTests
             ActiveDirectory = Path.Combine(temp.Path, "active"),
             ReadyDirectory = Path.Combine(temp.Path, "ready")
         }));
+    }
+
+    [Fact]
+    public async Task MicrosoftCloudFileTailAndWef_HardenTokensStrictUtf8CursorsSurrogatesCommentsAndDuplicateSoapHeaders()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using TemporaryDirectory temp = new();
+
+        // 1. MicrosoftCloudHttp rejects non-ASCII and >16 KiB bearer tokens, and guards NaN jitter in Backoff.
+        MicrosoftCloudInputOptions msInput = new(
+            "intune-audit",
+            MicrosoftCloudKinds.IntuneAudit,
+            "11111111-2222-3333-4444-555555555555",
+            new MicrosoftCloudRoute("microsoft-intune", 0));
+        foreach (string badToken in new[] { "tok\u00E9n", new string('t', 16_385) })
+        {
+            using HttpClient httpClient = new(new RejectingHandler());
+            MicrosoftCloudHttp msHttp = new(httpClient, new FixedTokenProvider(badToken), new FakeClock(TestEvents.Now), () => double.NaN);
+            MicrosoftCloudException tokenError = await Assert.ThrowsAsync<MicrosoftCloudException>(() =>
+                msHttp.SendAsync(HttpMethod.Get, new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"), msInput, "https://graph.microsoft.com/.default", "graph.microsoft.com", cancellation));
+            Assert.Equal(MicrosoftCloudFailures.Unauthorised, tokenError.Code);
+            Assert.Equal(msHttp.BaseDelay, msHttp.Backoff(1));
+        }
+
+        // 2. MicrosoftCloudSourceConfigurationLoader & MicrosoftCloudCursor: strict UTF-8, surrogates, pack/cert bounds, duplicate keys.
+        string badUtf8File = Path.Combine(temp.Path, "bad-utf8.json");
+        File.WriteAllBytes(badUtf8File, [0xFF, 0xFE, 0xFD]);
+        Assert.Throws<InvalidDataException>(() => MicrosoftCloudSourceConfigurationLoader.LoadFile(badUtf8File));
+        Assert.Throws<InvalidDataException>(() => MicrosoftCloudSourceConfigurationLoader.Parse("{\"apiVersion\":\"\uD800\"}"));
+        string longPackMsConfig = $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "MicrosoftCloudSource",
+              "inputs": [
+                {
+                  "id": "intune-1",
+                  "sourceKind": "intune-audit",
+                  "tenantId": "11111111-2222-3333-4444-555555555555",
+                  "route": { "pack": "{{new string('p', 65)}}", "parser": 0 }
+                }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => MicrosoftCloudSourceConfigurationLoader.Parse(longPackMsConfig));
+        Assert.Null(MicrosoftCloudCursor.Deserialize(
+            """{"schemaVersion":1,"schemaVersion":1,"sourceKind":"intune-audit"}""",
+            MicrosoftCloudKinds.IntuneAudit));
+        Assert.Null(MicrosoftCloudCursor.Deserialize(
+            """{"schemaVersion":"1","sourceKind":"intune-audit"}""",
+            MicrosoftCloudKinds.IntuneAudit));
+        Assert.Null(MicrosoftCloudCursor.Deserialize(
+            "{\"schemaVersion\":1,\"sourceKind\":\"\uD800\"}",
+            MicrosoftCloudKinds.IntuneAudit));
+        Assert.Null(MicrosoftCloudCursor.Deserialize(
+            """{"schemaVersion":1,"sourceKind":"intune-audit","windowStart":"2026-10-01T00:00:00Z","windowEnd":"2026-10-01T01:00:00Z","page":"https://graph.microsoft.com/next\u0007"}""",
+            MicrosoftCloudKinds.IntuneAudit));
+
+        // 3. FileTailSourceConfigurationLoader & FileTailCursor: strict UTF-8, surrogates, pack cap, BOM & duplicate keys.
+        Assert.Throws<InvalidDataException>(() => FileTailSourceConfigurationLoader.LoadFile(badUtf8File));
+        Assert.Throws<InvalidDataException>(() => FileTailSourceConfigurationLoader.Parse("{\"apiVersion\":\"\uD800\"}"));
+        string root = Path.GetFullPath(temp.Path);
+        string longPackFileConfig = $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "FileTailSource",
+              "allowedRoots": [{{System.Text.Json.JsonSerializer.Serialize(root)}}],
+              "inputs": [
+                {
+                  "id": "auth",
+                  "path": {{System.Text.Json.JsonSerializer.Serialize(Path.Combine(root, "auth.log"))}},
+                  "route": { "pack": "{{new string('p', 65)}}", "parser": 0 }
+                }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => FileTailSourceConfigurationLoader.Parse(longPackFileConfig));
+
+        FileTailCursor validFileCursor = new(FileTailCursor.CurrentSchemaVersion, string.Empty, 0);
+        Assert.NotNull(FileTailCursor.Deserialize("\uFEFF" + validFileCursor.Serialize()));
+        Assert.Null(FileTailCursor.Deserialize("""{"schemaVersion":2,"schemaVersion":2,"fingerprint":"","offset":0}"""));
+        Assert.Null(FileTailCursor.Deserialize("""{"schemaVersion":"2","fingerprint":"","offset":0}"""));
+        Assert.Null(FileTailCursor.Deserialize("{\"schemaVersion\":2,\"fingerprint\":\"\uD800\",\"offset\":0}"));
+        Assert.True(FileTailCursor.IsOtherSchema("\uFEFF{\"schemaVersion\":1}"));
+        Assert.False(FileTailCursor.IsOtherSchema("""{"schemaVersion":1,"schemaVersion":1}"""));
+        Assert.False(FileTailCursor.IsOtherSchema("{\"schemaVersion\":1,\"x\":\"\uD800\"}"));
+
+        // 4. WindowsEventLog config, bookmarks, WEC subscription comment sanitisation, and WEF duplicate SOAP headers.
+        Assert.Throws<InvalidDataException>(() => WindowsEventLogSourceConfigurationLoader.LoadFile(badUtf8File));
+        Assert.Throws<InvalidDataException>(() => WindowsEventLogSourceConfigurationLoader.Parse("{\"apiVersion\":\"\uD800\"}"));
+        string longPackWelConfig = $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "WindowsEventLogSource",
+              "subscriptions": [
+                { "id": "sec-1", "channel": "Security", "eventIds": [4625], "pack": "{{new string('p', 65)}}", "parser": 0 }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => WindowsEventLogSourceConfigurationLoader.Parse(longPackWelConfig));
+        Assert.Throws<InvalidDataException>(() => WindowsEventBookmark.Deserialize("{\"schemaVersion\":2,\"channel\":\"\uD800\",\"recordId\":1}", "Security"));
+
+        string bomNativeBookmark = "\uFEFF" + WindowsNativeBookmark.Create("Security", 42);
+        Assert.Equal(42L, WindowsNativeBookmark.Position(bomNativeBookmark, "Security"));
+        string deepNativeBookmark = "<BookmarkList>"
+            + string.Concat(Enumerable.Repeat("<a>", 20))
+            + string.Concat(Enumerable.Repeat("</a>", 20))
+            + "</BookmarkList>";
+        Assert.Throws<System.Xml.XmlException>(() => WindowsNativeBookmark.Position(deepNativeBookmark, "Security"));
+
+        WindowsEventSubscriptionOptions doubleHyphenSub = new("win--sec", "Security", [4625], "windows--pack", 0);
+        string wecXml = WecSubscription.Generate(doubleHyphenSub, new WecSubscriptionOptions());
+        Assert.NotNull(XDocument.Parse(wecXml).Root);
+
+        // Duplicate SOAP MachineID or Bookmark headers fail closed instead of picking the first silently.
+        const string dupMachineSoap = """
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+                        xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+                        xmlns:e="http://schemas.xmlsoap.org/ws/2004/08/eventing"
+                        xmlns:m="http://schemas.microsoft.com/wbem/wsman/1/machineid">
+              <s:Header>
+                <a:Action>http://schemas.dmtf.org/wbem/wsman/1/wsman/Heartbeat</a:Action>
+                <e:Identifier>bower-security-logon</e:Identifier>
+                <m:MachineID>dc01.corp.local</m:MachineID>
+                <m:MachineID>spoofed.corp.local</m:MachineID>
+              </s:Header>
+              <s:Body />
+            </s:Envelope>
+            """;
+        Assert.Equal(
+            WefSoapFailures.SoapInvalid,
+            Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(dupMachineSoap)).Code);
+
+        const string dupBookmarkChildrenSoap = """
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+                        xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+                        xmlns:w="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd"
+                        xmlns:e="http://schemas.xmlsoap.org/ws/2004/08/eventing">
+              <s:Header>
+                <a:Action>http://schemas.dmtf.org/wbem/wsman/1/wsman/Heartbeat</a:Action>
+                <e:Identifier>bower-security-logon</e:Identifier>
+                <w:Bookmark>
+                  <BookmarkList><Bookmark Channel="Security" RecordId="1" IsCurrent="true"/></BookmarkList>
+                  <BookmarkList><Bookmark Channel="Security" RecordId="2" IsCurrent="true"/></BookmarkList>
+                </w:Bookmark>
+              </s:Header>
+              <s:Body />
+            </s:Envelope>
+            """;
+        Assert.Equal(
+            WefSoapFailures.BookmarkInvalid,
+            Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(dupBookmarkChildrenSoap)).Code);
+    }
+
+    private sealed class FixedTokenProvider(string token) : IMicrosoftCloudTokenProvider
+    {
+        public ValueTask<string> GetTokenAsync(
+            MicrosoftCloudInputOptions input,
+            string scope,
+            bool forceRefresh,
+            CancellationToken cancellationToken) => ValueTask.FromResult(token);
+    }
+
+    private sealed class RejectingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("HTTP send should not be invoked for rejected tokens.");
     }
 }

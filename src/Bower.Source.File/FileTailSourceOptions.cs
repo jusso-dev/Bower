@@ -1,5 +1,7 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Bower.Abstractions;
 
 namespace Bower.Source.File;
 
@@ -76,38 +78,40 @@ public static class FileTailSourceConfigurationLoader
     public const int MaximumRotationDrainMaxPolls = 3_600;
     private const int MaximumBytes = 262_144;
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     public static FileTailSourceConfiguration LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        FileInfo info = new(path);
-        if (!info.Exists)
+        byte[]? bytes;
+        try
         {
-            throw new FileNotFoundException("File tail source configuration file does not exist.", path);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new FileNotFoundException("File tail source configuration file does not exist.", path, exception);
+        }
+
+        if (bytes is null)
+        {
+            throw new InvalidDataException("File tail source configuration file exceeds 256 KiB.");
+        }
+
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
         }
 
         string json;
-        using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        try
         {
-            byte[] buffer = new byte[MaximumBytes + 1];
-            int total = 0;
-            while (total < buffer.Length)
-            {
-                int read = stream.Read(buffer, total, buffer.Length - total);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                total += read;
-            }
-
-            if (total > MaximumBytes)
-            {
-                throw new InvalidDataException("File tail source configuration file exceeds 256 KiB.");
-            }
-
-            int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
-            json = System.Text.Encoding.UTF8.GetString(buffer, offset, total - offset);
+            json = StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("File tail source configuration file must be valid UTF-8.", exception);
         }
 
         FileTailSourceConfiguration configuration = Parse(json);
@@ -133,7 +137,7 @@ public static class FileTailSourceConfigurationLoader
         {
             configuration = JsonSerializer.Deserialize(json, FileTailJsonContext.Default.FileTailSourceConfiguration);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidDataException($"File tail source configuration is invalid: {exception.Message}", exception);
         }
@@ -315,7 +319,7 @@ public static class FileTailSourceConfigurationLoader
             throw Invalid(id, "path is not below an allowed root.");
         }
 
-        if (input.Route is null || string.IsNullOrWhiteSpace(input.Route.Pack) || input.Route.Pack.Any(char.IsControl) || input.Route.Parser < 0)
+        if (input.Route is null || string.IsNullOrWhiteSpace(input.Route.Pack) || input.Route.Pack.Length > 64 || input.Route.Pack.Any(char.IsControl) || input.Route.Parser < 0)
         {
             throw Invalid(id, "route needs a pack and a parser index of 0 or more.");
         }

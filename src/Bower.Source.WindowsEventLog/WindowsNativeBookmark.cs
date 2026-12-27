@@ -19,14 +19,20 @@ public static class WindowsNativeBookmark
 
     public static long Position(string xml, string channel)
     {
-        using StringReader text = new(xml);
-        using XmlReader reader = XmlReader.Create(text, new XmlReaderSettings
+        ArgumentNullException.ThrowIfNull(xml);
+        if (xml.StartsWith('\uFEFF'))
+        {
+            xml = xml[1..];
+        }
+
+        XmlReaderSettings settings = new()
         {
             DtdProcessing = DtdProcessing.Prohibit,
             XmlResolver = null,
-            MaxCharactersInDocument = 4096
-        });
-        XElement root = XElement.Load(reader);
+            MaxCharactersInDocument = 4096,
+            MaxCharactersFromEntities = 0
+        };
+        XElement root = WindowsEventXml.LoadBoundedDocument(xml, settings, maxDepth: 16).Root!;
         XElement[] entries = root.Name == "BookmarkList" ? root.Elements("Bookmark").Take(2).ToArray() : [];
         XElement? bookmark = entries.Length == 1 ? entries[0] : null;
         if (bookmark is null || !string.Equals((string?)bookmark.Attribute("Channel"), channel, StringComparison.OrdinalIgnoreCase)

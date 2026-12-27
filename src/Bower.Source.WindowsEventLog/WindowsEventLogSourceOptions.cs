@@ -57,22 +57,21 @@ public static class WindowsEventLogSourceConfigurationLoader
     public const int MaximumProviders = 4;
     private const int MaximumBytes = 262_144;
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     public static WindowsEventLogSourceConfiguration LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        FileInfo info = new(path);
-        if (!info.Exists)
+        byte[]? bytes;
+        try
         {
-            throw new FileNotFoundException("Windows Event Log source configuration file does not exist.", path);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new FileNotFoundException("Windows Event Log source configuration file does not exist.", path, exception);
         }
 
-        if (info.Length > MaximumBytes)
-        {
-            throw new InvalidDataException("Windows Event Log source configuration file exceeds 256 KiB.");
-        }
-
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        byte[]? bytes = HttpGuardHelpers.ReadBoundedAsync(stream, MaximumBytes, CancellationToken.None).GetAwaiter().GetResult();
         if (bytes is null)
         {
             throw new InvalidDataException("Windows Event Log source configuration file exceeds 256 KiB.");
@@ -84,7 +83,17 @@ public static class WindowsEventLogSourceConfigurationLoader
             span = span[3..];
         }
 
-        return Parse(Encoding.UTF8.GetString(span));
+        string json;
+        try
+        {
+            json = StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("Windows Event Log source configuration file must be valid UTF-8.", exception);
+        }
+
+        return Parse(json);
     }
 
     public static WindowsEventLogSourceConfiguration Parse(string json)
@@ -105,7 +114,7 @@ public static class WindowsEventLogSourceConfigurationLoader
         {
             configuration = JsonSerializer.Deserialize(json, WindowsEventLogJsonContext.Default.WindowsEventLogSourceConfiguration);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidDataException($"Windows Event Log source configuration is invalid: {exception.Message}", exception);
         }
@@ -183,7 +192,7 @@ public static class WindowsEventLogSourceConfigurationLoader
             throw Invalid(id, $"providers must list 1–{MaximumProviders} distinct names of letters, digits, spaces or - _ . $ characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(subscription.Pack) || subscription.Pack.Any(char.IsControl) || subscription.Parser < 0)
+        if (string.IsNullOrWhiteSpace(subscription.Pack) || subscription.Pack.Length > 64 || subscription.Pack.Any(char.IsControl) || subscription.Parser < 0)
         {
             throw Invalid(id, "pack and a parser index of 0 or more are required.");
         }

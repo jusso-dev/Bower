@@ -29,7 +29,7 @@ public sealed record WindowsEventBookmark(int SchemaVersion, string Channel, lon
         {
             bookmark = JsonSerializer.Deserialize(value, WindowsEventLogJsonContext.Default.WindowsEventBookmark);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidDataException("Windows Event Log bookmark is invalid.", exception);
         }

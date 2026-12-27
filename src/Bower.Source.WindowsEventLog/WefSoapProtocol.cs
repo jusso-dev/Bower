@@ -172,14 +172,14 @@ public static class WefSoapEnvelopeParser
             throw new WefSoapException(WefSoapFailures.SoapInvalid);
         }
 
-        XElement? header = root.Element(soap + "Header");
-        XElement? body = root.Element(soap + "Body");
+        XElement? header = SingleOptional(root, WefSoapFailures.SoapInvalid, soap + "Header");
+        XElement? body = SingleOptional(root, WefSoapFailures.SoapInvalid, soap + "Body");
         if (header is null || body is null)
         {
             throw new WefSoapException(WefSoapFailures.SoapInvalid);
         }
 
-        string? actionText = TrimOrNull(header.Element(wsa + "Action")?.Value);
+        string? actionText = TrimOrNull(SingleOptional(header, WefSoapFailures.SoapInvalid, wsa + "Action")?.Value);
         WefSoapAction action = actionText switch
         {
             ActionEvents => WefSoapAction.Events,
@@ -190,14 +190,14 @@ public static class WefSoapEnvelopeParser
             _ => throw new WefSoapException(WefSoapFailures.ActionUnsupported)
         };
 
-        string? messageId = BoundedHeader(header.Element(wsa + "MessageID")?.Value, WefSoapLimits.MaximumMessageIdLength);
+        string? messageId = BoundedHeader(
+            SingleOptional(header, WefSoapFailures.SoapInvalid, wsa + "MessageID")?.Value,
+            WefSoapLimits.MaximumMessageIdLength);
         string? machineId = BoundedHeader(
-            header.Element(machineNs + "MachineID")?.Value,
+            SingleOptional(header, WefSoapFailures.SoapInvalid, machineNs + "MachineID")?.Value,
             WefSoapLimits.MaximumMachineNameLength);
         string? subscriptionId = BoundedHeader(
-            header.Element(wse + "Identifier")?.Value
-                ?? header.Element(wsman + "Identifier")?.Value
-                ?? header.Element(msWsman + "SubscriptionId")?.Value,
+            SingleOptional(header, WefSoapFailures.SoapInvalid, wse + "Identifier", wsman + "Identifier", msWsman + "SubscriptionId")?.Value,
             WefSoapLimits.MaximumSubscriptionIdLength);
 
         if (subscriptionId is not null && !WecRuntimeStatusParser.IsValidSubscriptionName(subscriptionId))
@@ -205,7 +205,7 @@ public static class WefSoapEnvelopeParser
             throw new WefSoapException(WefSoapFailures.SubscriptionInvalid);
         }
 
-        string? bookmarkXml = ExtractBookmark(header.Element(wsman + "Bookmark") ?? header.Element(msWsman + "Bookmark"));
+        string? bookmarkXml = ExtractBookmark(SingleOptional(header, WefSoapFailures.BookmarkInvalid, wsman + "Bookmark", msWsman + "Bookmark"));
 
         List<string> rawEvents = [];
         if (action == WefSoapAction.Events)
@@ -327,9 +327,16 @@ public static class WefSoapEnvelopeParser
             return null;
         }
 
-        XElement? list = bookmarkElement.Elements().FirstOrDefault(
-            element => string.Equals(element.Name.LocalName, "BookmarkList", StringComparison.Ordinal));
-        if (bookmarkElement.HasElements && list is null)
+        XElement[] children = [.. bookmarkElement.Elements()];
+        if (children.Length > 1)
+        {
+            throw new WefSoapException(WefSoapFailures.BookmarkInvalid);
+        }
+
+        XElement? list = children.Length == 1 && string.Equals(children[0].Name.LocalName, "BookmarkList", StringComparison.Ordinal)
+            ? children[0]
+            : null;
+        if (children.Length > 0 && list is null)
         {
             throw new WefSoapException(WefSoapFailures.BookmarkInvalid);
         }
@@ -374,6 +381,25 @@ public static class WefSoapEnvelopeParser
         }
 
         return xml;
+    }
+
+    private static XElement? SingleOptional(XElement parent, string duplicateFailureCode, params XName[] names)
+    {
+        XElement? found = null;
+        foreach (XElement child in parent.Elements())
+        {
+            if (Array.IndexOf(names, child.Name) >= 0)
+            {
+                if (found is not null)
+                {
+                    throw new WefSoapException(duplicateFailureCode);
+                }
+
+                found = child;
+            }
+        }
+
+        return found;
     }
 
     private static string? TrimOrNull(string? value) =>

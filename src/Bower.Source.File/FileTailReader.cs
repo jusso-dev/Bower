@@ -60,6 +60,15 @@ public sealed record FileTailCursor(
             return null;
         }
 
+        if (value[0] == '\uFEFF')
+        {
+            value = value[1..];
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+        }
+
         try
         {
             FileTailCursor? cursor = JsonSerializer.Deserialize(value, FileTailCursorJsonContext.Default.FileTailCursor);
@@ -67,7 +76,7 @@ public sealed record FileTailCursor(
                 ? cursor
                 : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }
@@ -84,16 +93,25 @@ public sealed record FileTailCursor(
             return false;
         }
 
+        if (value[0] == '\uFEFF')
+        {
+            value = value[1..];
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+        }
+
         try
         {
-            using JsonDocument document = JsonDocument.Parse(value, new JsonDocumentOptions { MaxDepth = 8 });
+            using JsonDocument document = JsonDocument.Parse(value, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 8 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("schemaVersion", out JsonElement version)
                 && version.ValueKind == JsonValueKind.Number
                 && version.TryGetInt32(out int number)
                 && number != CurrentSchemaVersion;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return false;
         }
@@ -127,7 +145,10 @@ public sealed record FileTailCursor(
 }
 
 /// <summary>Cursor JSON: camelCase, otherwise default options (source generated).</summary>
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    NumberHandling = JsonNumberHandling.Strict,
+    AllowDuplicateProperties = false)]
 [JsonSerializable(typeof(FileTailCursor))]
 internal sealed partial class FileTailCursorJsonContext : JsonSerializerContext;
 

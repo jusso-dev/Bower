@@ -127,21 +127,39 @@ public static class MicrosoftCloudSourceConfigurationLoader
         ["unknown", "noncompliant", "conflict", "error", "inGracePeriod", "configManager"],
         StringComparer.Ordinal);
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     public static MicrosoftCloudSourceConfiguration LoadFile(string path)
     {
-        string? json;
+        byte[]? bytes;
         try
         {
-            json = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumBytes);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             throw new FileNotFoundException("Microsoft cloud source configuration file does not exist.", path, exception);
         }
 
-        if (json is null)
+        if (bytes is null)
         {
             throw new InvalidDataException("Microsoft cloud source configuration file exceeds 256 KiB.");
+        }
+
+        ReadOnlySpan<byte> span = bytes;
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+        {
+            span = span[3..];
+        }
+
+        string json;
+        try
+        {
+            json = StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("Microsoft cloud source configuration file must be valid UTF-8.", exception);
         }
 
         return Parse(json);
@@ -165,7 +183,7 @@ public static class MicrosoftCloudSourceConfigurationLoader
         {
             configuration = JsonSerializer.Deserialize(json, MicrosoftCloudJsonContext.Default.MicrosoftCloudSourceConfiguration);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidDataException($"Microsoft cloud source configuration is invalid: {exception.Message}", exception);
         }
@@ -221,7 +239,7 @@ public static class MicrosoftCloudSourceConfigurationLoader
             throw Invalid(id, "tenantId must be a lowercase GUID.");
         }
 
-        if (input.Route is null || string.IsNullOrWhiteSpace(input.Route.Pack) || input.Route.Pack.Any(char.IsControl) || input.Route.Parser < 0)
+        if (input.Route is null || string.IsNullOrWhiteSpace(input.Route.Pack) || input.Route.Pack.Length > 64 || input.Route.Pack.Any(char.IsControl) || input.Route.Parser < 0)
         {
             throw Invalid(id, "route needs a pack and a parser index of 0 or more.");
         }
@@ -234,6 +252,7 @@ public static class MicrosoftCloudSourceConfigurationLoader
             }
 
             if (string.IsNullOrWhiteSpace(credential.CertificatePath)
+                || credential.CertificatePath.Length > 1_024
                 || credential.CertificatePath.Any(char.IsControl)
                 || !Path.IsPathFullyQualified(credential.CertificatePath))
             {

@@ -145,7 +145,9 @@ public sealed class MicrosoftCloudHttp(
                 token = await tokens.GetTokenAsync(input, scope, forceRefresh, cancellationToken);
                 // Refresh exactly once after a 401, never on the retries that follow it.
                 forceRefresh = false;
-                if (string.IsNullOrWhiteSpace(token) || token.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
+                if (string.IsNullOrWhiteSpace(token)
+                    || token.Length > 16_384
+                    || token.Any(static ch => ch < 0x21 || ch > 0x7E))
                 {
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, innerException: null);
                 }
@@ -334,7 +336,9 @@ public sealed class MicrosoftCloudHttp(
     internal TimeSpan Backoff(int attempt)
     {
         double ceiling = Math.Min(MaximumDelay.Ticks, BaseDelay.Ticks * Math.Pow(2, Math.Min(attempt - 1, 16)));
-        return TimeSpan.FromTicks((long)(ceiling * Math.Clamp(jitter(), 0, 1)));
+        double sample = jitter();
+        double factor = double.IsFinite(sample) ? Math.Clamp(sample, 0, 1) : 1.0;
+        return TimeSpan.FromTicks((long)(ceiling * factor));
     }
 
     private Task WaitAsync(TimeSpan wait, CancellationToken cancellationToken) =>
