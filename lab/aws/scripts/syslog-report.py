@@ -28,7 +28,9 @@ def summarise(path):
             continue
         phase = key.split("-", 1)[1] if "-" in key else ""
         for listener, value in sorted(measurement["listeners"].items()):
-            missing = value["missing"]
+            expected = value.get("expected")
+            accepted = value.get("accepted")
+            missing = value.get("missing")
             malformed = value.get("malformedKeys", 0)
             duplicates = None
             syslog = measurement.get("syslog") or {}
@@ -36,10 +38,12 @@ def summarise(path):
                 duplicates = syslog[listener].get("duplicates")
             rows.append({"scenario": path.stem, "phase": phase, "collector": key.split("-")[0],
                          "listener": listener, "transport": LISTENERS.get(listener, listener),
-                         "expected": value["expected"], "accepted": value["accepted"], "missing": missing,
+                         "expected": expected, "accepted": accepted, "missing": missing,
                          "malformedKeys": malformed, "duplicatesSinceStart": duplicates,
-                         "missingSample": value["missingSample"][:5], "invalid": invalid,
+                         "missingSample": (value.get("missingSample") or [])[:5], "invalid": invalid,
                          "passed": (not invalid
+                                    and _exact_int(expected) and expected >= 0
+                                    and _exact_int(accepted) and accepted >= 0
                                     and _exact_int(missing) and missing == 0
                                     and _exact_int(malformed) and malformed == 0)})
     return rows
@@ -54,9 +58,19 @@ def main():
     rows = [row for name in args.scenario for row in summarise(args.evidence / (name + ".json"))]
     print("| Scenario | Phase | Listener | Expected | Accepted | Lost | Result |")
     print("|---|---|---|---:|---:|---:|---|")
+    def fmt(val):
+        return f"{val:,}" if _exact_int(val) else str(val)
+
     for row in rows:
-        print("| `{scenario}` | {phase} | `{listener}` ({transport}) | {expected:,} | {accepted:,} | {missing:,} | {result} |".format(
-            result="invalid (harness)" if row["invalid"] else "pass" if row["passed"] else "**fail**", **row))
+        print("| `{scenario}` | {phase} | `{listener}` ({transport}) | {expected} | {accepted} | {missing} | {result} |".format(
+            scenario=row["scenario"],
+            phase=row["phase"],
+            listener=row["listener"],
+            transport=row["transport"],
+            expected=fmt(row["expected"]),
+            accepted=fmt(row["accepted"]),
+            missing=fmt(row["missing"]),
+            result="invalid (harness)" if row["invalid"] else "pass" if row["passed"] else "**fail**"))
     if args.json:
         args.json.write_text(json.dumps({"rows": rows, "passed": bool(rows) and all(r["passed"] for r in rows)}, indent=1) + "\n",
                              encoding="utf-8")

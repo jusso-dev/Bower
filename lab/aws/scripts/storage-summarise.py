@@ -35,6 +35,10 @@ def seconds(start, end):
     return None if start is None or end is None else round((when(end) - when(start)).total_seconds(), 1)
 
 
+def _exact_non_negative_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def summarise(run):
     events, samples = run["events"], run["samples"]
     at = {event["event"]: event["at"] for event in events}
@@ -44,19 +48,23 @@ def summarise(run):
         if isinstance(row.get(key), (int, float)) and not isinstance(row.get(key), bool) and math.isfinite(row[key])
     ]
     refusal_key = "listenerRetries" if any("listenerRetries" in row for row in samples) else "sourceRetries"
-    baseline = samples[0].get(refusal_key) or 0 if samples else 0
+    raw_baseline = samples[0].get(refusal_key) if samples else None
+    baseline = raw_baseline if _exact_non_negative_int(raw_baseline) else 0
+    raw_final_refusals = samples[-1].get(refusal_key) if samples else None
+    final_refusals = raw_final_refusals if _exact_non_negative_int(raw_final_refusals) else None
     blocked, restored = at.get("destination-blocked"), at.get("destination-restored") or at.get("destination-restored-while-full")
     lag = [row["forwardedRecords"] - row["bookmarkRecordId"] for row in samples
            if isinstance(row.get("forwardedRecords"), int) and not isinstance(row.get("forwardedRecords"), bool)
            and isinstance(row.get("bookmarkRecordId"), int) and not isinstance(row.get("bookmarkRecordId"), bool)]
+    refusal_at = first(lambda row: _exact_non_negative_int(row.get(refusal_key)) and row[refusal_key] > baseline)
     summary = {
         "startedAt": events[0]["at"] if events else None, "endedAt": samples[-1]["at"] if samples else None,
         "events": [{key: value for key, value in event.items() if key != "kind"} for event in events],
         "samples": len(samples),
-        "firstRefusalAt": first(lambda row: (row.get(refusal_key) or 0) > baseline),
+        "firstRefusalAt": refusal_at,
         "firstWarningAt": first(lambda row: row.get("storageState") in ("warning", "critical")),
         "firstCriticalAt": first(lambda row: row.get("storageState") == "critical"),
-        "secondsBlockedToRefusal": seconds(blocked, first(lambda row: (row.get(refusal_key) or 0) > baseline)),
+        "secondsBlockedToRefusal": seconds(blocked, refusal_at),
         "maximumPageUtilisation": max(numbers("pageUtilisation"), default=None),
         "maximumUndeliveredBytes": max(numbers("undeliveredBytes"), default=None),
         "maximumQueueFileBytes": max(numbers("queueFileBytes"), default=None),
@@ -64,8 +72,8 @@ def summarise(run):
         "maximumOldestPendingAge": max(numbers("oldestPendingAge"), default=None),
         "maximumSenderQueue": max(numbers("senderQueue"), default=None),
         "maximumForwardedLag": max(lag, default=None),
-        "refusals": (samples[-1].get(refusal_key) or 0) - baseline if samples else None,
-        "drained": at.get("drained") is not None and any(e["event"] == "drained" and e.get("met") for e in events),
+        "refusals": (final_refusals - baseline) if final_refusals is not None else None,
+        "drained": at.get("drained") is not None and any(e["event"] == "drained" and e.get("met") is True for e in events),
         "secondsRestoredToDrained": seconds(restored, at.get("drained")),
         "statusUnavailableSamples": sum(1 for row in samples if row.get("statusError")),
         "final": samples[-1] if samples else None,
@@ -82,7 +90,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     result = [summarise(run) for run in runs(args.journal)]
-    args.output.write_text(json.dumps({"journal": args.journal.name, "runs": result}, indent=1) + "\n")
+    args.output.write_text(json.dumps({"journal": args.journal.name, "runs": result}, indent=1) + "\n", encoding="utf-8")
     for index, run in enumerate(result):
         print(index, run["startedAt"], run["secondsBlockedToRefusal"], run["refusals"], run["drained"],
               run["secondsRestoredToDrained"], run["maximumPageUtilisation"], run["maximumQueueFileBytes"])

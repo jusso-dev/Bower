@@ -82,4 +82,49 @@ class ReportTests(unittest.TestCase):
         self.assertIsNone(collector_res['peakOneMinuteLoad'])
         self.assertIsNone(collector_res['minimumDiskAvailableBytes'])
 
+    def test_boolean_zero_counts_empty_receipts_and_non_finite_json_fail_closed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);state,manifest,thresholds=self.fixtures(root)
+            p=root/'verification/final-drained-verification.json'
+            v=json.loads(p.read_text(encoding='utf-8'))
+            v['receipts'][0]['missing']=False
+            v['duplicateOutputEvents']=False
+            v['receipts'][0]['deniedInOutput']=False
+            v['rawSeedHits']={'synthetic':False}
+            p.write_text(json.dumps(v),encoding='utf-8')
+            timed_p=root/'verification/final-verification.json'
+            tv=json.loads(timed_p.read_text(encoding='utf-8'))
+            tv['receipts'][0]['missing']=False
+            timed_p.write_text(json.dumps(tv),encoding='utf-8')
+            result=report.build(root,state,manifest,thresholds)
+        self.assertEqual('failed',result['status'])
+        by_name={c['claim']:c for c in result['claims']}
+        for claim_name in (
+            'Acknowledged/source-event loss after eventual drain',
+            'Duplicate output event IDs',
+            'Denied events in output',
+            'Raw synthetic seed leaks',
+            'Acknowledged events still pending after crash drain deadline',
+        ):
+            self.assertEqual('failed',by_name[claim_name]['status'],claim_name)
+            self.assertIsNone(by_name[claim_name]['measured'],claim_name)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);state,manifest,thresholds=self.fixtures(root)
+            p=root/'verification/final-drained-verification.json'
+            v=json.loads(p.read_text(encoding='utf-8'))
+            v['receipts']=[]
+            p.write_text(json.dumps(v),encoding='utf-8')
+            empty_result=report.build(root,state,manifest,thresholds)
+        self.assertEqual('failed',empty_result['status'])
+        by_name={c['claim']:c for c in empty_result['claims']}
+        self.assertEqual('failed',by_name['Acknowledged/source-event loss after eventual drain']['status'])
+        self.assertEqual('failed',by_name['Denied events in output']['status'])
+
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);state,manifest,thresholds=self.fixtures(root)
+            (root/'verification/baseline-drained-verification.json').write_text('{"outputLatencyP95Seconds": NaN}',encoding='utf-8')
+            with self.assertRaises(ValueError):
+                report.build(root,state,manifest,thresholds)
+
 if __name__=='__main__':unittest.main()

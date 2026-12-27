@@ -14,6 +14,7 @@ import datetime
 import html
 import json
 import pathlib
+import re
 import shlex
 import subprocess
 import sys
@@ -22,7 +23,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from evidence import ADDRESS, DOCUMENTATION, EMAIL, GUID  # noqa: E402
+from evidence import ADDRESS, DOCUMENTATION, EMAIL, GUID, ordered_replacements  # noqa: E402
 from qualify import INTERNAL, Lab, event, now  # noqa: E402
 
 STYLE = """
@@ -51,8 +52,11 @@ class Capture:
         self.lab, self.output, self.chrome = lab, output, chrome
         state = lab.state
         self.names = {state["subscriptionId"]: "<subscription>", state["tenantId"]: "<tenant>", state["egressIp"]: "<test-client-ip>"}
+        self.secrets: list[str] = []
         for key, item in [*state["apps"].items(), *state["partners"].items()]:
             self.names |= {item[field]: f"<{key}>" for field in ("clientId", "principalId", "objectId", "thumbprint") if field in item}
+            if item.get("secret"):
+                self.secrets.append(item["secret"])
         self.workspace = lab.az("resource", "show", "--ids", lab.out["workspaceResourceId"], "--query", "properties.customerId")
         self.names[self.workspace] = "<workspace>"
         self.lines: list[tuple[bool, str]] = []
@@ -73,10 +77,17 @@ class Capture:
 
     def save(self, name: str, title: str) -> None:
         text = [(strong, line) for strong, line in self.lines]
-        for value, placeholder in self.names.items():
-            text = [(strong, line.replace(value, placeholder)) for strong, line in text]
+        for value, placeholder in ordered_replacements(self.names):
+            pattern = re.compile(re.escape(value), flags=re.IGNORECASE)
+            text = [(strong, pattern.sub(placeholder, line)) for strong, line in text]
         plain = "\n".join(line for _, line in text).rstrip() + "\n"
-        leaks = GUID.findall(plain) + EMAIL.findall(plain) + [ip for ip in ADDRESS.findall(plain) if not ip.startswith(DOCUMENTATION)]
+        lowered = plain.lower()
+        leaks = (
+            GUID.findall(plain)
+            + EMAIL.findall(plain)
+            + [ip for ip in ADDRESS.findall(plain) if not ip.startswith(DOCUMENTATION)]
+            + [secret for secret in self.secrets if secret and secret.lower() in lowered]
+        )
         if leaks:
             raise SystemExit(f"{name}: refused, {len(leaks)} identifier(s) survived")
         caption = f"Live Azure CLI output, {self.lab.variant} version, captured {now()[:16].replace('T', ' ')} UTC. Not a portal screenshot. Identifiers replaced."
@@ -148,7 +159,7 @@ def private(shot: Capture) -> None:
 
 def simple(shot: Capture) -> None:
     namespace = shot.lab.out["serviceBusNamespace"].split(".")[0]
-    outage = json.loads((shot.lab.dir / "simple-outage.json").read_text(encoding="utf-8"))
+    outage = json.loads((shot.lab.dir / "simple-outage.json").read_text(encoding="utf-8-sig"))
     start = outage["blockedAtUtc"][:16] + ":00Z"
     end = minute(outage["replays"][-1]["atUtc"], 4)
     resource = shot.lab.az("servicebus", "namespace", "show", "-g", shot.lab.group, "-n", namespace, "--query", "id")

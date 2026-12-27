@@ -138,6 +138,51 @@ class LabScoringHardeningTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qf.read_json(bad)
 
+    def test_storage_summarise_ignores_boolean_refusals_and_non_bool_drained_flag(self):
+        mod = load_module("lab_storage_summarise_bool", "storage-summarise.py")
+        summary = mod.summarise(
+            {
+                "events": [
+                    {"kind": "event", "event": "generating", "at": "2026-11-01T00:00:00Z"},
+                    {"kind": "event", "event": "drained", "at": "2026-11-01T00:05:00Z", "met": "false"},
+                ],
+                "samples": [
+                    {"at": "2026-11-01T00:01:00Z", "listenerRetries": False},
+                    {"at": "2026-11-01T00:02:00Z", "listenerRetries": True},
+                ],
+            }
+        )
+        self.assertIsNone(summary["firstRefusalAt"])
+        self.assertIsNone(summary["refusals"])
+        self.assertFalse(summary["drained"])
+
+    def test_syslog_report_handles_non_integer_expected_or_accepted_without_crashing(self):
+        mod = load_module("lab_syslog_report_non_int", "syslog-report.py")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            payload = {
+                "measurements": {
+                    "c1-steady": {
+                        "listeners": {
+                            "a13": {
+                                "expected": None,
+                                "accepted": True,
+                                "missing": 0,
+                                "malformedKeys": 0,
+                                "missingSample": [],
+                            }
+                        }
+                    }
+                }
+            }
+            (root / "bad.json").write_text(json.dumps(payload), encoding="utf-8")
+            out = root / "out.json"
+            with patch.object(sys, "argv", ["syslog-report.py", str(root), "bad", "--json", str(out)]):
+                mod.main()
+            summary = json.loads(out.read_text(encoding="utf-8"))
+        self.assertFalse(summary["passed"])
+        self.assertFalse(summary["rows"][0]["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()
