@@ -180,6 +180,7 @@ public sealed partial class EvidenceRunner(
     {
         ArgumentNullException.ThrowIfNull(options);
         if (options.CollectorUrl is null
+            || BoundedResponseReader.ContainsControlCharacter(options.CollectorUrl.OriginalString)
             || !options.CollectorUrl.IsAbsoluteUri
             || options.CollectorUrl.Scheme is not ("http" or "https")
             || string.IsNullOrWhiteSpace(options.CollectorUrl.Host)
@@ -207,14 +208,20 @@ public sealed partial class EvidenceRunner(
             throw new ArgumentException("Table must be a Log Analytics table name such as BowerSecurity_CL.");
         }
 
-        if (BoundedResponseReader.ContainsControlCharacter(options.ApplicationName)
+        if (string.IsNullOrWhiteSpace(options.ApplicationName)
+            || string.IsNullOrWhiteSpace(options.Environment)
+            || BoundedResponseReader.ContainsControlCharacter(options.ApplicationName)
+            || BoundedResponseReader.ContainsUnpairedSurrogate(options.ApplicationName)
             || BoundedResponseReader.ContainsControlCharacter(options.Environment)
+            || BoundedResponseReader.ContainsUnpairedSurrogate(options.Environment)
             || (options.WorkspaceId is not null
-                && (options.WorkspaceId.Length == 0 || BoundedResponseReader.ContainsControlOrWhitespaceCharacter(options.WorkspaceId)))
+                && (options.WorkspaceId.Length == 0
+                    || BoundedResponseReader.ContainsControlOrWhitespaceCharacter(options.WorkspaceId)
+                    || BoundedResponseReader.ContainsUnpairedSurrogate(options.WorkspaceId)))
             || (!string.IsNullOrEmpty(options.IngestToken)
                 && (options.IngestToken.Length > 4096 || BoundedResponseReader.ContainsInvalidTokenCharacter(options.IngestToken))))
         {
-            throw new ArgumentException("Evidence options contain invalid whitespace, non-ASCII or control characters.", nameof(options));
+            throw new ArgumentException("Evidence options contain invalid whitespace, non-ASCII, surrogate or control characters.", nameof(options));
         }
 
         if (!string.Equals(options.ProbeProfile ?? ProbeProfiles.Generic, ProbeProfiles.Generic, StringComparison.Ordinal))

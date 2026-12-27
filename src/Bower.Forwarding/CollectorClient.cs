@@ -66,9 +66,9 @@ public sealed class CollectorClient
     public async Task<SendOutcome> SendAsync(string json, string? origin, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(json);
-        if (origin is not null && origin.Any(char.IsControl))
+        if (origin is not null && origin.Any(static ch => ch is < ' ' or > '~'))
         {
-            throw new ArgumentException("Origin header must not contain control characters.", nameof(origin));
+            throw new ArgumentException("Origin header must contain printable ASCII characters only.", nameof(origin));
         }
 
         using HttpRequestMessage request = new(HttpMethod.Post, "v1/events")
@@ -178,7 +178,8 @@ public sealed class CollectorClient
             return null;
         }
 
-        byte[]? body = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, 64 * 1024, token);
+        const int maxReceiptBytes = 64 * 1024;
+        byte[]? body = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(content, maxReceiptBytes + 3, token);
         if (body is null)
         {
             return null;
@@ -187,6 +188,10 @@ public sealed class CollectorClient
         ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
             ? body.AsMemory(3)
             : body;
+        if (payload.Length > maxReceiptBytes)
+        {
+            return null;
+        }
         try
         {
             return JsonDocument.Parse(payload, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
@@ -210,7 +215,7 @@ public sealed class CollectorClient
         try
         {
             string sentJson = json.StartsWith('\uFEFF') ? json[1..] : json;
-            using JsonDocument sent = JsonDocument.Parse(sentJson, new JsonDocumentOptions { MaxDepth = 64 });
+            using JsonDocument sent = JsonDocument.Parse(sentJson, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
             if (receipt is null || Text(sent.RootElement, "eventId") is not { Length: > 0 } id
                 || Text(receipt.RootElement, "eventId") != id) return SendOutcome.InvalidReceipt;
             if (refusal)

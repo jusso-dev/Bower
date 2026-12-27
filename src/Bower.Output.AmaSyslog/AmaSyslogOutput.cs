@@ -181,6 +181,11 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
     /// <summary>Validates and formats one event in a single UTF-8 pass.</summary>
     private (byte[]? Datagram, string? FailureCode) Prepare(QueuedEvent item)
     {
+        if (string.IsNullOrEmpty(item.Payload))
+        {
+            return (null, InvalidPayloadCode);
+        }
+
         byte[] json;
         try
         {
@@ -583,6 +588,15 @@ public sealed record AmaSyslogOutputOptions
         if (Id.Any(char.IsControl))
         {
             throw new ArgumentException("Output id must not contain control characters.", nameof(Id));
+        }
+
+        try
+        {
+            _ = StrictUtf8.GetByteCount(Id);
+        }
+        catch (EncoderFallbackException exception)
+        {
+            throw new ArgumentException("Output id must not contain unpaired UTF-16 surrogates.", nameof(Id), exception);
         }
 
         if (SocketPathProblem(SocketPath) is { } problem)

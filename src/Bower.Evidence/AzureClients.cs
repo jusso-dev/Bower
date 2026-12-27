@@ -52,9 +52,15 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(kql);
-        if (BoundedResponseReader.ContainsControlOrWhitespaceCharacter(workspaceId))
+        if (BoundedResponseReader.ContainsControlOrWhitespaceCharacter(workspaceId)
+            || BoundedResponseReader.ContainsUnpairedSurrogate(workspaceId))
         {
-            throw new ArgumentException("Workspace ID contains invalid whitespace or control characters.", nameof(workspaceId));
+            throw new ArgumentException("Workspace ID contains invalid whitespace, surrogate or control characters.", nameof(workspaceId));
+        }
+
+        if (BoundedResponseReader.ContainsUnpairedSurrogate(kql))
+        {
+            throw new ArgumentException("Query text must not contain unpaired UTF-16 surrogates.", nameof(kql));
         }
 
         if (timespan <= TimeSpan.Zero)
@@ -255,12 +261,13 @@ public sealed class ArmReader(HttpClient http, TokenCredential credential) : IAr
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(apiVersion);
-        if (BoundedResponseReader.ContainsControlOrWhitespaceCharacter(apiVersion))
+        if (BoundedResponseReader.ContainsControlOrWhitespaceCharacter(apiVersion)
+            || BoundedResponseReader.ContainsUnpairedSurrogate(apiVersion))
         {
-            throw new ArgumentException("API version contains invalid whitespace or control characters.", nameof(apiVersion));
+            throw new ArgumentException("API version contains invalid whitespace, surrogate or control characters.", nameof(apiVersion));
         }
 
-        if (!IsSafeResourceId(resourceId))
+        if (!IsSafeResourceId(resourceId) || BoundedResponseReader.ContainsUnpairedSurrogate(resourceId))
         {
             throw new ArgumentException("Resource id must start with /subscriptions/ and contain only path segments.", nameof(resourceId));
         }
@@ -452,7 +459,8 @@ internal static class BoundedResponseReader
 
     public static async Task<string?> ReadStringAsync(HttpContent content, int maxBytes, CancellationToken cancellationToken)
     {
-        if (content.Headers.ContentLength is { } length && length > maxBytes)
+        long wireLimit = (long)maxBytes + 3;
+        if (content.Headers.ContentLength is { } length && length > wireLimit)
         {
             return null;
         }
@@ -465,7 +473,7 @@ internal static class BoundedResponseReader
         while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
         {
             total += read;
-            if (total > maxBytes)
+            if (total > wireLimit)
             {
                 return null;
             }
@@ -477,6 +485,11 @@ internal static class BoundedResponseReader
         if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
         {
             span = span[3..];
+        }
+
+        if (span.Length > maxBytes)
+        {
+            return null;
         }
 
         try

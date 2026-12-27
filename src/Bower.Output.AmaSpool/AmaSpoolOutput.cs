@@ -358,6 +358,20 @@ public sealed record AmaSpoolOptions
             throw new ArgumentException("Spool directories must not contain control characters.");
         }
 
+        try
+        {
+            UTF8Encoding strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            _ = strictUtf8.GetByteCount(Id);
+            _ = strictUtf8.GetByteCount(CollectorId);
+            _ = strictUtf8.GetByteCount(StreamName);
+            _ = strictUtf8.GetByteCount(ActiveDirectory);
+            _ = strictUtf8.GetByteCount(ReadyDirectory);
+        }
+        catch (EncoderFallbackException exception)
+        {
+            throw new ArgumentException("AMA spool options must not contain unpaired UTF-16 surrogates.", exception);
+        }
+
         // "/a/b" and "/a/b/" are the same directory; Windows and default macOS filesystems are case-insensitive.
         StringComparison pathComparison = OperatingSystem.IsLinux()
             ? StringComparison.Ordinal

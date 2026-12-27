@@ -45,6 +45,15 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
             throw new ArgumentException("Collector id must not contain control characters.", nameof(collectorId));
         }
 
+        try
+        {
+            _ = StrictUtf8.GetByteCount(collectorId);
+        }
+        catch (EncoderFallbackException exception)
+        {
+            throw new ArgumentException("Collector id must not contain unpaired UTF-16 surrogates.", nameof(collectorId), exception);
+        }
+
         this.client = client;
         this.collectorId = collectorId;
         time = clock ?? TimeProvider.System;
@@ -72,6 +81,12 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
         int bytes = 0;
         foreach (QueuedEvent item in events)
         {
+            if (string.IsNullOrEmpty(item.Payload))
+            {
+                failures.Add(new DeliveryFailure(item.EventId, "payload-invalid-json", false, null));
+                continue;
+            }
+
             byte[] payload;
             try
             {
@@ -349,6 +364,11 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
             ReadOnlySpan<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
                 ? body.AsSpan(3)
                 : body;
+            if (payload.Length > RelayProtocol.MaximumResponseBytes)
+            {
+                return null;
+            }
+
             RelayBatchResponse? response = JsonSerializer.Deserialize(payload, RelayJsonContext.Default.RelayBatchResponse);
             return response is { SchemaVersion: RelayProtocol.SchemaVersion, Results: not null, Ledger: not null }
                 && RelayProtocol.IsValidIdentifier(response.RelayId)
@@ -364,7 +384,7 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
     }
 
     private static Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken) =>
-        HttpGuardHelpers.ReadBoundedAsync(content, RelayProtocol.MaximumResponseBytes, cancellationToken);
+        HttpGuardHelpers.ReadBoundedAsync(content, RelayProtocol.MaximumResponseBytes + 3, cancellationToken);
 
     private DateTimeOffset? ReadRetryAfter(RetryConditionHeaderValue? header) =>
         HttpGuardHelpers.ReadRetryAfter(header, time.GetUtcNow(), MaximumRetryAfter);

@@ -30,6 +30,7 @@ public static class OriginHeader
     public static EventOrigin? Read(string? value, string producer, IReadOnlyList<string> trustedProducers)
     {
         if (string.IsNullOrEmpty(value) || value.Length > 2 * MaximumValueLength * 3 + 64
+            || value.Any(char.IsControl)
             || !trustedProducers.Contains(producer, StringComparer.Ordinal))
         {
             return null;
@@ -65,7 +66,34 @@ public static class OriginHeader
             return null;
         }
 
-        // No control characters, bounded as CloudWatch bounds them.
-        return decoded.Length is < 1 or > MaximumValueLength || decoded.Any(char.IsControl) ? null : decoded;
+        // No control characters or unpaired UTF-16 surrogates, bounded as CloudWatch bounds them.
+        return decoded.Length is < 1 or > MaximumValueLength
+            || decoded.Any(char.IsControl)
+            || ContainsUnpairedSurrogate(decoded)
+                ? null
+                : decoded;
+    }
+
+    private static bool ContainsUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

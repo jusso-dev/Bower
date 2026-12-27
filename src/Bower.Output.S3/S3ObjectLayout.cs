@@ -130,7 +130,7 @@ public static class S3ObjectLayout
     /// <summary>Encodes one JSON object with no raw line break as UTF-8 in a single pass.</summary>
     private static byte[]? TryEncodeSingleLineJson(string payload)
     {
-        if (payload.AsSpan().IndexOfAny('\n', '\r') >= 0)
+        if (string.IsNullOrEmpty(payload) || payload.AsSpan().IndexOfAny('\n', '\r') >= 0)
         {
             return null;
         }

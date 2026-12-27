@@ -77,6 +77,15 @@ public sealed record HttpOutputOptions
             throw new ArgumentException("Output id must not contain control characters.", nameof(Id));
         }
 
+        try
+        {
+            _ = StrictUtf8.GetByteCount(Id);
+        }
+        catch (EncoderFallbackException exception)
+        {
+            throw new ArgumentException("Output id must not contain unpaired UTF-16 surrogates.", nameof(Id), exception);
+        }
+
         ArgumentNullException.ThrowIfNull(Endpoint);
         if (!Enum.IsDefined(Format))
         {
@@ -134,7 +143,8 @@ public sealed record HttpOutputOptions
     public static bool IsValidEndpoint(Uri endpoint, bool allowInsecureLoopback)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
-        if (!endpoint.IsAbsoluteUri || string.IsNullOrEmpty(endpoint.Host) || !string.IsNullOrEmpty(endpoint.UserInfo)
+        if (endpoint.OriginalString.Any(char.IsControl)
+            || !endpoint.IsAbsoluteUri || string.IsNullOrEmpty(endpoint.Host) || !string.IsNullOrEmpty(endpoint.UserInfo)
             || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
         {
             return false;
