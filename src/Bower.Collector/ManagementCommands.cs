@@ -349,7 +349,12 @@ public sealed class ManagementCommandLedger
                     : bytes;
             CommandLedgerDocument? document = JsonSerializer.Deserialize(
                 payload, CollectorJsonContext.Default.CommandLedgerDocument);
-            if (document is not { SchemaVersion: 1, Entries: not null })
+            if (document is not { SchemaVersion: 1, Entries: not null }
+                || document.Entries.Any(entry => entry is null
+                    || string.IsNullOrEmpty(entry.CommandId)
+                    || string.IsNullOrEmpty(entry.Nonce)
+                    || string.IsNullOrEmpty(entry.Command)
+                    || string.IsNullOrEmpty(entry.Status)))
             {
                 return;
             }

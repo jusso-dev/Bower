@@ -4,18 +4,23 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Core;
 using Bower.Abstractions;
 using Bower.Collector;
 using Bower.Collector.Jobs;
 using Bower.Collector.Relay;
+using Bower.Contracts;
+using Bower.Core;
+using Bower.Forwarding;
 using Bower.Integrity;
 using Bower.Jobs;
 using Bower.Output.AzureLogsIngestion;
 using Bower.Output.Http;
 using Bower.Output.S3;
 using Bower.Packs;
+using Bower.Persistence;
 using Bower.Redaction.Privacy;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
@@ -518,6 +523,252 @@ public sealed class CollectorBoundedReadAndAuthTests
             exchangeTimeout: TimeSpan.FromMilliseconds(100));
         await heartbeatJob.RunAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
         Assert.Equal(1, hanging.RequestCount);
+    }
+
+    [Fact]
+    public void IngestAuthentication_RejectsOversizedOrWhitespaceTokens_AndReloadsSameSecondLengthChange()
+    {
+        const string validToken = "synthetic-ingest-token-12345678901234567890";
+        const string secondToken = "synthetic-second-token-09876543210987654321";
+        IngestAuthentication auth = new(validToken);
+
+        DefaultHttpContext oversized = new();
+        oversized.Request.Headers.Authorization = "Bearer " + new string('a', IngestAuthentication.MaximumPresentedTokenLength + 1);
+        Assert.Null(auth.Authenticate(oversized.Request));
+
+        DefaultHttpContext whitespace = new();
+        whitespace.Request.Headers.Authorization = "Bearer part1 part2";
+        Assert.Null(auth.Authenticate(whitespace.Request));
+
+        Assert.Throws<FormatException>(() => IngestAuthentication.Parse(
+            [IngestAuthentication.TokensFileLine("bad\u00A0producer", validToken)]));
+
+        using TemporaryDirectory directory = new();
+        string tokensFile = Path.Combine(directory.Path, "tokens.txt");
+        DateTime fixedStamp = new(2026, 12, 27, 12, 0, 0, DateTimeKind.Utc);
+        File.WriteAllLines(tokensFile,
+        [
+            IngestAuthentication.TokensFileLine("producer-a", validToken),
+            IngestAuthentication.TokensFileLine("producer-b", secondToken)
+        ]);
+        File.SetLastWriteTimeUtc(tokensFile, fixedStamp);
+
+        ManualTimeProvider clock = new(new DateTimeOffset(fixedStamp));
+        IngestAuthentication fileAuth = new(null, tokensFile, clock);
+
+        DefaultHttpContext requestB = new();
+        requestB.Request.Headers.Authorization = "Bearer " + secondToken;
+        Assert.Equal("producer-b", fileAuth.Authenticate(requestB.Request));
+
+        // Revoke producer-b within the exact same timestamp second (file length changes, mtime unchanged).
+        File.WriteAllLines(tokensFile, [IngestAuthentication.TokensFileLine("producer-a", validToken)]);
+        File.SetLastWriteTimeUtc(tokensFile, fixedStamp);
+
+        clock.Advance(TimeSpan.FromSeconds(3));
+        Assert.Null(fileAuth.Authenticate(requestB.Request));
+    }
+
+    [Fact]
+    public async Task ManagedEndpointControls_RejectDuplicateKeysInvertedWindowAndBadTokens()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        DateTimeOffset now = new(2026, 12, 27, 12, 0, 0, TimeSpan.Zero);
+
+        // Duplicate JSON keys fail closed instead of silently overwriting or throwing ArgumentException.
+        byte[] dupScopes = Encoding.UTF8.GetBytes("""{"kind":"bower.producer-scopes/v1","kind":"bower.producer-scopes/v1"}""");
+        byte[] dupConfig = Encoding.UTF8.GetBytes("""{"kind":"bower.collector-endpoint-config/v1","kind":"bower.collector-endpoint-config/v1"}""");
+        Assert.Null(ManagedEndpointControlVerifier.VerifyProducerScopes(dupScopes, "edge-01", [publicPem], now));
+        Assert.Null(ManagedEndpointControlVerifier.VerifyEndpointConfig(dupConfig, "edge-01", [publicPem], now));
+
+        // Inverted validity window (expiresAt <= issuedAt inside clock skew) fails closed.
+        string issued = ManagementCommandVerifier.FormatTimestamp(now.AddMinutes(2));
+        string expires = ManagementCommandVerifier.FormatTimestamp(now.AddMinutes(1));
+        JsonObject invertedConfig = new()
+        {
+            ["kind"] = ManagedEndpointControlVerifier.EndpointConfigKind,
+            ["collectorId"] = "edge-01",
+            ["environment"] = "prod",
+            ["configId"] = "cfg-inv",
+            ["configHash"] = "sha256:inv",
+            ["outputMode"] = "ama-spool",
+            ["amaSyslogFacility"] = null,
+            ["amaSyslogMaxBytes"] = null,
+            ["amaSpoolPath"] = null,
+            ["ingestRatePerMinute"] = null,
+            ["intakePaused"] = false,
+            ["heartbeatIntervalSeconds"] = null,
+            ["issuedAt"] = issued,
+            ["expiresAt"] = expires
+        };
+        DetachedSignature invertedSig = DetachedSigner.Sign(CanonicalJson.Bytes(invertedConfig), privatePem);
+        invertedConfig["signature"] = new JsonObject
+        {
+            ["algorithm"] = invertedSig.Algorithm,
+            ["keyId"] = invertedSig.KeyId,
+            ["value"] = invertedSig.Value
+        };
+        Assert.Null(ManagedEndpointControlVerifier.VerifyEndpointConfig(
+            Encoding.UTF8.GetBytes(invertedConfig.ToJsonString()), "edge-01", [publicPem], now));
+
+        // ManagedEndpointControlSyncJob rejects invalid bearer tokens before constructing headers and handles HTTP 500 cleanly.
+        string keyPath = Path.Combine(directory.Path, "trusted.pem");
+        File.WriteAllText(keyPath, publicPem);
+        CollectorSettings settings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "queue.db"),
+            PolicyDirectory = "policies",
+            CollectorId = "edge-01",
+            ManagementEndpoint = new Uri("https://management.example.test/"),
+            ManagementScope = "api://bower/.default",
+            ManagementCommandTrustedKeyFiles = [keyPath]
+        };
+
+        CountingStatusHandler handler = new(HttpStatusCode.InternalServerError);
+        using HttpClient client = new(handler) { BaseAddress = settings.ManagementEndpoint };
+        ManagedEndpointControlSyncJob badTokenJob = new(
+            new StaticHttpClientFactory(client),
+            new StaticTokenCredential("bad token\r\n"),
+            settings,
+            new ProducerAuthorizationHolder(ProducerAuthorization.FromJson(null), TimeProvider.System),
+            new CollectorIntakeGate(TimeProvider.System),
+            TimeProvider.System,
+            NullLogger<ManagedEndpointControlSyncJob>.Instance);
+        await badTokenJob.RunAsync(ct);
+        Assert.Equal(0, handler.RequestCount);
+
+        ManagedEndpointControlSyncJob errorStatusJob = new(
+            new StaticHttpClientFactory(client),
+            new StaticTokenCredential("synthetic-valid-token"),
+            settings,
+            new ProducerAuthorizationHolder(ProducerAuthorization.FromJson(null), TimeProvider.System),
+            new CollectorIntakeGate(TimeProvider.System),
+            TimeProvider.System,
+            NullLogger<ManagedEndpointControlSyncJob>.Instance);
+        await errorStatusJob.RunAsync(ct);
+        Assert.Equal(2, handler.RequestCount);
+    }
+
+    [Fact]
+    public async Task CommandLedger_RelayIntake_DisposedServices_ArchiveReplayAndEventTap_HandleEdgeCases()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        DateTimeOffset now = new(2026, 12, 27, 12, 0, 0, TimeSpan.Zero);
+
+        // ManagementCommandLedger fails closed on null entries instead of throwing NullReferenceException.
+        string ledgerDir = Path.Combine(directory.Path, "corrupt-ledger");
+        Directory.CreateDirectory(ledgerDir);
+        File.WriteAllText(
+            Path.Combine(ledgerDir, ManagementCommandLedger.FileName),
+            """{"schemaVersion":1,"entries":[null],"lastCanary":null,"lastReloadAt":null}""");
+        ManagementCommandLedger corruptLedger = new(ledgerDir, TimeProvider.System);
+        Assert.False(corruptLedger.Available);
+
+        // RelayIntake accepts UTF-8 BOM-prefixed batches consistently with /v1/events.
+        SqliteEventStore store = new(Path.Combine(directory.Path, "relay.db"), 10 * 1024 * 1024, new FakeClock(now));
+        await store.InitializeAsync(ct);
+        CollectorSettings relaySettings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "relay.db"),
+            PolicyDirectory = "policies",
+            CollectorId = "relay-01"
+        };
+        SecurityEventEnvelope envelope = new()
+        {
+            SchemaVersion = SecurityEventEnvelope.CurrentSchemaVersion,
+            EventId = "evt-bom-relay-1",
+            TimeGenerated = now,
+            EventCategory = SecurityEventCategories.Authentication,
+            EventType = "auth_login_failure",
+            EventAction = "auth.login",
+            EventResult = EventResult.Failure,
+            EventSeverity = EventSeverity.Medium,
+            Application = new ApplicationContext { Name = "portal", Environment = "prod" },
+            Security = new SecurityDecisionContext
+            {
+                PolicyId = "BWR-POL-AUTH-001",
+                PolicyVersion = "1.0.0",
+                PolicyHash = "sha256:test",
+                ValueScore = 80,
+                Decision = DecisionAction.Accept,
+                ClassificationReasons = ["approved"]
+            },
+            Collector = new CollectorContext
+            {
+                Id = "downstream-01",
+                Version = "1.0.0",
+                SourceAdapter = "http",
+                ConfigurationHash = "sha256:cfg",
+                ReceivedAt = now
+            }
+        };
+        string envelopeJson = JsonSerializer.Serialize(envelope, BowerJson.Envelope);
+        string fingerprint = EventIdentity.Create(envelope);
+        string batchJson = $$"""{"schemaVersion":{{RelayProtocol.SchemaVersion}},"collectorId":"downstream-01","events":[{"eventId":"evt-bom-relay-1","fingerprint":"{{fingerprint}}","payload":{{envelopeJson}}}]}""";
+        byte[] bomBatch = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(batchJson)];
+        RelayIntake intake = new(store, relaySettings, new RelayTelemetry(["downstream-01"]), new FakeClock(now));
+        RelayIntakeOutcome outcome = await intake.AcceptAsync("downstream-01", bomBatch, ct);
+        Assert.Equal(StatusCodes.Status200OK, outcome.StatusCode);
+        Assert.NotNull(outcome.Response);
+        Assert.Equal(RelayEventStatuses.Accepted, Assert.Single(outcome.Response.Results).Status);
+
+        // ManagementEnrolment and PolicyBundleHolder fail fast with ObjectDisposedException after Dispose.
+        PolicyBundle bundle = new([], [], PrivacyPolicy.CreateDefault(), null, "sha256:empty");
+        using HttpClient dummyClient = new(new CountingStatusHandler(HttpStatusCode.OK))
+        {
+            BaseAddress = new Uri("https://management.example.test/")
+        };
+        ManagementEnrolment enrolment = new(
+            new StaticHttpClientFactory(dummyClient),
+            relaySettings,
+            bundle,
+            new FakeClock(now),
+            NullLogger<ManagementEnrolment>.Instance);
+        enrolment.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => enrolment.EnsureEnrolledAsync(ct));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => enrolment.RotateAsync(ct));
+
+        PolicyBundleHolder holder = new(bundle, relaySettings, store, new FakeClock(now), NullLogger<PolicyBundleHolder>.Instance);
+        holder.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => holder.ReloadAsync("http", ct));
+
+        // SecurityEventProcessor.ArchiveReplayOrigin strips optional UTF-8 BOM so replay checks cannot be bypassed.
+        string bomArchiveReplay = "\uFEFF" + """{"labels":{"bowerReplay":"archive","bowerReplayCollectorId":"origin-edge-01"}}""";
+        Assert.Equal("origin-edge-01", SecurityEventProcessor.ArchiveReplayOrigin(bomArchiveReplay));
+
+        // EventTapRecord.Bounded never splits a UTF-16 surrogate pair, and disposed sessions never inflate FramesDropped.
+        string surrogateEventType = new string('a', EventTap.MaximumMetadataLength - 1) + "\U0001F512";
+        SecurityEventEnvelope surrogateSubject = envelope with { EventType = surrogateEventType };
+        ProcessingResult result = new(DecisionAction.Accept, envelope.EventId, true, false, [], null, null, ProcessingStage.Policy);
+        EventTapRecord record = EventTapRecord.Create(result, surrogateSubject, envelopeJson, 16_384, now);
+        Assert.Equal(EventTap.MaximumMetadataLength - 1, record.EventType?.Length);
+        Assert.False(char.IsHighSurrogate(record.EventType![^1]));
+
+        EventTap tap = new(new EventTapOptions(), new FakeClock(now));
+        EventTapSession? session = tap.TryOpen(new EventTapRequest("default", TapPoint.Redacted, null, null, 10, TimeSpan.FromSeconds(10), 1));
+        Assert.NotNull(session);
+        session.Dispose();
+        session.Offer(record);
+        Assert.Equal(0, session.Dropped);
+        Assert.Equal(0, tap.Snapshot().FramesDropped);
+    }
+
+    private sealed class CountingStatusHandler(HttpStatusCode statusCode) : HttpMessageHandler
+    {
+        public int RequestCount { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            return Task.FromResult(new HttpResponseMessage(statusCode)
+            {
+                Content = new StringContent("error-details")
+            });
+        }
     }
 
     private sealed class StaticHttpClientFactory(HttpClient client) : IHttpClientFactory

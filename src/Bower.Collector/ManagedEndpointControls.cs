@@ -52,9 +52,11 @@ public static class ManagedEndpointControlVerifier
         JsonObject? root;
         try
         {
-            root = JsonNode.Parse(utf8Document, documentOptions: new JsonDocumentOptions { MaxDepth = 64 }) as JsonObject;
+            root = JsonNode.Parse(
+                utf8Document,
+                documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 }) as JsonObject;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }
@@ -77,6 +79,7 @@ public static class ManagedEndpointControlVerifier
             || !ManagementCommandVerifier.TryParseTimestamp(issuedText, out DateTimeOffset issuedAt)
             || !ManagementCommandVerifier.TryParseTimestamp(expiresText, out DateTimeOffset expiresAt)
             || issuedAt > now + ManagementCommandVerifier.MaximumClockSkew
+            || expiresAt <= issuedAt
             || expiresAt <= now)
         {
             return null;
@@ -133,9 +136,11 @@ public static class ManagedEndpointControlVerifier
         JsonObject? root;
         try
         {
-            root = JsonNode.Parse(utf8Document, documentOptions: new JsonDocumentOptions { MaxDepth = 64 }) as JsonObject;
+            root = JsonNode.Parse(
+                utf8Document,
+                documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 }) as JsonObject;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }
@@ -159,6 +164,7 @@ public static class ManagedEndpointControlVerifier
             || !ManagementCommandVerifier.TryParseTimestamp(issuedText, out DateTimeOffset issuedAt)
             || !ManagementCommandVerifier.TryParseTimestamp(expiresText, out DateTimeOffset expiresAt)
             || issuedAt > now + ManagementCommandVerifier.MaximumClockSkew
+            || expiresAt <= issuedAt
             || expiresAt <= now)
         {
             return null;
@@ -265,6 +271,12 @@ public sealed partial class ManagedEndpointControlSyncJob(
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(token.Token)
+            || token.Token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            return;
+        }
+
         HttpClient client = httpClientFactory.CreateClient(ManagementHeartbeatJob.HttpClientName);
         await SyncProducerScopesAsync(client, token.Token, trustedKeys, cancellationToken);
         await SyncEndpointConfigAsync(client, token.Token, trustedKeys, cancellationToken);
@@ -346,17 +358,19 @@ public sealed partial class ManagedEndpointControlSyncJob(
         {
             using HttpResponseMessage response = await client.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            bodyTimeout.CancelAfter(TimeSpan.FromSeconds(15));
             if (response.StatusCode != HttpStatusCode.OK)
             {
+                await Bower.Abstractions.HttpGuardHelpers.DrainBoundedAsync(
+                    response.Content, 16 * 1024, bodyTimeout.Token);
                 return null;
             }
 
-            using CancellationTokenSource bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            bodyTimeout.CancelAfter(TimeSpan.FromSeconds(15));
             return await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
                 response.Content, MaximumDocumentBytes, bodyTimeout.Token);
         }
-        catch (Exception exception) when (exception is HttpRequestException
+        catch (Exception exception) when (exception is HttpRequestException or IOException
             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return null;

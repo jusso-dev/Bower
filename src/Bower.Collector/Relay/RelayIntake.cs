@@ -39,11 +39,16 @@ public sealed class RelayIntake(
             return Malformed();
         }
 
+        ReadOnlyMemory<byte> jsonBody = body.Length >= 3
+            && body.Span[0] == 0xEF && body.Span[1] == 0xBB && body.Span[2] == 0xBF
+                ? body[3..]
+                : body;
+
         JsonDocument document;
         try
         {
             // Envelope depth 32 plus the batch wrapper.
-            document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 40 });
+            document = JsonDocument.Parse(jsonBody, new JsonDocumentOptions { MaxDepth = 40 });
         }
         catch (JsonException)
         {

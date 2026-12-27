@@ -17,6 +17,7 @@ public sealed class IngestAuthentication
 {
     public const int MaximumTokensFileBytes = 256 * 1024;
     public const int MaximumTokenEntries = 4096;
+    public const int MaximumPresentedTokenLength = 4096;
 
     private static readonly TimeSpan ReloadInterval = TimeSpan.FromSeconds(2);
     private readonly (string Producer, byte[] Digest)? sharedToken;
@@ -26,6 +27,7 @@ public sealed class IngestAuthentication
     private IReadOnlyList<(string Producer, byte[] Digest)> fileTokens = [];
     private DateTimeOffset nextReload = DateTimeOffset.MinValue;
     private DateTime fileStamp = DateTime.MinValue;
+    private long fileLength = -1;
 
     public IngestAuthentication(string? token, string? tokensFile = null, TimeProvider? clock = null)
     {
@@ -36,7 +38,9 @@ public sealed class IngestAuthentication
         {
             // Fail fast on a malformed file at start-up.
             fileTokens = ReadTokensFile(this.tokensFile);
-            fileStamp = File.GetLastWriteTimeUtc(this.tokensFile);
+            FileInfo info = new(this.tokensFile);
+            fileStamp = info.LastWriteTimeUtc;
+            fileLength = info.Length;
         }
     }
 
@@ -65,7 +69,8 @@ public sealed class IngestAuthentication
         }
 
         string presentedToken = header[prefix.Length..].Trim();
-        if (presentedToken.Length == 0 || presentedToken.Any(char.IsControl))
+        if (presentedToken.Length is 0 or > MaximumPresentedTokenLength
+            || presentedToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
         {
             return null;
         }
@@ -119,11 +124,22 @@ public sealed class IngestAuthentication
             nextReload = now + ReloadInterval;
             try
             {
-                DateTime stamp = File.GetLastWriteTimeUtc(tokensFile);
-                if (stamp != fileStamp)
+                FileInfo info = new(tokensFile);
+                if (!info.Exists)
+                {
+                    fileTokens = [];
+                    fileStamp = DateTime.MinValue;
+                    fileLength = -1;
+                    return fileTokens;
+                }
+
+                DateTime stamp = info.LastWriteTimeUtc;
+                long length = info.Length;
+                if (stamp != fileStamp || length != fileLength)
                 {
                     fileTokens = ReadTokensFile(tokensFile);
                     fileStamp = stamp;
+                    fileLength = length;
                 }
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FormatException)
@@ -131,6 +147,7 @@ public sealed class IngestAuthentication
                 // A missing or unreadable file revokes every file-based credential.
                 fileTokens = [];
                 fileStamp = DateTime.MinValue;
+                fileLength = -1;
             }
 
             return fileTokens;
@@ -167,7 +184,7 @@ public sealed class IngestAuthentication
             string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length != 2
                 || parts[0].Length is < 1 or > 64
-                || parts[0].Any(char.IsControl)
+                || parts[0].Any(c => char.IsControl(c) || char.IsWhiteSpace(c))
                 || !parts[1].StartsWith("sha256:", StringComparison.Ordinal)
                 || parts[1].Length != 7 + 64)
             {

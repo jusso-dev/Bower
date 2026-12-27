@@ -276,10 +276,21 @@ public sealed record EventTapRecord(
             && (request.EventType is null || string.Equals(request.EventType, EventType, StringComparison.Ordinal));
     }
 
-    private static string? Bounded(string? value) =>
-        value is null || value.Length <= EventTap.MaximumMetadataLength
-            ? value
-            : value[..EventTap.MaximumMetadataLength];
+    private static string? Bounded(string? value)
+    {
+        if (value is null || value.Length <= EventTap.MaximumMetadataLength)
+        {
+            return value;
+        }
+
+        int cut = EventTap.MaximumMetadataLength;
+        if (char.IsHighSurrogate(value[cut - 1]))
+        {
+            cut--;
+        }
+
+        return value[..cut];
+    }
 }
 
 /// <summary>
@@ -341,7 +352,7 @@ public sealed class EventTapSession : IDisposable
 
     internal void Offer(EventTapRecord record)
     {
-        if (!record.Matches(Request))
+        if (Volatile.Read(ref disposed) != 0 || !record.Matches(Request))
         {
             return;
         }

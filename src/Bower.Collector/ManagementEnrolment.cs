@@ -244,6 +244,7 @@ public sealed partial class ManagementEnrolment(
     /// </summary>
     public async Task EnsureEnrolledAsync(CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         string? token = ReadToken();
         if (token is null)
         {
@@ -349,6 +350,7 @@ public sealed partial class ManagementEnrolment(
     /// </summary>
     public async Task<(string Status, string Code)> RotateAsync(CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         await gate.WaitAsync(cancellationToken);
         try
         {

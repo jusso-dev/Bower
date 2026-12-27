@@ -74,6 +74,7 @@ public sealed partial class PolicyBundleHolder : IPolicyRuntimeProvider, IDispos
     /// </summary>
     public async Task<ConfigReloadStatus> ReloadAsync(string trigger, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(trigger);
         await reloadGate.WaitAsync(cancellationToken);
         try

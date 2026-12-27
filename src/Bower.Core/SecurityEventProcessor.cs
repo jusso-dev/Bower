@@ -215,9 +215,13 @@ public sealed class SecurityEventProcessor(
             return null;
         }
 
+        string json = candidateJson.Length > 0 && candidateJson[0] == '\uFEFF'
+            ? candidateJson[1..]
+            : candidateJson;
+
         try
         {
-            using JsonDocument document = JsonDocument.Parse(candidateJson, new JsonDocumentOptions { MaxDepth = 32 });
+            using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("labels", out JsonElement labels)
                 && labels.ValueKind == JsonValueKind.Object
