@@ -16,66 +16,95 @@ namespace Bower.UnitTests;
 public sealed class SdkAndOutputDeliveryReliabilityTests
 {
     [Fact]
-    public async Task SdkDelivery_AcceptedResponseWithStalledTailDrain_CountsAsDeliveredWithoutRetry()
+    public async Task SdkDelivery_StalledErrorBodyPreservesRetryableStatusAndBoundsLargeSuccessBody()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         int requests = 0;
-        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        TaskCompletionSource releaseStall = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         await using WebApplication server = builder.Build();
         server.Urls.Add("http://127.0.0.1:0");
+        server.MapGet("/ping", () => Results.Ok());
         server.MapPost("/v1/events", async context =>
         {
-            Interlocked.Increment(ref requests);
+            int attempt = Interlocked.Increment(ref requests);
+            if (attempt == 1)
+            {
+                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                context.Response.Headers.RetryAfter = "0";
+                context.Response.ContentType = "application/json";
+                await context.Response.Body.WriteAsync("{\"error\":"u8.ToArray(), context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+                // Stall the 429 error body; client must preserve the 429 status and retry.
+                try
+                {
+                    await releaseStall.Task.WaitAsync(TimeSpan.FromSeconds(5), context.RequestAborted);
+                }
+                catch (Exception exception) when (exception is OperationCanceledException or TimeoutException)
+                {
+                }
+
+                return;
+            }
+
+            releaseStall.TrySetResult();
             context.Response.StatusCode = StatusCodes.Status202Accepted;
             context.Response.ContentType = "application/json";
-            await context.Response.Body.WriteAsync("{\"queued\":"u8.ToArray(), context.RequestAborted);
-            await context.Response.Body.FlushAsync(context.RequestAborted);
-            // Stall before completing the response body; client has already received 202.
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(5), context.RequestAborted);
-            }
-            catch (OperationCanceledException)
-            {
-            }
+            await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes("{\"queued\":true,\"pad\":\"" + new string('x', 80 * 1024) + "\"}"), context.RequestAborted);
         });
         await server.StartAsync(ct);
 
-        ServiceCollection services = new();
-        services.AddBower(options =>
+        // Warm up Kestrel before starting the timed request so parallel test CPU contention
+        // cannot cause a cold-accept timeout before the handler runs.
+        using (HttpClient warmup = new() { BaseAddress = new Uri(server.Urls.Single()) })
         {
-            options.Application.Name = "sdk-tail-test";
-            options.Application.Environment = "test";
-            options.LocalCollector.Endpoint = server.Urls.Single();
-            options.LocalCollector.RequestTimeout = TimeSpan.FromMilliseconds(150);
-            options.RetryDelay = TimeSpan.FromMilliseconds(10);
-            options.MaximumSendAttempts = 3;
-        });
-
-        await using ServiceProvider provider = services.BuildServiceProvider();
-        IBowerTelemetry client = provider.GetRequiredService<IBowerTelemetry>();
-        IBowerTelemetryDiagnostics diagnostics = (IBowerTelemetryDiagnostics)client;
-
-        EmitResult emitted = await client.AuthenticationFailedAsync(new AuthenticationFailedEvent
-        {
-            Username = "alice",
-            FailureReason = "invalid_password",
-            CorrelationId = "corr-tail-1"
-        }, ct);
-        Assert.True(emitted.AcceptedForDelivery);
-
-        DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(5);
-        while (diagnostics.DeliveryStatus.Pending > 0 && DateTimeOffset.UtcNow < deadline)
-        {
-            await Task.Delay(20, ct);
+            using HttpResponseMessage ping = await warmup.GetAsync("/ping", ct);
+            ping.EnsureSuccessStatusCode();
         }
 
-        DeliveryStatus status = diagnostics.DeliveryStatus;
-        Assert.Equal(1, status.Delivered);
-        Assert.Equal(0, status.Failed);
-        Assert.Equal(0, status.Retries);
-        Assert.Equal(1, requests);
+        try
+        {
+            ServiceCollection services = new();
+            services.AddBower(options =>
+            {
+                options.Application.Name = "sdk-tail-test";
+                options.Application.Environment = "test";
+                options.LocalCollector.Endpoint = server.Urls.Single();
+                options.LocalCollector.RequestTimeout = TimeSpan.FromMilliseconds(800);
+                options.RetryDelay = TimeSpan.FromMilliseconds(10);
+                options.MaximumSendAttempts = 3;
+            });
+
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            IBowerTelemetry client = provider.GetRequiredService<IBowerTelemetry>();
+            IBowerTelemetryDiagnostics diagnostics = (IBowerTelemetryDiagnostics)client;
+
+            EmitResult emitted = await client.AuthenticationFailedAsync(new AuthenticationFailedEvent
+            {
+                Username = "alice",
+                FailureReason = "invalid_password",
+                CorrelationId = "corr-tail-1"
+            }, ct);
+            Assert.True(emitted.AcceptedForDelivery);
+
+            DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            while (diagnostics.DeliveryStatus.Pending > 0 && DateTimeOffset.UtcNow < deadline)
+            {
+                await Task.Delay(20, ct);
+            }
+
+            DeliveryStatus status = diagnostics.DeliveryStatus;
+            Assert.Equal(1, status.Delivered);
+            Assert.Equal(0, status.Failed);
+            Assert.Equal(1, status.Retries);
+            Assert.Equal("collector-http-429", status.LastFailureCode);
+            Assert.Equal(2, requests);
+        }
+        finally
+        {
+            releaseStall.TrySetResult();
+        }
     }
 
     [Fact]

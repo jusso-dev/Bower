@@ -83,14 +83,8 @@ internal sealed class LocalCollectorTransport : IDisposable
         }
 
         // Drain the small JSON response body within the request timeout so HTTP/1.1 returns the
-        // connection to the pool, without failing an already-accepted event if the tail resets.
-        try
-        {
-            await DrainBoundedAsync(response.Content, attemptCts.Token);
-        }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-        }
+        // connection to the pool while stalled or aborted responses fail and retry at-least-once.
+        await DrainBoundedAsync(response.Content, attemptCts.Token);
     }
 
     internal static TimeSpan? ParseRetryAfter(RetryConditionHeaderValue? header, DateTimeOffset now)
