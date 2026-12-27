@@ -47,8 +47,7 @@ public sealed partial class ManagedPrivacyProfileJob(
         AccessToken accessToken = await credential.GetTokenAsync(
             new TokenRequestContext([settings.ManagementScope!]),
             cancellationToken);
-        if (string.IsNullOrWhiteSpace(accessToken.Token)
-            || accessToken.Token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (!CollectorSettings.IsValidBearerToken(accessToken.Token))
         {
             throw new InvalidOperationException("Management credential returned an invalid bearer token.");
         }

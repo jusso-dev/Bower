@@ -24,6 +24,12 @@ internal static class GoogleOAuth
 {
     public const string CloudPlatformScope = "https://www.googleapis.com/auth/cloud-platform";
     public const string DefaultUniverseDomain = "googleapis.com";
+    public const int MaximumBearerTokenLength = 16_384;
+
+    public static bool IsValidBearerToken(string? token) =>
+        !string.IsNullOrWhiteSpace(token)
+        && token.Length <= MaximumBearerTokenLength
+        && !token.Any(static c => c < 0x21 || c > 0x7E);
 
     /// <summary>
     /// Parses a token endpoint response: a non-empty <c>access_token</c>, <c>token_type</c>
@@ -32,8 +38,7 @@ internal static class GoogleOAuth
     public static GoogleAccessToken ReadTokenResponse(byte[] body, string operation, DateTimeOffset now, string? expectedIssuedTokenType = null)
     {
         OAuthTokenResponse response = Deserialize(body, GoogleAuthJsonContext.Default.OAuthTokenResponse, operation);
-        if (string.IsNullOrWhiteSpace(response.AccessToken)
-            || response.AccessToken.Any(c => !char.IsAscii(c) || char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (!IsValidBearerToken(response.AccessToken))
         {
             throw new InvalidOperationException($"{operation} returned no valid access token.");
         }
@@ -55,7 +60,7 @@ internal static class GoogleOAuth
             throw new InvalidOperationException($"{operation} returned no valid expires_in.");
         }
 
-        return new GoogleAccessToken(response.AccessToken, now.AddSeconds(response.ExpiresIn.Value));
+        return new GoogleAccessToken(response.AccessToken!, now.AddSeconds(response.ExpiresIn.Value));
     }
 
     public static T Deserialize<T>(byte[] body, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type, string operation)
@@ -68,7 +73,7 @@ internal static class GoogleOAuth
             return JsonSerializer.Deserialize(payload, type)
                 ?? throw new InvalidOperationException($"{operation} returned an empty response.");
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             // The parser message is safe, but the body may contain secrets; say nothing more.
             throw new InvalidOperationException($"{operation} returned malformed JSON.");
@@ -78,8 +83,15 @@ internal static class GoogleOAuth
     public static HttpRequestMessage FormPost(Uri url, IEnumerable<KeyValuePair<string, string>> fields) =>
         new(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(fields) };
 
-    public static void Bearer(HttpRequestMessage request, string token) =>
+    public static void Bearer(HttpRequestMessage request, string token)
+    {
+        if (!IsValidBearerToken(token))
+        {
+            throw new InvalidOperationException("Google access token is not a valid bearer token.");
+        }
+
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+    }
 
     /// <summary>
     /// A Google token or IAM endpoint: absolute HTTPS on a host in the credential's universe

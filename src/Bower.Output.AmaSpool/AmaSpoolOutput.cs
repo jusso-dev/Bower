@@ -353,9 +353,9 @@ public sealed record AmaSpoolOptions
 
         ArgumentException.ThrowIfNullOrWhiteSpace(ActiveDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(ReadyDirectory);
-        if (ActiveDirectory.Contains('\0') || ReadyDirectory.Contains('\0'))
+        if (ActiveDirectory.Any(char.IsControl) || ReadyDirectory.Any(char.IsControl))
         {
-            throw new ArgumentException("Spool directories must not contain NUL characters.");
+            throw new ArgumentException("Spool directories must not contain control characters.");
         }
 
         // "/a/b" and "/a/b/" are the same directory; Windows and default macOS filesystems are case-insensitive.

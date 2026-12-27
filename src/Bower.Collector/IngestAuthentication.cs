@@ -156,9 +156,18 @@ public sealed class IngestAuthentication
 
     private static IReadOnlyList<(string Producer, byte[] Digest)> ReadTokensFile(string path)
     {
-        string text = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumTokensFileBytes)
-            ?? throw new FormatException(
-                string.Create(CultureInfo.InvariantCulture, $"Ingest tokens file exceeds the {MaximumTokensFileBytes}-byte limit."));
+        string text;
+        try
+        {
+            text = CollectorSettings.ReadBoundedFileStrictUtf8(path, MaximumTokensFileBytes)
+                ?? throw new FormatException(
+                    string.Create(CultureInfo.InvariantCulture, $"Ingest tokens file exceeds the {MaximumTokensFileBytes}-byte limit."));
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new FormatException("Ingest tokens file must be valid UTF-8.", exception);
+        }
+
         return Parse(text.Split('\n'));
     }
 

@@ -271,8 +271,7 @@ public sealed partial class ManagedEndpointControlSyncJob(
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(token.Token)
-            || token.Token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (!CollectorSettings.IsValidBearerToken(token.Token))
         {
             return;
         }

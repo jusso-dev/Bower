@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using Bower.Abstractions;
 
 namespace Bower.Collector;
@@ -77,7 +78,7 @@ public static class ManagementHttp
         try
         {
             // A trailing newline from `echo` or a secret mount is not part of the password.
-            string? text = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumProxyPasswordBytes, clearBuffer: true);
+            string? text = CollectorSettings.ReadBoundedFileStrictUtf8(path, MaximumProxyPasswordBytes, clearBuffer: true);
             if (text is null)
             {
                 throw new InvalidOperationException(
@@ -92,6 +93,10 @@ public static class ManagementHttp
             }
 
             return password;
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new InvalidOperationException("BOWER_MANAGEMENT_PROXY_PASSWORD_FILE must be valid UTF-8.");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

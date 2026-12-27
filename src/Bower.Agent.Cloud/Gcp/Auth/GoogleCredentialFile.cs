@@ -74,7 +74,7 @@ internal sealed record GoogleCredentialFile
             return JsonSerializer.Deserialize(payload, GoogleAuthJsonContext.Default.GoogleCredentialFile)
                 ?? throw new InvalidOperationException("The Google credential file is empty.");
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidOperationException("The Google credential file is not valid credential JSON.");
         }
@@ -206,7 +206,10 @@ internal sealed record JwtClaims(
 internal sealed record StsOptions([property: JsonPropertyName("userProject")] string UserProject);
 
 /// <summary>Source-generated JSON for Google credential flows (Native AOT safe).</summary>
-[JsonSourceGenerationOptions(MaxDepth = 16)]
+[JsonSourceGenerationOptions(
+    MaxDepth = 16,
+    NumberHandling = JsonNumberHandling.Strict,
+    AllowDuplicateProperties = false)]
 [JsonSerializable(typeof(GoogleCredentialFile))]
 [JsonSerializable(typeof(OAuthTokenResponse))]
 [JsonSerializable(typeof(GenerateAccessTokenRequest))]

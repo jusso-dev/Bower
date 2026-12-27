@@ -76,6 +76,9 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
             try
             {
                 payload = StrictUtf8.GetBytes(item.Payload);
+                // Reject unpaired UTF-16 surrogates in event metadata before Utf8JsonWriter runs.
+                _ = StrictUtf8.GetByteCount(item.EventId);
+                _ = StrictUtf8.GetByteCount(item.Fingerprint);
             }
             catch (EncoderFallbackException)
             {
@@ -354,7 +357,7 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
                     ? response
                     : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }

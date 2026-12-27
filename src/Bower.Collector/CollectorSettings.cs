@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using Bower.Contracts;
 using Bower.Core;
 using Bower.Output.AmaSyslog;
@@ -15,6 +17,10 @@ namespace Bower.Collector;
 public sealed record CollectorSettings
 {
     public const int MinimumIngestTokenLength = 32;
+    public const int MaximumIngestTokenLength = 16_384;
+    public const int MaximumBearerTokenLength = 16_384;
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public required string ListenUrl { get; init; }
 
@@ -545,6 +551,12 @@ public sealed record CollectorSettings
         {
             throw new InvalidOperationException(
                 $"BOWER_INGEST_TOKEN must contain at least {MinimumIngestTokenLength} characters.");
+        }
+
+        if (IngestToken is not null && IngestToken.Length > MaximumIngestTokenLength)
+        {
+            throw new InvalidOperationException(
+                $"BOWER_INGEST_TOKEN must be at most {MaximumIngestTokenLength} characters.");
         }
 
         // Fail closed: a collector reachable from other hosts must authenticate producers.
@@ -1220,17 +1232,78 @@ public sealed record CollectorSettings
             : throw new InvalidOperationException($"{name} must be an absolute http:// or https:// URL.");
     }
 
+    internal static bool IsValidBearerToken(string? token) =>
+        !string.IsNullOrWhiteSpace(token)
+        && token.Length <= MaximumBearerTokenLength
+        && !token.Any(static c => c < 0x21 || c > 0x7E);
+
+    internal static string? ReadBoundedFileStrictUtf8(string path, int maximumBytes, bool clearBuffer = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] buffer = new byte[(int)Math.Min((long)maximumBytes + 1, 8192)];
+        using MemoryStream copy = new();
+        try
+        {
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                if (copy.Length + read > maximumBytes)
+                {
+                    return null;
+                }
+
+                copy.Write(buffer, 0, read);
+            }
+
+            byte[] bytes = copy.ToArray();
+            try
+            {
+                ReadOnlySpan<byte> span = bytes;
+                if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+                {
+                    span = span[3..];
+                }
+
+                return StrictUtf8.GetString(span);
+            }
+            finally
+            {
+                if (clearBuffer)
+                {
+                    CryptographicOperations.ZeroMemory(bytes);
+                }
+            }
+        }
+        finally
+        {
+            if (clearBuffer)
+            {
+                CryptographicOperations.ZeroMemory(buffer);
+                if (copy.TryGetBuffer(out ArraySegment<byte> segment) && segment.Array is not null)
+                {
+                    CryptographicOperations.ZeroMemory(segment.Array);
+                }
+            }
+        }
+    }
+
     private static string ReadBoundedSecretFile(string path, string settingName)
     {
         try
         {
-            string? content = Bower.Abstractions.HttpGuardHelpers.ReadBoundedFileUtf8(path, 4096, clearBuffer: true);
+            string? content = ReadBoundedFileStrictUtf8(path, 4096, clearBuffer: true);
             if (content is null)
             {
                 throw new InvalidOperationException($"{settingName} must be at most 4096 bytes.");
             }
 
             return content.Trim();
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidOperationException($"{settingName} must be valid UTF-8.", exception);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {

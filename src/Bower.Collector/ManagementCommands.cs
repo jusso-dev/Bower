@@ -154,11 +154,19 @@ public static class ManagementCommandVerifier
         ManagementCommandDocument? document;
         try
         {
-            document = element.ValueKind == JsonValueKind.Object
-                ? element.Deserialize(CollectorJsonContext.Default.ManagementCommandDocument)
-                : null;
+            if (element.ValueKind == JsonValueKind.Object)
+            {
+                using JsonDocument strict = JsonDocument.Parse(
+                    element.GetRawText(),
+                    new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
+                document = strict.RootElement.Deserialize(CollectorJsonContext.Default.ManagementCommandDocument);
+            }
+            else
+            {
+                document = null;
+            }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             document = null;
         }
@@ -374,7 +382,7 @@ public sealed class ManagementCommandLedger
             lastReloadAt = document.LastReloadAt;
             Available = true;
         }
-        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or IOException or UnauthorizedAccessException)
         {
             Available = false;
         }

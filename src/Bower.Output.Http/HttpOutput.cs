@@ -295,6 +295,11 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         try
         {
             originalUtf8 = StrictUtf8.GetBytes(item.Payload);
+            if (options.Format == HttpOutputFormat.SplunkHec)
+            {
+                // Validate metadata strings for unpaired UTF-16 surrogates before Utf8JsonWriter runs.
+                _ = StrictUtf8.GetByteCount(item.Fingerprint);
+            }
         }
         catch (EncoderFallbackException)
         {
@@ -425,7 +430,10 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
             ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
                 ? body.AsMemory(3)
                 : body;
-            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 64 });
+            // Shared cross-language vector hec-400-duplicate-code-last-wins pins last-wins semantics for "code".
+            using JsonDocument document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { MaxDepth = 64 });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("code", out JsonElement code)
                 && code.ValueKind == JsonValueKind.Number
@@ -434,7 +442,7 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
                     ? (int)value
                     : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }

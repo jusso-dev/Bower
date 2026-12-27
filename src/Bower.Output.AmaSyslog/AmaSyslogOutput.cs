@@ -552,15 +552,27 @@ public sealed record AmaSyslogOutputOptions
             && facility is >= FirstLocalFacility and < FirstLocalFacility + 8;
     }
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     /// <summary>Null when the socket path is usable, otherwise why not.</summary>
     public static string? SocketPathProblem(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0') || !Path.IsPathFullyQualified(path) || !path.StartsWith('/'))
+        if (string.IsNullOrWhiteSpace(path) || path.Any(char.IsControl) || !Path.IsPathFullyQualified(path) || !path.StartsWith('/'))
         {
             return "must be an absolute path";
         }
 
-        return Encoding.UTF8.GetByteCount(path) > MaximumSocketPathBytes
+        int byteCount;
+        try
+        {
+            byteCount = StrictUtf8.GetByteCount(path);
+        }
+        catch (EncoderFallbackException)
+        {
+            return "must be valid UTF-8";
+        }
+
+        return byteCount > MaximumSocketPathBytes
             ? $"must be at most {MaximumSocketPathBytes} bytes"
             : null;
     }

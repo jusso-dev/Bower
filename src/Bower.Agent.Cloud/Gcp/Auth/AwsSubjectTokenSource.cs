@@ -15,6 +15,7 @@ internal sealed partial class AwsSubjectTokenSource
 {
     private const string ImdsTokenHeader = "X-aws-ec2-metadata-token";
     private const string ImdsTokenTtlHeader = "X-aws-ec2-metadata-token-ttl-seconds";
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly string audience;
     private readonly GoogleAuthHttp http;
@@ -112,7 +113,7 @@ internal sealed partial class AwsSubjectTokenSource
         using HttpRequestMessage request = new(HttpMethod.Put, sessionTokenUrl);
         request.Headers.Add(ImdsTokenTtlHeader, "300");
         string token = await GetTextAsync(request, "AWS IMDSv2 session token request", cancellationToken);
-        return token.Length == 0 || token.Any(char.IsControl)
+        return !GoogleOAuth.IsValidBearerToken(token)
             ? throw new InvalidOperationException("AWS IMDSv2 returned an invalid session token.")
             : token;
     }
@@ -175,7 +176,14 @@ internal sealed partial class AwsSubjectTokenSource
             && result.Body[2] == 0xBF
                 ? result.Body.AsSpan(3)
                 : result.Body;
-        return Encoding.UTF8.GetString(payload).Trim();
+        try
+        {
+            return StrictUtf8.GetString(payload).Trim();
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new InvalidOperationException($"{operation} returned invalid UTF-8.");
+        }
     }
 
     private static HttpRequestMessage Metadata(Uri url, string? session)

@@ -187,7 +187,7 @@ public sealed record QueueStorageStatus(
             maximum,
             snapshot.UndeliveredBytes,
             // Health records may use a small reserve above the cap; report at most 100 like the health record.
-            Math.Min(100, Math.Round(snapshot.UndeliveredBytes * 100.0 / maximum, 2)),
+            maximum <= 0 ? 0.0 : Math.Clamp(Math.Round(Math.Max(0, snapshot.UndeliveredBytes) * 100.0 / maximum, 2), 0.0, 100.0),
             snapshot.OldestUndelivered is { } oldest ? Math.Max(0, (long)(now - oldest).TotalSeconds) : null,
             pressure?.PurgedEvents ?? 0,
             pressure?.LastPurgeAt,

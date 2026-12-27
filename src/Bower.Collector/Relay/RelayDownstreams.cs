@@ -58,9 +58,16 @@ public sealed class RelayDownstreams
             json = json[3..];
         }
 
+        if (!System.Text.Unicode.Utf8.IsValid(json))
+        {
+            throw new InvalidOperationException(Invalid);
+        }
+
         try
         {
-            using JsonDocument document = JsonDocument.Parse(json.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });
+            using JsonDocument document = JsonDocument.Parse(
+                json.ToArray(),
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 8 });
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !TryGetSingle(document.RootElement, "downstreams", out JsonElement list)
                 || list.ValueKind != JsonValueKind.Array
@@ -87,7 +94,7 @@ public sealed class RelayDownstreams
 
             return new RelayDownstreams(pins);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidOperationException(Invalid);
         }

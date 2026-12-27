@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Core;
@@ -120,7 +121,7 @@ public sealed class ManagementCredentialStore(string directory)
                 CryptographicOperations.ZeroMemory(bytes);
             }
         }
-        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -522,11 +523,11 @@ public sealed partial class ManagementEnrolment(
                 return null;
             }
 
-            string? text = HttpGuardHelpers.ReadBoundedFileUtf8(file, MaximumTokenFileBytes, clearBuffer: true);
+            string? text = CollectorSettings.ReadBoundedFileStrictUtf8(file, MaximumTokenFileBytes, clearBuffer: true);
             string? token = text?.Trim();
             return string.IsNullOrEmpty(token) ? null : token;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is DecoderFallbackException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -604,7 +605,7 @@ public sealed partial class ManagementEnrolment(
 
             issued = JsonSerializer.Deserialize(span, CollectorJsonContext.Default.IssuedCollectorCredential);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             issued = null;
         }

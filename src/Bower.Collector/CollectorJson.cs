@@ -287,8 +287,11 @@ internal sealed record OutputReport(
     DateTimeOffset? LastAcknowledgedAt,
     string? LastErrorCode);
 
-/// <summary>Source-generated metadata for collector HTTP bodies (ASP.NET Core Web defaults).</summary>
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+/// <summary>Source-generated metadata for collector HTTP bodies (strict camelCase, no duplicate properties).</summary>
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    NumberHandling = JsonNumberHandling.Strict,
+    AllowDuplicateProperties = false)]
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(ErrorResponse))]
 [JsonSerializable(typeof(HealthResponse))]

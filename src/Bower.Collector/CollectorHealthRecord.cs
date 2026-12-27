@@ -396,7 +396,7 @@ public static class CollectorHealthRecord
                 Mebibytes(writer, "queuePagesUsedMiB", pages.UsedBytes);
                 Mebibytes(writer, "queueFreeListMiB", pages.FreeListBytes);
                 Mebibytes(writer, "queuePageLimitMiB", pages.PageLimitBytes);
-                writer.WriteNumber("queuePagesUsedPercent", pages.UsedPercent);
+                writer.WriteNumber("queuePagesUsedPercent", double.IsFinite(pages.UsedPercent) ? Math.Max(0.0, pages.UsedPercent) : 0.0);
                 Mebibytes(writer, "queueCeilingMiB", pages.CeilingBytes);
             }
 
@@ -407,7 +407,7 @@ public static class CollectorHealthRecord
                 writer.WriteString("volumeState", volume.State);
                 writer.WriteBoolean("intakePaused", volume.IntakePaused);
                 if (volume.FreeBytes is { } free) Mebibytes(writer, "volumeFreeMiB", free);
-                if (volume.FreePercent is { } freePercent) writer.WriteNumber("volumeFreePercent", Math.Round(freePercent, 1));
+                if (volume.FreePercent is { } freePercent && double.IsFinite(freePercent)) writer.WriteNumber("volumeFreePercent", Math.Clamp(Math.Round(freePercent, 1), 0.0, 100.0));
                 if (volume.WarningFreeBytes is { } warning) Mebibytes(writer, "volumeWarningFreeMiB", warning);
                 if (volume.CriticalFreeBytes is { } critical) Mebibytes(writer, "volumeCriticalFreeMiB", critical);
                 Mebibytes(writer, "queueWalMiB", volume.QueueWalBytes);

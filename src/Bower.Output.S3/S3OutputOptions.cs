@@ -159,10 +159,10 @@ public sealed partial record S3OutputOptions
                 throw new InvalidOperationException("BOWER_S3_KMS_KEY_ID requires BOWER_S3_SSE=aws:kms.");
             }
 
-            if (KmsKeyId.Length is 0 or > 2048 || KmsKeyId.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            if (KmsKeyId.Length is 0 or > 2048 || KmsKeyId.Any(static c => c < 0x21 || c > 0x7E))
             {
                 throw new InvalidOperationException(
-                    "BOWER_S3_KMS_KEY_ID must be a KMS key id, alias or ARN without whitespace.");
+                    "BOWER_S3_KMS_KEY_ID must be a KMS key id, alias or ARN of printable ASCII without whitespace.");
             }
         }
 

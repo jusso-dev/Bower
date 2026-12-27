@@ -60,12 +60,18 @@ public sealed partial class AwsMessageTranslator(
     TimeProvider clock,
     ILogger<AwsMessageTranslator> logger) : ICloudMessageTranslator
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     public async Task<CloudTranslation> TranslateAsync(CloudMessage message, CancellationToken cancellationToken)
     {
         AwsQueueMessage parsed;
         try
         {
-            parsed = parser.Parse(Encoding.UTF8.GetString(message.Body), clock.GetUtcNow());
+            ReadOnlySpan<byte> body = message.Body.Length >= 3
+                && message.Body[0] == 0xEF && message.Body[1] == 0xBB && message.Body[2] == 0xBF
+                    ? message.Body.AsSpan(3)
+                    : message.Body;
+            parsed = parser.Parse(StrictUtf8.GetString(body), clock.GetUtcNow());
         }
         catch (Exception exception) when (IsMalformed(exception))
         {
@@ -152,6 +158,7 @@ public sealed partial class AwsMessageTranslator(
             or AwsTelemetryPermissionContextException
             or AwsTelemetryPayloadTooLargeException
             or AwsTelemetryBatchTooLargeException
+            or DecoderFallbackException
             or JsonException;
 
     [LoggerMessage(EventId = 4101, Level = LogLevel.Warning,

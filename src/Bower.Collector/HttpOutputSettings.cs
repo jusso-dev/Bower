@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Bower.Output.Http;
 
 namespace Bower.Collector;
@@ -183,13 +184,17 @@ public sealed class HttpOutputSettings
         {
             try
             {
-                string? content = Bower.Abstractions.HttpGuardHelpers.ReadBoundedFileUtf8(TokenFile, 4096, clearBuffer: true);
+                string? content = CollectorSettings.ReadBoundedFileStrictUtf8(TokenFile, 4096, clearBuffer: true);
                 if (content is null)
                 {
                     throw new InvalidOperationException("BOWER_HTTP_TOKEN_FILE must name a readable file of at most 4096 bytes.");
                 }
 
                 token = content.Trim();
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new InvalidOperationException("BOWER_HTTP_TOKEN_FILE must be valid UTF-8.");
             }
             catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
@@ -201,16 +206,16 @@ public sealed class HttpOutputSettings
             }
         }
 
-        if (string.IsNullOrEmpty(token) || token.Any(char.IsControl))
-        {
-            throw new InvalidOperationException(
-                "BOWER_HTTP_TOKEN_FILE / BOWER_HTTP_TOKEN must be a non-empty token without control characters.");
-        }
-
         if (CollectorSettings.ContainsSettingReference(token))
         {
             throw new InvalidOperationException(
                 "BOWER_HTTP_TOKEN contains an unresolved Key Vault or App Configuration reference.");
+        }
+
+        if (!HttpOutputOptions.IsValidToken(token))
+        {
+            throw new InvalidOperationException(
+                "BOWER_HTTP_TOKEN_FILE / BOWER_HTTP_TOKEN must be 1 to 4096 printable ASCII characters without spaces.");
         }
 
         return token;

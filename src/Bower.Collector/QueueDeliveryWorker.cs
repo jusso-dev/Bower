@@ -446,10 +446,10 @@ public sealed partial class QueueDeliveryWorker(
         DateTimeOffset now = clock.GetUtcNow();
         DateTimeOffset retryAt = failure.RetryAfter is { } explicitRetryAfter && explicitRetryAfter > now
             ? explicitRetryAfter
-            : now.Add(failure.IsDestinationFailure
+            : AddBounded(now, failure.IsDestinationFailure
                 ? DestinationRetryDelay(safeCode)
                 : CalculateRetryDelay(item.DeliveryAttempts));
-        DateTimeOffset maximum = now.AddHours(1);
+        DateTimeOffset maximum = AddBounded(now, TimeSpan.FromHours(1));
         string code = safeCode;
         if (retryAt > maximum)
         {
@@ -565,13 +565,24 @@ public sealed partial class QueueDeliveryWorker(
         Message = "Output adapter {OutputId} exceeded its delivery timeout; batch will retry.")]
     private static partial void LogOutputTimeout(ILogger logger, string outputId);
 
-    internal static TimeSpan CalculateRetryDelay(int attempt)
+    internal static TimeSpan CalculateRetryDelay(int attempt) =>
+        CalculateRetryDelay(attempt, static () => Random.Shared.NextDouble());
+
+    internal static TimeSpan CalculateRetryDelay(int attempt, Func<double> jitterSample)
     {
-        int exponent = Math.Min(attempt, 8);
+        ArgumentNullException.ThrowIfNull(jitterSample);
+        int exponent = Math.Clamp(attempt, 0, 8);
         double seconds = Math.Min(300, Math.Pow(2, exponent));
-        double jitter = Random.Shared.NextDouble() * Math.Min(10, seconds * 0.2);
+        double raw = jitterSample();
+        double sample = double.IsFinite(raw) ? Math.Clamp(raw, 0, 1) : 1.0;
+        double jitter = sample * Math.Min(10, seconds * 0.2);
         return TimeSpan.FromSeconds(seconds + jitter);
     }
+
+    private static DateTimeOffset AddBounded(DateTimeOffset timestamp, TimeSpan delta) =>
+        delta <= TimeSpan.Zero ? timestamp
+        : timestamp > DateTimeOffset.MaxValue - delta ? DateTimeOffset.MaxValue
+        : timestamp.Add(delta);
 
     [LoggerMessage(
         EventId = 1001,

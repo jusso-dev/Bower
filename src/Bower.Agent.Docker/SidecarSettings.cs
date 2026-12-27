@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Bower.Agent.Docker;
 
@@ -26,6 +28,7 @@ public sealed record SidecarSettings
     public string Environment { get; init; } = "production";
 
     private const int MaximumSecretFileBytes = 4096;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public static SidecarSettings FromEnvironment(Func<string, string?>? read = null)
     {
@@ -142,13 +145,50 @@ public sealed record SidecarSettings
     {
         try
         {
-            string? content = Bower.Abstractions.HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumSecretFileBytes, clearBuffer: true);
-            if (content is null)
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            byte[] buffer = new byte[Math.Min(MaximumSecretFileBytes + 1, 8192)];
+            using MemoryStream copy = new();
+            try
             {
-                throw new InvalidOperationException($"{name} exceeds the {MaximumSecretFileBytes}-byte limit.");
-            }
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (copy.Length + read > MaximumSecretFileBytes)
+                    {
+                        throw new InvalidOperationException($"{name} exceeds the {MaximumSecretFileBytes}-byte limit.");
+                    }
 
-            return content.Trim();
+                    copy.Write(buffer, 0, read);
+                }
+
+                byte[] bytes = copy.ToArray();
+                try
+                {
+                    ReadOnlySpan<byte> span = bytes;
+                    if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+                    {
+                        span = span[3..];
+                    }
+
+                    return StrictUtf8.GetString(span).Trim();
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(bytes);
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(buffer);
+                if (copy.TryGetBuffer(out ArraySegment<byte> segment) && segment.Array is not null)
+                {
+                    CryptographicOperations.ZeroMemory(segment.Array);
+                }
+            }
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidOperationException($"{name} must be valid UTF-8.", exception);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {

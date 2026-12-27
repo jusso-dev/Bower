@@ -50,7 +50,7 @@ public sealed partial class DockerSidecarWorker(
                 }
 
                 backoff = result.Backpressure
-                    ? TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaximumBackoff.Ticks))
+                    ? NextBackoff(backoff)
                     : settings.PollInterval;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -60,7 +60,7 @@ public sealed partial class DockerSidecarWorker(
             catch (Exception exception)
             {
                 LogPassFailure(logger, exception.GetType().Name);
-                backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaximumBackoff.Ticks));
+                backoff = NextBackoff(backoff);
             }
 
             try
@@ -156,6 +156,11 @@ public sealed partial class DockerSidecarWorker(
 
         return new SidecarPassResult(catalog.Containers.Count, forwarded, rejected, dropped, malformed, oversized, false);
     }
+
+    internal static TimeSpan NextBackoff(TimeSpan current) =>
+        current <= TimeSpan.Zero ? TimeSpan.FromSeconds(1)
+        : current.Ticks >= MaximumBackoff.Ticks / 2 ? MaximumBackoff
+        : TimeSpan.FromTicks(current.Ticks * 2);
 
     private void WriteHeartbeat()
     {

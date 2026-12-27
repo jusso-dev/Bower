@@ -89,6 +89,9 @@ public sealed record RelayEventResult(string EventId, string Status)
     public string? Code { get; init; }
 }
 
-[JsonSourceGenerationOptions(System.Text.Json.JsonSerializerDefaults.Web)]
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    NumberHandling = JsonNumberHandling.Strict,
+    AllowDuplicateProperties = false)]
 [JsonSerializable(typeof(RelayBatchResponse))]
 public sealed partial class RelayJsonContext : JsonSerializerContext;

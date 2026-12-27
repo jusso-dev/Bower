@@ -136,7 +136,7 @@ public static class ManagedPrivacyProfileCache
                     : json;
             document = JsonSerializer.Deserialize(utf8, CollectorJsonContext.Default.ManagedPrivacyProfileDocument);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new ManagedPrivacyProfileException("Managed privacy profile document is not valid JSON.");
         }

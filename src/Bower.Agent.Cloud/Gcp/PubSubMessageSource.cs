@@ -21,8 +21,10 @@ public interface IGoogleAccessTokenSource
 public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSource tokens, string subscription)
     : ICloudMessageSource
 {
+    public const int MaximumBearerTokenLength = 16_384;
     private const int MaximumAckDeadlineSeconds = 600;
     private const int MaximumResponseBytes = 16 * 1024 * 1024;
+    private static readonly TimeSpan MaximumRequestTimeout = TimeSpan.FromDays(1);
 
     public string Name => "gcp-pubsub";
 
@@ -80,7 +82,9 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
             Content = JsonContent.Create(body, requestType)
         };
         string token = await tokens.GetAccessTokenAsync(cancellationToken);
-        if (string.IsNullOrWhiteSpace(token) || token.Any(c => !char.IsAscii(c) || char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (string.IsNullOrWhiteSpace(token)
+            || token.Length > MaximumBearerTokenLength
+            || token.Any(static c => c < 0x21 || c > 0x7E))
         {
             throw new InvalidOperationException("Google access token source returned an invalid bearer token.");
         }
@@ -88,6 +92,11 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using CancellationTokenSource requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         TimeSpan timeout = http.Timeout == Timeout.InfiniteTimeSpan ? TimeSpan.FromSeconds(100) : http.Timeout;
+        if (timeout > MaximumRequestTimeout)
+        {
+            timeout = MaximumRequestTimeout;
+        }
+
         if (timeout > TimeSpan.Zero)
         {
             requestTimeout.CancelAfter(timeout);
@@ -157,8 +166,11 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
         [property: JsonPropertyName("messageId")] string? MessageId);
 }
 
-/// <summary>Source-generated Pub/Sub REST bodies (Web defaults, as JsonContent used).</summary>
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+/// <summary>Source-generated Pub/Sub REST bodies with strict numbers and duplicate-key rejection.</summary>
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    NumberHandling = JsonNumberHandling.Strict,
+    AllowDuplicateProperties = false)]
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(PubSubMessageSource.PullRequest))]
 [JsonSerializable(typeof(PubSubMessageSource.AcknowledgeRequest))]

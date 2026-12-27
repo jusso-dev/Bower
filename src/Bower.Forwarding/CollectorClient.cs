@@ -34,16 +34,22 @@ public enum SendOutcome
 /// </summary>
 public sealed class CollectorClient
 {
+    public const int MaximumIngestTokenLength = 16_384;
     private static readonly TimeSpan FallbackRequestTimeout = TimeSpan.FromSeconds(100);
+    private static readonly TimeSpan MaximumRequestTimeout = TimeSpan.FromDays(1);
     private readonly HttpClient client;
     private readonly string? ingestToken;
 
     public CollectorClient(HttpClient client, string? ingestToken)
     {
         ArgumentNullException.ThrowIfNull(client);
-        if (ingestToken is not null && ingestToken.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+        if (ingestToken is not null
+            && (ingestToken.Length > MaximumIngestTokenLength
+                || ingestToken.Any(static ch => ch < 0x21 || ch > 0x7E)))
         {
-            throw new ArgumentException("Ingest token must not contain whitespace or control characters.", nameof(ingestToken));
+            throw new ArgumentException(
+                $"Ingest token must be at most {MaximumIngestTokenLength} printable ASCII characters without whitespace.",
+                nameof(ingestToken));
         }
 
         this.client = client;
@@ -119,7 +125,7 @@ public sealed class CollectorClient
             }
             return ValidReceipt(receipt.RootElement, status) ? SendOutcome.Accepted : SendOutcome.InvalidReceipt;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return SendOutcome.InvalidReceipt;
         }
@@ -153,7 +159,7 @@ public sealed class CollectorClient
             return body is not null && Text(body.RootElement, "status") == "ready";
         }
         catch (Exception exception) when (
-            exception is HttpRequestException or IOException or JsonException
+            exception is HttpRequestException or IOException or JsonException or ArgumentException
                 || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return false;
@@ -194,10 +200,13 @@ public sealed class CollectorClient
         return JsonDocument.Parse(payload, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
     }
 
-    private TimeSpan ResolveRequestTimeout() =>
-        client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout > TimeSpan.Zero
+    private TimeSpan ResolveRequestTimeout()
+    {
+        TimeSpan configured = client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout > TimeSpan.Zero
             ? client.Timeout
             : FallbackRequestTimeout;
+        return configured > MaximumRequestTimeout ? MaximumRequestTimeout : configured;
+    }
 
     private static string? Text(JsonElement root, string key) =>
         root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out JsonElement field)

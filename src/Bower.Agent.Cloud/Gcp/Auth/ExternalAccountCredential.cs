@@ -21,6 +21,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
     public const string AwsTokenType = "urn:ietf:params:aws:token-type:aws4_request";
 
     private const int DefaultLifetimeSeconds = 3600;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>Subject token types Google STS accepts for file and URL sources.</summary>
     private static readonly HashSet<string> OidcSamlTokenTypes = new(StringComparer.Ordinal)
@@ -186,14 +187,13 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
             result.Body,
             GoogleAuthJsonContext.Default.GenerateAccessTokenResponse,
             "IAM Credentials generateAccessToken");
-        if (string.IsNullOrWhiteSpace(response.AccessToken)
-            || response.AccessToken.Any(c => !char.IsAscii(c) || char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (!GoogleOAuth.IsValidBearerToken(response.AccessToken))
         {
             throw new InvalidOperationException("IAM Credentials generateAccessToken returned no valid access token.");
         }
 
         return new GoogleAccessToken(
-            response.AccessToken,
+            response.AccessToken!,
             GoogleOAuth.ParseRfc3339(response.ExpireTime, "IAM Credentials generateAccessToken"));
     }
 
@@ -389,7 +389,14 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
             : body;
         if (!json)
         {
-            return Encoding.UTF8.GetString(payload.Span).Trim();
+            try
+            {
+                return StrictUtf8.GetString(payload.Span).Trim();
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new InvalidOperationException($"The {origin} response is not valid UTF-8.");
+            }
         }
 
         try
@@ -403,7 +410,7 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
                     ? value.GetString()!
                     : throw new InvalidOperationException($"The {origin} JSON has no string field {field}.");
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new InvalidOperationException($"The {origin} response is not valid JSON.");
         }

@@ -46,6 +46,12 @@ public static partial class CollectorApplication
                         buffer = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
                             context.Request.Body, PackRuntime.MaximumRecordBytes, bodyTimeout.Token);
                     }
+                    catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)
+                    {
+                        return exception.StatusCode == StatusCodes.Status413PayloadTooLarge
+                            ? PackError(413, "pack-record-too-large")
+                            : PackError(400, "pack-record-invalid");
+                    }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
                         return PackError(408, "pack-record-timeout");

@@ -70,11 +70,15 @@ public sealed partial class ManagementCommandProcessor(
                 return;
             }
 
+            ReadOnlySpan<byte> payload = body.Length >= 3
+                && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+                    ? body.AsSpan(3)
+                    : body;
             response = body.Length == 0
                 ? null
-                : JsonSerializer.Deserialize(body, CollectorJsonContext.Default.ManagementHeartbeatResponse);
+                : JsonSerializer.Deserialize(payload, CollectorJsonContext.Default.ManagementHeartbeatResponse);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             LogResponseInvalid(logger);
             return;

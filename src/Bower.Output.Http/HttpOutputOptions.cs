@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text;
 
 namespace Bower.Output.Http;
 
@@ -242,11 +243,22 @@ public sealed record HttpOutputOptions
         return true;
     }
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private static void RequireMetadata(string value, string name)
     {
         if (string.IsNullOrEmpty(value) || value.Length > 256 || value.Any(char.IsControl))
         {
             throw new InvalidOperationException($"{name} must be 1 to 256 characters without control characters.");
+        }
+
+        try
+        {
+            _ = StrictUtf8.GetByteCount(value);
+        }
+        catch (EncoderFallbackException exception)
+        {
+            throw new InvalidOperationException($"{name} must be valid UTF-16 text without unpaired surrogates.", exception);
         }
     }
 

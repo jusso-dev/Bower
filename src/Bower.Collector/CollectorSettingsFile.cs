@@ -47,6 +47,7 @@ public static partial class CollectorSettingsFile
     public const string Variable = "BOWER_SETTINGS_FILE";
     public const long MaximumBytes = 65_536;
     public const int MaximumEntries = 256;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public static SettingsFileResult Apply(
         Func<string, string?>? read = null,
@@ -139,13 +140,17 @@ public static partial class CollectorSettingsFile
                     throw new InvalidOperationException($"{Variable} exceeds {MaximumBytes} bytes.");
                 }
                 using MemoryStream bounded = new(bytes, 0, count, writable: false);
-                using StreamReader reader = new(bounded, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                using StreamReader reader = new(bounded, StrictUtf8, detectEncodingFromByteOrderMarks: true);
                 content = reader.ReadToEnd();
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(bytes);
             }
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidOperationException($"{Variable} must be valid UTF-8.", exception);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {

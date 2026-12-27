@@ -17,6 +17,7 @@ public interface ISystemdNotifier
 public sealed record SystemdWatchdogOptions(string? NotifySocket, TimeSpan? WatchdogInterval)
 {
     public static readonly TimeSpan MinimumInterval = TimeSpan.FromMilliseconds(100);
+    public static readonly TimeSpan MaximumInterval = TimeSpan.FromDays(1);
 
     public bool IsEnabled => !string.IsNullOrWhiteSpace(NotifySocket);
 
@@ -33,9 +34,10 @@ public sealed record SystemdWatchdogOptions(string? NotifySocket, TimeSpan? Watc
         if (long.TryParse(read("WATCHDOG_USEC"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long usec)
             && usec > 0)
         {
-            // Keepalive at half the configured WatchdogSec, clamped to at least 100 ms so
-            // short WatchdogSec values (for example 1 s) still notify before systemd's deadline.
-            TimeSpan half = TimeSpan.FromMicroseconds(usec / 2.0);
+            // Keepalive at half the configured WatchdogSec, bounded below by 100 ms and above
+            // by MaximumInterval so extreme values cannot overflow TimeSpan or Task.Delay.
+            long halfUsec = Math.Min(usec / 2, (long)MaximumInterval.TotalMicroseconds);
+            TimeSpan half = TimeSpan.FromMicroseconds(halfUsec);
             interval = half < MinimumInterval ? MinimumInterval : half;
         }
 

@@ -46,8 +46,19 @@ public sealed partial class ManagementHeartbeatJob(
     /// <c>HttpClient.Timeout</c> stops at the headers, so the body read needs its own bound.
     /// </summary>
     public static readonly TimeSpan DefaultExchangeTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan MinimumExchangeTimeout = TimeSpan.FromMilliseconds(1);
+    private static readonly TimeSpan MaximumExchangeTimeout = TimeSpan.FromHours(1);
 
-    internal TimeSpan ExchangeTimeout => exchangeTimeout ?? DefaultExchangeTimeout;
+    internal TimeSpan ExchangeTimeout
+    {
+        get
+        {
+            TimeSpan configured = exchangeTimeout ?? DefaultExchangeTimeout;
+            return configured < MinimumExchangeTimeout ? MinimumExchangeTimeout
+                : configured > MaximumExchangeTimeout ? MaximumExchangeTimeout
+                : configured;
+        }
+    }
 
     // A missed heartbeat is superseded by the next scheduled run; never retry-stack.
     public async Task RunAsync(CancellationToken cancellationToken)
@@ -268,7 +279,7 @@ public sealed partial class ManagementHeartbeatJob(
     // The bearer token is attached per request, never to shared default headers.
     private static HttpRequestMessage CreateRequest(string path, string token, JsonContent body)
     {
-        if (string.IsNullOrWhiteSpace(token) || token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (!CollectorSettings.IsValidBearerToken(token))
         {
             throw new InvalidOperationException("Management credential returned an invalid bearer token.");
         }

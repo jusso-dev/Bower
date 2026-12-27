@@ -50,7 +50,7 @@ public sealed class RelayIntake(
             // Envelope depth 32 plus the batch wrapper.
             document = JsonDocument.Parse(jsonBody, new JsonDocumentOptions { MaxDepth = 40 });
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return Malformed();
         }
@@ -213,7 +213,7 @@ public sealed class RelayIntake(
         {
             envelope = JsonSerializer.Deserialize(candidate.Payload, BowerJson.Envelope);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             envelope = null;
         }

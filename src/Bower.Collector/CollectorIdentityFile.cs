@@ -1,3 +1,4 @@
+using System.Text;
 using Bower.Abstractions;
 
 namespace Bower.Collector;
@@ -55,7 +56,16 @@ public static class CollectorIdentityFile
         string path = Path.Combine(directory, FileName);
         if (File.Exists(path))
         {
-            string? text = HttpGuardHelpers.ReadBoundedFileUtf8(path, MaximumLength + 16);
+            string? text;
+            try
+            {
+                text = CollectorSettings.ReadBoundedFileStrictUtf8(path, MaximumLength + 16);
+            }
+            catch (DecoderFallbackException exception)
+            {
+                throw new InvalidOperationException($"{path} is not a valid collector id; fix it or set BOWER_COLLECTOR_ID.", exception);
+            }
+
             if (text is null)
             {
                 throw new InvalidOperationException($"{path} is not a valid collector id.");

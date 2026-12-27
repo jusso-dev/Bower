@@ -347,7 +347,7 @@ internal sealed class ConcurrencyObserverPolicy(TimeProvider clock) : HttpPipeli
         controller.RecordHttpError(status, now);
         if (AzureLogsIngestionOutput.ReadRetryAfter(message.Response, now) is { } retryAfter && retryAfter > now)
         {
-            DateTimeOffset maximum = now.Add(AzureLogsIngestionOutput.MaximumDurableRetryDelay);
+            DateTimeOffset maximum = AzureLogsIngestionOutput.AddBounded(now, AzureLogsIngestionOutput.MaximumDurableRetryDelay);
             scope.Pause(retryAfter > maximum ? maximum : retryAfter, now);
         }
     }

@@ -328,8 +328,9 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
                 status = response.Status;
                 DateTimeOffset now = clock.GetUtcNow();
                 retryAfter = ReadRetryAfter(response, now);
-                retryCapped = retryAfter > now.Add(MaximumDurableRetryDelay);
-                if (retryCapped) retryAfter = now.Add(MaximumDurableRetryDelay);
+                DateTimeOffset maximumRetryAfter = AddBounded(now, MaximumDurableRetryDelay);
+                retryCapped = retryAfter > maximumRetryAfter;
+                if (retryCapped) retryAfter = maximumRetryAfter;
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
             {
@@ -457,7 +458,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
             }
 
             DateTimeOffset now = clock.GetUtcNow();
-            return ReadRetryAfter(message.Response, now) > now.AddSeconds(60);
+            return ReadRetryAfter(message.Response, now) > AddBounded(now, TimeSpan.FromSeconds(60));
         }
 
         protected override bool ShouldRetry(HttpMessage message, Exception? exception) =>
@@ -466,6 +467,11 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         protected override ValueTask<bool> ShouldRetryAsync(HttpMessage message, Exception? exception) =>
             HasLongDelay(message) ? ValueTask.FromResult(false) : base.ShouldRetryAsync(message, exception);
     }
+
+    internal static DateTimeOffset AddBounded(DateTimeOffset timestamp, TimeSpan delta) =>
+        delta <= TimeSpan.Zero ? timestamp
+        : timestamp > DateTimeOffset.MaxValue - delta ? DateTimeOffset.MaxValue
+        : timestamp.Add(delta);
 
     internal static DateTimeOffset? ReadRetryAfter(Response response, DateTimeOffset now)
     {
@@ -476,7 +482,8 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
                 && double.IsFinite(number) && number >= 0)
             {
                 double seconds = name == "Retry-After" ? number : number / 1000;
-                return now.AddSeconds(Math.Min(seconds, (DateTimeOffset.MaxValue - now).TotalSeconds - 1));
+                double maxSeconds = Math.Max(0, (DateTimeOffset.MaxValue - now).TotalSeconds - 1);
+                return now.AddSeconds(Math.Min(seconds, maxSeconds));
             }
             if (name == "Retry-After" && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset date))

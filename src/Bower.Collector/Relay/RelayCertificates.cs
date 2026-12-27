@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using Bower.Abstractions;
 
 namespace Bower.Collector.Relay;
@@ -19,9 +20,9 @@ public static class RelayCertificates
     {
         try
         {
-            string certPem = HttpGuardHelpers.ReadBoundedFileUtf8(certificateFile, MaximumPemFileBytes)
+            string certPem = CollectorSettings.ReadBoundedFileStrictUtf8(certificateFile, MaximumPemFileBytes)
                 ?? throw new InvalidOperationException($"{settingNames} must name a readable PEM certificate and its private key.");
-            string keyPem = HttpGuardHelpers.ReadBoundedFileUtf8(keyFile, MaximumPemFileBytes, clearBuffer: true)
+            string keyPem = CollectorSettings.ReadBoundedFileStrictUtf8(keyFile, MaximumPemFileBytes, clearBuffer: true)
                 ?? throw new InvalidOperationException($"{settingNames} must name a readable PEM certificate and its private key.");
 
             using X509Certificate2 pem = X509Certificate2.CreateFromPem(certPem, keyPem);
@@ -38,6 +39,7 @@ public static class RelayCertificates
         }
         catch (Exception exception) when (exception is IOException
             or UnauthorizedAccessException
+            or DecoderFallbackException
             or CryptographicException
             or ArgumentException)
         {

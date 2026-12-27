@@ -19,6 +19,8 @@ internal sealed partial class GoogleAuthHttp : IDisposable
     /// <summary>Subject tokens (OIDC JWTs, SAML assertions) can be larger than access tokens.</summary>
     public const int MaximumSubjectTokenBytes = 256 * 1024;
 
+    private static readonly TimeSpan MaximumRequestTimeout = TimeSpan.FromDays(1);
+
     private readonly HttpClient metadata;
     private readonly HttpClient web;
     private int disposed;
@@ -81,6 +83,11 @@ internal sealed partial class GoogleAuthHttp : IDisposable
         HttpClient client = local ? metadata : web;
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         TimeSpan effectiveTimeout = timeout ?? client.Timeout;
+        if (effectiveTimeout > MaximumRequestTimeout)
+        {
+            effectiveTimeout = MaximumRequestTimeout;
+        }
+
         if (effectiveTimeout != Timeout.InfiniteTimeSpan && effectiveTimeout > TimeSpan.Zero)
         {
             limit.CancelAfter(effectiveTimeout);
@@ -178,7 +185,7 @@ internal sealed partial class GoogleAuthHttp : IDisposable
             };
             return code is not null && ErrorCodePattern().IsMatch(code) ? code : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }
