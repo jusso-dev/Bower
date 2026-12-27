@@ -355,6 +355,84 @@ public sealed class FunctionsHardeningTests
         Assert.Equal([42L], completed);
     }
 
+    [Fact]
+    public async Task Duplicate_json_keys_non_ascii_tokens_and_unpaired_surrogates_fail_closed()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // Non-ASCII bearer token fails closed immediately as Invalid before JWT parsing.
+        using TestEntra entra = new();
+        AuthenticationOutcome nonAsciiToken = await entra.Authenticator().AuthenticateAsync("Bearer tok\u00E9n", ct);
+        Assert.Equal(AuthenticationFailure.Invalid, nonAsciiToken.Failure);
+
+        // ReplayDeadLettersAsync rejects duplicate JSON keys and non-object JSON with 400.
+        using Harness harness = new(
+            durableQueue: new NoOpDurableBroker(),
+            operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+        foreach (string badBody in new[] { """{"maxCount":1,"maxCount":200}""", "[]" })
+        {
+            using MemoryStream body = new(Encoding.UTF8.GetBytes(badBody));
+            CollectorResponse response = await harness.Collector.ReplayDeadLettersAsync(
+                new IngestRequest(null, "application/json", body.Length, body), ct);
+            Assert.Equal(400, response.StatusCode);
+        }
+
+        // ServiceBusEnvelopeCodec rejects duplicate JSON keys on decode and handles unpaired surrogates on encode.
+        byte[] dupEnvelopeBytes = Encoding.UTF8.GetBytes(
+            """{"eventId":"e1","eventId":"e2","fingerprint":"fp","payload":"{}","enqueuedAtUtc":"2026-12-27T00:00:00Z"}""");
+        Assert.False(ServiceBusEnvelopeCodec.TryDecode(
+            BinaryData.FromBytes(dupEnvelopeBytes), ServiceBusEnvelopeCodec.StandardMaxBodyBytes, out _));
+
+        (ServiceBusQueuedEnvelope encodedEnv, _) = ServiceBusEnvelopeCodec.Encode(
+            new Bower.Abstractions.QueuedEvent("evt-surr", "fp-surr", "{\"eventType\":\"\uD800\"}", DateTimeOffset.UtcNow));
+        Assert.Null(encodedEnv.EventType);
+
+        // TableEventIdentityStore rejects duplicate JSON keys from Table Storage GET responses,
+        // as well as non-ASCII or oversized (>16 KiB) bearer tokens.
+        using HttpClient dupTableClient = new(new DuplicateJsonTableHandler());
+        using TableEventIdentityStore dupTableStore = new(
+            new Uri("https://example.table.core.windows.net/"),
+            "BowerEventIdentities",
+            new StaticCredential(),
+            dupTableClient);
+        await Assert.ThrowsAsync<EventIdentityStoreUnavailableException>(() =>
+            dupTableStore.CheckAndRecordAsync("evt-dup-1", "fp-dup-1", "sha256:abc", DateTimeOffset.UtcNow, ct));
+
+        using HttpClient stubClient = new(new StubTableHandler([]));
+        foreach (string badToken in new[] { "tok\u00E9n", new string('a', EntraProducerAuthenticator.MaximumTokenLength + 1) })
+        {
+            using TableEventIdentityStore badTokenStore = new(
+                new Uri("https://example.table.core.windows.net/"),
+                "BowerEventIdentities",
+                new LiteralCredential(badToken),
+                stubClient);
+            await Assert.ThrowsAsync<EventIdentityStoreUnavailableException>(() =>
+                badTokenStore.CheckAndRecordAsync("evt-1", "fp-1", "sha256:abc", DateTimeOffset.UtcNow, ct));
+        }
+    }
+
+    private sealed class DuplicateJsonTableHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
+                {
+                    Content = new StringContent("""{"odata.error":{"code":"EntityAlreadyExists"}}""", Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"Fingerprint":"fp-1","Fingerprint":"fp-2","ContentHash":"sha256:abc","Enqueued":true}""",
+                    Encoding.UTF8,
+                    "application/json")
+            });
+        }
+    }
+
     private sealed class LiteralCredential(string token) : TokenCredential
     {
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>

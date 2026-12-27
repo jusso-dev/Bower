@@ -214,14 +214,23 @@ public static class ServiceBusEnvelopeCodec
 
         try
         {
-            ReadOnlySpan<byte> payload = memory.Span;
-            if (payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF)
+            ReadOnlyMemory<byte> payload = memory.Length >= 3
+                && memory.Span[0] == 0xEF && memory.Span[1] == 0xBB && memory.Span[2] == 0xBF
+                ? memory[3..]
+                : memory;
+
+            using (JsonDocument document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 }))
             {
-                payload = payload[3..];
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return false;
+                }
             }
 
             ServiceBusQueuedEnvelope? parsed = JsonSerializer.Deserialize(
-                payload, FunctionJsonContext.Default.ServiceBusQueuedEnvelope);
+                payload.Span, FunctionJsonContext.Default.ServiceBusQueuedEnvelope);
             if (parsed is null
                 || string.IsNullOrWhiteSpace(parsed.EventId)
                 || string.IsNullOrWhiteSpace(parsed.Fingerprint)
@@ -252,7 +261,7 @@ public static class ServiceBusEnvelopeCodec
                 return value is { Length: > 0 and <= 128 } ? value : null;
             }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             // Ignore; eventType is optional diagnostic metadata only.
         }

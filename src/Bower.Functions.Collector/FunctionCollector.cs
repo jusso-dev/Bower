@@ -216,6 +216,16 @@ public sealed partial class FunctionCollector(
                 replayJson = replayJson[1..];
             }
 
+            using (JsonDocument replayDocument = JsonDocument.Parse(
+                replayJson,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 }))
+            {
+                if (replayDocument.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return Error(400, "Replay request body must be a valid JSON object.");
+                }
+            }
+
             replayRequest = JsonSerializer.Deserialize(
                 replayJson, FunctionJsonContext.Default.DurableDeadLetterReplayRequest);
         }
@@ -682,7 +692,7 @@ public sealed partial class FunctionCollector(
                 }
             }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             // Malformed input is rejected before reaching durable enqueue.
         }

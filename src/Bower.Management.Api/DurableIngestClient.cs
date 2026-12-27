@@ -86,6 +86,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         bool validScheme = collectorBaseUri.Scheme == Uri.UriSchemeHttps
             || (allowLoopbackHttp && collectorBaseUri.Scheme == Uri.UriSchemeHttp && collectorBaseUri.IsLoopback);
         if (!validScheme
+            || string.IsNullOrWhiteSpace(collectorBaseUri.Host)
             || !string.IsNullOrEmpty(collectorBaseUri.UserInfo)
             || !string.IsNullOrEmpty(collectorBaseUri.Query)
             || !string.IsNullOrEmpty(collectorBaseUri.Fragment))
@@ -142,14 +143,20 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
 
         string? audience = configuration[AudienceSetting];
         string? clientId = configuration[ClientIdSetting];
+        string? trimmedClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId.Trim();
+        if (trimmedClientId is not null && (!Guid.TryParse(trimmedClientId, out Guid parsedClientId) || parsedClientId == Guid.Empty))
+        {
+            throw new InvalidOperationException($"{ClientIdSetting} must be a non-empty user-assigned managed identity GUID.");
+        }
+
         TokenCredential? credential = null;
         if (!string.IsNullOrWhiteSpace(audience))
         {
             credential = isDevelopment && string.Equals(configuration["BOWER_AZURE_CREDENTIAL"], "azure-cli", StringComparison.OrdinalIgnoreCase)
                 ? new AzureCliCredential()
-                : string.IsNullOrWhiteSpace(clientId)
+                : trimmedClientId is null
                     ? new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned)
-                    : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId.Trim()));
+                    : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(trimmedClientId));
         }
 
         return Create(uri, audience, credential, allowLoopbackHttp: isDevelopment);
@@ -188,8 +195,18 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             FunctionDeadLetterWireSnapshot? snapshot;
             try
             {
-                ReadOnlySpan<byte> json = StripUtf8Bom(body);
-                snapshot = JsonSerializer.Deserialize(json, ManagementJsonContext.Default.FunctionDeadLetterWireSnapshot);
+                ReadOnlyMemory<byte> json = StripUtf8Bom(body);
+                using (JsonDocument document = JsonDocument.Parse(
+                    json,
+                    new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
+                {
+                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        throw new DurableIngestUnavailableException("Dead-letter response was malformed.");
+                    }
+                }
+
+                snapshot = JsonSerializer.Deserialize(json.Span, ManagementJsonContext.Default.FunctionDeadLetterWireSnapshot);
             }
             catch (JsonException)
             {
@@ -226,9 +243,9 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
 
         string? cleanedReason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
-        if (cleanedReason is not null && cleanedReason.Any(char.IsControl))
+        if (cleanedReason is not null && (cleanedReason.Length > 128 || cleanedReason.Any(char.IsControl)))
         {
-            throw new ArgumentException("Replay reason must not contain control characters.", nameof(request));
+            throw new ArgumentException("Replay reason must be at most 128 characters without control characters.", nameof(request));
         }
 
         Uri target = new(baseUri, "v1/dead-letters/replay");
@@ -262,8 +279,18 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
             FunctionDeadLetterWireReplayResult? result;
             try
             {
-                ReadOnlySpan<byte> json = StripUtf8Bom(body);
-                result = JsonSerializer.Deserialize(json, ManagementJsonContext.Default.FunctionDeadLetterWireReplayResult);
+                ReadOnlyMemory<byte> json = StripUtf8Bom(body);
+                using (JsonDocument document = JsonDocument.Parse(
+                    json,
+                    new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
+                {
+                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        throw new DurableIngestUnavailableException("Dead-letter replay response was malformed.");
+                    }
+                }
+
+                result = JsonSerializer.Deserialize(json.Span, ManagementJsonContext.Default.FunctionDeadLetterWireReplayResult);
             }
             catch (JsonException)
             {
@@ -294,7 +321,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         {
             AccessToken token = await credential.GetTokenAsync(tokenContext.Value, cancellationToken);
             if (string.IsNullOrWhiteSpace(token.Token)
-                || token.Token.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
+                || token.Token.Length > 16 * 1024
+                || token.Token.Any(ch => ch < 0x21 || ch > 0x7E))
             {
                 throw new DurableIngestUnavailableException("Managed identity token for durable ingest was invalid.");
             }
@@ -384,10 +412,10 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
     }
 
-    private static ReadOnlySpan<byte> StripUtf8Bom(byte[] data) =>
+    private static ReadOnlyMemory<byte> StripUtf8Bom(byte[] data) =>
         data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF
-            ? data.AsSpan(3)
-            : data;
+            ? data.AsMemory(3)
+            : data.AsMemory();
 
     public void Dispose()
     {

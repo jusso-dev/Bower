@@ -659,6 +659,121 @@ public sealed class ManagementApiHardeningTests
         Assert.Contains(formResult.Errors, e => e.Contains("control characters", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task Connectivity_DurableClient_AlertOptions_AndSetupCanary_HardenOverflowGuidsDuplicateJsonAndStrictUtf8()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // CollectorConnectivity.Evaluate clamps negative, zero, and int.MaxValue heartbeat intervals without overflowing.
+        DateTimeOffset now = TestEvents.Now;
+        CollectorRecord baseRecord = new(
+            "col-1",
+            "host-1",
+            "production",
+            "1.0.0",
+            CollectorStatus.Active,
+            "oid-1",
+            now.AddHours(-1),
+            now.AddSeconds(-1),
+            "cfg",
+            "pol",
+            0,
+            "healthy",
+            [],
+            []);
+        Assert.Equal(CollectorConnectivity.Online, CollectorConnectivity.Evaluate(baseRecord with { HeartbeatIntervalSeconds = int.MaxValue }, now));
+        Assert.Equal(CollectorConnectivity.Online, CollectorConnectivity.Evaluate(baseRecord with { HeartbeatIntervalSeconds = 0 }, now));
+        Assert.Equal(CollectorConnectivity.Online, CollectorConnectivity.Evaluate(baseRecord with { HeartbeatIntervalSeconds = -60 }, now));
+
+        // HttpDurableIngestClient validates BOWER_AZURE_INGEST_CLIENT_ID as a non-empty GUID.
+        foreach (string badClientId in new[] { "not-a-guid", Guid.Empty.ToString() })
+        {
+            IConfiguration badConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [HttpDurableIngestClient.UrlSetting] = "https://ingest.example.test",
+                    [HttpDurableIngestClient.AudienceSetting] = "api://bower-functions",
+                    [HttpDurableIngestClient.ClientIdSetting] = badClientId
+                })
+                .Build();
+            Assert.Throws<InvalidOperationException>(() => HttpDurableIngestClient.FromConfiguration(badConfig, isDevelopment: false));
+        }
+
+        // HttpDurableIngestClient rejects >128-char replay reasons, duplicate-key responses, and non-ASCII/oversized bearer tokens.
+        using (HttpClient dupHttp = new(new StaticJsonHandler(
+            """{"queueName":"dlq","queueName":"dlq2","activeMessages":0,"deadLetterMessages":0,"scheduledMessages":0,"reasonCounts":[],"items":[]}""",
+            prependBom: false)))
+        using (HttpDurableIngestClient dupClient = HttpDurableIngestClient.Create(new Uri("https://ingest.example.test"), null, null, httpClient: dupHttp))
+        {
+            await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => dupClient.GetDeadLettersAsync(5, ct));
+            await Assert.ThrowsAsync<ArgumentException>(() => dupClient.ReplayDeadLettersAsync(
+                new DurableIngestReplayRequest(null, new string('r', 129), 5),
+                now,
+                ct));
+        }
+
+        using (HttpClient okHttp = new(new StaticJsonHandler("{}", prependBom: false)))
+        {
+            foreach (string badToken in new[] { "tok\u00E9n", new string('a', (16 * 1024) + 1) })
+            {
+                using HttpDurableIngestClient badTokenClient = HttpDurableIngestClient.Create(
+                    new Uri("https://ingest.example.test"),
+                    "api://bower-functions",
+                    new FixedTokenCredential(badToken),
+                    httpClient: okHttp);
+                await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => badTokenClient.GetDeadLettersAsync(5, ct));
+            }
+        }
+
+        // AlertNotificationOptions rejects invalid UTF-8 secret files, overlong SMTP hosts, and >100 recipients.
+        using SqliteTemporaryDirectory temp = new();
+        string invalidUtf8Pass = Path.Combine(temp.Path, "invalid-utf8.pass");
+        File.WriteAllBytes(invalidUtf8Pass, [0xFF, 0xFE, 0xFD]);
+        IConfiguration invalidUtf8Config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = "smtp.example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test",
+                [AlertNotificationOptions.EmailUsernameSetting] = "mailer",
+                [AlertNotificationOptions.EmailPasswordFileSetting] = invalidUtf8Pass
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(invalidUtf8Config));
+
+        IConfiguration longHostConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = new string('a', 256),
+                [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                [AlertNotificationOptions.EmailToSetting] = "ops@example.test"
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(longHostConfig));
+
+        IConfiguration tooManyRecipientsConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.EmailHostSetting] = "smtp.example.test",
+                [AlertNotificationOptions.EmailFromSetting] = "alerts@example.test",
+                [AlertNotificationOptions.EmailToSetting] = string.Join(",", Enumerable.Range(0, 101).Select(i => $"u{i}@example.test"))
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(tooManyRecipientsConfig));
+
+        // SetupCanaryOptions rejects invalid or zero-GUID ClientId.
+        foreach (string badClientId in new[] { "not-a-guid", Guid.Empty.ToString() })
+        {
+            IConfiguration badCanaryConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [$"{SetupCanaryOptions.Section}:ClientId"] = badClientId
+                })
+                .Build();
+            Assert.Throws<InvalidOperationException>(() => SetupCanaryOptions.FromConfiguration(badCanaryConfig));
+        }
+    }
+
     private sealed class ConfiguredNoOpDurableIngestClient : IDurableIngestClient
     {
         public bool Configured => true;

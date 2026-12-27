@@ -36,9 +36,12 @@ public static class PrivacyProfileInspector
         }
 
         LoadedPrivacyProfile loaded;
+        byte[] key = RandomNumberGenerator.GetBytes(32);
+        bool retained = false;
         try
         {
-            loaded = PrivacyProfileLoader.Load(content, RandomNumberGenerator.GetBytes(32), "validation");
+            loaded = PrivacyProfileLoader.Load(content, key, "validation");
+            retained = ReferenceEquals(loaded.Policy.HmacKey, key);
         }
         catch (Exception exception) when (exception is InvalidDataException
             or InvalidOperationException
@@ -50,6 +53,13 @@ public static class PrivacyProfileInspector
         {
             // Unexpected parser failures can carry internal detail: fixed message only.
             throw new PrivacyProfileValidationException("Privacy profile is invalid.");
+        }
+        finally
+        {
+            if (!retained)
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
         }
 
         if (string.IsNullOrWhiteSpace(loaded.Id)

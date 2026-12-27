@@ -591,13 +591,21 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             TableIdentityEntity? existing;
             try
             {
-                ReadOnlySpan<byte> payload = body;
-                if (payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF)
+                ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+                    ? body.AsMemory(3)
+                    : body.AsMemory();
+
+                using (JsonDocument document = JsonDocument.Parse(
+                    payload,
+                    new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 }))
                 {
-                    payload = payload[3..];
+                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        throw new EventIdentityStoreUnavailableException("Identity table record was malformed.");
+                    }
                 }
 
-                existing = JsonSerializer.Deserialize(payload, FunctionJsonContext.Default.TableIdentityEntity);
+                existing = JsonSerializer.Deserialize(payload.Span, FunctionJsonContext.Default.TableIdentityEntity);
             }
             catch (JsonException)
             {
@@ -672,7 +680,8 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         {
             AccessToken access = await credential.GetTokenAsync(StorageScope, opToken);
             if (string.IsNullOrWhiteSpace(access.Token)
-                || access.Token.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+                || access.Token.Length > EntraProducerAuthenticator.MaximumTokenLength
+                || access.Token.Any(ch => ch < 0x21 || ch > 0x7E))
             {
                 throw new EventIdentityStoreUnavailableException("Identity table token was empty or invalid.");
             }

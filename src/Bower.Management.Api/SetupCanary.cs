@@ -88,12 +88,18 @@ public sealed record SetupCanaryOptions
             throw new InvalidOperationException($"{Section}:TimeoutMinutes must be between 1 and {MaximumTimeoutMinutes}.");
         }
 
+        string? clientId = Trimmed(section["ClientId"]);
+        if (clientId is not null && (!Guid.TryParse(clientId, out Guid parsedClientId) || parsedClientId == Guid.Empty))
+        {
+            throw new InvalidOperationException($"{Section}:ClientId must be a non-empty GUID.");
+        }
+
         return new SetupCanaryOptions
         {
             CollectorUrl = collector,
             IngestTokenFile = ingestTokenFile,
             Credential = credential,
-            ClientId = Trimmed(section["ClientId"]),
+            ClientId = clientId,
             SigningKeyFile = Trimmed(section["SigningKeyFile"]),
             TimeoutMinutes = timeout
         };
@@ -346,9 +352,9 @@ internal sealed partial class SetupCanaryService(
         try
         {
             token = await ReadBoundedAsync(options.IngestTokenFile!, SetupCanaryOptions.MaximumTokenBytes, cancellationToken);
-            if (token.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
+            if (token.Any(ch => ch < 0x21 || ch > 0x7E))
             {
-                throw new InvalidDataException("Ingest token must not contain whitespace or control characters.");
+                throw new InvalidDataException("Ingest token must contain only printable ASCII characters.");
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -449,7 +455,18 @@ internal sealed partial class SetupCanaryService(
             }
 
             int offset = read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
-            string text = Encoding.UTF8.GetString(buffer, offset, read - offset).Trim();
+            string text;
+            try
+            {
+                text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
+                    .GetString(buffer, offset, read - offset)
+                    .Trim();
+            }
+            catch (DecoderFallbackException exception)
+            {
+                throw new InvalidDataException("File is not valid UTF-8.", exception);
+            }
+
             return text.Length == 0 ? throw new InvalidDataException("File is empty.") : text;
         }
         finally

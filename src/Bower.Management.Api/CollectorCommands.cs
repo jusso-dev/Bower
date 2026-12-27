@@ -161,13 +161,13 @@ public static class CollectorConnectivity
         }
 
         TimeSpan silent = now - record.LastSeenAt;
-        int interval = record.HeartbeatIntervalSeconds ?? DefaultIntervalSeconds;
+        int interval = Math.Clamp(record.HeartbeatIntervalSeconds ?? DefaultIntervalSeconds, 1, 86_400);
         if (silent > CollectorStalenessJob.StaleAfter)
         {
             return Offline;
         }
 
-        if (silent > TimeSpan.FromSeconds(interval * StaleAfterIntervals))
+        if (silent > TimeSpan.FromSeconds((long)interval * StaleAfterIntervals))
         {
             return Stale;
         }
