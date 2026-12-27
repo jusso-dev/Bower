@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
@@ -113,6 +112,7 @@ public static class QueueBackup
         RefuseExisting(output + ManifestSuffix);
         CreatePrivateDirectory(Path.GetDirectoryName(output)!);
         TimeSpan timeout = busyTimeout ?? DefaultBusyTimeout;
+        TimeProvider time = clock ?? TimeProvider.System;
 
         string temporary = Temporary(output);
         try
@@ -125,14 +125,14 @@ public static class QueueBackup
             {
                 // A point-in-time snapshot under one read transaction, including every
                 // committed WAL frame. WAL writers keep going while it runs.
-                await CopyAsync(live, copy, timeout, cancellationToken);
+                await CopyAsync(live, copy, timeout, time, cancellationToken);
             }
             await SetJournalModeAsync(temporary, "DELETE", timeout, cancellationToken);
             Description description = await DescribeAsync(temporary, timeout, cancellationToken);
             QueueBackupManifest manifest = new(
                 ApiVersion,
                 Kind,
-                (clock ?? TimeProvider.System).GetUtcNow(),
+                time.GetUtcNow(),
                 SqliteEventStore.SchemaVersion,
                 Path.GetFileName(output),
                 new FileInfo(temporary).Length,
@@ -174,6 +174,7 @@ public static class QueueBackup
         string backup = Path.GetFullPath(backupPath);
         string target = Path.GetFullPath(databasePath);
         TimeSpan timeout = busyTimeout ?? DefaultBusyTimeout;
+        TimeProvider time = clock ?? TimeProvider.System;
         QueueBackupManifest expected = await ReadManifestAsync(backup + ManifestSuffix, cancellationToken);
         if (expected.Damaged && !allowDamaged)
         {
@@ -205,7 +206,7 @@ public static class QueueBackup
             await using (SqliteConnection snapshot = Open(stagedBackup, SqliteOpenMode.ReadOnly, timeout))
             await using (SqliteConnection restored = Open(temporary, SqliteOpenMode.ReadWrite, timeout))
             {
-                await CopyAsync(snapshot, restored, timeout, cancellationToken);
+                await CopyAsync(snapshot, restored, timeout, time, cancellationToken);
             }
             if (!expected.Damaged)
             {
@@ -223,7 +224,7 @@ public static class QueueBackup
             File.Move(temporary, target);
             DirectorySync.Flush(Path.GetDirectoryName(target)!);
             return new QueueRestoreResult(
-                expected, Path.GetFileName(target), bytes, sha256, (clock ?? TimeProvider.System).GetUtcNow(), expected.Damaged);
+                expected, Path.GetFileName(target), bytes, sha256, time.GetUtcNow(), expected.Damaged);
         }
         finally
         {
@@ -327,16 +328,16 @@ public static class QueueBackup
 
         if (manifest is null || manifest.ApiVersion != ApiVersion || manifest.Kind != Kind
             || manifest.SchemaVersion <= 0
-            || string.IsNullOrWhiteSpace(manifest.DatabaseFile)
-            || manifest.DatabaseFile.Any(char.IsControl)
-            || QueueArchive.HasUnpairedSurrogate(manifest.DatabaseFile)
+            || !IsSafeDatabaseFileName(manifest.DatabaseFile)
             || (manifest.CollectorId is not null && (manifest.CollectorId.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(manifest.CollectorId)))
-            || manifest.DatabaseBytes <= 0 || string.IsNullOrEmpty(manifest.DatabaseSha256)
-            || manifest.DatabaseSha256.Any(char.IsControl)
-            || QueueArchive.HasUnpairedSurrogate(manifest.DatabaseSha256)
+            || manifest.DatabaseBytes <= 0
+            || !IsValidSha256Hex(manifest.DatabaseSha256)
+            || (manifest.Counts is { } counts && !HasNonNegativeCounts(counts))
+            || manifest.SourceCursors is < 0
+            || manifest.LedgerSequence is < 0
             || (manifest.LedgerHash is not null && (manifest.LedgerHash.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(manifest.LedgerHash)))
             || (manifest.IntegrityCheck is not null && (manifest.IntegrityCheck.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(manifest.IntegrityCheck)))
-            || (!manifest.Damaged && (manifest.Counts is null || string.IsNullOrEmpty(manifest.LedgerHash))))
+            || (!manifest.Damaged && (manifest.Counts is null || manifest.SourceCursors is null || manifest.LedgerSequence is null || string.IsNullOrEmpty(manifest.LedgerHash))))
         {
             throw new InvalidDataException("Queue backup manifest is invalid.");
         }
@@ -460,9 +461,14 @@ public static class QueueBackup
     /// One <c>backup_step(-1)</c>, retried with bounded backoff while the source is busy or
     /// locked (for example a writer holding an exclusive lock or a TRUNCATE checkpoint).
     /// </summary>
-    private static async Task CopyAsync(SqliteConnection source, SqliteConnection destination, TimeSpan timeout, CancellationToken cancellationToken)
+    private static async Task CopyAsync(
+        SqliteConnection source,
+        SqliteConnection destination,
+        TimeSpan timeout,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
     {
-        Stopwatch elapsed = Stopwatch.StartNew();
+        long started = clock.GetTimestamp();
         TimeSpan delay = TimeSpan.FromMilliseconds(25);
         while (true)
         {
@@ -474,13 +480,13 @@ public static class QueueBackup
             }
             catch (SqliteException exception) when (exception.SqliteErrorCode is SqliteBusy or SqliteLocked)
             {
-                if (elapsed.Elapsed + delay > timeout)
+                if (clock.GetElapsedTime(started) + delay > timeout)
                 {
                     throw new TimeoutException(
                         $"Queue database stayed busy for {timeout.TotalSeconds:0} s; no backup was written. Retry when the queue is less busy.",
                         exception);
                 }
-                await Task.Delay(delay, cancellationToken);
+                await Task.Delay(delay, clock, cancellationToken);
                 delay = TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds * 2, 1000));
             }
         }
@@ -533,17 +539,36 @@ public static class QueueBackup
         File.Delete(path + "-shm");
     }
 
-    /// <summary>Removes an unfinished copy; after a successful rename only the name is gone.</summary>
-    private static void DeleteTemporary(string temporary)
+    /// <summary>Removes an unfinished copy and any orphaned SQLite sidecar files.</summary>
+    internal static void DeleteTemporary(string temporary)
     {
-        if (File.Exists(temporary))
+        foreach (string path in new[] { temporary, temporary + "-wal", temporary + "-shm", temporary + "-journal" })
         {
-            File.Delete(temporary);
-            File.Delete(temporary + "-wal");
-            File.Delete(temporary + "-shm");
-            File.Delete(temporary + "-journal");
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
         }
     }
+
+    private static bool IsSafeDatabaseFileName(string? name) =>
+        !string.IsNullOrWhiteSpace(name)
+        && name is not ("." or "..")
+        && !name.Any(char.IsControl)
+        && !QueueArchive.HasUnpairedSurrogate(name)
+        && !name.Contains('/', StringComparison.Ordinal)
+        && !name.Contains('\\', StringComparison.Ordinal)
+        && string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal);
+
+    private static bool IsValidSha256Hex(string? value) =>
+        value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+
+    private static bool HasNonNegativeCounts(QueueBackupCounts counts) =>
+        counts.Queued >= 0
+        && counts.Uploading >= 0
+        && counts.Retrying >= 0
+        && counts.Delivered >= 0
+        && counts.DeadLettered >= 0;
 
     private static async Task WriteManifestAsync(string path, QueueBackupManifest manifest, CancellationToken cancellationToken)
     {

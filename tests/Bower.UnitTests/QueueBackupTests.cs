@@ -488,6 +488,70 @@ public sealed class QueueBackupTests
         string blankDb = Path.Combine(directory.Path, "blank-db.manifest.json");
         File.WriteAllText(blankDb, QueueBackup.ToJson(loaded with { DatabaseFile = "   " }));
         await Assert.ThrowsAsync<InvalidDataException>(() => QueueBackup.ReadManifestAsync(blankDb, Cancellation));
+
+        QueueBackupManifest[] invalidManifests =
+        [
+            loaded with { DatabaseFile = "../escape.bowerbackup" },
+            loaded with { DatabaseFile = "sub/queue.bowerbackup" },
+            loaded with { DatabaseFile = ".." },
+            loaded with { DatabaseSha256 = "not-a-sha256-digest" },
+            loaded with { DatabaseSha256 = loaded.DatabaseSha256.ToUpperInvariant() },
+            loaded with { Counts = loaded.Counts! with { Queued = -1 } },
+            loaded with { SourceCursors = -1 },
+            loaded with { LedgerSequence = -1 },
+            loaded with { SourceCursors = null },
+            loaded with { LedgerSequence = null }
+        ];
+        for (int index = 0; index < invalidManifests.Length; index++)
+        {
+            string badPath = Path.Combine(directory.Path, $"invalid-{index}.manifest.json");
+            File.WriteAllText(badPath, QueueBackup.ToJson(invalidManifests[index]));
+            await Assert.ThrowsAsync<InvalidDataException>(() => QueueBackup.ReadManifestAsync(badPath, Cancellation));
+        }
+    }
+
+    [Fact]
+    public void DeleteTemporary_RemovesOrphanedWalShmAndJournalSidecarsWhenMainTempIsAbsent()
+    {
+        using TemporaryDirectory directory = new();
+        string tempPath = Path.Combine(directory.Path, ".queue.bowerbackup.abc.tmp");
+        File.WriteAllText(tempPath + "-wal", "wal");
+        File.WriteAllText(tempPath + "-shm", "shm");
+        File.WriteAllText(tempPath + "-journal", "journal");
+
+        QueueBackup.DeleteTemporary(tempPath);
+
+        Assert.False(File.Exists(tempPath + "-wal"));
+        Assert.False(File.Exists(tempPath + "-shm"));
+        Assert.False(File.Exists(tempPath + "-journal"));
+    }
+
+    [Fact]
+    public async Task Backup_CopyTimeoutHonoursCustomTimeProviderWithoutWallClockWait()
+    {
+        using TemporaryDirectory directory = new();
+        string live = await CreateQueueAsync(directory);
+        string output = Path.Combine(directory.Path, "out", "busy-clock.bowerbackup");
+        await using SqliteConnection holder = await HoldExclusiveLockAsync(live);
+        JumpingTimestampClock clock = new(TestEvents.Now, TimeSpan.FromSeconds(10));
+
+        // busyTimeout is 5 seconds, but the custom TimeProvider jumps 10 seconds on the first
+        // elapsed check, so CopyAsync times out immediately without sleeping for 5 real seconds.
+        await Assert.ThrowsAsync<TimeoutException>(() => QueueBackup.CreateAsync(
+            live, output, null, clock, busyTimeout: TimeSpan.FromSeconds(5), cancellationToken: Cancellation));
+
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(output)!));
+    }
+
+    private sealed class JumpingTimestampClock(DateTimeOffset now, TimeSpan stepPerRead) : TimeProvider
+    {
+        private long ticks;
+
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Add(ref ticks, stepPerRead.Ticks);
     }
 
     /// <summary>

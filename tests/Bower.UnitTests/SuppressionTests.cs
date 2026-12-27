@@ -357,6 +357,27 @@ public sealed class SuppressionTests
         Assert.Equal(EventFingerprint.Create(first), EventFingerprint.Create(retry));
     }
 
+    [Fact]
+    public void ReadStrings_AcceptsStringArrayAndFailsClosedOnCorruptNonArrayOrDeepJson()
+    {
+        Assert.Equal(["actor.username", "source.ipAddress"], SqliteEventStore.ReadStrings("""["actor.username","source.ipAddress"]"""));
+        Assert.Empty(SqliteEventStore.ReadStrings("[]"));
+
+        foreach (string malformed in new[]
+        {
+            "{}",
+            "\"scalar\"",
+            "[123]",
+            "[null]",
+            "[{\"nested\":true}]",
+            "not-json",
+            "[[[[[[[[[[]]]]]]]]]]"
+        })
+        {
+            Assert.Throws<InvalidDataException>(() => SqliteEventStore.ReadStrings(malformed));
+        }
+    }
+
     private static string Candidate(FakeClock clock, int index, string username = "test-user") =>
         JsonSerializer.Serialize(
             TestEvents.AuthenticationFailure(clock.UtcNow, $"event-{index}", $"source-{index}") with

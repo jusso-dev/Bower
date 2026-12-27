@@ -401,11 +401,32 @@ public sealed partial class SqliteEventStore
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    private static string[] ReadStrings(string json)
+    internal static string[] ReadStrings(string json)
     {
-        using JsonDocument document = JsonDocument.Parse(json);
-        return document.RootElement.EnumerateArray()
-            .Select(item => item.GetString() ?? throw new InvalidDataException("Suppression key value is not a string."))
-            .ToArray();
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException("Suppression key values must be a JSON array.");
+            }
+
+            List<string> values = [];
+            foreach (JsonElement item in document.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                {
+                    throw new InvalidDataException("Suppression key value is not a string.");
+                }
+
+                values.Add(item.GetString()!);
+            }
+
+            return [.. values];
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("Suppression key values are not valid JSON.", exception);
+        }
     }
 }
