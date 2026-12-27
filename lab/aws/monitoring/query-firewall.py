@@ -24,12 +24,16 @@ DIGEST = re.compile(r'[0-9a-f]{64}')
 COLUMNS = ['EventId', 'Copies', 'FirstGenerated', 'LastGenerated', 'FirstIngested', 'LastIngested']
 
 
+def _reject_constant(_):
+    raise ValueError('Non-finite JSON number')
+
+
 def read_json(path, maximum=MAX_BYTES):
     with Path(path).open('rb') as stream:
         content = stream.read(maximum + 1)
     if len(content) > maximum:
         raise ValueError('Oversized evidence input')
-    return json.loads(content.decode('utf-8-sig'))
+    return json.loads(content.decode('utf-8-sig'), parse_constant=_reject_constant)
 
 
 def stamp(value):
@@ -300,6 +304,8 @@ def query_live(directory, query, *, timespan_seconds=None):
             or account['user']['name'].lower() != verifier['appId'] or account['user']['type'].lower() != 'serviceprincipal'):
         raise ValueError('Unexpected authenticated verifier identity')
     token = az('account', 'get-access-token', '--resource', 'https://api.loganalytics.io/')['accessToken']
+    if not isinstance(token, str) or not 1 <= len(token) <= 16384 or any(not 0x21 <= ord(ch) <= 0x7E for ch in token):
+        raise ValueError('Invalid verifier access token')
     request = urllib.request.Request('https://api.loganalytics.io/v1/workspaces/' + state['workspaceId'] + '/query',
                                     data=json.dumps(payload).encode(), method='POST',
                                     headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',

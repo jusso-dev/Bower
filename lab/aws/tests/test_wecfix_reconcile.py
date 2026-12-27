@@ -744,6 +744,50 @@ class WecfixReconciliationTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         list(reconcile.tsv_lines(path))
 
+    def test_sentinel_merges_earliest_times_across_chunks_and_rejects_kql_injection(self):
+        chunks = [
+            [{'EventId': 'winevt-' + 'a' * 32, 'Copies': 1, 'Generated': '2026-01-01T00:00:59Z', 'FirstIngested': '2026-01-01T00:01:09Z'}],
+            [{'EventId': 'winevt-' + 'a' * 32, 'Copies': 2, 'Generated': '2026-01-01T00:00:58Z', 'FirstIngested': '2026-01-01T00:01:03Z'}],
+        ]
+
+        class FakeVerifier:
+            def query(self, _text):
+                return chunks.pop(0), 'h'
+
+        start = int(reconcile.qf.stamp('2026-01-01T00:00:00Z'))
+        rows, _, latency, _ = reconcile.sentinel(FakeVerifier(), 'col-1', start, start + 120, chunk=60)
+        kept = rows['winevt-' + 'a' * 32]
+        self.assertEqual(3, kept['Copies'])
+        self.assertEqual('2026-01-01T00:00:58Z', kept['Generated'])
+        self.assertEqual('2026-01-01T00:01:03Z', kept['FirstIngested'])
+        self.assertEqual(5.0, latency['p99'])
+
+        with self.assertRaises(ValueError):
+            reconcile.sentinel(FakeVerifier(), 'col-1" | project EventId //', start, start + 60)
+        with self.assertRaises(ValueError):
+            reconcile.quantiles([1.0, float('nan')])
+
+    def test_main_rejects_path_traversal_host_kql_collector_bad_bounds_and_bad_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lab = Path(directory) / 'lab'
+            lab.mkdir()
+            output = Path(directory) / 'result.json'
+            bad_cases = [
+                ['--start', '100', '--end', '100', '--collector', 'Wec=col-1'],
+                ['--start', '100', '--end', '200', '--collector', '../etc=col-1'],
+                ['--start', '100', '--end', '200', '--collector', 'Wec=col"1'],
+                ['--start', '100', '--end', '200', '--collector', 'Wec=col-1', '--collector', 'Wec=col-2'],
+                ['--start', '100', '--end', '200', '--collector', 'Wec=col-1', '--window', 'badwindow'],
+                ['--start', '100', '--end', '200', '--collector', 'Wec=col-1', '--window', 'w1=200:100'],
+            ]
+            for extra in bad_cases:
+                with self.subTest(extra=extra):
+                    argv = ['reconcile.py', '--lab-dir', str(lab), '--out', str(output), *extra]
+                    with mock.patch('sys.argv', argv), mock.patch('sys.stderr', new_callable=io.StringIO), \
+                            self.assertRaises(SystemExit) as raised:
+                        reconcile.main()
+                    self.assertNotEqual(0, raised.exception.code)
+
 
 if __name__ == '__main__':
     unittest.main()

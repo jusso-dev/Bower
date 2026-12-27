@@ -298,6 +298,27 @@ class ReconcileGateTests(unittest.TestCase):
         self.assertTrue(result['criterion3']['pass'])
         self.assertFalse(self.r.resources([], 'linux', start, start + 86400)['criterion3']['pass'])
 
+    def test_resources_ignores_cpu_drop_on_pid_reuse_and_arm_runner_pins_host(self):
+        start = self.r.SOAK_START
+        reused = [
+            {'at': self.r.iso(start + 60), 'bootId': 'b',
+             'process': {'pid': 42, 'startTicks': 100, 'cpuSeconds': 50.0, 'rssBytes': 100, 'threads': 4, 'fds': 10, 'nRestarts': 0},
+             'files': {'queue.db': 100}, 'disk': {'availableBytes': 100}},
+            {'at': self.r.iso(start + 120), 'bootId': 'b',
+             'process': {'pid': 42, 'startTicks': 200, 'cpuSeconds': 1.0, 'rssBytes': 100, 'threads': 4, 'fds': 10, 'nRestarts': 1},
+             'files': {'queue.db': 100}, 'disk': {'availableBytes': 100}},
+        ]
+        result = self.r.resources(reused, 'linux', start, start + 3600)
+        self.assertEqual(0, result['cpuPercentOfOneCore']['count'])
+        with self.assertRaises(ValueError):
+            self.r._default_arm_runner('https://evil.example/alerts')
+        with self.assertRaises(ValueError):
+            self.r.sentinel(mock.Mock(), 'col"bad', 'authentication_failure', start, start + 60, start + 120)
+        with self.assertRaises(ValueError):
+            self.r.quantiles([1.0, float('inf')])
+        with self.assertRaises(ValueError):
+            self.r.slope([(0.0, 1.0), (1.0, float('nan')), (2.0, 3.0)])
+
 
 class ReviewFixTests(unittest.TestCase):
     """CodeRabbit round on PR #170: latency over the reported set, CIDR guard, final-export order."""

@@ -39,6 +39,8 @@ COLLECTORS = {'linux': (RUN + '-linux', 'network_connection_denied'),
 # limit are listed, not gated.
 LATENCY_P99_LIMIT = {'linux': 13.3, 'windows': 18.16}
 PRIVACY_MARKERS = ('bower-probe', 'BOWER_DENY', 'synthetic-invalid')
+SAFE_KQL_TOKEN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z')
+ARM_BASE_PREFIX = 'https://management.azure.com/'
 
 
 def aws(*args):
@@ -284,7 +286,12 @@ class Verifier:
 
 
 def quantiles(values):
-    values = sorted(values)
+    cleaned = []
+    for value in values:
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError('Non-finite metric value')
+        cleaned.append(value)
+    values = sorted(cleaned)
     pick = lambda f: round(values[max(0, math.ceil(len(values) * f) - 1)], 3) if values else None
     return {'count': len(values), 'p50': pick(.5), 'p95': pick(.95), 'p99': pick(.99), 'max': round(values[-1], 3) if values else None}
 
@@ -297,6 +304,12 @@ def sentinel(verifier, collector, event_type, start, end, cutoff, chunk=3600, ke
     """Every row of the collector's event type with TimeGenerated in [start, end), per chunk.
     KEEP selects the reported identities before any count or latency is computed, so hourly and
     overall statistics describe exactly the reconciled set (the query bounds stay padded)."""
+    if not isinstance(collector, str) or not SAFE_KQL_TOKEN.fullmatch(collector):
+        raise ValueError('Invalid collector identifier')
+    if not isinstance(event_type, str) or not SAFE_KQL_TOKEN.fullmatch(event_type):
+        raise ValueError('Invalid event type')
+    if chunk <= 0:
+        raise ValueError('Chunk size must be positive')
     rows, hours, hashes = {}, [], []
     t = start
     while t < end:
@@ -347,11 +360,17 @@ def privacy(verifier, start, end):
     return verifier.query(text)
 
 
+def _default_arm_runner(url):
+    if not isinstance(url, str) or not url.startswith(ARM_BASE_PREFIX) or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise ValueError('Unexpected ARM pagination URL')
+    return subprocess.run(['az', 'rest', '--method', 'get', '--url', url, '--only-show-errors',
+                           '--output', 'json'], capture_output=True, text=True, timeout=120)
+
+
 def arm_list(url, runner=None):
     """Every item of an ARM list, following nextLink. Any failure raises: an unread page must
     never read as 'no alerts'."""
-    runner = runner or (lambda u: subprocess.run(['az', 'rest', '--method', 'get', '--url', u, '--only-show-errors',
-                                                  '--output', 'json'], capture_output=True, text=True, timeout=120))
+    runner = runner or _default_arm_runner
     items, pages = [], 0
     while url:
         pages += 1
@@ -396,6 +415,9 @@ def slope(points):
     """Least-squares slope per hour of (hours, value) points and the mean."""
     if len(points) < 3:
         return None
+    for x, y in points:
+        if type(x) not in (int, float) or type(y) not in (int, float) or not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError('Non-finite series point')
     n = len(points)
     mx = sum(x for x, _ in points) / n
     my = sum(y for _, y in points) / n
@@ -438,8 +460,12 @@ def resources(samples, host, start, end):
     cpu = []
     for a, b in zip(good, good[1:]):
         gap = stamp(b['at']) - stamp(a['at'])
-        if gap > 0 and a['process']['pid'] == b['process']['pid']:
-            cpu.append(100 * (b['process']['cpuSeconds'] - a['process']['cpuSeconds']) / gap)
+        same_process = (a['process']['pid'] == b['process']['pid']
+                        and a['process'].get('startTicks') == b['process'].get('startTicks')
+                        and a['process'].get('startedAt') == b['process'].get('startedAt'))
+        delta = b['process']['cpuSeconds'] - a['process']['cpuSeconds']
+        if gap > 0 and same_process and delta >= 0:
+            cpu.append(100 * delta / gap)
     jobs = {}
     for r in status_rows:
         for job, value in (r.get('jobs') or {}).items():

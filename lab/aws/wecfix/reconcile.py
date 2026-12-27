@@ -32,7 +32,26 @@ qf = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(qf)
 PILOT_WEC_P99_LIMIT = 18.16  # seconds: 2 x the pilot's connected WEC p99 (07 soak criterion 4)
 WEC_ID = re.compile(r'winevt-[0-9a-f]{32}\Z')
+SAFE_HOST = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z')
+SAFE_COLLECTOR_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z')
+SAFE_WINDOW_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z')
 TSV_FORBIDDEN = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]')
+
+
+def _reject_constant(_):
+    raise ValueError('Non-finite JSON number')
+
+
+def validate_host(host):
+    if not isinstance(host, str) or host in ('.', '..') or not SAFE_HOST.fullmatch(host):
+        raise ValueError('Invalid collector host name')
+    return host
+
+
+def validate_collector_id(collector):
+    if not isinstance(collector, str) or not SAFE_COLLECTOR_ID.fullmatch(collector):
+        raise ValueError('Invalid collector identifier')
+    return collector
 
 
 def iso(epoch):
@@ -131,7 +150,12 @@ def digest(ids):
 
 
 def quantiles(values):
-    values = sorted(values)
+    cleaned = []
+    for value in values:
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError('Non-finite latency value')
+        cleaned.append(value)
+    values = sorted(cleaned)
     pick = lambda f: round(values[max(0, math.ceil(len(values) * f) - 1)], 3) if values else None
     return {'count': len(values), 'negativeSamples': sum(value < 0 for value in values),
             'p50': pick(.5), 'p95': pick(.95), 'p99': pick(.99),
@@ -195,6 +219,9 @@ class Verifier:
 
 def sentinel(verifier, collector, start, end, chunk=1800):
     """Distinct 4625 identities of one collector with TimeGenerated in [start, end)."""
+    validate_collector_id(collector)
+    if chunk <= 0:
+        raise ValueError('Chunk size must be positive')
     rows, hours, hashes = {}, [], []
     t = start
     while t < end:
@@ -210,9 +237,12 @@ def sentinel(verifier, collector, start, end, chunk=1800):
         latencies = []
         for row in result:
             if row['EventId'] in rows:
-                rows[row['EventId']]['Copies'] += row['Copies']
+                kept = rows[row['EventId']]
+                kept['Copies'] += row['Copies']
+                kept['Generated'] = min(kept['Generated'], row['Generated'], key=qf.stamp)
+                kept['FirstIngested'] = min(kept['FirstIngested'], row['FirstIngested'], key=qf.stamp)
                 continue
-            rows[row['EventId']] = row
+            rows[row['EventId']] = dict(row)
             latencies.append(qf.stamp(row['FirstIngested']) - qf.stamp(row['Generated']))
         hours.append({'from': iso(t), 'to': iso(u), 'distinct': len(result),
                       'rows': sum(r['Copies'] for r in result), 'latencySeconds': quantiles(latencies)})
@@ -225,7 +255,7 @@ def native(lab, start, end):
     ids = set()
     windows = []
     for report in sorted((lab / 'results' / 'dc').glob('*.json')):
-        meta = json.loads(report.read_text())
+        meta = json.loads(report.read_text(encoding='utf-8-sig'), parse_constant=_reject_constant)
         if meta.get('until') is None:
             windows.append({'name': report.stem, 'since': meta.get('since'), 'until': None,
                             'problems': ['native-window-open-ended']})
@@ -596,8 +626,41 @@ def main():
     args = parser.parse_args(arguments)
     if output is None or lab_input is None or args.out != output or args.lab_dir != lab_input:
         parser.error('Specify one unambiguous --out and --lab-dir path')
+    if args.start >= args.end:
+        parser.error('--start must be earlier than --end')
+    collectors = []
+    seen_hosts = set()
+    for item in args.collector:
+        if '=' not in item:
+            parser.error('--collector must use HOST=CollectorId format')
+        host, collector = item.split('=', 1)
+        try:
+            validate_host(host)
+            validate_collector_id(collector)
+        except ValueError as error:
+            parser.error(str(error))
+        if host in seen_hosts:
+            parser.error('Duplicate --collector host: ' + host)
+        seen_hosts.add(host)
+        collectors.append((host, collector))
+    windows_named = []
+    seen_window_names = set()
+    for item in args.window:
+        if '=' not in item:
+            parser.error('--window must use NAME=FROM:TO format')
+        name, span = item.split('=', 1)
+        if not SAFE_WINDOW_NAME.fullmatch(name) or name in seen_window_names or span.count(':') != 1:
+            parser.error('Invalid or duplicate --window specification')
+        left, right = span.split(':', 1)
+        try:
+            begin, finish = int(left), int(right)
+        except ValueError:
+            parser.error('--window bounds must be integer epochs')
+        if begin >= finish:
+            parser.error('--window FROM must be earlier than TO')
+        seen_window_names.add(name)
+        windows_named.append((name, begin, finish))
     lab = args.lab_dir
-    windows_named = [(w.split('=', 1)[0], *map(int, w.split('=', 1)[1].split(':'))) for w in args.window]
     expected, windows = native(lab, args.start, args.end)
     native_complete = native_window_complete(windows, args.start, args.end)
     verifier = Verifier(lab / 'azure')
@@ -605,8 +668,7 @@ def main():
               'native': {'distinct': len(expected), 'sha256': digest(expected), 'windows': windows,
                          'completeWindow': native_complete},
               'pilotWecP99LimitSeconds': PILOT_WEC_P99_LIMIT, 'collectors': {}}
-    for item in args.collector:
-        host, collector = item.split('=', 1)
+    for host, collector in collectors:
         queue = accepted(lab, host)
         rows, hours, latency, hashes = sentinel(verifier, collector, args.start, args.end)
         destination = set(rows)

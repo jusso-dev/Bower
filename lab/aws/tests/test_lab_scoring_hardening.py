@@ -125,6 +125,19 @@ class LabScoringHardeningTests(unittest.TestCase):
         self.assertFalse(verify_mod.consistency_passed(rows, {"e1": 1}, "ok", {}))
         self.assertTrue(verify_mod.consistency_passed(rows, {"e1": 1}, True, {}))
 
+    def test_query_firewall_read_json_rejects_non_finite_constants(self):
+        spec = importlib.util.spec_from_file_location(
+            "lab_query_firewall_hardening",
+            Path(__file__).resolve().parents[1] / "monitoring" / "query-firewall.py",
+        )
+        qf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(qf)
+        with tempfile.TemporaryDirectory() as folder:
+            bad = Path(folder) / "nan.json"
+            bad.write_text('{"value": NaN}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                qf.read_json(bad)
+
 
 if __name__ == "__main__":
     unittest.main()
