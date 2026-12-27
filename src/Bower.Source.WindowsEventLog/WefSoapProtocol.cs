@@ -413,7 +413,7 @@ public static class WefSoapEnvelopeParser
             return null;
         }
 
-        if (trimmed.Length > maximumLength || trimmed.Any(char.IsControl))
+        if (trimmed.Length > maximumLength || !WefSoapResponses.IsSafeXmlHeaderText(trimmed))
         {
             throw new WefSoapException(WefSoapFailures.SoapInvalid);
         }
@@ -435,6 +435,8 @@ public static class WefSoapResponses
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subcode);
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        string safeSubcode = SanitizeXmlText(subcode, 128, "InvalidMessage");
+        string safeReason = SanitizeXmlText(reason, 512, "WEF request rejected.");
         XNamespace soap = WefSoapEnvelopeParser.SoapEnvelopeNamespace;
         XNamespace wsman = WefSoapEnvelopeParser.WsManNamespace;
         XElement fault = new(
@@ -442,11 +444,92 @@ public static class WefSoapResponses
             new XElement(
                 soap + "Code",
                 new XElement(soap + "Value", "s:Sender"),
-                new XElement(soap + "Subcode", new XElement(soap + "Value", $"w:{subcode}"))),
+                new XElement(soap + "Subcode", new XElement(soap + "Value", $"w:{safeSubcode}"))),
             new XElement(
                 soap + "Reason",
-                new XElement(soap + "Text", new XAttribute(XNamespace.Xml + "lang", "en-AU"), reason)));
+                new XElement(soap + "Text", new XAttribute(XNamespace.Xml + "lang", "en-AU"), safeReason)));
         return BuildEnvelope(FaultAction, relatesToMessageId, responseMessageId, fault, wsman);
+    }
+
+    internal static string? TrySanitizeHeaderValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        string trimmed = value.Trim();
+        return trimmed.Length <= WefSoapLimits.MaximumMessageIdLength && IsSafeXmlHeaderText(trimmed)
+            ? trimmed
+            : null;
+    }
+
+    internal static bool IsSafeXmlHeaderText(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return false;
+                }
+
+                index++;
+                continue;
+            }
+
+            if (char.IsLowSurrogate(current) || char.IsControl(current) || !XmlConvert.IsXmlChar(current))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string SanitizeXmlText(string value, int maxLength, string fallback)
+    {
+        StringBuilder cleaned = new(Math.Min(value.Length, maxLength));
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (cleaned.Length >= maxLength)
+            {
+                break;
+            }
+
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
+                {
+                    if (cleaned.Length + 2 > maxLength)
+                    {
+                        break;
+                    }
+
+                    cleaned.Append(current);
+                    cleaned.Append(value[index + 1]);
+                    index++;
+                }
+                else
+                {
+                    cleaned.Append(' ');
+                }
+            }
+            else if (char.IsLowSurrogate(current) || char.IsControl(current) || !XmlConvert.IsXmlChar(current))
+            {
+                cleaned.Append(' ');
+            }
+            else
+            {
+                cleaned.Append(current);
+            }
+        }
+
+        string result = cleaned.ToString().Trim();
+        return result.Length == 0 ? fallback : result;
     }
 
     private static string BuildEnvelope(
@@ -459,15 +542,16 @@ public static class WefSoapResponses
         XNamespace soap = WefSoapEnvelopeParser.SoapEnvelopeNamespace;
         XNamespace wsa = WefSoapEnvelopeParser.AddressingNamespace;
 
+        string safeResponseMessageId = TrySanitizeHeaderValue(responseMessageId) ?? $"uuid:{Guid.CreateVersion7():D}";
         List<XElement> headers =
         [
             new XElement(wsa + "Action", action),
             new XElement(wsa + "To", AnonymousRole),
-            new XElement(wsa + "MessageID", responseMessageId ?? $"uuid:{Guid.CreateVersion7():D}")
+            new XElement(wsa + "MessageID", safeResponseMessageId)
         ];
-        if (!string.IsNullOrWhiteSpace(relatesToMessageId))
+        if (TrySanitizeHeaderValue(relatesToMessageId) is { } safeRelatesTo)
         {
-            headers.Add(new XElement(wsa + "RelatesTo", relatesToMessageId.Trim()));
+            headers.Add(new XElement(wsa + "RelatesTo", safeRelatesTo));
         }
 
         List<object> envelopeContent =

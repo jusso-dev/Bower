@@ -65,7 +65,7 @@ public static class WindowsEventLogSourceConfigurationLoader
         byte[]? bytes;
         try
         {
-            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes);
+            bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumBytes + 3);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -81,6 +81,11 @@ public static class WindowsEventLogSourceConfigurationLoader
         if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
         {
             span = span[3..];
+        }
+
+        if (span.Length > MaximumBytes)
+        {
+            throw new InvalidDataException("Windows Event Log source configuration file exceeds 256 KiB.");
         }
 
         string json;
@@ -114,7 +119,7 @@ public static class WindowsEventLogSourceConfigurationLoader
         {
             configuration = JsonSerializer.Deserialize(json, WindowsEventLogJsonContext.Default.WindowsEventLogSourceConfiguration);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException($"Windows Event Log source configuration is invalid: {exception.Message}", exception);
         }
@@ -192,7 +197,10 @@ public static class WindowsEventLogSourceConfigurationLoader
             throw Invalid(id, $"providers must list 1–{MaximumProviders} distinct names of letters, digits, spaces or - _ . $ characters.");
         }
 
-        if (string.IsNullOrWhiteSpace(subscription.Pack) || subscription.Pack.Length > 64 || subscription.Pack.Any(char.IsControl) || subscription.Parser < 0)
+        if (string.IsNullOrWhiteSpace(subscription.Pack)
+            || subscription.Pack.Length > 64
+            || !WefSoapResponses.IsSafeXmlHeaderText(subscription.Pack)
+            || subscription.Parser < 0)
         {
             throw Invalid(id, "pack and a parser index of 0 or more are required.");
         }

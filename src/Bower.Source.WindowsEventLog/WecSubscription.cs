@@ -57,6 +57,14 @@ public static partial class WecSubscription
     {
         ArgumentNullException.ThrowIfNull(subscription);
         ArgumentNullException.ThrowIfNull(options);
+        if (string.IsNullOrWhiteSpace(subscription.Id)
+            || !WefSoapResponses.IsSafeXmlHeaderText(subscription.Id)
+            || string.IsNullOrWhiteSpace(subscription.Pack)
+            || !WefSoapResponses.IsSafeXmlHeaderText(subscription.Pack))
+        {
+            throw new ArgumentException("Subscription id and pack must contain valid non-control XML characters.", nameof(subscription));
+        }
+
         Validate(options);
 
         string id = options.SubscriptionId ?? "bower-" + subscription.Id;
@@ -150,6 +158,11 @@ public static partial class WecSubscription
 
     private static void Validate(WecSubscriptionOptions options)
     {
+        if (!Enum.IsDefined(options.Mode))
+        {
+            throw new ArgumentException("--mode must be MinLatency, Normal, MinBandwidth or Custom.");
+        }
+
         if (options.Mode == WecDeliveryMode.Custom)
         {
             if (options.MaxItems is not (>= 1 and <= 10_000) || options.MaxLatencySeconds is not (>= 1 and <= 86_400))
@@ -182,11 +195,17 @@ public static partial class WecSubscription
             throw new ArgumentException("--allowed-domain-computers must be an SDDL string such as O:NSG:NSD:(A;;GA;;;DC).");
         }
 
-        foreach (string thumbprint in options.IssuerCaThumbprints ?? [])
+        HashSet<string> seenThumbprints = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string? thumbprint in options.IssuerCaThumbprints ?? [])
         {
-            if (!Thumbprint().IsMatch(thumbprint))
+            if (thumbprint is null || !Thumbprint().IsMatch(thumbprint))
             {
                 throw new ArgumentException("--issuer-ca must be a 40-character SHA-1 certificate thumbprint (hex).");
+            }
+
+            if (!seenThumbprints.Add(thumbprint))
+            {
+                throw new ArgumentException("--issuer-ca thumbprints must be distinct.");
             }
         }
 

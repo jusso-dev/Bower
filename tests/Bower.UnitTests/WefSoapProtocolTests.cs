@@ -192,4 +192,63 @@ public sealed class WefSoapProtocolTests
         WefSoapEnvelope parsedBookmark = WefSoapEnvelopeParser.Parse(soapWithBomBookmark);
         Assert.Equal(202L, WindowsNativeBookmark.Position(parsedBookmark.BookmarkXml!, "Security"));
     }
+
+    [Fact]
+    public void Responses_WecSubscription_AndConfigLoader_HardenXmlCharsSurrogatesAndEnums()
+    {
+        // WefSoapResponses omits invalid XML/surrogate RelatesTo and sanitizes Fault subcode/reason
+        // instead of throwing ArgumentException in XmlWriter.
+        XNamespace soap = WefSoapEnvelopeParser.SoapEnvelopeNamespace;
+        XNamespace wsa = WefSoapEnvelopeParser.AddressingNamespace;
+
+        string ackWithBadHeaders = WefSoapResponses.Ack("uuid:bad\0\uD800", "uuid:bad\uFFFE");
+        XDocument ackDoc = XDocument.Parse(ackWithBadHeaders);
+        Assert.Null(ackDoc.Root!.Element(soap + "Header")!.Element(wsa + "RelatesTo"));
+        Assert.StartsWith("uuid:", ackDoc.Root!.Element(soap + "Header")!.Element(wsa + "MessageID")!.Value, StringComparison.Ordinal);
+
+        string faultWithBadFields = WefSoapResponses.Fault("uuid:bad\uD800", "Bad\0Code", "Reason \uD800 \uFFFE text", "uuid:resp\x01");
+        XDocument faultDoc = XDocument.Parse(faultWithBadFields);
+        Assert.Null(faultDoc.Root!.Element(soap + "Header")!.Element(wsa + "RelatesTo"));
+        Assert.NotNull(faultDoc.Root!.Element(soap + "Body")!.Element(soap + "Fault"));
+
+        // WecSubscription.Generate rejects undefined delivery modes, duplicate thumbprints, and lone surrogates.
+        Assert.Throws<ArgumentException>(() => WecSubscription.Generate(
+            SecurityLogonSubscription,
+            new WecSubscriptionOptions(Mode: (WecDeliveryMode)99)));
+        string thumb = new('A', 40);
+        Assert.Throws<ArgumentException>(() => WecSubscription.Generate(
+            SecurityLogonSubscription,
+            new WecSubscriptionOptions(IssuerCaThumbprints: [thumb, thumb.ToLowerInvariant()])));
+        Assert.Throws<ArgumentException>(() => WecSubscription.Generate(
+            SecurityLogonSubscription with { Pack = "pack-\uD800" },
+            new WecSubscriptionOptions()));
+
+        // WindowsEventLogSourceConfigurationLoader converts escaped lone surrogate JSON into InvalidDataException
+        // and handles UTF-8 BOM-prefixed files cleanly.
+        const string surrogateConfig = """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "WindowsEventLogSource",
+              "subscriptions": [
+                { "id": "sec", "channel": "Security", "eventIds": [4625], "pack": "pack-\uD800", "parser": 0 }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => WindowsEventLogSourceConfigurationLoader.Parse(surrogateConfig));
+
+        using TemporaryDirectory temp = new();
+        string bomConfigPath = Path.Combine(temp.Path, "wef-bom.json");
+        const string validConfig = """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "WindowsEventLogSource",
+              "subscriptions": [
+                { "id": "sec", "channel": "Security", "eventIds": [4625], "pack": "windows-security-logon", "parser": 0 }
+              ]
+            }
+            """;
+        File.WriteAllBytes(bomConfigPath, [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(validConfig)]);
+        WindowsEventLogSourceConfiguration loaded = WindowsEventLogSourceConfigurationLoader.LoadFile(bomConfigPath);
+        Assert.Single(loaded.Subscriptions);
+    }
 }

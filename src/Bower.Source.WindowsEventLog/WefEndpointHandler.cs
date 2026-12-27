@@ -98,7 +98,7 @@ public sealed class WefSubscriptionEndpointHandler
     {
         if (string.IsNullOrWhiteSpace(authenticatedMachineId)
             || authenticatedMachineId.Trim().Length > WefSoapLimits.MaximumMachineNameLength
-            || authenticatedMachineId.Any(char.IsControl))
+            || !WefSoapResponses.IsSafeXmlHeaderText(authenticatedMachineId.Trim()))
         {
             return Fault(401, null, WefEndpointFailures.MachineIdentityRequired, "Authenticated machine identity is required.");
         }
@@ -437,9 +437,9 @@ public sealed class WefSubscriptionEndpointHandler
             new XElement(wsa + "To", AnonymousRole),
             new XElement(wsa + "MessageID", $"uuid:{Guid.CreateVersion7():D}")
         ];
-        if (!string.IsNullOrWhiteSpace(relatesToMessageId))
+        if (WefSoapResponses.TrySanitizeHeaderValue(relatesToMessageId) is { } safeRelatesTo)
         {
-            headers.Add(new XElement(wsa + "RelatesTo", relatesToMessageId.Trim()));
+            headers.Add(new XElement(wsa + "RelatesTo", safeRelatesTo));
         }
 
         XElement body = new(
