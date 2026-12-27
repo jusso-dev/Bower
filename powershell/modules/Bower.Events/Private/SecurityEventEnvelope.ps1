@@ -352,11 +352,12 @@ function ConvertTo-BowerEventJson {
     )
 
     $envelope = if ($InputObject -is [string]) {
-        if ([System.Text.Encoding]::UTF8.GetByteCount($InputObject) -gt ($script:MaximumEventBytes * 4)) {
+        $normalizedInput = $InputObject.TrimStart([char]0xFEFF)
+        if ([System.Text.Encoding]::UTF8.GetByteCount($normalizedInput) -gt ($script:MaximumEventBytes * 4)) {
             throw [System.ArgumentException]::new("The security event JSON string exceeds the maximum supported input size ($($script:MaximumEventBytes * 4) bytes).")
         }
         try {
-            $parsed = $InputObject | ConvertFrom-Json -AsHashtable -Depth $script:MaximumEventDepth -ErrorAction Stop
+            $parsed = $normalizedInput | ConvertFrom-Json -AsHashtable -Depth $script:MaximumEventDepth -ErrorAction Stop
         }
         catch {
             throw [System.ArgumentException]::new('The security event string is not valid JSON.')
@@ -369,7 +370,16 @@ function ConvertTo-BowerEventJson {
 
     $problems = @(Get-BowerSecurityEventProblem -Envelope $envelope)
     if ($problems.Count -gt 0) {
-        $identifier = if ($envelope -is [System.Collections.IDictionary] -and $envelope['eventId'] -is [string]) { " '$($envelope['eventId'])'" } else { '' }
+        $identifier = ''
+        if ($envelope -is [System.Collections.IDictionary] -and $envelope['eventId'] -is [string]) {
+            $safeId = ($envelope['eventId'] -replace '[\x00-\x1F\x7F]+', ' ').Trim()
+            if ($safeId.Length -gt 128) {
+                $safeId = $safeId.Substring(0, 128) + '...'
+            }
+            if ($safeId.Length -gt 0) {
+                $identifier = " '$safeId'"
+            }
+        }
         throw [System.ArgumentException]::new("Security event$identifier is invalid: $($problems -join ' ')")
     }
 

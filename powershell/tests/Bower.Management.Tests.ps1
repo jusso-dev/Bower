@@ -493,4 +493,17 @@ Describe 'Management input validation hardening' {
     It 'rejects control characters in management decision reasons' {
         { InModuleScope Bower.Management { Assert-BowerReason -Reason "Approved`nwith control" } } | Should -Throw '*control characters*'
     }
+
+    It 'rejects double-encoded dot segments, percent-encoded control chars, and invalid UTF-8 profile files' {
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ objectId = 'oid-1'; displayName = 'Alex'; roles = @() } }
+        Connect-TestManagement
+        { Invoke-BowerManagementRequest -Method GET -Path '/collectors/%252e%252e/audit' } | Should -Throw '*dot segments*'
+        { Invoke-BowerManagementRequest -Method GET -Path '/collectors/web%0a-01' } | Should -Throw '*control characters*'
+        { Invoke-BowerManagementRequest -Method GET -Path '/collectors/web%00-01' } | Should -Throw '*control characters*'
+
+        $invalidUtf8 = Join-Path $TestDrive 'invalid-utf8-profile.yaml'
+        [System.IO.File]::WriteAllBytes($invalidUtf8, [byte[]]@(0xFF, 0xFE, 0xFD))
+        { Submit-BowerPrivacyProfile -Path $invalidUtf8 -ChangeSummary 'Invalid UTF-8 test' -Confirm:$false -ErrorAction Stop } | Should -Throw
+        Disconnect-BowerManagement
+    }
 }

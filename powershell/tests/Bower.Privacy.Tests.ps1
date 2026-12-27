@@ -157,6 +157,11 @@ Describe 'New-BowerCustomDetector' {
         $yaml = New-BowerCustomDetector -Id custom.quote -Pattern "O'Brien" -Action remove -Match "line1`nO'Brien"
         $yaml | Should -Match "(?m)^    pattern: 'O''Brien'$"
         $yaml | Should -Match '(?m)^        - "line1\\nO''Brien"$'
+
+        $c1Scalar = InModuleScope Bower.Privacy {
+            ConvertTo-BowerYamlScalar -Value ("prefix$([char]0x009B)suffix")
+        }
+        $c1Scalar | Should -BeExactly '"prefix\u009Bsuffix"'
     }
 
     It 'validates the id format and length' -ForEach @(

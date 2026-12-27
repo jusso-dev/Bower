@@ -41,7 +41,10 @@ function Read-BowerEntraManifest {
     if ($fileInfo.Length -gt 1048576) {
         throw [System.ArgumentException]::new("Manifest '$Path' exceeds the 1 MiB limit.")
     }
-    $manifest = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json -AsHashtable -Depth 32 -ErrorAction Stop
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+    $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+    $manifest = $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset) | ConvertFrom-Json -AsHashtable -Depth 32 -ErrorAction Stop
     if ($manifest -isnot [System.Collections.IDictionary]) {
         throw [System.InvalidOperationException]::new("Manifest '$Path' must contain a JSON object.")
     }

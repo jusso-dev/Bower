@@ -342,6 +342,9 @@ Describe 'New-BowerEntraApplication' {
 
         Set-Content -LiteralPath (Join-Path $directory 'api-app-manifest.json') -Value '[]'
         { New-BowerEntraApplication -RedirectUri https://bower.example.gov.au -ManifestDirectory $directory } | Should -Throw '*JSON object*'
+
+        [System.IO.File]::WriteAllBytes((Join-Path $directory 'api-app-manifest.json'), [byte[]]@(0xFF, 0xFE, 0xFD))
+        { New-BowerEntraApplication -RedirectUri https://bower.example.gov.au -ManifestDirectory $directory } | Should -Throw
     }
 }
 

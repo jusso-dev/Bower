@@ -94,6 +94,9 @@ function Get-BowerRetryDelay {
         }
     }
 
+    if ([double]::IsNaN($seconds)) {
+        $seconds = $MaximumSeconds
+    }
     [math]::Min([math]::Max($seconds, 0), $MaximumSeconds)
 }
 
@@ -104,7 +107,8 @@ function Wait-BowerRetryDelay {
         [double] $Seconds
     )
 
-    Start-Sleep -Milliseconds ([int][math]::Ceiling($Seconds * 1000))
+    $bounded = if ([double]::IsNaN($Seconds)) { 0 } else { [math]::Min([math]::Max($Seconds, 0), 3600) }
+    Start-Sleep -Milliseconds ([int][math]::Ceiling($bounded * 1000))
 }
 
 function Get-BowerApiErrorMessage {

@@ -15,7 +15,7 @@ function ConvertTo-BowerYamlScalar {
         [string] $Value
     )
 
-    if ($Value -notmatch '[\x00-\x1F\x7F\u0085\u2028\u2029]') {
+    if ($Value -notmatch '[\x00-\x1F\x7F-\x9F\u2028\u2029]') {
         return "'" + $Value.Replace("'", "''") + "'"
     }
 
@@ -29,7 +29,7 @@ function ConvertTo-BowerYamlScalar {
             0x0D { '\r' }
             0x09 { '\t' }
             default {
-                if ($code -lt 0x20 -or $code -eq 0x7F -or $code -eq 0x85 -or $code -eq 0x2028 -or $code -eq 0x2029) {
+                if ($code -lt 0x20 -or ($code -ge 0x7F -and $code -le 0x9F) -or $code -eq 0x2028 -or $code -eq 0x2029) {
                     '\u{0:X4}' -f $code
                 }
                 else {

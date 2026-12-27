@@ -92,8 +92,13 @@ function Invoke-BowerManagementApi {
             [System.InvalidOperationException]::new('Not connected to Bower management. Run Connect-BowerManagement first.'),
             'BowerManagementNotConnected', 'ConnectionError', $null)
     }
-    if ($Path -match '(^|/)\.\.?(/|$)' -or ([uri]::UnescapeDataString($Path) -match '(^|[\\/])\.\.?([\\/]|$)')) {
+    $decodedOnce = [uri]::UnescapeDataString($Path)
+    $decodedTwice = [uri]::UnescapeDataString($decodedOnce)
+    if ($Path -match '(^|/)\.\.?(/|$)' -or $decodedOnce -match '(^|[\\/])\.\.?([\\/]|$)' -or $decodedTwice -match '(^|[\\/])\.\.?([\\/]|$)') {
         throw [System.ArgumentException]::new('Path must not contain dot segments.')
+    }
+    if ($decodedOnce -match '[\x00-\x1F\x7F]' -or $decodedTwice -match '[\x00-\x1F\x7F]') {
+        throw [System.ArgumentException]::new('Path must not contain control characters.')
     }
 
     $builder = [System.UriBuilder]::new($connection.Endpoint)
@@ -192,7 +197,10 @@ function Read-BowerProfileContent {
         if ($fileInfo.Length -gt 262144) {
             throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
         }
-        return [System.IO.File]::ReadAllText($resolved.ProviderPath, [System.Text.Encoding]::UTF8)
+        $bytes = [System.IO.File]::ReadAllBytes($resolved.ProviderPath)
+        $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+        $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+        return $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
     }
     if ([string]::IsNullOrWhiteSpace($Content)) {
         throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')

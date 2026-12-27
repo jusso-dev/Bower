@@ -58,8 +58,11 @@ function Resolve-BowerToken {
     }
 
     if ($token -is [string] -and -not [string]::IsNullOrWhiteSpace($token)) {
-        if ($token -match '[\x00-\x1F\x7F\s]') {
-            throw [System.InvalidOperationException]::new("$Source returned a token containing whitespace or control characters.")
+        if ($token.Length -gt 16384) {
+            throw [System.InvalidOperationException]::new("$Source returned a token exceeding the 16384-character limit.")
+        }
+        if ($token -match '[^\x21-\x7E]') {
+            throw [System.InvalidOperationException]::new("$Source returned a token containing non-ASCII, whitespace or control characters.")
         }
         $token = ConvertTo-BowerSecureString -Value $token
     }
@@ -67,6 +70,9 @@ function Resolve-BowerToken {
     if ($token -isnot [securestring] -or $token.Length -eq 0) {
         throw [System.InvalidOperationException]::new(
             "$Source did not return a token. Return a SecureString or an object with a Token property.")
+    }
+    if ($token.Length -gt 16384) {
+        throw [System.InvalidOperationException]::new("$Source returned a token exceeding the 16384-character limit.")
     }
 
     if ($expiresOn -is [datetime]) {

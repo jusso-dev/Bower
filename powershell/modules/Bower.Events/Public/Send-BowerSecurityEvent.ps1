@@ -183,10 +183,23 @@ function Send-BowerSecurityEvent {
             Write-TerminatingError ([System.ArgumentException]::new('A non-loopback collector requires -Token or -TokenProvider.')) 'BowerEventCredentialRequired' InvalidArgument
         }
 
+        $staticToken = $null
+        try {
+            if ($PSBoundParameters.ContainsKey('Token')) {
+                $staticToken = (Resolve-BowerToken -Result $Token -Source '-Token').Token
+            }
+            elseif ($PSBoundParameters.ContainsKey('AccessToken')) {
+                $staticToken = (Resolve-BowerToken -Result $AccessToken -Source '-AccessToken').Token
+            }
+        }
+        catch {
+            Write-TerminatingError $_.Exception 'BowerEventCredentialInvalid' InvalidArgument
+        }
+
         $context = @{
             Target                   = $Target
             Uri                      = $endpoint
-            StaticToken              = if ($Token) { $Token } elseif ($AccessToken) { $AccessToken } else { $null }
+            StaticToken              = $staticToken
             TokenProvider            = $TokenProvider
             Audience                 = $Audience
             TenantId                 = $TenantId

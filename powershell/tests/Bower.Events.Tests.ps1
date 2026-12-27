@@ -487,5 +487,43 @@ Describe 'Input validation and error sanitisation hardening' {
         }
         $bomError | Should -Be 'HTTP 422 (UnprocessableEntity): policy-denied'
     }
+
+    It 'enforces token ASCII and size bounds, accepts BOM JSON events, and sanitises invalid eventId errors' {
+        { InModuleScope Bower.Events { Resolve-BowerToken -Result "tok$([char]0x00E9)n" -Source 'UnitTestProvider' } } |
+            Should -Throw '*non-ASCII*'
+        { InModuleScope Bower.Events { Resolve-BowerToken -Result ('a' * 16385) -Source 'UnitTestProvider' } } |
+            Should -Throw '*16384*'
+        { InModuleScope Bower.Events {
+                $oversizedSecure = ConvertTo-BowerSecureString -Value ('b' * 16385)
+                Resolve-BowerToken -Result $oversizedSecure -Source 'UnitTestProvider'
+            } } | Should -Throw '*16384*'
+
+        $emptyToken = [securestring]::new()
+        $emptyToken.MakeReadOnly()
+        { New-TestEvent 'empty-token' | Send-BowerSecurityEvent -Token $emptyToken -ErrorAction Stop } |
+            Should -Throw '*did not return a token*'
+
+        $bomJson = ([string][char]0xFEFF) + (New-TestEvent 'bom-event' | ConvertTo-Json -Depth 10 -Compress)
+        $prepared = InModuleScope Bower.Events -Parameters @{ Raw = $bomJson } {
+            param($Raw)
+            ConvertTo-BowerEventJson -InputObject $Raw
+        }
+        $prepared.EventId | Should -Be 'bom-event'
+
+        $badIdEvent = New-TestEvent "bad`r`nid-$('x' * 200)"
+        $badIdEvent.eventResult = 'invalid'
+        $badIdError = $null
+        try {
+            InModuleScope Bower.Events -Parameters @{ Ev = $badIdEvent } {
+                param($Ev)
+                ConvertTo-BowerEventJson -InputObject $Ev
+            }
+        }
+        catch {
+            $badIdError = $_.Exception.Message
+        }
+        $badIdError | Should -Not -Match '[\r\n]'
+        $badIdError | Should -Match '\.\.\.'
+    }
 }
 
