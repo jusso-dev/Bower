@@ -346,9 +346,9 @@ internal sealed partial class SetupCanaryService(
         try
         {
             token = await ReadBoundedAsync(options.IngestTokenFile!, SetupCanaryOptions.MaximumTokenBytes, cancellationToken);
-            if (token.Any(char.IsControl))
+            if (token.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
             {
-                throw new InvalidDataException("Ingest token must not contain control characters.");
+                throw new InvalidDataException("Ingest token must not contain whitespace or control characters.");
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -429,7 +429,7 @@ internal sealed partial class SetupCanaryService(
     private static async Task<string> ReadBoundedAsync(string path, int maximumBytes, CancellationToken cancellationToken)
     {
         await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length > maximumBytes)
+        if (stream.CanSeek && stream.Length > maximumBytes)
         {
             throw new InvalidDataException("File is larger than allowed.");
         }

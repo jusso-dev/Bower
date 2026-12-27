@@ -1,10 +1,13 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using Bower.Agent.Cloud;
 using Bower.Agent.Docker;
+using Bower.Detection;
 using Bower.Integrity;
 using Bower.Packs;
 using Bower.PolicyEngine;
+using Bower.Redaction.Privacy;
 
 namespace Bower.UnitTests;
 
@@ -30,6 +33,96 @@ public sealed class PackPolicyAndAgentBoundedReadTests
         }
 
         Assert.Throws<PackVerificationException>(() => PackArchive.Load(brokenArchive, [publicPem]));
+    }
+
+    [Fact]
+    public void PackArchive_InvalidParserDcrSigmaAndDuplicateSingletons_ThrowPackVerificationException()
+    {
+        using TemporaryDirectory directory = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        byte[] validPolicy = File.ReadAllBytes(
+            Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "policies", "default"), "*.yaml")[0]);
+        byte[] validPrivacy = Encoding.UTF8.GetBytes(
+            "apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: test-priv\n  version: 1.0.0\n");
+
+        static string WriteSignedArchive(
+            string path,
+            string privateKeyPem,
+            IReadOnlyList<(string Path, string Role, byte[] Content)> files)
+        {
+            PackFile[] packFiles = files
+                .OrderBy(item => item.Path, StringComparer.Ordinal)
+                .Select(item => new PackFile(item.Path, item.Role, Sha256Hex.Of(item.Content), item.Content.LongLength))
+                .ToArray();
+            string packHash = "sha256:" + Sha256Hex.Of(string.Join('\n', packFiles
+                .Select(file => $"{file.Path}\u001f{file.Role}\u001f{file.Sha256}")));
+            PackManifest manifest = new(
+                "bower.security/v1",
+                PackManifest.CurrentKind,
+                "bad-content-pack",
+                "1.0.0",
+                "Bad Content Pack",
+                "Synthetic invalid content archive",
+                "Test Owner",
+                TestEvents.Now,
+                packFiles,
+                [],
+                packHash);
+            byte[] manifestBytes = CanonicalJson.Bytes(JsonSerializer.SerializeToNode(manifest));
+            DetachedSignature sig = DetachedSigner.Sign(manifestBytes, privateKeyPem);
+
+            using FileStream fs = new(path, FileMode.Create, FileAccess.Write);
+            using ZipArchive zip = new(fs, ZipArchiveMode.Create);
+            using (Stream s = zip.CreateEntry(PackArchive.ManifestEntry).Open())
+            {
+                s.Write(manifestBytes);
+            }
+
+            using (Stream s = zip.CreateEntry(PackArchive.SignatureEntry).Open())
+            {
+                s.Write(JsonSerializer.SerializeToUtf8Bytes(sig));
+            }
+
+            foreach ((string rel, _, byte[] content) in files)
+            {
+                using Stream s = zip.CreateEntry("content/" + rel).Open();
+                s.Write(content);
+            }
+
+            return path;
+        }
+
+        (string Name, (string Path, string Role, byte[] Content)[] Files)[] invalidCases =
+        [
+            ("bad-parser.bowerpack", [("policies/p.yaml", PackRoles.Policy, validPolicy), ("parsers/bad.json", PackRoles.Parser, Encoding.UTF8.GetBytes("{not json"))]),
+            ("bad-dcr.bowerpack", [("policies/p.yaml", PackRoles.Policy, validPolicy), ("dcr/bad.json", PackRoles.Dcr, Encoding.UTF8.GetBytes("{not json"))]),
+            ("dup-key-dcr.bowerpack", [("policies/p.yaml", PackRoles.Policy, validPolicy), ("dcr/dup.json", PackRoles.Dcr, Encoding.UTF8.GetBytes("""{"a":1,"a":2}"""))]),
+            ("bad-sigma.bowerpack", [("policies/p.yaml", PackRoles.Policy, validPolicy), ("detections/bad.yml", PackRoles.Detection, Encoding.UTF8.GetBytes("title: [unterminated"))]),
+            ("dup-dcr.bowerpack", [("policies/p.yaml", PackRoles.Policy, validPolicy), ("dcr/a.json", PackRoles.Dcr, Encoding.UTF8.GetBytes("{}")), ("dcr/b.json", PackRoles.Dcr, Encoding.UTF8.GetBytes("{}"))]),
+            ("dup-privacy.bowerpack", [("policies/p.yaml", PackRoles.Policy, validPolicy), ("privacy/a.yaml", PackRoles.PrivacyProfile, validPrivacy), ("privacy/b.yaml", PackRoles.PrivacyProfile, validPrivacy)])
+        ];
+
+        foreach ((string name, var files) in invalidCases)
+        {
+            string archive = WriteSignedArchive(Path.Combine(directory.Path, name), privatePem, files);
+            Assert.Throws<PackVerificationException>(() => PackArchive.Load(archive, [publicPem]));
+        }
+
+        // Direct SigmaRuleLoader and PackTester malformed syntax wrap parser errors into InvalidDataException.
+        Assert.Throws<InvalidDataException>(() => SigmaRuleLoader.LoadYaml("title: [unterminated", "broken.yml"));
+
+        LoadedPolicy loadedPolicy = PolicyLoader.LoadFile(
+            Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "policies", "default"), "*.yaml")[0]);
+        LoadedPack badSamplePack = new(
+            new PackManifest("bower.security/v1", PackManifest.CurrentKind, "bad-sample", "1.0.0", "Bad", "", "Owner", TestEvents.Now, [], [], "sha256:0"),
+            "key-1",
+            [loadedPolicy],
+            null,
+            [],
+            [],
+            ["{invalid sample json"],
+            null);
+        Assert.Throws<InvalidDataException>(() => PackTester.Run(badSamplePack, PrivacyPolicy.CreateDefault()));
     }
 
     [Fact]

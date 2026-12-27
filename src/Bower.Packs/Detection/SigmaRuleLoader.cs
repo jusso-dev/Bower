@@ -66,11 +66,20 @@ public static class SigmaRuleLoader
             throw new InvalidDataException("Sigma rule exceeds 256 KiB limit.");
         }
 
-        Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000);
-        ValidateYamlBounds(yaml);
-        using StringReader reader = new(yaml);
         YamlStream stream = new();
-        stream.Load(reader);
+        try
+        {
+            Bower.YamlShared.YamlAliasGuard.RequireBoundedAliases(yaml, 128, 1024 * 1024, 10_000);
+            ValidateYamlBounds(yaml);
+            using StringReader reader = new(yaml);
+            stream.Load(reader);
+        }
+        catch (YamlException exception)
+        {
+            throw new InvalidDataException(
+                $"Sigma rule{(sourceName is null ? string.Empty : $" '{sourceName}'")} is invalid YAML at line {exception.Start.Line}: {exception.Message}",
+                exception);
+        }
         if (stream.Documents.Count != 1 || stream.Documents[0].RootNode is not YamlMappingNode root)
         {
             throw new InvalidDataException("Sigma rule root must be a mapping.");

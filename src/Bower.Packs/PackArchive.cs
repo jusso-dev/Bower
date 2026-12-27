@@ -397,6 +397,11 @@ public static partial class PackArchive
                     policies.Add(PolicyLoader.LoadYaml(text, path));
                     break;
                 case PackRoles.PrivacyProfile:
+                    if (privacy is not null)
+                    {
+                        throw new InvalidDataException("Pack cannot contain more than one privacy profile.");
+                    }
+
                     // Structural validation only: keys are supplied by the host at load time.
                     ValidatePrivacyProfile(text);
                     privacy = text;
@@ -405,9 +410,18 @@ public static partial class PackArchive
                     detections.Add(SigmaRuleLoader.LoadYaml(text, path));
                     break;
                 case PackRoles.Parser:
-                    CustomLogParserConfiguration configuration =
-                        JsonSerializer.Deserialize(text, PackJsonContext.Default.CustomLogParserConfiguration)
-                        ?? throw new InvalidDataException($"Parser '{path}' is empty.");
+                    CustomLogParserConfiguration configuration;
+                    try
+                    {
+                        configuration =
+                            JsonSerializer.Deserialize(text, PackJsonContext.Default.CustomLogParserConfiguration)
+                            ?? throw new InvalidDataException($"Parser '{path}' is empty.");
+                    }
+                    catch (JsonException exception)
+                    {
+                        throw new InvalidDataException($"Parser '{path}' is not valid JSON.", exception);
+                    }
+
                     IReadOnlyList<string> issues = CustomLogParser.ValidateConfiguration(configuration);
                     if (issues.Count > 0)
                     {
@@ -421,7 +435,24 @@ public static partial class PackArchive
                     samples.AddRange(text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
                     break;
                 case PackRoles.Dcr:
-                    if (JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { MaxDepth = 64 }) is not JsonObject)
+                    if (dcr is not null)
+                    {
+                        throw new InvalidDataException("Pack cannot contain more than one DCR template.");
+                    }
+
+                    JsonNode? dcrNode;
+                    try
+                    {
+                        dcrNode = JsonNode.Parse(
+                            text,
+                            documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
+                    }
+                    catch (Exception exception) when (exception is JsonException or ArgumentException)
+                    {
+                        throw new InvalidDataException($"DCR template '{path}' is not valid JSON.", exception);
+                    }
+
+                    if (dcrNode is not JsonObject)
                     {
                         throw new InvalidDataException("DCR template must be a JSON object.");
                     }
@@ -582,7 +613,10 @@ public static partial class PackArchive
 
         string prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         string full = Path.GetFullPath(Path.Combine(root, relative));
-        if (!full.StartsWith(prefix, StringComparison.Ordinal))
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!full.StartsWith(prefix, comparison))
         {
             throw new InvalidDataException($"Pack path escapes the pack directory: {relative}");
         }

@@ -80,6 +80,10 @@ public sealed class ManagementApiHardeningTests
     public async Task DurableIngestClient_RejectsFragmentAndDrainsNonSuccessResponses()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
+        InvalidOperationException relativeError = Assert.Throws<InvalidOperationException>(() =>
+            HttpDurableIngestClient.Create(new Uri("/relative/path", UriKind.Relative), null, null));
+        Assert.Contains(HttpDurableIngestClient.UrlSetting, relativeError.Message, StringComparison.Ordinal);
+
         Assert.Throws<InvalidOperationException>(() =>
             HttpDurableIngestClient.Create(new Uri("https://ingest.example.test/#frag"), null, null));
 
@@ -103,6 +107,11 @@ public sealed class ManagementApiHardeningTests
             httpClient: stalledHttp);
         await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => stalledClient.GetDeadLettersAsync(10, ct));
         stalledClient.Dispose();
+
+        // Disposed client fails closed with ObjectDisposedException on both operations.
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => stalledClient.GetDeadLettersAsync(10, ct));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            stalledClient.ReplayDeadLettersAsync(new DurableIngestReplayRequest([1], null, 1, "test"), TestEvents.Now, ct));
     }
 
     [Fact]
@@ -222,7 +231,8 @@ public sealed class ManagementApiHardeningTests
             Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badConfig));
         }
 
-        // Teams webhook channel uses ResponseHeadersRead and drains response bodies even on failures.
+        // Teams webhook channel uses ResponseHeadersRead, drains response bodies, validates programmatic URLs,
+        // and preserves HTTP status failures even when an error response body breaks while draining.
         DrainingHandler handler = new();
         TeamsWebhookAlertChannel channel = new(options, new SingleClientFactory(handler));
         AlertNotificationMessage message = new(
@@ -236,6 +246,24 @@ public sealed class ManagementApiHardeningTests
             TestEvents.Now);
         await Assert.ThrowsAsync<HttpRequestException>(() => channel.SendAsync(message, ct));
         Assert.True(handler.BodyDrained);
+
+        foreach (Uri invalidWebhookUri in new[]
+        {
+            new Uri("/relative/hook", UriKind.Relative),
+            new Uri("http://hooks.example.test/insecure")
+        })
+        {
+            TeamsWebhookAlertChannel badChannel = new(
+                new AlertNotificationOptions { TeamsWebhookUri = invalidWebhookUri },
+                new SingleClientFactory(handler));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => badChannel.SendAsync(message, ct));
+        }
+
+        TeamsWebhookAlertChannel brokenErrorChannel = new(
+            options,
+            new SingleClientFactory(new BrokenErrorBodyHandler(HttpStatusCode.BadGateway)));
+        HttpRequestException statusError = await Assert.ThrowsAsync<HttpRequestException>(() => brokenErrorChannel.SendAsync(message, ct));
+        Assert.Equal(HttpStatusCode.BadGateway, statusError.StatusCode);
 
         // Reject control characters or whitespace in SMTP host and control characters in addresses.
         foreach (Dictionary<string, string?> badSmtp in new[]
@@ -324,13 +352,16 @@ public sealed class ManagementApiHardeningTests
         }
 
         using (HttpClient okHttp = new(new StaticJsonHandler("{}", prependBom: false)))
-        using (HttpDurableIngestClient badTokenClient = HttpDurableIngestClient.Create(
-            new Uri("https://ingest.example.test"),
-            "api://bower-functions",
-            new FixedTokenCredential("token-with\u0007control"),
-            httpClient: okHttp))
         {
-            await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => badTokenClient.GetDeadLettersAsync(5, ct));
+            foreach (string badToken in new[] { "token-with\u0007control", "token with space" })
+            {
+                using HttpDurableIngestClient badTokenClient = HttpDurableIngestClient.Create(
+                    new Uri("https://ingest.example.test"),
+                    "api://bower-functions",
+                    new FixedTokenCredential(badToken),
+                    httpClient: okHttp);
+                await Assert.ThrowsAsync<DurableIngestUnavailableException>(() => badTokenClient.GetDeadLettersAsync(5, ct));
+            }
         }
 
         // AlertNotificationOptions rejects control characters inside secret files.
@@ -562,6 +593,31 @@ public sealed class ManagementApiHardeningTests
             };
             return Task.FromResult(response);
         }
+    }
+
+    private sealed class BrokenErrorBodyHandler(HttpStatusCode statusCode) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(statusCode)
+            {
+                Content = new StreamContent(new ThrowingReadStream())
+            });
+    }
+
+    private sealed class ThrowingReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("connection reset");
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new IOException("connection reset"));
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class TrackingStream(byte[] payload, Action onDrained) : MemoryStream(payload)

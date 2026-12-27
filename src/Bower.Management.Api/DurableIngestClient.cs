@@ -77,6 +77,12 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         bool allowLoopbackHttp = false)
     {
         ArgumentNullException.ThrowIfNull(collectorBaseUri);
+        if (!collectorBaseUri.IsAbsoluteUri)
+        {
+            throw new InvalidOperationException(
+                $"{UrlSetting} must be an HTTPS URL without credentials, query parameters or fragments.");
+        }
+
         bool validScheme = collectorBaseUri.Scheme == Uri.UriSchemeHttps
             || (allowLoopbackHttp && collectorBaseUri.Scheme == Uri.UriSchemeHttp && collectorBaseUri.IsLoopback);
         if (!validScheme
@@ -151,6 +157,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
 
     public async Task<DurableIngestDeadLetterResponse> GetDeadLettersAsync(int maxCount, CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         if (!Configured || baseUri is null || httpClient is null)
         {
             return new DurableIngestDeadLetterResponse(false, null, null, 0, 0, 0, [], []);
@@ -212,6 +219,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         if (!Configured || baseUri is null || httpClient is null)
         {
             throw new DurableIngestUnavailableException("Durable Azure ingest collector is not configured.");
@@ -285,7 +293,8 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         try
         {
             AccessToken token = await credential.GetTokenAsync(tokenContext.Value, cancellationToken);
-            if (string.IsNullOrWhiteSpace(token.Token) || token.Token.Any(char.IsControl))
+            if (string.IsNullOrWhiteSpace(token.Token)
+                || token.Token.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
             {
                 throw new DurableIngestUnavailableException("Managed identity token for durable ingest was invalid.");
             }

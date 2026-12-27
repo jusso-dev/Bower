@@ -236,6 +236,14 @@ public sealed class TeamsWebhookAlertChannel(
             return;
         }
 
+        if (!options.TeamsWebhookUri.IsAbsoluteUri
+            || !string.Equals(options.TeamsWebhookUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrEmpty(options.TeamsWebhookUri.UserInfo)
+            || !string.IsNullOrEmpty(options.TeamsWebhookUri.Fragment))
+        {
+            throw new InvalidOperationException("Teams webhook URL must be an absolute https:// URL without embedded credentials or fragments.");
+        }
+
         string title = $"Bower alert ({message.Severity.ToUpperInvariant()}): {message.ConditionId}";
         StringBuilder text = new();
         text.Append(message.Summary).Append("\n\nSuggested fix: ").Append(message.SuggestedFix);
@@ -260,8 +268,25 @@ public sealed class TeamsWebhookAlertChannel(
             request,
             HttpCompletionOption.ResponseHeadersRead,
             deadline.Token);
+        if (!response.IsSuccessStatusCode)
+        {
+            try
+            {
+                await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Best-effort drain on error responses so the HTTP status failure is not masked.
+            }
+
+            response.EnsureSuccessStatusCode();
+        }
+
         await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, deadline.Token);
-        response.EnsureSuccessStatusCode();
     }
 }
 

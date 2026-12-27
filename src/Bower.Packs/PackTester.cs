@@ -56,141 +56,153 @@ public static class PackTester
         {
             index++;
             JsonDocumentOptions parseOptions = new() { MaxDepth = 64 };
-            using JsonDocument document = JsonDocument.Parse(line, parseOptions);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            JsonDocument document;
+            try
             {
-                throw new InvalidDataException($"Sample {index} is not a JSON object.");
+                document = JsonDocument.Parse(line, parseOptions);
+            }
+            catch (JsonException exception)
+            {
+                throw new InvalidDataException($"Sample {index} is not valid JSON.", exception);
             }
 
-            HashSet<string> seen = new(StringComparer.Ordinal);
-            foreach (JsonProperty member in document.RootElement.EnumerateObject())
+            using (document)
             {
-                if (!Members.Contains(member.Name) || !seen.Add(member.Name))
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
                 {
-                    throw new InvalidDataException($"Sample {index} member '{member.Name}' is unknown or duplicated.");
-                }
-            }
-
-            JsonObject sample = JsonNode.Parse(line, documentOptions: parseOptions)!.AsObject();
-            bool hasEvent = sample["event"] is not null;
-            bool hasRaw = sample["raw"] is not null;
-            bool hasRawLines = sample["rawLines"] is not null;
-            if ((hasEvent ? 1 : 0) + (hasRaw ? 1 : 0) + (hasRawLines ? 1 : 0) != 1)
-            {
-                throw new InvalidDataException($"Sample {index} must specify exactly one of 'event', 'raw' or 'rawLines'.");
-            }
-
-            if (sample["expectEvents"] is not null && !hasRawLines)
-            {
-                throw new InvalidDataException($"Sample {index} 'expectEvents' is only valid with 'rawLines'.");
-            }
-
-            int? sampleParser = !hasRaw && !hasRawLines ? null : SampleParser(pack, sample["parser"]);
-            if (only is not null && sampleParser != only)
-            {
-                continue;
-            }
-
-            string name = ReadOptionalString(sample["name"], $"Sample {index}", "name") ?? $"sample-{index}";
-            IReadOnlyList<PackFieldExpectation>? expectations = PackFieldAssertions.Parse(document.RootElement, name);
-            string expected = (ReadOptionalString(sample["expect"], name, "expect") ?? "accept")
-                .Replace("-", string.Empty, StringComparison.Ordinal);
-            List<string> problems = [];
-            string? eventJson;
-            string? rawJson = null;
-            string? transformFailure = null;
-            if (hasRawLines)
-            {
-                CustomLogParserConfiguration parserConfig = pack.Parsers[sampleParser!.Value];
-                string[] rawLines = ReadRawLines(sample["rawLines"]!, name, now);
-                int expectedEvents = ReadExpectedEvents(sample["expectEvents"], name);
-                string[] mergedTexts = parserConfig.Multiline is { } multiline
-                    ? MultilineLineMerger.MergeAll(multiline, rawLines, now).Select(item => item.Text).ToArray()
-                    : rawLines;
-                if (mergedTexts.Length != expectedEvents)
-                {
-                    problems.Add($"Expected {expectedEvents} merged event(s), got {mergedTexts.Length}.");
+                    throw new InvalidDataException($"Sample {index} is not a JSON object.");
                 }
 
-                List<string> actualDecisions = [];
-                string[] forbiddenValues = ReadOptionalStringArray(sample["mustNotContain"], name, "mustNotContain") ?? [];
-                string[]? expectedDetectionsList = ReadOptionalStringArray(sample["expectedDetections"], name, "expectedDetections");
-                for (int mergedIndex = 0; mergedIndex < mergedTexts.Length; mergedIndex++)
+                HashSet<string> seen = new(StringComparer.Ordinal);
+                foreach (JsonProperty member in document.RootElement.EnumerateObject())
                 {
-                    JsonObject recordObject = new()
+                    if (!Members.Contains(member.Name) || !seen.Add(member.Name))
                     {
-                        ["id"] = $"sample-ml-{index}-{mergedIndex + 1}",
-                        ["message"] = mergedTexts[mergedIndex],
-                        ["readAt"] = now.ToString("O")
-                    };
-                    string mergedRaw = recordObject.ToJsonString();
-                    string? mergedFailure = null;
+                        throw new InvalidDataException($"Sample {index} member '{member.Name}' is unknown or duplicated.");
+                    }
+                }
+
+                JsonObject sample = JsonNode.Parse(line, documentOptions: parseOptions)!.AsObject();
+                bool hasEvent = sample["event"] is not null;
+                bool hasRaw = sample["raw"] is not null;
+                bool hasRawLines = sample["rawLines"] is not null;
+                if ((hasEvent ? 1 : 0) + (hasRaw ? 1 : 0) + (hasRawLines ? 1 : 0) != 1)
+                {
+                    throw new InvalidDataException($"Sample {index} must specify exactly one of 'event', 'raw' or 'rawLines'.");
+                }
+
+                if (sample["expectEvents"] is not null && !hasRawLines)
+                {
+                    throw new InvalidDataException($"Sample {index} 'expectEvents' is only valid with 'rawLines'.");
+                }
+
+                int? sampleParser = !hasRaw && !hasRawLines ? null : SampleParser(pack, sample["parser"]);
+                if (only is not null && sampleParser != only)
+                {
+                    continue;
+                }
+
+                string name = ReadOptionalString(sample["name"], $"Sample {index}", "name") ?? $"sample-{index}";
+                IReadOnlyList<PackFieldExpectation>? expectations = PackFieldAssertions.Parse(document.RootElement, name);
+                string expected = (ReadOptionalString(sample["expect"], name, "expect") ?? "accept")
+                    .Replace("-", string.Empty, StringComparison.Ordinal);
+                List<string> problems = [];
+                string? eventJson;
+                string? rawJson = null;
+                string? transformFailure = null;
+                if (hasRawLines)
+                {
+                    CustomLogParserConfiguration parserConfig = pack.Parsers[sampleParser!.Value];
+                    string[] rawLines = ReadRawLines(sample["rawLines"]!, name, now);
+                    int expectedEvents = ReadExpectedEvents(sample["expectEvents"], name);
+                    string[] mergedTexts = parserConfig.Multiline is { } multiline
+                        ? MultilineLineMerger.MergeAll(multiline, rawLines, now).Select(item => item.Text).ToArray()
+                        : rawLines;
+                    if (mergedTexts.Length != expectedEvents)
+                    {
+                        problems.Add($"Expected {expectedEvents} merged event(s), got {mergedTexts.Length}.");
+                    }
+
+                    List<string> actualDecisions = [];
+                    string[] forbiddenValues = ReadOptionalStringArray(sample["mustNotContain"], name, "mustNotContain") ?? [];
+                    string[]? expectedDetectionsList = ReadOptionalStringArray(sample["expectedDetections"], name, "expectedDetections");
+                    for (int mergedIndex = 0; mergedIndex < mergedTexts.Length; mergedIndex++)
+                    {
+                        JsonObject recordObject = new()
+                        {
+                            ["id"] = $"sample-ml-{index}-{mergedIndex + 1}",
+                            ["message"] = mergedTexts[mergedIndex],
+                            ["readAt"] = now.ToString("O")
+                        };
+                        string mergedRaw = recordObject.ToJsonString();
+                        string? mergedFailure = null;
+                        SecurityEventEnvelope? mapped = null;
+                        try
+                        {
+                            mapped = PackRuntime.Parse(parserConfig, mergedRaw, now);
+                        }
+                        catch (TransformException exception)
+                        {
+                            mergedFailure = exception.Code;
+                        }
+
+                        string? mergedEventJson = mapped is null ? null : JsonSerializer.Serialize(mapped, BowerJson.Envelope);
+                        string decision = EvaluateEvent(
+                            engine,
+                            evaluator,
+                            mergedEventJson,
+                            mergedRaw,
+                            mergedFailure,
+                            expected,
+                            forbiddenValues,
+                            expectations,
+                            expectedDetectionsList,
+                            problems);
+                        actualDecisions.Add(decision);
+                    }
+
+                    string summaryActual = actualDecisions.Count == 0 ? "none" : actualDecisions[^1];
+                    results.Add(new PackSampleResult(name, problems.Count == 0, expected, summaryActual, problems));
+                    continue;
+                }
+                else if (sample["raw"] is { } raw)
+                {
                     SecurityEventEnvelope? mapped = null;
+                    rawJson = raw.ToJsonString().Replace("{{now}}", now.ToString("O"), StringComparison.Ordinal);
                     try
                     {
-                        mapped = PackRuntime.Parse(parserConfig, mergedRaw, now);
+                        mapped = PackRuntime.Parse(pack.Parsers[sampleParser!.Value], rawJson, now);
                     }
                     catch (TransformException exception)
                     {
-                        mergedFailure = exception.Code;
+                        // Quarantined before redaction, as a collector does; only the code is kept.
+                        transformFailure = exception.Code;
                     }
 
-                    string? mergedEventJson = mapped is null ? null : JsonSerializer.Serialize(mapped, BowerJson.Envelope);
-                    string decision = EvaluateEvent(
-                        engine,
-                        evaluator,
-                        mergedEventJson,
-                        mergedRaw,
-                        mergedFailure,
-                        expected,
-                        forbiddenValues,
-                        expectations,
-                        expectedDetectionsList,
-                        problems);
-                    actualDecisions.Add(decision);
+                    eventJson = mapped is null ? null : JsonSerializer.Serialize(mapped, BowerJson.Envelope);
                 }
-
-                string summaryActual = actualDecisions.Count == 0 ? "none" : actualDecisions[^1];
-                results.Add(new PackSampleResult(name, problems.Count == 0, expected, summaryActual, problems));
-                continue;
-            }
-            else if (sample["raw"] is { } raw)
-            {
-                SecurityEventEnvelope? mapped = null;
-                rawJson = raw.ToJsonString().Replace("{{now}}", now.ToString("O"), StringComparison.Ordinal);
-                try
+                else
                 {
-                    mapped = PackRuntime.Parse(pack.Parsers[sampleParser!.Value], rawJson, now);
-                }
-                catch (TransformException exception)
-                {
-                    // Quarantined before redaction, as a collector does; only the code is kept.
-                    transformFailure = exception.Code;
+                    eventJson = (sample["event"] ?? throw new InvalidDataException($"Sample '{name}' has no event."))
+                        .ToJsonString().Replace("{{now}}", now.ToString("O"), StringComparison.Ordinal);
                 }
 
-                eventJson = mapped is null ? null : JsonSerializer.Serialize(mapped, BowerJson.Envelope);
-            }
-            else
-            {
-                eventJson = (sample["event"] ?? throw new InvalidDataException($"Sample '{name}' has no event."))
-                    .ToJsonString().Replace("{{now}}", now.ToString("O"), StringComparison.Ordinal);
-            }
+                string[] singleForbiddenValues = ReadOptionalStringArray(sample["mustNotContain"], name, "mustNotContain") ?? [];
+                string[]? singleExpectedDetections = ReadOptionalStringArray(sample["expectedDetections"], name, "expectedDetections");
+                string actual = EvaluateEvent(
+                    engine,
+                    evaluator,
+                    eventJson,
+                    rawJson,
+                    transformFailure,
+                    expected,
+                    singleForbiddenValues,
+                    expectations,
+                    singleExpectedDetections,
+                    problems);
 
-            string[] singleForbiddenValues = ReadOptionalStringArray(sample["mustNotContain"], name, "mustNotContain") ?? [];
-            string[]? singleExpectedDetections = ReadOptionalStringArray(sample["expectedDetections"], name, "expectedDetections");
-            string actual = EvaluateEvent(
-                engine,
-                evaluator,
-                eventJson,
-                rawJson,
-                transformFailure,
-                expected,
-                singleForbiddenValues,
-                expectations,
-                singleExpectedDetections,
-                problems);
-
-            results.Add(new PackSampleResult(name, problems.Count == 0, expected, actual, problems));
+                results.Add(new PackSampleResult(name, problems.Count == 0, expected, actual, problems));
+            }
         }
 
         return results;

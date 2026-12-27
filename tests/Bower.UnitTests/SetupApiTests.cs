@@ -594,6 +594,24 @@ public sealed partial class SetupApiTests
         Assert.Contains("Bower:Setup:Canary:Credential", await response.Content.ReadAsStringAsync(cancellationToken), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Canary_WhitespaceInsideTokenFileReturnsTokenUnreadable()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        await using WebApplication app = await StartConfiguredAsync(directory, new FakeCollector(), null, cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(directory.Path, "canary.token"), "token with space\n", cancellationToken);
+        await ReadyAsync(app, ProbeProfiles.Generic, cancellationToken);
+        HttpClient admin = ManagementApiTests.Client(app, BowerRoles.Administrator);
+
+        await admin.PostAsync("/api/setup/canary", null, cancellationToken);
+        SetupStatus status = await CompletedAsync(admin, cancellationToken);
+
+        Assert.Equal(EvidenceModes.Failed, status.LatestRun!.Mode);
+        Assert.Equal(SetupOutcomes.CanaryTokenUnreadable, status.LatestRun.Outcome);
+        Assert.False(status.LatestRun.CollectorAccepted);
+    }
+
     private static async Task<WebApplication> StartConfiguredAsync(
         TemporaryDirectory directory,
         FakeCollector collector,
