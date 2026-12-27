@@ -68,7 +68,8 @@ internal sealed partial class AwsSubjectTokenSource
         }
 
         string url = verificationUrl.Replace("{region}", region, StringComparison.Ordinal);
-        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? target)
+        if (url.Any(char.IsControl)
+            || !Uri.TryCreate(url, UriKind.Absolute, out Uri? target)
             || target.Scheme != Uri.UriSchemeHttps
             || !string.IsNullOrEmpty(target.UserInfo)
             || !string.IsNullOrEmpty(target.Fragment)
@@ -210,7 +211,8 @@ internal sealed partial class AwsSubjectTokenSource
             return null;
         }
 
-        return Uri.TryCreate(value, UriKind.Absolute, out Uri? url)
+        return !value.Any(char.IsControl)
+            && Uri.TryCreate(value, UriKind.Absolute, out Uri? url)
             && url.Scheme == Uri.UriSchemeHttp
             && string.IsNullOrEmpty(url.UserInfo)
             && string.IsNullOrEmpty(url.Fragment)

@@ -66,18 +66,20 @@ internal sealed record GoogleCredentialFile
     /// <summary>Parses a credential file. Error messages never quote file contents.</summary>
     public static GoogleCredentialFile Parse(ReadOnlySpan<byte> json)
     {
+        GoogleCredentialFile? parsed;
         try
         {
             ReadOnlySpan<byte> payload = json.Length >= 3 && json[0] == 0xEF && json[1] == 0xBB && json[2] == 0xBF
                 ? json[3..]
                 : json;
-            return JsonSerializer.Deserialize(payload, GoogleAuthJsonContext.Default.GoogleCredentialFile)
-                ?? throw new InvalidOperationException("The Google credential file is empty.");
+            parsed = JsonSerializer.Deserialize(payload, GoogleAuthJsonContext.Default.GoogleCredentialFile);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidOperationException("The Google credential file is not valid credential JSON.");
         }
+
+        return parsed ?? throw new InvalidOperationException("The Google credential file is empty.");
     }
 }
 

@@ -267,7 +267,8 @@ public sealed partial record CloudAgentSettings
 
     internal static AwsQueueSettings ParseQueue(string queueUrl, string? region, string? accountId)
     {
-        if (!Uri.TryCreate(queueUrl, UriKind.Absolute, out Uri? url)
+        if (queueUrl.Any(char.IsControl)
+            || !Uri.TryCreate(queueUrl, UriKind.Absolute, out Uri? url)
             || url.Scheme != Uri.UriSchemeHttps
             || string.IsNullOrWhiteSpace(url.Host)
             || !string.IsNullOrEmpty(url.UserInfo)
@@ -313,7 +314,7 @@ public sealed partial record CloudAgentSettings
         };
 
     private static Uri ParseAbsoluteUrl(string value, string name) =>
-        Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+        !value.Any(char.IsControl) && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
             ? uri
             : throw new InvalidOperationException($"{name} must be a valid absolute URL.");
 
@@ -322,14 +323,15 @@ public sealed partial record CloudAgentSettings
         try
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            byte[] buffer = new byte[Math.Min(MaximumSecretFileBytes + 1, 8192)];
+            const int maximumRawBytes = MaximumSecretFileBytes + 3;
+            byte[] buffer = new byte[Math.Min(maximumRawBytes + 1, 8192)];
             using MemoryStream copy = new();
             try
             {
                 int read;
                 while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
                 {
-                    if (copy.Length + read > MaximumSecretFileBytes)
+                    if (copy.Length + read > maximumRawBytes)
                     {
                         throw new InvalidOperationException($"{name} exceeds the {MaximumSecretFileBytes}-byte limit.");
                     }
@@ -344,6 +346,11 @@ public sealed partial record CloudAgentSettings
                     if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
                     {
                         span = span[3..];
+                    }
+
+                    if (span.Length > MaximumSecretFileBytes)
+                    {
+                        throw new InvalidOperationException($"{name} exceeds the {MaximumSecretFileBytes}-byte limit.");
                     }
 
                     return StrictUtf8.GetString(span).Trim();

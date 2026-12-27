@@ -113,17 +113,7 @@ public sealed class CollectorClient
             }
 
             using JsonDocument? receipt = await ReadJsonAsync(response.Content, deadline.Token);
-            string sentJson = json.StartsWith('\uFEFF') ? json[1..] : json;
-            using JsonDocument sent = JsonDocument.Parse(sentJson, new JsonDocumentOptions { MaxDepth = 64 });
-            if (receipt is null || Text(sent.RootElement, "eventId") is not { Length: > 0 } id
-                || Text(receipt.RootElement, "eventId") != id) return SendOutcome.InvalidReceipt;
-            if (refusal)
-            {
-                return (status, Text(receipt.RootElement, "decision")) is
-                    (HttpStatusCode.BadRequest, "quarantine") or (HttpStatusCode.UnprocessableEntity, "reject")
-                    ? SendOutcome.Rejected : SendOutcome.InvalidReceipt;
-            }
-            return ValidReceipt(receipt.RootElement, status) ? SendOutcome.Accepted : SendOutcome.InvalidReceipt;
+            return EvaluateReceipt(receipt, json, status, refusal);
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
@@ -156,7 +146,7 @@ public sealed class CollectorClient
                 return false;
             }
             using JsonDocument? body = await ReadJsonAsync(response.Content, deadline.Token);
-            return body is not null && Text(body.RootElement, "status") == "ready";
+            return body is not null && IsReadyStatus(body.RootElement);
         }
         catch (Exception exception) when (
             exception is HttpRequestException or IOException or JsonException or ArgumentException
@@ -197,7 +187,14 @@ public sealed class CollectorClient
         ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
             ? body.AsMemory(3)
             : body;
-        return JsonDocument.Parse(payload, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
+        try
+        {
+            return JsonDocument.Parse(payload, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private TimeSpan ResolveRequestTimeout()
@@ -206,6 +203,41 @@ public sealed class CollectorClient
             ? client.Timeout
             : FallbackRequestTimeout;
         return configured > MaximumRequestTimeout ? MaximumRequestTimeout : configured;
+    }
+
+    private static SendOutcome EvaluateReceipt(JsonDocument? receipt, string json, HttpStatusCode status, bool refusal)
+    {
+        try
+        {
+            string sentJson = json.StartsWith('\uFEFF') ? json[1..] : json;
+            using JsonDocument sent = JsonDocument.Parse(sentJson, new JsonDocumentOptions { MaxDepth = 64 });
+            if (receipt is null || Text(sent.RootElement, "eventId") is not { Length: > 0 } id
+                || Text(receipt.RootElement, "eventId") != id) return SendOutcome.InvalidReceipt;
+            if (refusal)
+            {
+                return (status, Text(receipt.RootElement, "decision")) is
+                    (HttpStatusCode.BadRequest, "quarantine") or (HttpStatusCode.UnprocessableEntity, "reject")
+                    ? SendOutcome.Rejected : SendOutcome.InvalidReceipt;
+            }
+
+            return ValidReceipt(receipt.RootElement, status) ? SendOutcome.Accepted : SendOutcome.InvalidReceipt;
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+        {
+            return SendOutcome.InvalidReceipt;
+        }
+    }
+
+    private static bool IsReadyStatus(JsonElement root)
+    {
+        try
+        {
+            return Text(root, "status") == "ready";
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private static string? Text(JsonElement root, string key) =>

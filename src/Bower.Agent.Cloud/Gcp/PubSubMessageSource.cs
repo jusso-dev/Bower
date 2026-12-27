@@ -125,7 +125,14 @@ public sealed class PubSubMessageSource(HttpClient http, IGoogleAccessTokenSourc
         ReadOnlySpan<byte> span = payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF
             ? payload.AsSpan(3)
             : payload;
-        return JsonSerializer.Deserialize(span, responseType);
+        try
+        {
+            return JsonSerializer.Deserialize(span, responseType);
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new JsonException($"Pub/Sub {verb} response contained invalid UTF-16 escape sequences.", exception);
+        }
     }
 
     private static byte[] Decode(string? data)

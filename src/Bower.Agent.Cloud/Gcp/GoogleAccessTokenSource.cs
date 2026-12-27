@@ -133,14 +133,15 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
 
     internal IGoogleCredential FromFile(string path, string origin)
     {
-        byte[] buffer = new byte[GoogleCredentialFile.MaximumBytes + 1];
+        const int maximumRawBytes = GoogleCredentialFile.MaximumBytes + 3;
+        byte[] buffer = new byte[maximumRawBytes + 1];
         int total = 0;
         try
         {
             try
             {
                 using FileStream stream = File.OpenRead(path);
-                if (stream.CanSeek && stream.Length > GoogleCredentialFile.MaximumBytes)
+                if (stream.CanSeek && stream.Length > maximumRawBytes)
                 {
                     throw new InvalidOperationException(
                         $"The Google credential file from {origin} exceeds {GoogleCredentialFile.MaximumBytes} bytes.");
@@ -163,13 +164,19 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
                     $"The Google credential file from {origin} could not be read ({exception.GetType().Name}).");
             }
 
-            if (total > GoogleCredentialFile.MaximumBytes)
+            ReadOnlySpan<byte> payload = buffer.AsSpan(0, total);
+            if (payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF)
+            {
+                payload = payload[3..];
+            }
+
+            if (payload.Length > GoogleCredentialFile.MaximumBytes)
             {
                 throw new InvalidOperationException(
                     $"The Google credential file from {origin} exceeds {GoogleCredentialFile.MaximumBytes} bytes.");
             }
 
-            GoogleCredentialFile file = GoogleCredentialFile.Parse(buffer.AsSpan(0, total));
+            GoogleCredentialFile file = GoogleCredentialFile.Parse(payload);
             return file.Type switch
             {
                 "external_account" => new ExternalAccountCredential(file, Scopes, http, environment, time),

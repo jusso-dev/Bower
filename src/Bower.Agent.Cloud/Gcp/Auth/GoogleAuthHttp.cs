@@ -185,7 +185,7 @@ internal sealed partial class GoogleAuthHttp : IDisposable
             };
             return code is not null && ErrorCodePattern().IsMatch(code) ? code : null;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }

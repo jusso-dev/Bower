@@ -252,7 +252,8 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
 
         if (!string.IsNullOrEmpty(source.Url))
         {
-            if (!Uri.TryCreate(source.Url, UriKind.Absolute, out Uri? url)
+            if (source.Url.Any(char.IsControl)
+                || !Uri.TryCreate(source.Url, UriKind.Absolute, out Uri? url)
                 || string.IsNullOrWhiteSpace(url.Host)
                 || !string.IsNullOrEmpty(url.UserInfo))
             {
@@ -361,18 +362,27 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
             await using FileStream stream = new(
                 fullPath,
                 new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous });
-            if (stream.CanSeek && stream.Length > GoogleAuthHttp.MaximumSubjectTokenBytes)
+            const int maximumRawBytes = GoogleAuthHttp.MaximumSubjectTokenBytes + 3;
+            if (stream.CanSeek && stream.Length > maximumRawBytes)
             {
                 throw new InvalidOperationException(
                     $"credential_source.file exceeds {GoogleAuthHttp.MaximumSubjectTokenBytes} bytes.");
             }
 
             using StreamContent content = new(stream);
-            return await GoogleAuthHttp.ReadBoundedAsync(
+            byte[] raw = await GoogleAuthHttp.ReadBoundedAsync(
                 content,
-                GoogleAuthHttp.MaximumSubjectTokenBytes,
+                maximumRawBytes,
                 "credential_source.file",
                 cancellationToken);
+            bool hasBom = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
+            if ((hasBom ? raw.Length - 3 : raw.Length) > GoogleAuthHttp.MaximumSubjectTokenBytes)
+            {
+                throw new InvalidOperationException(
+                    $"credential_source.file exceeds {GoogleAuthHttp.MaximumSubjectTokenBytes} bytes.");
+            }
+
+            return raw;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -399,21 +409,25 @@ internal sealed partial class ExternalAccountCredential : IGoogleCredential
             }
         }
 
+        string? extracted = null;
         try
         {
             using JsonDocument document = JsonDocument.Parse(
                 payload,
                 new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
-            return document.RootElement.ValueKind == JsonValueKind.Object
+            if (document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty(field!, out JsonElement value)
-                && value.ValueKind == JsonValueKind.String
-                    ? value.GetString()!
-                    : throw new InvalidOperationException($"The {origin} JSON has no string field {field}.");
+                && value.ValueKind == JsonValueKind.String)
+            {
+                extracted = value.GetString();
+            }
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidOperationException($"The {origin} response is not valid JSON.");
         }
+
+        return extracted ?? throw new InvalidOperationException($"The {origin} JSON has no string field {field}.");
     }
 
     /// <summary>

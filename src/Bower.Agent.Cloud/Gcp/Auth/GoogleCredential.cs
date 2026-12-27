@@ -65,19 +65,21 @@ internal static class GoogleOAuth
 
     public static T Deserialize<T>(byte[] body, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type, string operation)
     {
+        T? parsed;
         try
         {
             ReadOnlySpan<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
                 ? body.AsSpan(3)
                 : body;
-            return JsonSerializer.Deserialize(payload, type)
-                ?? throw new InvalidOperationException($"{operation} returned an empty response.");
+            parsed = JsonSerializer.Deserialize(payload, type);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             // The parser message is safe, but the body may contain secrets; say nothing more.
             throw new InvalidOperationException($"{operation} returned malformed JSON.");
         }
+
+        return parsed ?? throw new InvalidOperationException($"{operation} returned an empty response.");
     }
 
     public static HttpRequestMessage FormPost(Uri url, IEnumerable<KeyValuePair<string, string>> fields) =>
@@ -101,6 +103,7 @@ internal static class GoogleOAuth
     public static Uri RequireGoogleEndpoint(string? value, string field, string universeDomain)
     {
         if (string.IsNullOrWhiteSpace(value)
+            || value.Any(char.IsControl)
             || !Uri.TryCreate(value, UriKind.Absolute, out Uri? url)
             || url.Scheme != Uri.UriSchemeHttps
             || !string.IsNullOrEmpty(url.UserInfo)

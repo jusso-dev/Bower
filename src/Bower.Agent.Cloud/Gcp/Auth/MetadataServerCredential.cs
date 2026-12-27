@@ -83,7 +83,8 @@ internal sealed class MetadataServerCredential(GoogleAuthHttp http, Uri root, IR
     private static Uri HostRoot(string? host, string fallback)
     {
         string value = string.IsNullOrWhiteSpace(host) ? fallback : host.Trim();
-        if (!Uri.TryCreate($"http://{value}/", UriKind.Absolute, out Uri? root)
+        if (value.Any(char.IsControl)
+            || !Uri.TryCreate($"http://{value}/", UriKind.Absolute, out Uri? root)
             || root.AbsolutePath != "/"
             || !string.IsNullOrEmpty(root.UserInfo)
             || !string.IsNullOrEmpty(root.Query)

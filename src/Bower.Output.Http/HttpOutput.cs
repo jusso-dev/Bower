@@ -442,7 +442,7 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
                     ? (int)value
                     : null;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
