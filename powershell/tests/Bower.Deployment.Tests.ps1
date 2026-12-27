@@ -354,3 +354,60 @@ Describe 'New-BowerEntraApplication' {
     }
 }
 
+Describe 'Deployment input validation hardening' {
+    It 'rejects hostless URIs, control chars, unpaired surrogates, traversal paths and invalid UTF-8 inputs' {
+        $high = [char]0xD800
+
+        { Deploy-BowerAwsSecurity -Template Security -ParameterOverride @{ "RuleState`n" = 'DISABLED' } } | Should -Throw '*not a valid CloudFormation parameter name*'
+        { Deploy-BowerAwsSecurity -Template Security -ParameterOverride @{ RuleState = "DISABLED`n" } } | Should -Throw '*control characters*'
+        { Deploy-BowerAwsSecurity -Template Security -ParameterOverride @{ RuleState = "DISABLED$high" } } | Should -Throw '*unpaired UTF-16 surrogates*'
+        { Deploy-BowerAwsSecurity -Template Security -ProfileName '--bad-flag' } | Should -Throw '*hyphen*'
+        { Deploy-BowerAwsSecurity -Template Security -ProfileName "prof$high" } | Should -Throw '*unpaired UTF-16 surrogates*'
+
+        $fnTemplate = Join-Path $TestDrive 'fn-hardening.bicep'
+        Set-Content -LiteralPath $fnTemplate -Value "param location string`n"
+        $fnScopes = Join-Path $TestDrive 'fn-hardening-scopes.json'
+        $baseScopes = '[{"producer":"app-1","application":{"name":"payroll"}}]'
+        $padLen = 262144 - [System.Text.Encoding]::UTF8.GetByteCount($baseScopes)
+        [System.IO.File]::WriteAllBytes($fnScopes, ([byte[]](0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::UTF8.GetBytes($baseScopes + (' ' * $padLen))))
+        $fnParams = @{
+            ProducerScopesPath    = $fnScopes
+            ResourceGroupName     = 'rg-bower'
+            Location              = 'australiaeast'
+            DcrResourceId         = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-sentinel/providers/Microsoft.Insights/dataCollectionRules/bower-dcr'
+            LogsIngestionEndpoint = 'https://bower-dce.australiaeast-1.ingest.monitor.azure.com'
+            EntraTenantId         = '11111111-2222-3333-4444-555555555555'
+            EntraAudience         = 'api://bower-function'
+            TemplatePath          = $fnTemplate
+        }
+        (Deploy-BowerAzureFunction @fnParams -WhatIf).Mode | Should -Be 'Preview'
+
+        $bad = $fnParams.Clone(); $bad.LogsIngestionEndpoint = 'https:///'
+        { Deploy-BowerAzureFunction @bad } | Should -Throw '*host*'
+        $bad = $fnParams.Clone(); $bad.LogsIngestionEndpoint = "https://bower-dce.australiaeast-1.ingest.monitor.azure.com/$high"
+        { Deploy-BowerAzureFunction @bad } | Should -Throw '*unpaired UTF-16 surrogates*'
+        $bad = $fnParams.Clone(); $bad.EntraAudience = '   '
+        { Deploy-BowerAzureFunction @bad } | Should -Throw '*whitespace*'
+        $bad = $fnParams.Clone(); $bad.PrivacyProfilePath = 'config/../secrets.yaml'
+        { Deploy-BowerAzureFunction @bad } | Should -Throw '*dot segments*'
+
+        $invalidUtf8Scopes = Join-Path $TestDrive 'bad-utf8-scopes.json'
+        [System.IO.File]::WriteAllBytes($invalidUtf8Scopes, [byte[]]@(0xFF, 0xFE, 0x5B, 0x5D))
+        $bad = $fnParams.Clone(); $bad.ProducerScopesPath = $invalidUtf8Scopes
+        { Deploy-BowerAzureFunction @bad } | Should -Throw
+
+        { Deploy-BowerSentinelResource -ResourceGroupName rg -WorkspaceName law-1 -CreateIngestIdentity -FederationIssuer 'https:///' -FederationSubject 'sub' } | Should -Throw '*HTTPS issuer*'
+        { Deploy-BowerSentinelResource -ResourceGroupName rg -WorkspaceName law-1 -CreateIngestIdentity -FederationIssuer "https://issuer.example/$high" -FederationSubject 'sub' } | Should -Throw '*HTTPS issuer*'
+        { Deploy-BowerSentinelResource -ResourceGroupName rg -WorkspaceName law-1 -CreateIngestIdentity -FederationIssuer 'https://issuer.example' -FederationSubject "sub$([char]0x0085)" } | Should -Throw '*HTTPS issuer*'
+
+        { New-BowerEntraApplication -RedirectUri 'https:///' } | Should -Throw '*host*'
+        { New-BowerEntraApplication -RedirectUri "https://bower.example.gov.au/$high" } | Should -Throw '*unpaired UTF-16 surrogates*'
+        { New-BowerEntraApplication -RedirectUri 'https://bower.example.gov.au' -ApiDisplayName '   ' } | Should -Throw '*non-blank*'
+        { New-BowerEntraApplication -RedirectUri 'https://bower.example.gov.au' -WebDisplayName "Web$high" } | Should -Throw '*unpaired UTF-16 surrogates*'
+
+        $dirAsVarFile = Join-Path $TestDrive 'var-dir'
+        New-Item -ItemType Directory -Path $dirAsVarFile -Force | Out-Null
+        { Deploy-BowerGcpSecurity -VarFile $dirAsVarFile -PlanFile (Join-Path $TestDrive 'gcp-dir-var.tfplan') } | Should -Throw '*was not found*'
+    }
+}
+

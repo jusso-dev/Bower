@@ -97,7 +97,7 @@ function Invoke-BowerManagementApi {
     if ($Path -match '(^|/)\.\.?(/|$)' -or $decodedOnce -match '(^|[\\/])\.\.?([\\/]|$)' -or $decodedTwice -match '(^|[\\/])\.\.?([\\/]|$)') {
         throw [System.ArgumentException]::new('Path must not contain dot segments.')
     }
-    if ($decodedOnce -match '[\x00-\x1F\x7F]' -or $decodedTwice -match '[\x00-\x1F\x7F]') {
+    if ($decodedOnce -match '[\x00-\x1F\x7F-\x9F]' -or $decodedTwice -match '[\x00-\x1F\x7F-\x9F]') {
         throw [System.ArgumentException]::new('Path must not contain control characters.')
     }
 
@@ -107,8 +107,11 @@ function Invoke-BowerManagementApi {
         $pairs = foreach ($key in $Query.Keys) {
             $keyText = [string]$key
             $valueText = [string]$Query[$key]
-            if ($keyText -match '[\x00-\x1F\x7F]' -or $valueText -match '[\x00-\x1F\x7F]') {
+            if ($keyText -match '[\x00-\x1F\x7F-\x9F]' -or $valueText -match '[\x00-\x1F\x7F-\x9F]') {
                 throw [System.ArgumentException]::new('Query parameters must not contain control characters.')
+            }
+            if ((Test-BowerHasUnpairedSurrogate -Value $keyText) -or (Test-BowerHasUnpairedSurrogate -Value $valueText)) {
+                throw [System.ArgumentException]::new('Query parameters must not contain unpaired UTF-16 surrogates.')
             }
             '{0}={1}' -f [uri]::EscapeDataString($keyText), [uri]::EscapeDataString($valueText)
         }
@@ -176,8 +179,11 @@ function Assert-BowerReason {
         [string] $Name = 'Reason'
     )
 
-    if ([string]::IsNullOrWhiteSpace($Reason) -or $Reason.Trim().Length -gt 500 -or $Reason -match '[\x00-\x1F\x7F]') {
+    if ([string]::IsNullOrWhiteSpace($Reason) -or $Reason.Trim().Length -gt 500 -or $Reason -match '[\x00-\x1F\x7F-\x9F]') {
         throw [System.ArgumentException]::new("$Name must be 1-500 characters without control characters.")
+    }
+    if (Test-BowerHasUnpairedSurrogate -Value $Reason) {
+        throw [System.ArgumentException]::new("$Name must not contain unpaired UTF-16 surrogates.")
     }
 }
 
@@ -209,13 +215,21 @@ function Read-BowerProfileContent {
             throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
         }
         $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
-        return $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
+        $text = $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
+        if ([string]::IsNullOrWhiteSpace($text)) {
+            throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')
+        }
+        return $text
     }
-    if ([string]::IsNullOrWhiteSpace($Content)) {
+    $normalizedContent = if ($null -eq $Content) { $null } else { $Content.TrimStart([char]0xFEFF) }
+    if ([string]::IsNullOrWhiteSpace($normalizedContent)) {
         throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')
     }
-    if ([System.Text.Encoding]::UTF8.GetByteCount($Content) -gt 262144) {
+    if (Test-BowerHasUnpairedSurrogate -Value $normalizedContent) {
+        throw [System.ArgumentException]::new('Privacy profile content must not contain unpaired UTF-16 surrogates.')
+    }
+    if ([System.Text.Encoding]::UTF8.GetByteCount($normalizedContent) -gt 262144) {
         throw [System.ArgumentException]::new('Privacy profile content exceeds the 256 KiB limit.')
     }
-    $Content
+    $normalizedContent
 }

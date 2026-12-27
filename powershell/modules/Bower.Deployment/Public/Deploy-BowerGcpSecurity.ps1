@@ -77,7 +77,11 @@ function Deploy-BowerGcpSecurity {
             if (Test-Path -LiteralPath $planPath) {
                 throw [System.IO.IOException]::new("Plan file '$PlanFile' already exists; select a new path so earlier review evidence is not overwritten.")
             }
-            $varPath = (Resolve-Path -LiteralPath $VarFile -ErrorAction Stop).ProviderPath
+            $resolvedVar = Resolve-Path -LiteralPath $VarFile -ErrorAction SilentlyContinue
+            if (-not $resolvedVar -or -not (Test-Path -LiteralPath $resolvedVar.ProviderPath -PathType Leaf)) {
+                throw [System.IO.FileNotFoundException]::new("Variable file '$VarFile' was not found.")
+            }
+            $varPath = $resolvedVar.ProviderPath
             $parameters.varFile = $varPath
             $commands = @(
                 @("-chdir=$directory", 'init', '-input=false'),

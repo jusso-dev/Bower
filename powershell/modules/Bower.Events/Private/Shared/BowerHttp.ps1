@@ -5,6 +5,95 @@
 # -Token), so they never appear in a header dictionary, verbose or debug output.
 # TLS certificate validation is never disabled.
 
+function Test-BowerHasUnpairedSurrogate {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string] $Value
+    )
+
+    if ([string]::IsNullOrEmpty($Value)) {
+        return $false
+    }
+    for ($index = 0; $index -lt $Value.Length; $index++) {
+        $current = $Value[$index]
+        if ([char]::IsHighSurrogate($current)) {
+            if ($index + 1 -ge $Value.Length -or -not [char]::IsLowSurrogate($Value[$index + 1])) {
+                return $true
+            }
+            $index++
+        }
+        elseif ([char]::IsLowSurrogate($current)) {
+            return $true
+        }
+    }
+    $false
+}
+
+function ConvertTo-BowerSanitisedText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string] $Value,
+
+        [Parameter(Mandatory)]
+        [int] $MaximumLength
+    )
+
+    if ([string]::IsNullOrEmpty($Value)) {
+        return [string]::Empty
+    }
+    $builder = [System.Text.StringBuilder]::new($Value.Length)
+    for ($index = 0; $index -lt $Value.Length; $index++) {
+        $current = $Value[$index]
+        if ([char]::IsHighSurrogate($current)) {
+            if ($index + 1 -lt $Value.Length -and [char]::IsLowSurrogate($Value[$index + 1])) {
+                $null = $builder.Append($current)
+                $null = $builder.Append($Value[$index + 1])
+                $index++
+            }
+        }
+        elseif (-not [char]::IsLowSurrogate($current)) {
+            $null = $builder.Append($current)
+        }
+    }
+    $clean = $builder.ToString()
+    if ($clean.Length -le $MaximumLength) {
+        return $clean
+    }
+    $cut = $MaximumLength
+    if ($cut -gt 0 -and [char]::IsHighSurrogate($clean[$cut - 1])) {
+        $cut--
+    }
+    $clean.Substring(0, $cut) + '...'
+}
+
+function Assert-BowerAuthIdentifier {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string] $Value,
+
+        [Parameter(Mandatory)]
+        [string] $Name
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        throw [System.ArgumentException]::new("$Name must not be empty or whitespace.")
+    }
+    if ($Value -match '[\s\x00-\x1F\x7F-\x9F]') {
+        throw [System.ArgumentException]::new("$Name must not contain whitespace or control characters.")
+    }
+    if (Test-BowerHasUnpairedSurrogate -Value $Value) {
+        throw [System.ArgumentException]::new("$Name must not contain unpaired UTF-16 surrogates.")
+    }
+}
+
 function Test-BowerLoopbackUri {
     [CmdletBinding()]
     [OutputType([bool])]
@@ -31,6 +120,9 @@ function Assert-BowerTransportUri {
     }
     if ($Uri.OriginalString -match '[\x00-\x1F\x7F-\x9F]') {
         throw [System.ArgumentException]::new("$Name must not contain control characters.")
+    }
+    if (Test-BowerHasUnpairedSurrogate -Value $Uri.OriginalString) {
+        throw [System.ArgumentException]::new("$Name must not contain unpaired UTF-16 surrogates.")
     }
     if ($Uri.UserInfo) {
         throw [System.ArgumentException]::new("$Name must not contain credentials.")
@@ -107,7 +199,7 @@ function Wait-BowerRetryDelay {
         [double] $Seconds
     )
 
-    $bounded = if ([double]::IsNaN($Seconds)) { 0 } else { [math]::Min([math]::Max($Seconds, 0), 3600) }
+    $bounded = if (-not [double]::IsFinite($Seconds)) { 0 } else { [math]::Min([math]::Max($Seconds, 0), 3600) }
     Start-Sleep -Milliseconds ([int][math]::Ceiling($bounded * 1000))
 }
 
@@ -163,8 +255,9 @@ function Get-BowerApiErrorMessage {
     if (-not [string]::IsNullOrWhiteSpace($detail)) {
         $detail = $detail -replace '(?:\x1B\[|\x9B)[0-9;?]*[ -/]*[@-~]', ''
         $detail = ($detail -replace '[\x00-\x1F\x7F-\x9F]+', ' ').Trim()
-        if ($detail.Length -gt 500) {
-            $detail = $detail.Substring(0, 500) + '...'
+        $detail = (ConvertTo-BowerSanitisedText -Value $detail -MaximumLength 500).Trim()
+        if ([string]::IsNullOrWhiteSpace($detail)) {
+            $detail = $null
         }
     }
     else {

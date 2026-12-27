@@ -521,4 +521,43 @@ Describe 'Management input validation hardening' {
         Should -Invoke -ModuleName Bower.Management Invoke-RestMethod -Times 1 -ParameterFilter { $Method -eq 'POST' }
         Disconnect-BowerManagement
     }
+
+    It 'rejects unpaired surrogates, C1 controls, BOM-only profiles and enforces post-BOM strict UTF-8 preview samples' {
+        $high = [char]0xD800
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ objectId = 'oid-1'; displayName = 'Alex'; roles = @() } } -ParameterFilter { $Uri.AbsolutePath -eq '/api/access/me' }
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ valid = $true; errors = @(); redacted = '{}'; findings = @() } } -ParameterFilter { $Uri.AbsolutePath -eq '/api/privacy-profiles/preview' }
+        Mock -ModuleName Bower.Management Invoke-RestMethod { [pscustomobject]@{ id = 'ver-2' } } -ParameterFilter { $Uri.AbsolutePath -eq '/api/privacy-profiles' }
+
+        { Connect-BowerManagement -Endpoint $script:Endpoint -Audience "api://bower`n" } | Should -Throw '*whitespace or control characters*'
+        { Connect-BowerManagement -Endpoint $script:Endpoint -Audience "api://bower$high" } | Should -Throw '*unpaired UTF-16 surrogates*'
+        { Connect-BowerManagement -Endpoint $script:Endpoint -Audience 'api://bower' -TenantId "bad`ttenant" } | Should -Throw '*whitespace or control characters*'
+
+        Connect-TestManagement
+        { InModuleScope Bower.Management { Assert-BowerReason -Reason "bad$([char]0x0085)c1" } } | Should -Throw '*control characters*'
+        { InModuleScope Bower.Management -Parameters @{ H = $high } { param($H) Assert-BowerReason -Reason "bad$($H)reason" } } | Should -Throw '*unpaired UTF-16 surrogates*'
+        { InModuleScope Bower.Management -Parameters @{ H = $high } { param($H) Invoke-BowerManagementApi -Method GET -Path /collectors -Query @{ env = "prod$H" } } } | Should -Throw '*unpaired UTF-16 surrogates*'
+        { InModuleScope Bower.Management { Invoke-BowerManagementApi -Method GET -Path /collectors -Query @{ env = "prod$([char]0x0085)" } } } | Should -Throw '*control characters*'
+
+        $bomOnlyFile = Join-Path $TestDrive 'bom-only-profile.yaml'
+        [System.IO.File]::WriteAllBytes($bomOnlyFile, [byte[]](0xEF, 0xBB, 0xBF))
+        { Submit-BowerPrivacyProfile -Path $bomOnlyFile -ChangeSummary 'Empty BOM' -Confirm:$false -ErrorAction Stop } | Should -Throw '*content is required*'
+        { Submit-BowerPrivacyProfile -Content (([string][char]0xFEFF) + '   ') -ChangeSummary 'BOM spaces' -Confirm:$false -ErrorAction Stop } | Should -Throw '*content is required*'
+        { Submit-BowerPrivacyProfile -Content ("kind: PrivacyProfile$high") -ChangeSummary 'Surrogate' -Confirm:$false -ErrorAction Stop } | Should -Throw '*unpaired UTF-16 surrogates*'
+
+        $exactBomContent = ([string][char]0xFEFF) + ('a' * 262144)
+        Submit-BowerPrivacyProfile -Content $exactBomContent -ChangeSummary 'Exact BOM content' -Confirm:$false | Out-Null
+
+        $badUtf8Sample = Join-Path $TestDrive 'bad-utf8-sample.json'
+        [System.IO.File]::WriteAllBytes($badUtf8Sample, [byte[]]@(0xFF, 0xFE, 0x7B, 0x7D))
+        { Invoke-BowerPrivacyProfilePreview -Content 'kind: PrivacyProfile' -SamplePath $badUtf8Sample } | Should -Throw
+
+        $exactBomSample = Join-Path $TestDrive 'exact-bom-sample.json'
+        $sampleJson = '{"a":"' + ('x' * (65536 - 8)) + '"}'
+        [System.IO.File]::WriteAllBytes($exactBomSample, ([byte[]](0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::UTF8.GetBytes($sampleJson)))
+        (Invoke-BowerPrivacyProfilePreview -Content 'kind: PrivacyProfile' -SamplePath $exactBomSample).valid | Should -BeTrue
+
+        { Invoke-BowerPrivacyProfilePreview -Content 'kind: PrivacyProfile' -Sample ('{"a":"' + $high + '"}') } | Should -Throw '*unpaired UTF-16 surrogates*'
+        { Invoke-BowerPrivacyProfilePreview -Content 'kind: PrivacyProfile' -Sample (([string][char]0xFEFF) + '  ') } | Should -Throw '*valid JSON*'
+        Disconnect-BowerManagement
+    }
 }

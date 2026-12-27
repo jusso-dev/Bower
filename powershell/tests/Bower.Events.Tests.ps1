@@ -544,5 +544,55 @@ Describe 'Input validation and error sanitisation hardening' {
         }
         $ansiError | Should -Be 'HTTP 400 (BadRequest): red text'
     }
+
+    It 'rejects unpaired surrogates in URIs, auth identifiers and event fields, and truncates surrogate pairs safely' {
+        $high = [char]0xD800
+        $pair = [char]::ConvertFromUtf32(0x1F680)
+
+        { InModuleScope Bower.Events -Parameters @{ H = $high } {
+                param($H)
+                Assert-BowerTransportUri -Uri ([uri]"https://collector.example.test/$H") -Name 'CollectorUri'
+            } } | Should -Throw '*unpaired UTF-16 surrogates*'
+
+        { InModuleScope Bower.Events -Parameters @{ H = $high } {
+                param($H)
+                Resolve-BowerEventEndpoint -Uri ([uri]"https://collector.example.test/$H")
+            } } | Should -Throw '*unpaired UTF-16 surrogates*'
+
+        { InModuleScope Bower.Events {
+                Resolve-BowerEventEndpoint -Uri ([uri]"https://collector.example.test/$([char]0x0085)")
+            } } | Should -Throw '*control characters*'
+
+        { New-TestEvent | Send-BowerSecurityEvent -Target AzureFunction -Uri https://fn.example.test -Audience "api://fn`n" } |
+            Should -Throw '*whitespace or control characters*'
+        { New-TestEvent | Send-BowerSecurityEvent -Target AzureFunction -Uri https://fn.example.test -Audience "api://fn$high" } |
+            Should -Throw '*unpaired UTF-16 surrogates*'
+        { New-TestEvent | Send-BowerSecurityEvent -Target AzureFunction -Uri https://fn.example.test -Audience 'api://fn' -TenantId '   ' } |
+            Should -Throw '*empty or whitespace*'
+
+        $surrogateEvent = New-TestEvent 'surrogate-test'
+        $surrogateEvent.eventOutcomeReason = "bad$($high)reason"
+        $surrogateEvent | Test-BowerSecurityEvent | Should -BeFalse
+
+        $boundaryError = InModuleScope Bower.Events -Parameters @{ H = $high; P = $pair } {
+            param($H, $P)
+            $payload = ('a' * 499) + $P + $H + 'tail'
+            Get-BowerApiErrorMessage -StatusCode 400 -Body (@{ error = $payload } | ConvertTo-Json -Compress)
+        }
+        $boundaryError | Should -Be ('HTTP 400 (BadRequest): ' + ('a' * 499) + '...')
+        (InModuleScope Bower.Events -Parameters @{ Text = $boundaryError } {
+            param($Text)
+            Test-BowerHasUnpairedSurrogate -Value $Text
+        }) | Should -BeFalse
+
+        $elapsed = Measure-Command {
+            InModuleScope Bower.Events {
+                Wait-BowerRetryDelay -Seconds ([double]::PositiveInfinity)
+                Wait-BowerRetryDelay -Seconds ([double]::NegativeInfinity)
+                Wait-BowerRetryDelay -Seconds ([double]::NaN)
+            }
+        }
+        $elapsed.TotalSeconds | Should -BeLessThan 2
+    }
 }
 

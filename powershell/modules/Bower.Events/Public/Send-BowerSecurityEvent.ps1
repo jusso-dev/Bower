@@ -185,6 +185,12 @@ function Send-BowerSecurityEvent {
 
         $staticToken = $null
         try {
+            if ($PSBoundParameters.ContainsKey('Audience')) {
+                Assert-BowerAuthIdentifier -Value $Audience -Name 'Audience'
+            }
+            if ($PSBoundParameters.ContainsKey('TenantId')) {
+                Assert-BowerAuthIdentifier -Value $TenantId -Name 'TenantId'
+            }
             if ($PSBoundParameters.ContainsKey('Token')) {
                 $staticToken = (Resolve-BowerToken -Result $Token -Source '-Token').Token
             }

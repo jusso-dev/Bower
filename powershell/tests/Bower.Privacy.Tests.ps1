@@ -237,5 +237,24 @@ Describe 'ConvertTo-BowerSecretFieldName' {
         $exactBom = Join-Path $TestDrive 'remote-exact-bom.yaml'
         [System.IO.File]::WriteAllBytes($exactBom, ([byte[]](0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::UTF8.GetBytes('a' * 262144)))
         (Test-BowerPrivacyProfile -Remote -Path $exactBom).valid | Should -BeTrue
+
+        $bomOnly = Join-Path $TestDrive 'remote-bom-only.yaml'
+        [System.IO.File]::WriteAllBytes($bomOnly, [byte[]](0xEF, 0xBB, 0xBF))
+        { Test-BowerPrivacyProfile -Remote -Path $bomOnly } | Should -Throw '*content is required*'
+        { Test-BowerPrivacyProfile -Remote -Content (([string][char]0xFEFF) + '  ') } | Should -Throw '*content is required*'
+
+        $high = [char]0xD800
+        $pair = [char]::ConvertFromUtf32(0x1F680)
+        { Test-BowerPrivacyProfile -Remote -Content ("kind: PrivacyProfile$high") } | Should -Throw '*unpaired UTF-16 surrogates*'
+
+        $cliTruncated = InModuleScope Bower.Privacy -Parameters @{ H = $high; P = $pair } {
+            param($H, $P)
+            Get-BowerCliErrorText -Text (('e' * 999) + $P + $H + 'tail')
+        }
+        $cliTruncated | Should -BeExactly (('e' * 999) + '...')
+        (InModuleScope Bower.Privacy -Parameters @{ Text = $cliTruncated } {
+            param($Text)
+            Test-BowerCliHasUnpairedSurrogate -Value $Text
+        }) | Should -BeFalse
     }
 }

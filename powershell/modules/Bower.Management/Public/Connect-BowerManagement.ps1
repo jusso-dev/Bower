@@ -80,6 +80,12 @@ function Connect-BowerManagement {
         if ($Endpoint.Query -or $Endpoint.Fragment) {
             throw [System.ArgumentException]::new('Endpoint must not contain a query string or fragment.')
         }
+        if ($PSBoundParameters.ContainsKey('Audience')) {
+            Assert-BowerAuthIdentifier -Value $Audience -Name 'Audience'
+        }
+        if ($PSBoundParameters.ContainsKey('TenantId')) {
+            Assert-BowerAuthIdentifier -Value $TenantId -Name 'TenantId'
+        }
 
         $connection = @{
             Endpoint             = $Endpoint

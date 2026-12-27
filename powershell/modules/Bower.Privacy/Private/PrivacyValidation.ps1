@@ -92,13 +92,24 @@ function Invoke-BowerRemotePrivacyValidation {
             throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
         }
         $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
-        $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
+        $decoded = $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
+        if ([string]::IsNullOrWhiteSpace($decoded)) {
+            throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')
+        }
+        $decoded
     }
-    elseif (-not [string]::IsNullOrWhiteSpace($Content)) {
-        if ([System.Text.Encoding]::UTF8.GetByteCount($Content) -gt 262144) {
+    elseif ($null -ne $Content) {
+        $normalizedContent = $Content.TrimStart([char]0xFEFF)
+        if ([string]::IsNullOrWhiteSpace($normalizedContent)) {
+            throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')
+        }
+        if (Test-BowerCliHasUnpairedSurrogate -Value $normalizedContent) {
+            throw [System.ArgumentException]::new('Privacy profile content must not contain unpaired UTF-16 surrogates.')
+        }
+        if ([System.Text.Encoding]::UTF8.GetByteCount($normalizedContent) -gt 262144) {
             throw [System.ArgumentException]::new('Privacy profile content exceeds the 256 KiB limit.')
         }
-        $Content
+        $normalizedContent
     }
     else {
         throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')

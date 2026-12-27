@@ -60,10 +60,11 @@ function New-BowerEntraApplication {
         [Parameter(Mandatory)]
         [ValidateCount(1, 16)]
         [ValidateScript({
-                $uri = [uri]$_
-                $uri.IsAbsoluteUri -and -not $uri.UserInfo -and -not $uri.Query -and -not $uri.Fragment -and
+                if ($_ -match '[\x00-\x1F\x7F-\x9F]') { return $false }
+                $uri = $null
+                [uri]::TryCreate($_, [System.UriKind]::Absolute, [ref]$uri) -and -not [string]::IsNullOrWhiteSpace($uri.Host) -and -not $uri.UserInfo -and -not $uri.Query -and -not $uri.Fragment -and
                 ($uri.Scheme -eq 'https' -or ($uri.Scheme -eq 'http' -and $uri.Host -eq 'localhost'))
-            }, ErrorMessage = "Redirect URI '{0}' must be https (or http://localhost) without query or fragment.")]
+            }, ErrorMessage = "Redirect URI '{0}' must be https (or http://localhost) with a host, without control characters, query or fragment.")]
         [string[]] $RedirectUri,
 
         [ValidateLength(1, 120)]
@@ -81,6 +82,16 @@ function New-BowerEntraApplication {
     )
 
     try {
+        foreach ($candidateUri in $RedirectUri) {
+            if (Test-BowerCliHasUnpairedSurrogate -Value $candidateUri) {
+                throw [System.ArgumentException]::new('Redirect URI must not contain unpaired UTF-16 surrogates.')
+            }
+        }
+        foreach ($displayEntry in @(@{ Name = 'ApiDisplayName'; Value = $ApiDisplayName }, @{ Name = 'WebDisplayName'; Value = $WebDisplayName })) {
+            if ([string]::IsNullOrWhiteSpace($displayEntry.Value) -or $displayEntry.Value -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $displayEntry.Value)) {
+                throw [System.ArgumentException]::new("$($displayEntry.Name) must be non-blank without control characters or unpaired UTF-16 surrogates.")
+            }
+        }
         $directory = Resolve-BowerTemplatePath -Path $ManifestDirectory -Default 'deploy/entra'
         $apiManifestPath = Join-Path $directory 'api-app-manifest.json'
         $webManifestPath = Join-Path $directory 'spa-app-manifest.json'

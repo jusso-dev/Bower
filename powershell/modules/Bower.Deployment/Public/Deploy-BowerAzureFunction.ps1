@@ -103,7 +103,11 @@ function Deploy-BowerAzureFunction {
         [string] $DcrResourceId,
 
         [Parameter(Mandatory)]
-        [ValidateScript({ $_ -notmatch '[\x00-\x1F\x7F]' -and ([uri]$_).IsAbsoluteUri -and ([uri]$_).Scheme -eq 'https' -and -not ([uri]$_).UserInfo -and -not ([uri]$_).Query -and -not ([uri]$_).Fragment }, ErrorMessage = 'Logs ingestion endpoint must be an https URI without query or fragment.')]
+        [ValidateScript({
+                if ($_ -match '[\x00-\x1F\x7F-\x9F]') { return $false }
+                $uri = $null
+                [uri]::TryCreate($_, [System.UriKind]::Absolute, [ref]$uri) -and -not [string]::IsNullOrWhiteSpace($uri.Host) -and $uri.Scheme -eq 'https' -and -not $uri.UserInfo -and -not $uri.Query -and -not $uri.Fragment
+            }, ErrorMessage = 'Logs ingestion endpoint must be an https URI with a host, without control characters, query or fragment.')]
         [string] $LogsIngestionEndpoint,
 
         [ValidatePattern('^Custom-[A-Za-z0-9_]{1,100}\z')]
@@ -143,15 +147,31 @@ function Deploy-BowerAzureFunction {
     )
 
     try {
+        if (Test-BowerCliHasUnpairedSurrogate -Value $LogsIngestionEndpoint) {
+            throw [System.ArgumentException]::new('Logs ingestion endpoint must not contain unpaired UTF-16 surrogates.')
+        }
+        if ([string]::IsNullOrWhiteSpace($EntraAudience) -or $EntraAudience -match '[\s\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $EntraAudience)) {
+            throw [System.ArgumentException]::new('EntraAudience must not contain whitespace, control characters or unpaired UTF-16 surrogates.')
+        }
+        if ($PrivacyProfilePath -and $PrivacyProfilePath -match '(^|/)\.\.?(/|$)') {
+            throw [System.ArgumentException]::new('PrivacyProfilePath must not contain dot segments.')
+        }
         $template = Resolve-BowerTemplatePath -Path $TemplatePath -Default 'deploy/azure-function/main.bicep'
         $resolvedScopesPath = (Resolve-Path -LiteralPath $ProducerScopesPath -ErrorAction Stop).ProviderPath
-        if ([System.IO.FileInfo]::new($resolvedScopesPath).Length -gt 262144) {
+        if ([System.IO.FileInfo]::new($resolvedScopesPath).Length -gt (262144 + 3)) {
             throw [System.ArgumentException]::new('Producer scopes file exceeds the 256 KiB limit.')
         }
+        $scopeBytes = [System.IO.File]::ReadAllBytes($resolvedScopesPath)
+        $scopeOffset = if ($scopeBytes.Length -ge 3 -and $scopeBytes[0] -eq 0xEF -and $scopeBytes[1] -eq 0xBB -and $scopeBytes[2] -eq 0xBF) { 3 } else { 0 }
+        if (($scopeBytes.Length - $scopeOffset) -gt 262144) {
+            throw [System.ArgumentException]::new('Producer scopes file exceeds the 256 KiB limit.')
+        }
+        $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+        $scopeText = $strictUtf8.GetString($scopeBytes, $scopeOffset, $scopeBytes.Length - $scopeOffset)
         try {
             # Syntax-check and compact before it becomes an app setting; -NoEnumerate keeps
             # a one-entry array an array.
-            $scopes = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $resolvedScopesPath -Raw) -Depth 16 -NoEnumerate -ErrorAction Stop
+            $scopes = ConvertFrom-Json -InputObject $scopeText -Depth 16 -NoEnumerate -ErrorAction Stop
         }
         catch {
             throw [System.ArgumentException]::new('Producer scopes file is not valid JSON.')

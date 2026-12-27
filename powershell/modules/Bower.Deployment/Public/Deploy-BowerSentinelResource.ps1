@@ -145,9 +145,10 @@ function Deploy-BowerSentinelResource {
             throw [System.ArgumentException]::new('Federation requires both exact issuer and subject.')
         }
         if ($FederationIssuer) {
-            $issuer = [uri]$FederationIssuer
-            if (-not $issuer.IsAbsoluteUri -or $issuer.Scheme -ne 'https' -or $issuer.UserInfo -or $issuer.Query -or $issuer.Fragment -or
-                $FederationIssuer -match '[\s*\x00-\x1F\x7F]' -or $FederationSubject -match '[\s*\x00-\x1F\x7F]') {
+            $issuer = $null
+            if (-not [uri]::TryCreate($FederationIssuer, [System.UriKind]::Absolute, [ref]$issuer) -or [string]::IsNullOrWhiteSpace($issuer.Host) -or $issuer.Scheme -ne 'https' -or $issuer.UserInfo -or $issuer.Query -or $issuer.Fragment -or
+                $FederationIssuer -match '[\s*\x00-\x1F\x7F-\x9F]' -or $FederationSubject -match '[\s*\x00-\x1F\x7F-\x9F]' -or
+                (Test-BowerCliHasUnpairedSurrogate -Value $FederationIssuer) -or (Test-BowerCliHasUnpairedSurrogate -Value $FederationSubject)) {
                 throw [System.ArgumentException]::new('Federation needs a new identity, HTTPS issuer and bounded exact subject.')
             }
         }

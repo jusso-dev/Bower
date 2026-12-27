@@ -67,18 +67,30 @@ function Invoke-BowerPrivacyProfilePreview {
             if (-not (Test-Path -LiteralPath $resolvedSample -PathType Leaf)) {
                 throw [System.IO.FileNotFoundException]::new("Sample file '$SamplePath' was not found.")
             }
-            if ([System.IO.FileInfo]::new($resolvedSample).Length -gt 65536) {
+            if ([System.IO.FileInfo]::new($resolvedSample).Length -gt (65536 + 3)) {
                 throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
             }
-            [System.IO.File]::ReadAllText($resolvedSample, [System.Text.Encoding]::UTF8)
+            $sampleBytes = [System.IO.File]::ReadAllBytes($resolvedSample)
+            $sampleOffset = if ($sampleBytes.Length -ge 3 -and $sampleBytes[0] -eq 0xEF -and $sampleBytes[1] -eq 0xBB -and $sampleBytes[2] -eq 0xBF) { 3 } else { 0 }
+            if (($sampleBytes.Length - $sampleOffset) -gt 65536) {
+                throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
+            }
+            $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+            $strictUtf8.GetString($sampleBytes, $sampleOffset, $sampleBytes.Length - $sampleOffset)
         }
         elseif ($Sample -is [string]) {
-            $Sample
+            $Sample.TrimStart([char]0xFEFF)
         }
         else {
             $Sample | ConvertTo-Json -Depth 32 -Compress
         }
 
+        if (Test-BowerHasUnpairedSurrogate -Value $sampleText) {
+            throw [System.ArgumentException]::new('Sample must not contain unpaired UTF-16 surrogates.')
+        }
+        if ([string]::IsNullOrWhiteSpace($sampleText)) {
+            throw [System.ArgumentException]::new('Sample must be valid JSON.')
+        }
         if ([System.Text.Encoding]::UTF8.GetByteCount($sampleText) -gt 65536) {
             throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
         }

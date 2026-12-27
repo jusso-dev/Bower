@@ -148,6 +148,10 @@ function Get-BowerStringProblem {
         "$Path must be a string."
         return
     }
+    if (Test-BowerHasUnpairedSurrogate -Value $Value) {
+        "$Path must not contain unpaired UTF-16 surrogates."
+        return
+    }
     $length = Get-BowerCodePointCount -Value $Value
     if ($length -lt $MinimumLength -or $length -gt $MaximumLength) {
         if ($MinimumLength -gt 0) {
@@ -372,10 +376,8 @@ function ConvertTo-BowerEventJson {
     if ($problems.Count -gt 0) {
         $identifier = ''
         if ($envelope -is [System.Collections.IDictionary] -and $envelope['eventId'] -is [string]) {
-            $safeId = ($envelope['eventId'] -replace '[\x00-\x1F\x7F]+', ' ').Trim()
-            if ($safeId.Length -gt 128) {
-                $safeId = $safeId.Substring(0, 128) + '...'
-            }
+            $safeId = ($envelope['eventId'] -replace '[\x00-\x1F\x7F-\x9F]+', ' ').Trim()
+            $safeId = (ConvertTo-BowerSanitisedText -Value $safeId -MaximumLength 128).Trim()
             if ($safeId.Length -gt 0) {
                 $identifier = " '$safeId'"
             }

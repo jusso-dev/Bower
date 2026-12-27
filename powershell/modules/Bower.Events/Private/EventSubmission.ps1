@@ -10,8 +10,11 @@ function Resolve-BowerEventEndpoint {
     if (-not $Uri.IsAbsoluteUri) {
         throw [System.ArgumentException]::new('Uri must be an absolute http(s) URI.')
     }
-    if ($Uri.OriginalString -match '[\x00-\x1F\x7F]') {
+    if ($Uri.OriginalString -match '[\x00-\x1F\x7F-\x9F]') {
         throw [System.ArgumentException]::new('Uri must not contain control characters.')
+    }
+    if (Test-BowerHasUnpairedSurrogate -Value $Uri.OriginalString) {
+        throw [System.ArgumentException]::new('Uri must not contain unpaired UTF-16 surrogates.')
     }
     if ($Uri.UserInfo) {
         throw [System.ArgumentException]::new('Uri must not contain credentials.')

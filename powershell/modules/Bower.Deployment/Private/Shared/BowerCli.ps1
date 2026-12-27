@@ -64,6 +64,33 @@ function Invoke-BowerCli {
     }
 }
 
+function Test-BowerCliHasUnpairedSurrogate {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string] $Value
+    )
+
+    if ([string]::IsNullOrEmpty($Value)) {
+        return $false
+    }
+    for ($index = 0; $index -lt $Value.Length; $index++) {
+        $current = $Value[$index]
+        if ([char]::IsHighSurrogate($current)) {
+            if ($index + 1 -ge $Value.Length -or -not [char]::IsLowSurrogate($Value[$index + 1])) {
+                return $true
+            }
+            $index++
+        }
+        elseif ([char]::IsLowSurrogate($current)) {
+            return $true
+        }
+    }
+    $false
+}
+
 function Get-BowerCliErrorText {
     <# First lines of stderr, bounded, for error messages. #>
     [CmdletBinding()]
@@ -79,11 +106,30 @@ function Get-BowerCliErrorText {
     }
     $cleaned = $Text -replace '(?:\x1B\[|\x9B)[0-9;?]*[ -/]*[@-~]', ''
     $trimmed = ($cleaned -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]+', ' ').Trim()
+    $builder = [System.Text.StringBuilder]::new($trimmed.Length)
+    for ($index = 0; $index -lt $trimmed.Length; $index++) {
+        $current = $trimmed[$index]
+        if ([char]::IsHighSurrogate($current)) {
+            if ($index + 1 -lt $trimmed.Length -and [char]::IsLowSurrogate($trimmed[$index + 1])) {
+                $null = $builder.Append($current)
+                $null = $builder.Append($trimmed[$index + 1])
+                $index++
+            }
+        }
+        elseif (-not [char]::IsLowSurrogate($current)) {
+            $null = $builder.Append($current)
+        }
+    }
+    $trimmed = $builder.ToString().Trim()
     if ([string]::IsNullOrWhiteSpace($trimmed)) {
         return 'no error output'
     }
     if ($trimmed.Length -gt 1000) {
-        $trimmed = $trimmed.Substring(0, 1000) + '...'
+        $cut = 1000
+        if ([char]::IsHighSurrogate($trimmed[$cut - 1])) {
+            $cut--
+        }
+        $trimmed = $trimmed.Substring(0, $cut) + '...'
     }
     $trimmed
 }

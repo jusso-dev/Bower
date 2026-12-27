@@ -80,9 +80,19 @@ function Deploy-BowerAwsSecurity {
         if (-not $StackName) {
             $StackName = if ($Template -eq 'Security') { 'bower-security' } else { 'bower-global-forwarder' }
         }
+        if ($ProfileName) {
+            if ([string]::IsNullOrWhiteSpace($ProfileName) -or $ProfileName.StartsWith('-', [System.StringComparison]::Ordinal) -or
+                $ProfileName -match '[\s\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $ProfileName)) {
+                throw [System.ArgumentException]::new('ProfileName must not start with a hyphen or contain whitespace, control characters or unpaired UTF-16 surrogates.')
+            }
+        }
         foreach ($key in $ParameterOverride.Keys) {
-            if ([string]$key -notmatch '^[A-Za-z0-9]{1,255}$') {
+            if ([string]$key -notmatch '^[A-Za-z0-9]{1,255}\z') {
                 throw [System.ArgumentException]::new("Parameter name '$key' is not a valid CloudFormation parameter name.")
+            }
+            $cliValue = ConvertTo-BowerCliValue -Value $ParameterOverride[$key] -ArrayStyle Comma
+            if ($cliValue -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $cliValue)) {
+                throw [System.ArgumentException]::new("Parameter '$key' must not contain control characters or unpaired UTF-16 surrogates.")
             }
         }
 
