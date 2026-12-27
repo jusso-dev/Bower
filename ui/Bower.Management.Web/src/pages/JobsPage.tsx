@@ -12,10 +12,24 @@ const jobDescriptions: Record<string, string> = {
     "Flags approved collectors that stopped reporting for 15 minutes and audits the change.",
   "collector-inactivity":
     "Suspends collector identities silent for 30 days; an administrator must reinstate them.",
+  "alert-notifications":
+    "Delivers alert notifications to configured webhook and email channels when fleet health changes.",
   "queue-retention":
     "Removes acknowledged events after the duplicate-detection window. Never touches undelivered events.",
   "queue-maintenance": "Checkpoints the SQLite write-ahead log and refreshes query statistics.",
-  "management-heartbeat": "Registers the collector and reports queue, output and job health."
+  "queue-archive":
+    "Copies accepted events into self-verifying gzip archive segments with chained manifests.",
+  "temporary-file-sweep":
+    "Removes abandoned temporary queue, archive and staging files left after an unclean stop.",
+  "source-activity":
+    "Persists source activity timestamps and checks expected sources for silence.",
+  "wec-runtime-status":
+    "Refreshes Windows Event Collector subscription runtime status on Windows hosts.",
+  "management-heartbeat": "Registers the collector and reports queue, output and job health.",
+  "managed-privacy-profile":
+    "Syncs the signed privacy profile assigned to this collector from management.",
+  "managed-endpoint-controls":
+    "Syncs signed endpoint configuration and producer scope controls from management."
 };
 
 const schedules: Record<string, string> = {
@@ -255,8 +269,11 @@ export function JobsPage() {
                           <strong>{collector.machineName}</strong>
                           <small>{collector.id}</small>
                         </td>
-                        <td data-label="Job" className="mono">
-                          {job.id}
+                        <td data-label="Job">
+                          <strong className="mono">{job.id}</strong>
+                          <small className="job-description">
+                            {jobDescriptions[job.id] ?? "Bower recurring job."}
+                          </small>
                         </td>
                         <td data-label="Schedule">{describeSchedule(job.schedule)}</td>
                         <td data-label="Last run">

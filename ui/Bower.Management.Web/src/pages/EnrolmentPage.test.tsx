@@ -258,6 +258,34 @@ describe("Token enrolment page", () => {
     expect(await screen.findByLabelText("Enrolment token")).toBeTruthy();
     expect(envInput.disabled).toBe(false);
   });
+
+  it("resets revocation reason and clears stale alerts when switching revocation target and sets aria-invalid on create errors", async () => {
+    stubApi({ roles: ["Bower.Administrator"], tokens: [token], credentials: [credential] });
+
+    renderApp("/enrolment");
+    const envInput = (await screen.findByLabelText("Environment")) as HTMLInputElement;
+    const hoursInput = screen.getByLabelText(/Valid for/) as HTMLInputElement;
+    const reasonInput = screen.getByLabelText("Reason") as HTMLTextAreaElement;
+
+    // Blank submission marks create inputs aria-invalid and links them to the error alert.
+    fireEvent.submit(envInput.closest("form")!);
+    expect((await screen.findByRole("alert")).id).toBe("enrolment-message");
+    expect(envInput.getAttribute("aria-invalid")).toBe("true");
+    expect(hoursInput.getAttribute("aria-invalid")).toBe("true");
+    expect(reasonInput.getAttribute("aria-invalid")).toBe("true");
+
+    // Opening revocation on token clears the stale alert; switching to credential resets the typed reason.
+    const revokeButtons = screen.getAllByRole("button", { name: "Revoke" });
+    fireEvent.click(revokeButtons[0]!);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const tokenReason = screen.getByLabelText("Revocation reason") as HTMLTextAreaElement;
+    fireEvent.change(tokenReason, { target: { value: "Reason for token only" } });
+    expect(tokenReason.value).toBe("Reason for token only");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Revoke" })[2]!);
+    const credentialReason = screen.getByLabelText("Revocation reason") as HTMLTextAreaElement;
+    expect(credentialReason.value).toBe("");
+  });
 });
 
 function stubApi({

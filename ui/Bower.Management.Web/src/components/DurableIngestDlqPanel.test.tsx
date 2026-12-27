@@ -478,4 +478,41 @@ describe("DurableIngestDlqPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
     expect(reloadAccess).toHaveBeenCalledTimes(1);
   });
+
+  it("renders non-finite or missing numeric DLQ fields as 0 instead of throwing or showing NaN", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({
+            objectId: "viewer-1",
+            displayName: "Viewer",
+            roles: ["Bower.Viewer"],
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          return respond({
+            ...sampleDlq,
+            activeMessages: null,
+            deadLetterMessages: Number.NaN,
+            scheduledMessages: -5,
+            reasonCounts: [{ reason: "azure-http-400-isolated", count: Number.NaN }],
+            items: [{ ...sampleDlq.items[0], deliveryCount: undefined, sizeBytes: Number.NaN }]
+          });
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText("Azure durable ingest queue")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("NaN");
+  });
 });

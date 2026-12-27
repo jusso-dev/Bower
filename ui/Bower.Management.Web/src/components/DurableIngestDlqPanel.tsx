@@ -9,6 +9,10 @@ import type {
   DurableIngestReplayResponse
 } from "../types";
 
+function safeCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
 export function DurableIngestDlqPanel() {
   const api = useApi();
   const access = useAccess();
@@ -146,15 +150,15 @@ export function DurableIngestDlqPanel() {
       <dl className="metric-strip">
         <div>
           <dt>Active queue depth</dt>
-          <dd>{snapshot.activeMessages.toLocaleString()}</dd>
+          <dd>{safeCount(snapshot.activeMessages).toLocaleString()}</dd>
         </div>
         <div>
           <dt>Dead-lettered</dt>
-          <dd>{snapshot.deadLetterMessages.toLocaleString()}</dd>
+          <dd>{safeCount(snapshot.deadLetterMessages).toLocaleString()}</dd>
         </div>
         <div>
           <dt>Scheduled</dt>
-          <dd>{snapshot.scheduledMessages.toLocaleString()}</dd>
+          <dd>{safeCount(snapshot.scheduledMessages).toLocaleString()}</dd>
         </div>
       </dl>
 
@@ -178,7 +182,7 @@ export function DurableIngestDlqPanel() {
               )}
               {snapshot.reasonCounts.map((entry) => (
                 <option key={entry.reason} value={entry.reason}>
-                  {entry.reason} ({entry.count})
+                  {entry.reason} ({safeCount(entry.count)})
                 </option>
               ))}
             </select>
@@ -243,8 +247,8 @@ export function DurableIngestDlqPanel() {
                     <td data-label="Reason"><code>{item.reason}</code></td>
                     <td data-label="Event type">{item.eventType ?? "unknown"}</td>
                     <td data-label="Enqueued">{formatDate(item.enqueuedAtUtc)}</td>
-                    <td data-label="Attempts">{item.deliveryCount}</td>
-                    <td data-label="Size (bytes)">{item.sizeBytes.toLocaleString()}</td>
+                    <td data-label="Attempts">{safeCount(item.deliveryCount)}</td>
+                    <td data-label="Size (bytes)">{safeCount(item.sizeBytes).toLocaleString()}</td>
                   </tr>
                 ))}
               </tbody>

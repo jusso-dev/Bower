@@ -244,6 +244,7 @@ export function EnrolmentPage() {
               type="text"
               maxLength={128}
               disabled={busy}
+              aria-invalid={message?.tone === "danger" ? true : undefined}
               aria-describedby={message?.tone === "danger" ? "enrolment-message" : undefined}
               required
             />
@@ -264,6 +265,7 @@ export function EnrolmentPage() {
               max={168}
               defaultValue={24}
               disabled={busy}
+              aria-invalid={message?.tone === "danger" ? true : undefined}
               aria-describedby={message?.tone === "danger" ? "enrolment-message" : undefined}
               required
             />
@@ -273,6 +275,7 @@ export function EnrolmentPage() {
               name="reason"
               maxLength={500}
               disabled={busy}
+              aria-invalid={message?.tone === "danger" ? true : undefined}
               aria-describedby={message?.tone === "danger" ? "enrolment-message" : undefined}
               placeholder="Example: new on-prem gateway for change BWR-142"
               required
@@ -296,6 +299,7 @@ export function EnrolmentPage() {
       {revoking && (
         <section className="sheet section-gap" aria-labelledby="revoke-heading">
           <form
+            key={`${revoking.kind}:${revoking.id}`}
             className="sheet-body parser-form"
             onSubmit={(event) => void revoke(event)}
             onChange={() => setMessage((current) => (current?.tone === "danger" ? null : current))}
@@ -379,7 +383,10 @@ export function EnrolmentPage() {
                               className="button button--secondary"
                               type="button"
                               disabled={busy}
-                              onClick={() => setRevoking({ kind: "token", id: token.id })}
+                              onClick={() => {
+                                setRevoking({ kind: "token", id: token.id });
+                                setMessage(null);
+                              }}
                             >
                               Revoke
                             </button>
@@ -449,13 +456,14 @@ export function EnrolmentPage() {
                               className="button button--secondary"
                               type="button"
                               disabled={busy}
-                              onClick={() =>
+                              onClick={() => {
                                 setRevoking({
                                   kind: "credential",
                                   id: credential.id,
                                   collectorId: credential.collectorId
-                                })
-                              }
+                                });
+                                setMessage(null);
+                              }}
                             >
                               Revoke
                             </button>

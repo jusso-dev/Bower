@@ -73,7 +73,36 @@ describe("Background jobs page", () => {
     expect(await screen.findByText("collector-staleness")).toBeTruthy();
     expect(screen.getByText("Every 5 minutes")).toBeTruthy();
     expect(await screen.findByText("queue-retention")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Removes acknowledged events after the duplicate-detection window. Never touches undelivered events."
+      )
+    ).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
+  });
+
+  it("shows plain-English descriptions for alert notifications and collector maintenance jobs", async () => {
+    stubApi({
+      jobs: [{ ...managementJob, id: "alert-notifications" }],
+      collectors: [
+        {
+          ...collector,
+          jobs: [
+            { ...collector.jobs[0], id: "queue-archive" },
+            { ...collector.jobs[0], id: "managed-privacy-profile" }
+          ]
+        }
+      ],
+      roles: ["Bower.Viewer"]
+    });
+
+    renderApp("/jobs");
+
+    expect(
+      await screen.findByText(/Delivers alert notifications to configured webhook and email channels/i)
+    ).toBeTruthy();
+    expect(screen.getByText(/self-verifying gzip archive segments/i)).toBeTruthy();
+    expect(screen.getByText(/Syncs the signed privacy profile assigned/i)).toBeTruthy();
   });
 
   it("hides run controls from non-administrators", async () => {
