@@ -153,8 +153,11 @@ public static class FirehoseLogObjectReader
     private static bool IsEnvelope(JsonElement element) =>
         element.ValueKind == JsonValueKind.Object
         && element.TryGetProperty("schemaVersion", out JsonElement version) && version.ValueKind == JsonValueKind.String
+        && SafeGetString(version) is not null
         && element.TryGetProperty("eventId", out JsonElement id) && id.ValueKind == JsonValueKind.String
-        && element.TryGetProperty("eventType", out JsonElement type) && type.ValueKind == JsonValueKind.String;
+        && SafeGetString(id) is not null
+        && element.TryGetProperty("eventType", out JsonElement type) && type.ValueKind == JsonValueKind.String
+        && SafeGetString(type) is not null;
 
     private static JsonDocument? TryReadObject(ReadOnlySpan<char> text)
     {

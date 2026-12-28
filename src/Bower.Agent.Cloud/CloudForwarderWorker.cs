@@ -127,10 +127,16 @@ public sealed partial class CloudForwarderWorker(
         {
             // Synchronous: the renewal tasks stop before this pass returns.
             batch.Cancel();
-            await Task.WhenAll(keepers);
-            foreach (SourceLease lease in leases)
+            try
             {
-                lease.Dispose();
+                await Task.WhenAll(keepers);
+            }
+            finally
+            {
+                foreach (SourceLease lease in leases)
+                {
+                    lease.Dispose();
+                }
             }
         }
     }
@@ -313,6 +319,11 @@ public sealed partial class CloudForwarderWorker(
                 {
                     LogQueueCallFailure(logger, source.Name, exception.GetType().Name);
                     lease.Lose("lease renewal failed");
+                }
+                catch (Exception) when (cancellationToken.IsCancellationRequested)
+                {
+                    // The batch or host is ending; suppress transport aborts caused by cancellation
+                    // so an already-settled pass is not turned into a failure.
                 }
             }
             finally
@@ -537,7 +548,7 @@ public sealed partial class CloudForwarderWorker(
             ExpireIfDue();
             lock (sync)
             {
-                if (lossReason is not null || deadline is null || clock.GetUtcNow() >= deadline)
+                if (settled || lossReason is not null || deadline is null || clock.GetUtcNow() >= deadline)
                 {
                     return false;
                 }

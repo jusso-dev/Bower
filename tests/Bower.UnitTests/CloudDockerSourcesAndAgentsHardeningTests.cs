@@ -70,6 +70,12 @@ public sealed class CloudDockerSourcesAndAgentsHardeningTests
 
         string badKey = """{"Records":[{"eventSource":"aws:s3","eventName":"ObjectCreated:Put","s3":{"bucket":{"name":"logs-bucket"},"object":{"key":"bad%20\uDC00.json"}}}]}""";
         Assert.Throws<AwsTelemetryMalformedRecordException>(() => parser.Parse(badKey, TestEvents.Now));
+
+        string overflowSize = """{"Records":[{"eventSource":"aws:s3","eventName":"ObjectCreated:Put","s3":{"bucket":{"name":"logs-bucket"},"object":{"key":"ok.json","size":99999999999999999999999}}}]}""";
+        Assert.Throws<AwsTelemetryMalformedRecordException>(() => parser.Parse(overflowSize, TestEvents.Now));
+
+        string stringSize = """{"Records":[{"eventSource":"aws:s3","eventName":"ObjectCreated:Put","s3":{"bucket":{"name":"logs-bucket"},"object":{"key":"ok.json","size":"123"}}}]}""";
+        Assert.Throws<AwsTelemetryMalformedRecordException>(() => parser.Parse(stringSize, TestEvents.Now));
     }
 
     [Fact]
@@ -82,6 +88,9 @@ public sealed class CloudDockerSourcesAndAgentsHardeningTests
 
         string badEnvelope = $$"""{"schemaVersion":"1.0","eventId":"e-{{HighSurrogate}}","eventType":"authentication_failure"}""";
         Assert.Null(FirehoseLogObjectReader.TryExtractEnvelope(badEnvelope));
+
+        string escapedSurrogateEnvelope = """{"schemaVersion":"1.0","eventId":"e-\uD800","eventType":"authentication_failure"}""";
+        Assert.Null(FirehoseLogObjectReader.TryExtractEnvelope(escapedSurrogateEnvelope));
     }
 
     [Fact]

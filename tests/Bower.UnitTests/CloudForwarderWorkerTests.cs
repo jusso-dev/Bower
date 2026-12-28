@@ -641,6 +641,42 @@ public sealed class CloudForwarderWorkerTests
         Assert.NotNull(allowed.FromFile(key, "test"));
     }
 
+    [Fact]
+    public async Task HostShutdown_SuppressesTransportAbortFromCancelledLeaseRenewal()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using CancellationTokenSource hostCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        TaskCompletionSource renewalInFlight = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ManualTimeProvider clock = new(TestEvents.Now);
+        LeasedSource source = new(clock, Lease, Message("m1", "body"))
+        {
+            Extend = async (_, attempt, token) =>
+            {
+                if (attempt == 1)
+                {
+                    return;
+                }
+
+                renewalInFlight.TrySetResult();
+                TaskCompletionSource aborted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                using CancellationTokenRegistration registration = token.Register(
+                    () => aborted.TrySetException(new HttpRequestException("socket aborted on cancel")));
+                await aborted.Task;
+            }
+        };
+        SlowTranslator translator = new(clock, _ => (Lease, 1));
+        TimedCollector collector = new(clock, _ => TimeSpan.Zero, _ => HttpStatusCode.Accepted);
+        CloudForwarderWorker worker = LeaseWorker(source, translator, collector, clock);
+
+        Task<CloudPassResult> pass = worker.ProcessOnceAsync(hostCts.Token);
+        clock.Advance(Lease / 2);
+        await renewalInFlight.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await hostCts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => pass.WaitAsync(TimeSpan.FromSeconds(10), ct));
+    }
+
     private static CloudMessage Message(string id, string body) => new(id, $"handle-{id}", Encoding.UTF8.GetBytes(body), 1);
 
     private static string EventId(string json) => JsonElement.Parse(json).GetProperty("eventId").GetString()!;

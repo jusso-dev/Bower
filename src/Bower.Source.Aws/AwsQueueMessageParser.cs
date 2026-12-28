@@ -245,14 +245,19 @@ public sealed class AwsQueueMessageParser
                 throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.Undefined);
             }
 
-            long? size = s3.TryGetProperty("object", out JsonElement item)
+            long? size = null;
+            if (s3.TryGetProperty("object", out JsonElement item)
                 && item.TryGetProperty("size", out JsonElement sizeElement)
-                && sizeElement.TryGetInt64(out long parsed)
-                    ? parsed
-                    : null;
-            if (size is < 0)
+                && sizeElement.ValueKind != JsonValueKind.Null)
             {
-                throw new AwsTelemetryMalformedRecordException(options.SourceId, JsonValueKind.Number);
+                if (sizeElement.ValueKind != JsonValueKind.Number
+                    || !sizeElement.TryGetInt64(out long parsed)
+                    || parsed < 0)
+                {
+                    throw new AwsTelemetryMalformedRecordException(options.SourceId, sizeElement.ValueKind);
+                }
+
+                size = parsed;
             }
 
             string decodedKey;
