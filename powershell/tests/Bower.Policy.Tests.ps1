@@ -304,4 +304,15 @@ Describe 'New-BowerPolicy' {
         }
         $parsed.Document.valid | Should -BeTrue
     }
+
+    It 'rejects control characters, unpaired surrogates and directory targets for policy and CLI paths' {
+        $high = [char]0xD800
+        { New-BowerPolicy @script:PolicyParameters -Path "bad`npolicy.yaml" -Confirm:$false } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
+        { New-BowerPolicy @script:PolicyParameters -Path "bad$($high)policy.yaml" -Confirm:$false } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
+        { New-BowerPolicy @script:PolicyParameters -Path $TestDrive -Force -Confirm:$false } | Should -Throw '*is a directory*'
+        { Test-BowerPolicy -PolicyDirectory "bad`ndir" } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
+        $cliHelper = Join-Path $PSScriptRoot '../modules/Bower.Policy/Private/Shared/BowerCli.ps1'
+        { & { param($h) . $h; Resolve-BowerCliPath -Name 'bower' -Path "bad`nbower" } $cliHelper } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
+        { & { param($h, $surrogate) . $h; Resolve-BowerCliPath -Name 'bower' -Path "bad$($surrogate)bower" } $cliHelper $high } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
+    }
 }

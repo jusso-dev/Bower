@@ -569,7 +569,15 @@ Describe 'Management input validation hardening' {
 
         $badUtf8Sample = Join-Path $TestDrive 'bad-utf8-sample.json'
         [System.IO.File]::WriteAllBytes($badUtf8Sample, [byte[]]@(0xFF, 0xFE, 0x7B, 0x7D))
-        { Invoke-BowerPrivacyProfilePreview -Content 'kind: PrivacyProfile' -SamplePath $badUtf8Sample } | Should -Throw
+        { Invoke-BowerPrivacyProfilePreview -Content 'kind: PrivacyProfile' -SamplePath $badUtf8Sample } | Should -Throw '*valid UTF-8*'
+
+        $badUtf8Profile = Join-Path $TestDrive 'bad-utf8-profile.yaml'
+        [System.IO.File]::WriteAllBytes($badUtf8Profile, [byte[]]@(0xFF, 0xFE, 0x6B, 0x69))
+        { Submit-BowerPrivacyProfile -Path $badUtf8Profile -ChangeSummary 'Invalid UTF-8' -Confirm:$false -ErrorAction Stop } | Should -Throw '*valid UTF-8*'
+
+        { Submit-BowerPrivacyProfile -Path "bad`nprofile.yaml" -ChangeSummary 'Control path' -Confirm:$false -ErrorAction Stop } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
+        { Submit-BowerPrivacyProfile -Path "bad$($high)profile.yaml" -ChangeSummary 'Surrogate path' -Confirm:$false -ErrorAction Stop } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
+        { Invoke-BowerPrivacyProfilePreview -Content 'kind: PrivacyProfile' -SamplePath "bad`nsample.json" } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
 
         $exactBomSample = Join-Path $TestDrive 'exact-bom-sample.json'
         $sampleJson = '{"a":"' + ('x' * (65536 - 8)) + '"}'

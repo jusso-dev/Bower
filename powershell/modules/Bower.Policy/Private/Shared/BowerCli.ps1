@@ -13,6 +13,9 @@ function Resolve-BowerCliPath {
     )
 
     if ($Path) {
+        if ($Path -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $Path)) {
+            throw [System.ArgumentException]::new("'$Name' path must not contain control characters or unpaired UTF-16 surrogates.")
+        }
         $resolved = Resolve-Path -LiteralPath $Path -ErrorAction SilentlyContinue
         if (-not $resolved -or -not (Test-Path -LiteralPath $resolved.ProviderPath -PathType Leaf)) {
             throw [System.IO.FileNotFoundException]::new("'$Path' was not found.")

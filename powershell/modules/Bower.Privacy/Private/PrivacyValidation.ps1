@@ -9,6 +9,9 @@ function Resolve-BowerExistingFile {
         [string] $Name
     )
 
+    if ($Path -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $Path)) {
+        throw [System.ArgumentException]::new("$Name path must not contain control characters or unpaired UTF-16 surrogates.")
+    }
     $resolved = Resolve-Path -LiteralPath $Path -ErrorAction SilentlyContinue
     if (-not $resolved -or -not (Test-Path -LiteralPath $resolved.ProviderPath -PathType Leaf)) {
         throw [System.IO.FileNotFoundException]::new("$Name '$Path' was not found.")
@@ -110,7 +113,12 @@ function Invoke-BowerRemotePrivacyValidation {
             throw [System.ArgumentException]::new('Privacy profile file exceeds the 256 KiB limit.')
         }
         $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
-        $decoded = $strictUtf8.GetString($buffer, $offset, $totalRead - $offset)
+        try {
+            $decoded = $strictUtf8.GetString($buffer, $offset, $totalRead - $offset)
+        }
+        catch [System.Text.DecoderFallbackException] {
+            throw [System.ArgumentException]::new('Privacy profile file must be valid UTF-8 text.')
+        }
         if ([string]::IsNullOrWhiteSpace($decoded)) {
             throw [System.ArgumentException]::new('Privacy profile content is required (-Path or -Content).')
         }

@@ -265,6 +265,48 @@ function Test-BowerInteger {
     ([long]$Value -ge $Minimum) -and ([long]$Value -le $Maximum)
 }
 
+function Get-BowerNestedSurrogateProblem {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Path,
+
+        [AllowNull()]
+        [object] $Value,
+
+        [int] $Depth = 0
+    )
+
+    if ($null -eq $Value -or $Depth -gt $script:MaximumEventDepth) {
+        return
+    }
+    if ($Value -is [string]) {
+        if (Test-BowerHasUnpairedSurrogate -Value $Value) {
+            "$Path must not contain unpaired UTF-16 surrogates."
+        }
+        return
+    }
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($key in $Value.Keys) {
+            $keyText = [string]$key
+            if (Test-BowerHasUnpairedSurrogate -Value $keyText) {
+                "$Path contains a property name with unpaired UTF-16 surrogates."
+                continue
+            }
+            Get-BowerNestedSurrogateProblem -Path "$Path.$keyText" -Value $Value[$key] -Depth ($Depth + 1)
+        }
+        return
+    }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        $index = 0
+        foreach ($item in $Value) {
+            Get-BowerNestedSurrogateProblem -Path "${Path}[$index]" -Value $item -Depth ($Depth + 1)
+            $index++
+        }
+    }
+}
+
 function Get-BowerSecurityEventProblem {
     <# Returns every schema problem for an envelope dictionary (empty when valid). #>
     [CmdletBinding()]
@@ -327,8 +369,13 @@ function Get-BowerSecurityEventProblem {
         }
     }
     foreach ($name in 'change', 'security', 'collector', 'labels', 'attributes') {
-        if ($Envelope.Contains($name) -and $null -ne $Envelope[$name] -and $Envelope[$name] -isnot [System.Collections.IDictionary]) {
-            "$name must be an object."
+        if ($Envelope.Contains($name) -and $null -ne $Envelope[$name]) {
+            if ($Envelope[$name] -isnot [System.Collections.IDictionary]) {
+                "$name must be an object."
+            }
+            elseif ($name -ne 'labels') {
+                Get-BowerNestedSurrogateProblem -Path $name -Value $Envelope[$name]
+            }
         }
     }
     foreach ($name in 'labels', 'attributes') {
@@ -338,7 +385,12 @@ function Get-BowerSecurityEventProblem {
     }
     if ($Envelope['labels'] -is [System.Collections.IDictionary]) {
         foreach ($key in $Envelope['labels'].Keys) {
-            Get-BowerStringProblem -Path "labels.$key" -Value $Envelope['labels'][$key] -MaximumLength 256
+            $keyText = [string]$key
+            if (Test-BowerHasUnpairedSurrogate -Value $keyText) {
+                'labels contains a property name with unpaired UTF-16 surrogates.'
+                continue
+            }
+            Get-BowerStringProblem -Path "labels.$keyText" -Value $Envelope['labels'][$key] -MaximumLength 256
         }
     }
 }
@@ -388,8 +440,10 @@ function ConvertTo-BowerEventJson {
     $json = $envelope | ConvertTo-Json -Depth 32 -Compress
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
     if ($bytes.Length -gt $script:MaximumEventBytes) {
+        $safeEventId = ($envelope['eventId'] -replace '[\x00-\x1F\x7F-\x9F]+', ' ').Trim()
+        $safeEventId = (ConvertTo-BowerSanitisedText -Value $safeEventId -MaximumLength 128).Trim()
         throw [System.ArgumentException]::new(
-            "Security event '$($envelope['eventId'])' is $($bytes.Length) bytes; the collector accepts at most $($script:MaximumEventBytes) bytes.")
+            "Security event '$safeEventId' is $($bytes.Length) bytes; the collector accepts at most $($script:MaximumEventBytes) bytes.")
     }
 
     [pscustomobject]@{

@@ -11,6 +11,9 @@ function Resolve-BowerPolicyFile {
         [switch] $Directory
     )
 
+    if ($Path -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $Path)) {
+        throw [System.ArgumentException]::new("$Name path must not contain control characters or unpaired UTF-16 surrogates.")
+    }
     $type = if ($Directory) { 'Container' } else { 'Leaf' }
     $resolved = Resolve-Path -LiteralPath $Path -ErrorAction SilentlyContinue
     if (-not $resolved -or -not (Test-Path -LiteralPath $resolved.ProviderPath -PathType $type)) {

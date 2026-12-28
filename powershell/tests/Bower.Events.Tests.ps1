@@ -591,6 +591,14 @@ Describe 'Input validation and error sanitisation hardening' {
         $surrogateEvent.eventOutcomeReason = "bad$($high)reason"
         $surrogateEvent | Test-BowerSecurityEvent | Should -BeFalse
 
+        $nestedSurrogateEvent = New-TestEvent 'nested-surrogate-test'
+        $nestedSurrogateEvent.attributes = @{ nested = @{ note = "bad$($high)value" } }
+        $nestedSurrogateEvent | Test-BowerSecurityEvent | Should -BeFalse
+
+        $surrogateLabelKeyEvent = New-TestEvent 'label-key-surrogate-test'
+        $surrogateLabelKeyEvent.labels = @{ "bad$($high)key" = 'ok' }
+        $surrogateLabelKeyEvent | Test-BowerSecurityEvent | Should -BeFalse
+
         $boundaryError = InModuleScope Bower.Events -Parameters @{ H = $high; P = $pair } {
             param($H, $P)
             $payload = ('a' * 499) + $P + $H + 'tail'

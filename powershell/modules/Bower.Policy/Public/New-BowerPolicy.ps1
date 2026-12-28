@@ -203,7 +203,13 @@ function New-BowerPolicy {
             return $yaml
         }
 
+        if ($Path -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $Path)) {
+            throw [System.ArgumentException]::new('Policy path must not contain control characters or unpaired UTF-16 surrogates.')
+        }
         $target = [System.IO.Path]::GetFullPath($Path, (Get-Location).ProviderPath)
+        if (Test-Path -LiteralPath $target -PathType Container) {
+            throw [System.IO.IOException]::new("'$target' is a directory; pass a file path.")
+        }
         if ((Test-Path -LiteralPath $target) -and -not $Force) {
             throw [System.IO.IOException]::new("'$target' already exists. Pass -Force to overwrite it.")
         }

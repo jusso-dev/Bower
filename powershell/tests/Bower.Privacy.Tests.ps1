@@ -246,6 +246,12 @@ Describe 'ConvertTo-BowerSecretFieldName' {
         $high = [char]0xD800
         $pair = [char]::ConvertFromUtf32(0x1F680)
         { Test-BowerPrivacyProfile -Remote -Content ("kind: PrivacyProfile$high") } | Should -Throw '*unpaired UTF-16 surrogates*'
+        { Test-BowerPrivacyProfile -Path "bad`nprofile.yaml" } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
+        { Test-BowerPrivacyProfile -Remote -Path "bad$($high)profile.yaml" } | Should -Throw '*control characters or unpaired UTF-16 surrogates*'
+
+        $badUtf8 = Join-Path $TestDrive 'remote-bad-utf8.yaml'
+        [System.IO.File]::WriteAllBytes($badUtf8, [byte[]]@(0xFF, 0xFE, 0x6B, 0x69))
+        { Test-BowerPrivacyProfile -Remote -Path $badUtf8 } | Should -Throw '*valid UTF-8*'
 
         $cliTruncated = InModuleScope Bower.Privacy -Parameters @{ H = $high; P = $pair } {
             param($H, $P)

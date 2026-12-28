@@ -63,6 +63,9 @@ function Invoke-BowerPrivacyProfilePreview {
     try {
         $profileText = Read-BowerProfileContent -Path $Path -Content $Content
         $sampleText = if ($SamplePath) {
+            if ($SamplePath -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerHasUnpairedSurrogate -Value $SamplePath)) {
+                throw [System.ArgumentException]::new('Sample path must not contain control characters or unpaired UTF-16 surrogates.')
+            }
             $resolvedSample = (Resolve-Path -LiteralPath $SamplePath -ErrorAction Stop).ProviderPath
             if (-not (Test-Path -LiteralPath $resolvedSample -PathType Leaf)) {
                 throw [System.IO.FileNotFoundException]::new("Sample file '$SamplePath' was not found.")
@@ -91,7 +94,12 @@ function Invoke-BowerPrivacyProfilePreview {
                     throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
                 }
                 $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
-                $strictUtf8.GetString($buffer, $sampleOffset, $sampleLen)
+                try {
+                    $strictUtf8.GetString($buffer, $sampleOffset, $sampleLen)
+                }
+                catch [System.Text.DecoderFallbackException] {
+                    throw [System.ArgumentException]::new('Sample file must be valid UTF-8 text.')
+                }
             }
             finally {
                 $stream.Dispose()
