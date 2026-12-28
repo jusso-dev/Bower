@@ -173,6 +173,13 @@ public sealed partial class CloudForwarderWorker(
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (lease.IsLost)
+                {
+                    LeaseLost(lease);
+                    continue;
+                }
+
                 // Transient (for example an S3 read failure): keep this and the remaining messages.
                 LogTranslateFailure(logger, source.Name, message.Id, exception.GetType().Name);
                 await ReleaseFromAsync(leases, index, cancellationToken);
@@ -375,6 +382,7 @@ public sealed partial class CloudForwarderWorker(
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // A lost acknowledgement means redelivery, which the collector deduplicates.
             LogQueueCallFailure(logger, source.Name, exception.GetType().Name);
         }

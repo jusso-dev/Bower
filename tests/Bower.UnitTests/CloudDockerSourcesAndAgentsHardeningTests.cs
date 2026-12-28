@@ -353,6 +353,179 @@ public sealed class CloudDockerSourcesAndAgentsHardeningTests
         Assert.Equal("stdout", doc.RootElement.GetProperty("labels").GetProperty("docker.stream").GetString());
     }
 
+    [Fact]
+    public async Task AgentsAndDockerMapper_HardenSecretFilePathsHealthChecksIpLiteralsAndShutdownCancellation()
+    {
+        // 1. Secret file paths with NUL/control chars or unpaired surrogates throw InvalidOperationException.
+        foreach (string badPath in new[] { "/tmp/tok\0.txt", $"/tmp/tok-{HighSurrogate}.txt" })
+        {
+            Assert.Throws<InvalidOperationException>(() => SidecarSettings.FromEnvironment(name => name switch
+            {
+                "BOWER_INGEST_TOKEN_FILE" => badPath,
+                _ => null
+            }));
+            Assert.Throws<InvalidOperationException>(() => CloudAgentSettings.FromEnvironment(name => name switch
+            {
+                "BOWER_INGEST_TOKEN_FILE" => badPath,
+                "BOWER_GCP_SUBSCRIPTION" => "projects/my-project-1/subscriptions/security-sub",
+                _ => null
+            }));
+        }
+
+        // 2. SidecarHealth and CloudHealth return 1 cleanly for invalid heartbeat paths.
+        SidecarSettings badSidecarHealth = new()
+        {
+            SidecarId = "sidecar-health",
+            CollectorUrl = new Uri("https://collector.example.test/"),
+            HeartbeatPath = "/tmp/hb\0file"
+        };
+        Assert.Equal(1, SidecarHealth.Check(badSidecarHealth, TimeProvider.System));
+
+        CloudAgentSettings badCloudHealth = new()
+        {
+            AgentId = "cloud-health",
+            CollectorUrl = new Uri("https://collector.example.test/"),
+            HeartbeatDirectory = "/tmp/hb\0dir",
+            Gcp = new GcpSubscriptionSettings
+            {
+                Subscription = "projects/my-project-1/subscriptions/security-sub",
+                Endpoint = new Uri("https://pubsub.googleapis.com/")
+            }
+        };
+        Assert.Equal(1, CloudHealth.Check(badCloudHealth, TimeProvider.System));
+
+        // 3. DockerLogEventMapper rejects shorthand and octal IPv4 literals while accepting canonical IPv4 and IPv6.
+        DockerContainer container = new(
+            new string('b', 64),
+            "edge-ssh",
+            "alpine:latest",
+            "/tmp",
+            new Dictionary<string, string>(StringComparer.Ordinal));
+        DockerLogEventMapper mapper = new(new DockerMapperOptions { SidecarId = "sidecar-ip" });
+
+        foreach (string nonCanonicalIp in new[] { "10.1", "1.2.3", "010.0.0.1" })
+        {
+            DockerMappedEvent mapped = mapper.Map(
+                container,
+                new DockerLogRecord($"Invalid user alice from {nonCanonicalIp}", "stderr", TestEvents.Now, "fp", 0, 40),
+                TestEvents.Now);
+            Assert.Equal(DockerMappingKind.RecognisedSignal, mapped.Kind);
+            using JsonDocument doc = JsonDocument.Parse(mapped.Json!);
+            Assert.False(doc.RootElement.TryGetProperty("source", out JsonElement sourceElement)
+                && sourceElement.ValueKind != JsonValueKind.Null);
+        }
+
+        foreach (string validIp in new[] { "203.0.113.10", "2001:db8::1" })
+        {
+            DockerMappedEvent mapped = mapper.Map(
+                container,
+                new DockerLogRecord($"Invalid user alice from {validIp}", "stderr", TestEvents.Now, "fp", 0, 40),
+                TestEvents.Now);
+            Assert.Equal(DockerMappingKind.RecognisedSignal, mapped.Kind);
+            using JsonDocument doc = JsonDocument.Parse(mapped.Json!);
+            Assert.Equal(validIp, doc.RootElement.GetProperty("source").GetProperty("ipAddress").GetString());
+        }
+
+        // 4. CloudForwarderWorker propagates OperationCanceledException when translate or ack throws non-OCE on shutdown.
+        CloudAgentSettings workerSettings = new()
+        {
+            AgentId = "cloud-cancel-test",
+            CollectorUrl = new Uri("http://127.0.0.1:4319/"),
+            IngestToken = "synthetic-token",
+            BatchSize = 1,
+            Lease = TimeSpan.FromSeconds(60)
+        };
+        using HttpClient collectorHttp = new(new AcceptedCollectorHandler())
+        {
+            BaseAddress = new Uri("http://127.0.0.1:4319/")
+        };
+        CollectorClient collectorClient = new(collectorHttp, "synthetic-token");
+
+        using (CancellationTokenSource cts = new())
+        {
+            SingleMessageCloudSource source = new(new CloudMessage("m-tr", "h-tr", "{}"u8.ToArray(), 1));
+            CloudForwarderWorker worker = new(
+                source,
+                new CancelThenThrowTranslator(cts),
+                collectorClient,
+                workerSettings,
+                TimeProvider.System,
+                NullLogger<CloudForwarderWorker>.Instance);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.ProcessOnceAsync(cts.Token));
+        }
+
+        using (CancellationTokenSource cts = new())
+        {
+            SingleMessageCloudSource source = new(
+                new CloudMessage("m-ack", "h-ack", """{"eventId":"evt-ack-cancel"}"""u8.ToArray(), 1),
+                onAck: () =>
+                {
+                    cts.Cancel();
+                    throw new HttpRequestException("aborted on shutdown");
+                });
+            CloudForwarderWorker worker = new(
+                source,
+                new StaticEnvelopeTranslator("""{"eventId":"evt-ack-cancel"}"""),
+                collectorClient,
+                workerSettings,
+                TimeProvider.System,
+                NullLogger<CloudForwarderWorker>.Instance);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.ProcessOnceAsync(cts.Token));
+        }
+    }
+
+    private sealed class CancelThenThrowTranslator(CancellationTokenSource cts) : ICloudMessageTranslator
+    {
+        public Task<CloudTranslation> TranslateAsync(CloudMessage message, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new HttpRequestException("aborted on shutdown");
+        }
+    }
+
+    private sealed class StaticEnvelopeTranslator(string json) : ICloudMessageTranslator
+    {
+        public Task<CloudTranslation> TranslateAsync(CloudMessage message, CancellationToken cancellationToken) =>
+            Task.FromResult(new CloudTranslation([json], 0, null));
+    }
+
+    private sealed class SingleMessageCloudSource(CloudMessage message, Action? onAck = null) : ICloudMessageSource
+    {
+        private bool sent;
+        public string Name => "cancel-test-source";
+
+        public Task<IReadOnlyList<CloudMessage>> ReceiveAsync(int maximum, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<CloudMessage> batch = sent ? [] : [message];
+            sent = true;
+            return Task.FromResult(batch);
+        }
+
+        public Task AcknowledgeAsync(CloudMessage msg, CancellationToken cancellationToken)
+        {
+            onAck?.Invoke();
+            return Task.CompletedTask;
+        }
+
+        public Task ReleaseAsync(CloudMessage msg, TimeSpan delay, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task ExtendAsync(CloudMessage msg, TimeSpan lease, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class AcceptedCollectorHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                return ForwardingReceiptTests.Ready();
+            }
+
+            string body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return ForwardingReceiptTests.Receipt(body, HttpStatusCode.Accepted);
+        }
+    }
+
     private sealed class FixedS3Reader(byte[] payload) : IS3ObjectReader
     {
         public Task<byte[]> ReadAsync(string bucket, string key, string expectedOwner, long maximumBytes, CancellationToken cancellationToken) =>

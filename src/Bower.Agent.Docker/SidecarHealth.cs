@@ -29,7 +29,7 @@ public static class SidecarHealth
             TimeSpan allowed = TimeSpan.FromTicks(Math.Max(sixPolls, TimeSpan.FromMinutes(3).Ticks));
             return clock.GetUtcNow() - last <= allowed ? 0 : 1;
         }
-        catch (Exception exception) when (exception is IOException or FormatException or DecoderFallbackException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or FormatException or DecoderFallbackException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return 1;
         }

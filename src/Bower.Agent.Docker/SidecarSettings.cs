@@ -190,6 +190,11 @@ public sealed record SidecarSettings
 
     private static string ReadBoundedSecretFile(string path, string name)
     {
+        if (string.IsNullOrWhiteSpace(path) || path.Any(char.IsControl) || HasUnpairedSurrogate(path))
+        {
+            throw new InvalidOperationException($"{name} is not a valid file path.");
+        }
+
         try
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -247,7 +252,7 @@ public sealed record SidecarSettings
         {
             throw new InvalidOperationException($"{name} does not exist.", exception);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             throw new InvalidOperationException($"{name} could not be read.", exception);
         }

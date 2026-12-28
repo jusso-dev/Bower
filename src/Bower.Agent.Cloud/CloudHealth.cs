@@ -45,7 +45,7 @@ public static class CloudHealth
                     return 1;
                 }
             }
-            catch (Exception exception) when (exception is IOException or FormatException or DecoderFallbackException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or FormatException or DecoderFallbackException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 return 1;
             }

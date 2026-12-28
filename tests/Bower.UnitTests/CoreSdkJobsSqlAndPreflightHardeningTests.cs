@@ -67,6 +67,22 @@ public sealed class CoreSdkJobsSqlAndPreflightHardeningTests
         Assert.Equal(42, parsed.Sequence);
 
         Assert.Throws<InvalidSourceCursorException>(() => adapter.DeserializeCursor(exactBomCursor + " "));
+
+        // BuildBatch must not throw ArgumentOutOfRangeException when clock is near DateTimeOffset.MinValue and CommitSettleDelay > 0.
+        SqlServerSourceAdapter minClockAdapter = new(
+            baseOptions with { CommitSettleDelay = TimeSpan.FromSeconds(5) },
+            new StubCursorStore(),
+            new MinClockProvider());
+        SqlServerPollBatch batch = minClockAdapter.BuildBatch(
+            [new SqlServerAuditRow { Sequence = 1, EventTime = DateTimeOffset.MinValue }],
+            SqlServerSourceCursor.Initial(baseOptions),
+            0);
+        Assert.Single(batch.Records);
+    }
+
+    private sealed class MinClockProvider : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.MinValue;
     }
 
     [Fact]

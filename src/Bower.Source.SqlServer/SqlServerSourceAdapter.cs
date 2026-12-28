@@ -83,7 +83,10 @@ public sealed class SqlServerSourceAdapter
         SqlServerSourceCursor cursor,
         long expectedVersion)
     {
-        DateTimeOffset settledBefore = clock.GetUtcNow() - options.CommitSettleDelay;
+        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset settledBefore = now.UtcTicks < options.CommitSettleDelay.Ticks
+            ? DateTimeOffset.MinValue
+            : now - options.CommitSettleDelay;
         bool holdBackRecent = options.CommitSettleDelay > TimeSpan.Zero
             && options.CursorKind != SqlServerCursorKind.Timestamp;
         List<SqlServerSourceRecord> records = new(rows.Count);

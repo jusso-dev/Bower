@@ -74,8 +74,9 @@ internal sealed class LocalCollectorTransport : IDisposable
             {
                 await DrainBoundedAsync(response.Content, attemptCts.Token);
             }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // Keep the original HTTP status code if draining the error body fails or times out.
             }
 

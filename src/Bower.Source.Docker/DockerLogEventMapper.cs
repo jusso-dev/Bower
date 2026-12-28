@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -190,9 +191,23 @@ public sealed partial class DockerLogEventMapper
         };
     }
 
-    private static bool IsIpLiteral(string value) =>
-        (value.Contains('.', StringComparison.Ordinal) || value.Contains(':', StringComparison.Ordinal))
-        && IPAddress.TryParse(value, out _);
+    private static bool IsIpLiteral(string value)
+    {
+        if (string.IsNullOrEmpty(value)
+            || (!value.Contains('.', StringComparison.Ordinal) && !value.Contains(':', StringComparison.Ordinal))
+            || !value.All(static character => char.IsAsciiHexDigit(character) || character is '.' or ':')
+            || !IPAddress.TryParse(value, out IPAddress? parsed))
+        {
+            return false;
+        }
+
+        return parsed.AddressFamily switch
+        {
+            AddressFamily.InterNetwork => string.Equals(parsed.ToString(), value, StringComparison.Ordinal),
+            AddressFamily.InterNetworkV6 => true,
+            _ => false
+        };
+    }
 
     private static string? Label(DockerContainer container, string name)
     {
