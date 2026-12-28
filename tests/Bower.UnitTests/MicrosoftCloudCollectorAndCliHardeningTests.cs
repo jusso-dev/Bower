@@ -202,6 +202,12 @@ public sealed class MicrosoftCloudCollectorAndCliHardeningTests
 
         string badBlobCursor = """{"schemaVersion":1,"sourceKind":"power-platform-activity","windowStart":"2026-12-01T00:00:00Z","windowEnd":"2026-12-01T01:00:00Z","pendingBlobs":["https://manage.office.com/api/v1.0/\uDC00"]}""";
         Assert.Null(MicrosoftCloudCursor.Deserialize(badBlobCursor, MicrosoftCloudKinds.PowerPlatformActivity));
+
+        Assert.Throws<ArgumentException>(() => MicrosoftCloudSourceConfigurationLoader.LoadFile("   "));
+        Assert.Throws<ArgumentException>(() => MicrosoftCloudSourceConfigurationLoader.LoadFile("mscloud\0.json"));
+        Assert.Throws<ArgumentException>(() => MicrosoftCloudSourceConfigurationLoader.LoadFile($"mscloud-{HighSurrogate}.json"));
+        Assert.Throws<InvalidDataException>(() => MicrosoftCloudSourceConfigurationLoader.Parse(
+            $"{{\"apiVersion\":\"bower.security/v1\",\"kind\":\"MicrosoftCloudSource\",\"inputs\":[{{\"id\":\"a{LowSurrogate}\"}}]}}"));
     }
 
     [Fact]

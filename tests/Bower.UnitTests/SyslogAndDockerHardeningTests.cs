@@ -428,5 +428,72 @@ public sealed class SyslogAndDockerHardeningTests
         Assert.Throws<ArgumentException>(() => SyslogSourceConfigurationLoader.LoadFile($"syslog-{loneHigh}.json"));
         Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(
             $"{{\"apiVersion\":\"bower.security/v1\",\"kind\":\"SyslogSource\",\"listeners\":[{{\"id\":\"a{loneHigh}\"}}]}}"));
+
+        string longSender = new('9', 200);
+        string listenerBadSenderJson = $$"""
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SyslogSource",
+              "listeners": [
+                {
+                  "id": "fw-bad",
+                  "protocol": "tcp",
+                  "port": 0,
+                  "allowedSenders": ["10.0.0.1\r\nFAKE-{{longSender}}"],
+                  "routes": [{ "pack": "linux-syslog-security", "parser": 0 }]
+                }
+              ]
+            }
+            """;
+        InvalidDataException listenerError = Assert.Throws<InvalidDataException>(() =>
+            SyslogSourceConfigurationLoader.Parse(listenerBadSenderJson));
+        Assert.Contains("allowed sender '10.0.0.1??FAKE-", listenerError.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', listenerError.Message);
+        Assert.DoesNotContain('\n', listenerError.Message);
+        Assert.Contains("...", listenerError.Message, StringComparison.Ordinal);
+
+        string routeBadSenderJson = """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "SyslogSource",
+              "listeners": [
+                {
+                  "id": "fw-bad-route",
+                  "protocol": "tcp",
+                  "port": 0,
+                  "allowedSenders": ["127.0.0.1"],
+                  "routes": [
+                    {
+                      "pack": "linux-syslog-security",
+                      "parser": 0,
+                      "allowedSenders": ["bad\nline\tctrl"]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+        InvalidDataException routeError = Assert.Throws<InvalidDataException>(() =>
+            SyslogSourceConfigurationLoader.Parse(routeBadSenderJson));
+        Assert.DoesNotContain('\n', routeError.Message);
+        Assert.DoesNotContain('\t', routeError.Message);
+        Assert.Contains("allowed sender 'bad?line?ctrl'", routeError.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FileTailAndWindowsEventLogConfigLoaders_RejectBadPathsAndRawSurrogates()
+    {
+        const string loneHigh = "\uD800";
+        const string loneLow = "\uDC00";
+
+        Assert.Throws<ArgumentException>(() => FileTailSourceConfigurationLoader.LoadFile("file\0.json"));
+        Assert.Throws<ArgumentException>(() => FileTailSourceConfigurationLoader.LoadFile($"file-{loneHigh}.json"));
+        Assert.Throws<InvalidDataException>(() => FileTailSourceConfigurationLoader.Parse(
+            $"{{\"apiVersion\":\"bower.security/v1\",\"kind\":\"FileTailSource\",\"allowedRoots\":[\"/var/log\"],\"inputs\":[{{\"id\":\"a{loneLow}\"}}]}}"));
+
+        Assert.Throws<ArgumentException>(() => WindowsEventLogSourceConfigurationLoader.LoadFile("wel\0.json"));
+        Assert.Throws<ArgumentException>(() => WindowsEventLogSourceConfigurationLoader.LoadFile($"wel-{loneLow}.json"));
+        Assert.Throws<InvalidDataException>(() => WindowsEventLogSourceConfigurationLoader.Parse(
+            $"{{\"apiVersion\":\"bower.security/v1\",\"kind\":\"WindowsEventLogSource\",\"subscriptions\":[{{\"id\":\"a{loneHigh}\"}}]}}"));
     }
 }

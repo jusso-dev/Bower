@@ -352,7 +352,7 @@ public static class SyslogSourceConfigurationLoader
         foreach (string sender in listener.AllowedSenders)
         {
             senders.Add(SyslogNetwork.Parse(sender)
-                ?? throw Invalid(id, $"allowed sender '{sender}' is not a valid address or CIDR range."));
+                ?? throw Invalid(id, $"allowed sender '{SanitizeForMessage(sender)}' is not a valid address or CIDR range."));
         }
 
         if (listener.MaximumMessageBytes is < 480 or > 65_536)
@@ -419,7 +419,7 @@ public static class SyslogSourceConfigurationLoader
             foreach (string sender in route.AllowedSenders)
             {
                 routeSenders.Add(SyslogNetwork.Parse(sender)
-                    ?? throw Invalid(id, $"allowed sender '{sender}' is not a valid address or CIDR range."));
+                    ?? throw Invalid(id, $"allowed sender '{SanitizeForMessage(sender)}' is not a valid address or CIDR range."));
             }
 
             routes.Add(route with { Senders = routeSenders });
@@ -489,6 +489,56 @@ public static class SyslogSourceConfigurationLoader
         }
 
         return false;
+    }
+
+    private static string SanitizeForMessage(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return "(empty)";
+        }
+
+        const int maxLength = 64;
+        StringBuilder builder = new(Math.Min(value.Length, maxLength));
+        for (int index = 0; index < value.Length && builder.Length < maxLength; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
+                {
+                    if (builder.Length + 2 > maxLength)
+                    {
+                        break;
+                    }
+
+                    builder.Append(current);
+                    builder.Append(value[index + 1]);
+                    index++;
+                }
+                else
+                {
+                    builder.Append('?');
+                }
+
+                continue;
+            }
+
+            if (char.IsLowSurrogate(current) || char.IsControl(current))
+            {
+                builder.Append('?');
+                continue;
+            }
+
+            builder.Append(current);
+        }
+
+        if (value.Length > maxLength)
+        {
+            builder.Append("...");
+        }
+
+        return builder.ToString();
     }
 
     private static InvalidDataException Invalid(string id, string message) =>

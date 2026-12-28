@@ -83,6 +83,11 @@ public static class FileTailSourceConfigurationLoader
     public static FileTailSourceConfiguration LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("File tail source configuration path must not contain control characters or unpaired surrogates.", nameof(path));
+        }
+
         byte[]? bytes;
         try
         {
@@ -130,6 +135,11 @@ public static class FileTailSourceConfigurationLoader
         if (json.Length > 0 && json[0] == '\uFEFF')
         {
             json = json[1..];
+        }
+
+        if (HttpGuardHelpers.ContainsUnpairedSurrogate(json))
+        {
+            throw new InvalidDataException("File tail source configuration must not contain unpaired UTF-16 surrogates.");
         }
 
         if (System.Text.Encoding.UTF8.GetByteCount(json) > MaximumBytes)

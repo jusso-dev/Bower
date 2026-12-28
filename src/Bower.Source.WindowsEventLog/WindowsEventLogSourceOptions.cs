@@ -62,6 +62,11 @@ public static class WindowsEventLogSourceConfigurationLoader
     public static WindowsEventLogSourceConfiguration LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("Windows Event Log source configuration path must not contain control characters or unpaired surrogates.", nameof(path));
+        }
+
         byte[]? bytes;
         try
         {
@@ -107,6 +112,11 @@ public static class WindowsEventLogSourceConfigurationLoader
         if (json.Length > 0 && json[0] == '\uFEFF')
         {
             json = json[1..];
+        }
+
+        if (HttpGuardHelpers.ContainsUnpairedSurrogate(json))
+        {
+            throw new InvalidDataException("Windows Event Log source configuration must not contain unpaired UTF-16 surrogates.");
         }
 
         if (Encoding.UTF8.GetByteCount(json) > MaximumBytes)

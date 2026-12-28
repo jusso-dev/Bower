@@ -131,6 +131,12 @@ public static class MicrosoftCloudSourceConfigurationLoader
 
     public static MicrosoftCloudSourceConfiguration LoadFile(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("Microsoft cloud source configuration path must not contain control characters or unpaired surrogates.", nameof(path));
+        }
+
         byte[]? bytes;
         try
         {
@@ -176,6 +182,11 @@ public static class MicrosoftCloudSourceConfigurationLoader
         if (json.Length > 0 && json[0] == '\uFEFF')
         {
             json = json[1..];
+        }
+
+        if (HttpGuardHelpers.ContainsUnpairedSurrogate(json))
+        {
+            throw new InvalidDataException("Microsoft cloud source configuration must not contain unpaired UTF-16 surrogates.");
         }
 
         if (Encoding.UTF8.GetByteCount(json) > MaximumBytes)
@@ -448,27 +459,8 @@ public static class MicrosoftCloudSourceConfigurationLoader
 
     private static InvalidDataException Invalid(string id, string message) => new($"Microsoft cloud input {id}: {message}");
 
-    internal static bool HasUnpairedSurrogate(string value)
-    {
-        for (int index = 0; index < value.Length; index++)
-        {
-            if (char.IsHighSurrogate(value[index]))
-            {
-                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
-                {
-                    return true;
-                }
-
-                index++;
-            }
-            else if (char.IsLowSurrogate(value[index]))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    internal static bool HasUnpairedSurrogate(string value) =>
+        HttpGuardHelpers.ContainsUnpairedSurrogate(value);
 
     internal static string Format(DateTimeOffset value) =>
         value.UtcDateTime.ToString("yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fffffff'Z'", CultureInfo.InvariantCulture);
