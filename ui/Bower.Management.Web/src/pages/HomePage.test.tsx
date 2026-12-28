@@ -319,6 +319,30 @@ describe("Home page", () => {
     const emptySinceRegion = await screen.findByRole("region", { name: "What was protected this week?" });
     expect(within(emptySinceRegion).getByText(/Counts of events since not reported,/)).toBeTruthy();
   });
+
+  it("shows the alert-mute permission error banner only on the alerts view when access check fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/access/me")) {
+          return json({ error: "Access unavailable" }, 503);
+        }
+        if (url.includes("/api/home")) {
+          return json(home);
+        }
+        return json({});
+      })
+    );
+
+    renderApp("/reports");
+    expect(await screen.findByRole("region", { name: "What was protected this week?" })).toBeTruthy();
+    expect(screen.queryByText(/Alert mute actions are unavailable/)).toBeNull();
+
+    cleanup();
+    renderApp("/alerts");
+    expect(await screen.findByText(/Alert mute actions are unavailable/)).toBeTruthy();
+  });
 });
 
 function renderApp(path: string) {

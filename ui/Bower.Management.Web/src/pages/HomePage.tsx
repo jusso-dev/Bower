@@ -154,7 +154,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
         : view === "reports" ? "Reported privacy protection this week and the latest destination proof."
         : "Is your data flowing, what was protected this week, and what needs your attention."}
     >
-      {access.error && (
+      {view === "alerts" && access.error && (
         <div className="alert alert--danger" role="alert">
           Could not check your permissions. Alert mute actions are unavailable until this check succeeds.
           <button className="button button--secondary" type="button" onClick={() => void access.reload()}>

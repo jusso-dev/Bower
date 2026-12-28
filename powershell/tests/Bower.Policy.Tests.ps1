@@ -53,6 +53,19 @@ Describe 'Test-BowerPolicy' {
         }
     }
 
+    It 'accepts UTF-8 BOM-prefixed JSON from bower validate' {
+        Mock -ModuleName Bower.Policy Invoke-BowerCli {
+            [pscustomobject]@{
+                ExitCode = 0
+                StdOut   = ([char]0xFEFF) + '{"valid":true,"policyCount":1,"policies":[{"Id":"BWR-POL-AUTH-FAILURE","Version":"1.0.0","Hash":"sha256:bom"}]}'
+                StdErr   = ''
+            }
+        }
+        $result = Test-BowerPolicy -PolicyDirectory $script:PolicyDirectory
+        $result.Valid | Should -BeTrue
+        $result.Policies[0].Hash | Should -Be 'sha256:bom'
+    }
+
     It 'returns an invalid result with the bounded loader message when a policy does not load' {
         Mock -ModuleName Bower.Policy Invoke-BowerCli {
             [pscustomobject]@{ ExitCode = 1; StdOut = ''; StdErr = 'Unsupported policy action: allow' + ('x' * 2000) }

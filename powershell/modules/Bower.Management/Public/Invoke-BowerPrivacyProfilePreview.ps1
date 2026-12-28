@@ -67,16 +67,35 @@ function Invoke-BowerPrivacyProfilePreview {
             if (-not (Test-Path -LiteralPath $resolvedSample -PathType Leaf)) {
                 throw [System.IO.FileNotFoundException]::new("Sample file '$SamplePath' was not found.")
             }
-            if ([System.IO.FileInfo]::new($resolvedSample).Length -gt (65536 + 3)) {
-                throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
+            $maxRaw = 65536 + 3
+            $stream = [System.IO.File]::Open($resolvedSample, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+            try {
+                if ($stream.CanSeek -and $stream.Length -gt $maxRaw) {
+                    throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
+                }
+                $buffer = [byte[]]::new($maxRaw + 1)
+                $totalRead = 0
+                while ($totalRead -lt $buffer.Length) {
+                    $read = $stream.Read($buffer, $totalRead, $buffer.Length - $totalRead)
+                    if ($read -le 0) {
+                        break
+                    }
+                    $totalRead += $read
+                }
+                if ($totalRead -gt $maxRaw) {
+                    throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
+                }
+                $sampleOffset = if ($totalRead -ge 3 -and $buffer[0] -eq 0xEF -and $buffer[1] -eq 0xBB -and $buffer[2] -eq 0xBF) { 3 } else { 0 }
+                $sampleLen = $totalRead - $sampleOffset
+                if ($sampleLen -gt 65536) {
+                    throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
+                }
+                $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+                $strictUtf8.GetString($buffer, $sampleOffset, $sampleLen)
             }
-            $sampleBytes = [System.IO.File]::ReadAllBytes($resolvedSample)
-            $sampleOffset = if ($sampleBytes.Length -ge 3 -and $sampleBytes[0] -eq 0xEF -and $sampleBytes[1] -eq 0xBB -and $sampleBytes[2] -eq 0xBF) { 3 } else { 0 }
-            if (($sampleBytes.Length - $sampleOffset) -gt 65536) {
-                throw [System.ArgumentException]::new('Sample must be at most 64 KiB of JSON.')
+            finally {
+                $stream.Dispose()
             }
-            $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
-            $strictUtf8.GetString($sampleBytes, $sampleOffset, $sampleBytes.Length - $sampleOffset)
         }
         elseif ($Sample -is [string]) {
             $Sample.TrimStart([char]0xFEFF)

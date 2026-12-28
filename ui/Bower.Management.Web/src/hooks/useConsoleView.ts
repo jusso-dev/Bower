@@ -21,6 +21,7 @@ export function useConsoleView(authenticated: boolean) {
     if (!authenticated) {
       setAccess(null);
       setDetailed(false);
+      setError(false);
       setLoading(false);
       return;
     }

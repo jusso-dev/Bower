@@ -51,7 +51,7 @@ function Test-BowerPolicy {
             $document = $null
             if ($run.ExitCode -eq 0) {
                 try {
-                    $document = $run.StdOut | ConvertFrom-Json -ErrorAction Stop
+                    $document = $run.StdOut.TrimStart([char]0xFEFF) | ConvertFrom-Json -ErrorAction Stop
                 }
                 catch {
                     $document = $null
