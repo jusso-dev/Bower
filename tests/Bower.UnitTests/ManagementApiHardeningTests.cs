@@ -1194,4 +1194,81 @@ public sealed class ManagementApiHardeningTests
         string deep = new string('[', 40) + new string(']', 40);
         Assert.Null(SetupCanaryService.TryReadSentId(deep, "eventId"));
     }
+
+    [Fact]
+    public void PackGalleryService_ResolveTrusted_IgnoresUnreadableOrCorruptSiblingArchive()
+    {
+        using TemporaryDirectory temp = new();
+        string galleryDir = Path.Combine(temp.Path, "gallery");
+        string sourceDir = Path.Combine(temp.Path, "pack-src");
+        Directory.CreateDirectory(galleryDir);
+        Directory.CreateDirectory(Path.Combine(sourceDir, "policies"));
+
+        (string privatePem, string publicPem, _) = Bower.Integrity.DetachedSigner.GenerateKeyPair();
+        string pubKeyPath = Path.Combine(temp.Path, "pub.pem");
+        File.WriteAllText(pubKeyPath, publicPem);
+
+        File.WriteAllText(Path.Combine(sourceDir, "pack.yaml"), """
+            apiVersion: bower.security/v1
+            kind: Pack
+            metadata:
+              id: gallery-test
+              version: 1.0.0
+              name: Gallery Test
+              description: Signed pack for gallery resolution testing
+              owner: Security
+            policies:
+              - policies/auth.yaml
+            """);
+
+        File.WriteAllText(Path.Combine(sourceDir, "policies", "auth.yaml"), """
+            apiVersion: bower.security/v1
+            kind: TelemetryPolicy
+            metadata:
+              id: BWR-POL-GALLERY-TEST
+              name: Gallery test
+              version: 1.0.0
+              owner: Security
+            match:
+              eventCategories: [authentication]
+              eventTypes: [authentication_failure]
+            requirements:
+              requiredFields: [timeGenerated, eventType, eventResult, application.name]
+            decision:
+              action: accept
+              minimumValueScore: 50
+            """);
+
+        _ = Bower.Packs.PackArchive.Build(sourceDir, privatePem, galleryDir);
+
+        // Place an alphabetically earlier unreadable archive (and a corrupt archive) beside it.
+        string corruptArchive = Path.Combine(galleryDir, "00-corrupt.bowerpack");
+        File.WriteAllText(corruptArchive, "not a zip archive");
+
+        string lockedArchive = Path.Combine(galleryDir, "01-locked.bowerpack");
+        File.WriteAllText(lockedArchive, "locked");
+        using FileStream exclusiveLock = new(lockedArchive, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        bool chmodApplied = false;
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(lockedArchive, UnixFileMode.None);
+            chmodApplied = true;
+        }
+
+        try
+        {
+            PackGalleryService service = new(galleryDir, [pubKeyPath]);
+            (Bower.Packs.LoadedPack? pack, string? refusal) = service.ResolveTrusted("gallery-test", "1.0.0");
+            Assert.NotNull(pack);
+            Assert.Null(refusal);
+            Assert.Equal("gallery-test", pack.Manifest.Id);
+        }
+        finally
+        {
+            if (chmodApplied && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(lockedArchive, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
+    }
 }

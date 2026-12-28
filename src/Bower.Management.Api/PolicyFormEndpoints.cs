@@ -283,8 +283,23 @@ internal static class PolicyFormEndpoints
 
         string normalizedYaml = originalYaml.StartsWith('\uFEFF') ? originalYaml[1..] : originalYaml;
         YamlStream stream = new();
-        stream.Load(new StringReader(normalizedYaml));
-        YamlMappingNode root = (YamlMappingNode)stream.Documents[0].RootNode;
+        YamlMappingNode root;
+        try
+        {
+            stream.Load(new StringReader(normalizedYaml));
+            if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlMappingNode mapping)
+            {
+                error = "Baseline policy YAML cannot be edited with forms; provide a YAML mapping document.";
+                return false;
+            }
+
+            root = mapping;
+        }
+        catch (Exception exception) when (exception is YamlException or ArgumentException or InvalidCastException)
+        {
+            error = "Baseline policy YAML cannot be edited with forms; remove duplicate YAML keys or fix its structure first.";
+            return false;
+        }
 
         YamlMappingNode metadata = EnsureMapping(root, "metadata");
         metadata.Children[new YamlScalarNode("id")] = Scalar(form.Id.Trim());

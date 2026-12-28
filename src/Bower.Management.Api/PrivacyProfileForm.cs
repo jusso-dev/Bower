@@ -22,6 +22,11 @@ internal static class PrivacyProfileForm
         api.MapPost("/privacy-profiles/form", async (
             PrivacyFormRequest request, ManagementStore store, CancellationToken cancellationToken) =>
         {
+            if (string.IsNullOrWhiteSpace(request.Content))
+            {
+                return Results.BadRequest(new ErrorResponse("Privacy profile YAML content is required."));
+            }
+
             try
             {
                 // Strict collector validation comes before reading the representation tree.
@@ -29,6 +34,11 @@ internal static class PrivacyProfileForm
                 string normalizedContent = request.Content.StartsWith('\uFEFF') ? request.Content[1..] : request.Content;
                 YamlStream stream = new();
                 stream.Load(new StringReader(normalizedContent));
+                if (stream.Documents.Count == 0)
+                {
+                    return Results.BadRequest(new ErrorResponse("This profile cannot be opened with forms. Correct its YAML first."));
+                }
+
                 YamlMappingNode root = (YamlMappingNode)stream.Documents[0].RootNode;
                 YamlMappingNode metadata = (YamlMappingNode)root.Children[new YamlScalarNode("metadata")];
                 if (request.Form is { } form)
@@ -91,7 +101,13 @@ internal static class PrivacyProfileForm
                 }
                 return Results.Ok(new PrivacyFormResult(Read(root, metadata), content, validation, preview));
             }
-            catch (Exception exception) when (exception is PrivacyProfileValidationException or YamlException or InvalidCastException)
+            catch (Exception exception) when (exception is PrivacyProfileValidationException
+                or YamlException
+                or InvalidCastException
+                or ArgumentException
+                or FormatException
+                or OverflowException
+                or KeyNotFoundException)
             {
                 return Results.BadRequest(new ErrorResponse("This profile cannot be opened with forms. Correct its YAML first."));
             }

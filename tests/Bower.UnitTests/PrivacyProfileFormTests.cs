@@ -105,6 +105,20 @@ public sealed class PrivacyProfileFormTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Forms_ReturnBadRequestOnNullOrBlankContent(string? content)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        await using WebApplication app = await ManagementApiTests.StartAsync(directory, ct);
+        using HttpResponseMessage response = await ManagementApiTests.Client(app, BowerRoles.Operator).PostAsJsonAsync(
+            "/api/privacy-profiles/form", new PrivacyFormRequest(content!, null), ct);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     private static async Task<PrivacyFormResult> FormAsync(HttpClient client, PrivacyFormRequest request, CancellationToken ct)
     {
         using HttpResponseMessage response = await client.PostAsJsonAsync("/api/privacy-profiles/form", request, ct);

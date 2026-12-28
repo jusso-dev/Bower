@@ -112,6 +112,36 @@ public sealed class PolicyFormApiTests
         Assert.DoesNotContain("123456782", editedResult.Preview.RedactedEventJson, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task PolicyForm_ReturnsCleanValidationFailureOnDuplicateKeyBaselineYaml()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory temp = new();
+        await using WebApplication app = await StartManagementAsync(temp.Path, ct);
+        using HttpClient client = app.GetTestClient();
+
+        // PolicyLoader accepts duplicate YAML keys (last-wins parity vector), so form editing must
+        // return a clean validation error rather than HTTP 500 when YamlStream rejects duplicates.
+        string duplicateKeyYaml = BaselineYaml.Replace(
+            "  owner: Security Operations",
+            "  owner: First Owner\n  owner: Security Operations",
+            StringComparison.Ordinal);
+
+        using HttpRequestMessage loadReq = Request(HttpMethod.Post, "/api/policies/form", "op-1", "Operator", BowerRoles.Operator);
+        loadReq.Content = JsonContent.Create(new PolicyFormRequest(duplicateKeyYaml, null), ManagementJsonContext.Default.PolicyFormRequest);
+        HttpResponseMessage loadResp = await client.SendAsync(loadReq, ct);
+        Assert.Equal(HttpStatusCode.OK, loadResp.StatusCode);
+        PolicyFormResult loaded = (await loadResp.Content.ReadFromJsonAsync(ManagementJsonContext.Default.PolicyFormResult, ct))!;
+
+        using HttpRequestMessage editReq = Request(HttpMethod.Post, "/api/policies/form", "op-1", "Operator", BowerRoles.Operator);
+        editReq.Content = JsonContent.Create(new PolicyFormRequest(duplicateKeyYaml, loaded.Form), ManagementJsonContext.Default.PolicyFormRequest);
+        HttpResponseMessage editResp = await client.SendAsync(editReq, ct);
+        Assert.Equal(HttpStatusCode.OK, editResp.StatusCode);
+        PolicyFormResult edited = (await editResp.Content.ReadFromJsonAsync(ManagementJsonContext.Default.PolicyFormResult, ct))!;
+        Assert.False(edited.Valid);
+        Assert.Contains(edited.Errors, error => error.Contains("duplicate YAML keys", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static async Task<WebApplication> StartManagementAsync(string root, CancellationToken cancellationToken)
     {
         WebApplication app = ManagementApplication.Build(

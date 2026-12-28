@@ -47,10 +47,7 @@ public sealed class PackGalleryService
         }
 
         List<string> trustedKeys = ReadTrustedKeys();
-        string[] archives = Directory.EnumerateFiles(_galleryDirectory, "*.bowerpack", SearchOption.TopDirectoryOnly)
-            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
-            .Take(MaximumArchives)
-            .ToArray();
+        string[] archives = EnumerateArchives();
 
         List<PackGalleryItem> items = [];
         foreach (string archivePath in archives)
@@ -78,10 +75,7 @@ public sealed class PackGalleryService
             return (null, "No trusted pack signing keys are configured on management; refusing to trust any pack.");
         }
 
-        string[] archives = Directory.EnumerateFiles(_galleryDirectory, "*.bowerpack", SearchOption.TopDirectoryOnly)
-            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
-            .Take(MaximumArchives)
-            .ToArray();
+        string[] archives = EnumerateArchives();
 
         string? matchingRefusal = null;
         string expectedPrefix = $"{packId}-{version}.bowerpack";
@@ -103,9 +97,36 @@ public sealed class PackGalleryService
                     matchingRefusal = SanitiseReason(exception.Message);
                 }
             }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                if (string.Equals(Path.GetFileName(archivePath), expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchingRefusal = "Pack archive could not be verified.";
+                }
+            }
         }
 
         return (null, matchingRefusal ?? $"Signed pack '{packId}' version '{version}' was not found or is not trusted.");
+    }
+
+    private string[] EnumerateArchives()
+    {
+        if (_galleryDirectory is null || !Directory.Exists(_galleryDirectory))
+        {
+            return [];
+        }
+
+        try
+        {
+            return Directory.EnumerateFiles(_galleryDirectory, "*.bowerpack", SearchOption.TopDirectoryOnly)
+                .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+                .Take(MaximumArchives)
+                .ToArray();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     /// <summary>
@@ -166,14 +187,25 @@ public sealed class PackGalleryService
         {
             LoadedPack loaded = PackArchive.Load(archivePath, trustedKeys);
             PrivacyPolicy privacy = BuildPrivacyPolicy(loaded.PrivacyProfileYaml, out string[] redactions);
-            PackSampleSummary[] samples = PackTester.Run(loaded, privacy, clock)
-                .Select(result => new PackSampleSummary(
-                    result.Name,
-                    result.Passed,
-                    result.ExpectedDecision,
-                    result.ActualDecision,
-                    result.Problems))
-                .ToArray();
+            PackSampleSummary[] samples;
+            try
+            {
+                samples = PackTester.Run(loaded, privacy, clock)
+                    .Select(result => new PackSampleSummary(
+                        result.Name,
+                        result.Passed,
+                        result.ExpectedDecision,
+                        result.ActualDecision,
+                        result.Problems))
+                    .ToArray();
+            }
+            finally
+            {
+                if (privacy.HmacKey is { } ephemeralKey)
+                {
+                    CryptographicOperations.ZeroMemory(ephemeralKey);
+                }
+            }
 
             string[] eventTypes = loaded.Policies
                 .SelectMany(policy => policy.Policy.Match.EventTypes)
