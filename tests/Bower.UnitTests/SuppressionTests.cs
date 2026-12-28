@@ -355,6 +355,15 @@ public sealed class SuppressionTests
         Assert.StartsWith("suppression-", first.EventId, StringComparison.Ordinal);
         Assert.Equal(first.EventId.Length, "suppression-".Length + 32);
         Assert.Equal(EventFingerprint.Create(first), EventFingerprint.Create(retry));
+
+        SuppressionRequest mismatchedRule = rule with { KeyValues = [] };
+        SuppressionWindow mismatchedWindow = window with { Rule = mismatchedRule };
+        Assert.Throws<ArgumentException>(() => Suppression.CreateSummary(mismatchedWindow, Identity, start.AddMinutes(2)));
+        Assert.Throws<ArgumentException>(() => Suppression.CreateSummary(window with { Rule = null! }, Identity, start.AddMinutes(2)));
+
+        SuppressionDirective mismatchedDirective = new(["source.ipAddress"], [], 60, 2);
+        PolicyDecision decision = new(DecisionAction.Accept, "BWR-POL-X", "1.0.0", "sha256:p", 80, [], []);
+        Assert.Throws<ArgumentException>(() => Suppression.CreateRequest(first, decision, mismatchedDirective));
     }
 
     [Fact]

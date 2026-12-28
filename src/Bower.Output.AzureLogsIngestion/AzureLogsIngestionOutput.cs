@@ -106,6 +106,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
         RecordEncoder encoder = new();
         foreach (QueuedEvent item in events)
         {
+            ArgumentNullException.ThrowIfNull(item, nameof(events));
             if (!encoder.TryEncode(item.Payload, out byte[]? entry, out string? eventId))
             {
                 // A payload that cannot be parsed (including a repeated top-level property,
@@ -536,16 +537,19 @@ public sealed record AzureLogsIngestionOptions
         ArgumentNullException.ThrowIfNull(Endpoint);
         ArgumentException.ThrowIfNullOrWhiteSpace(DcrImmutableId);
         ArgumentException.ThrowIfNullOrWhiteSpace(StreamName);
-        if (Id.Any(char.IsControl)
+        if (Id.Length > 256
+            || DcrImmutableId.Length > 256
+            || StreamName.Length > 256
+            || Id.Any(char.IsControl)
             || DcrImmutableId.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch))
             || StreamName.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch))
-            || HasUnpairedSurrogate(Id)
-            || HasUnpairedSurrogate(DcrImmutableId)
-            || HasUnpairedSurrogate(StreamName))
+            || HttpGuardHelpers.ContainsUnpairedSurrogate(Id)
+            || HttpGuardHelpers.ContainsUnpairedSurrogate(DcrImmutableId)
+            || HttpGuardHelpers.ContainsUnpairedSurrogate(StreamName))
         {
-            throw new ArgumentException("Azure ingestion identifiers must not contain invalid whitespace, control or unpaired surrogate characters.");
+            throw new ArgumentException("Azure ingestion identifiers must be at most 256 characters and must not contain invalid whitespace, control or unpaired surrogate characters.");
         }
-        if (Endpoint.OriginalString.Any(char.IsControl) || HasUnpairedSurrogate(Endpoint.OriginalString))
+        if (Endpoint.OriginalString.Any(char.IsControl) || HttpGuardHelpers.ContainsUnpairedSurrogate(Endpoint.OriginalString))
         {
             throw new ArgumentException("Azure ingestion endpoint must not contain control or unpaired surrogate characters.");
         }
@@ -575,29 +579,6 @@ public sealed record AzureLogsIngestionOptions
         }
 
         ArgumentNullException.ThrowIfNull(Schema);
-    }
-
-    private static bool HasUnpairedSurrogate(string value)
-    {
-        for (int index = 0; index < value.Length; index++)
-        {
-            char current = value[index];
-            if (char.IsHighSurrogate(current))
-            {
-                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
-                {
-                    return true;
-                }
-
-                index++;
-            }
-            else if (char.IsLowSurrogate(current))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }
 

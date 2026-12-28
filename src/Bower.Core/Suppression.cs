@@ -24,6 +24,10 @@ public static class Suppression
         ArgumentNullException.ThrowIfNull(arranged);
         ArgumentNullException.ThrowIfNull(decision);
         ArgumentNullException.ThrowIfNull(directive);
+        if (directive.KeyFields is null || directive.KeyValues is null || directive.KeyFields.Count != directive.KeyValues.Count)
+        {
+            throw new ArgumentException("Suppression keyFields and keyValues must be non-null and have equal length.", nameof(directive));
+        }
 
         List<string> parts =
         [
@@ -68,7 +72,12 @@ public static class Suppression
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(collector);
 
-        SuppressionRequest rule = window.Rule;
+        SuppressionRequest rule = window.Rule
+            ?? throw new ArgumentException("Suppression window must include a rule.", nameof(window));
+        if (rule.KeyFields is null || rule.KeyValues is null || rule.KeyFields.Count != rule.KeyValues.Count)
+        {
+            throw new ArgumentException("Suppression rule keyFields and keyValues must be non-null and have equal length.", nameof(window));
+        }
         string windowStart = Seconds(window.WindowStart);
         // The first suppressed time distinguishes a window recreated after the host clock
         // stepped back from the one already summarised; a retried close keeps the same id.

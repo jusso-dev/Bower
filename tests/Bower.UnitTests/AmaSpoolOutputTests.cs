@@ -230,6 +230,7 @@ public sealed class AmaSpoolOutputTests
         using TemporaryDirectory directory = new();
         AmaSpoolOutput output = new(Options(directory));
         await Assert.ThrowsAsync<ArgumentNullException>(() => output.DeliverAsync(null!, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => output.DeliverAsync([null!], TestContext.Current.CancellationToken));
     }
 
     private sealed class DeadlineBetweenFiles(AmaSpoolOutput inner, Action cancel) : IOutputAdapter

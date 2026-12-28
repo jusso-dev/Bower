@@ -55,6 +55,7 @@ public sealed class AmaSpoolOutput : IOutputAdapter
         {
             foreach (QueuedEvent item in events)
             {
+                ArgumentNullException.ThrowIfNull(item, nameof(events));
                 int? payloadBytes = TryValidateSingleLineJson(item.Payload);
                 if (payloadBytes is not { } validBytes)
                 {
@@ -377,18 +378,13 @@ public sealed record AmaSpoolOptions
             throw new ArgumentException("Spool directories must not contain control characters.");
         }
 
-        try
+        if (HttpGuardHelpers.ContainsUnpairedSurrogate(Id)
+            || HttpGuardHelpers.ContainsUnpairedSurrogate(CollectorId)
+            || HttpGuardHelpers.ContainsUnpairedSurrogate(StreamName)
+            || HttpGuardHelpers.ContainsUnpairedSurrogate(ActiveDirectory)
+            || HttpGuardHelpers.ContainsUnpairedSurrogate(ReadyDirectory))
         {
-            UTF8Encoding strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-            _ = strictUtf8.GetByteCount(Id);
-            _ = strictUtf8.GetByteCount(CollectorId);
-            _ = strictUtf8.GetByteCount(StreamName);
-            _ = strictUtf8.GetByteCount(ActiveDirectory);
-            _ = strictUtf8.GetByteCount(ReadyDirectory);
-        }
-        catch (EncoderFallbackException exception)
-        {
-            throw new ArgumentException("AMA spool options must not contain unpaired UTF-16 surrogates.", exception);
+            throw new ArgumentException("AMA spool options must not contain unpaired UTF-16 surrogates.");
         }
 
         // "/a/b" and "/a/b/" are the same directory; Windows and default macOS filesystems are case-insensitive.

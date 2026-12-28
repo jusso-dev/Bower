@@ -829,6 +829,21 @@ public sealed class AzureLogsIngestionOutputTests
             Assert.Equal("destination-azure-cancelled", failure.Code);
             Assert.True(failure.IsRetryable);
         }
+
+        // Null event entries and overlong identifiers fail with ArgumentNullException / ArgumentException.
+        using (HttpClient httpClient = new(new ThrowingHandler()))
+        using (AzureLogsIngestionOutput output = new(
+            baseOptions,
+            new ThrowingCredential(null),
+            new LogsIngestionClientOptions { Transport = new HttpClientTransport(httpClient), Retry = { MaxRetries = 0 } }))
+        {
+            await Assert.ThrowsAsync<ArgumentNullException>(() =>
+                output.DeliverAsync([null!], TestContext.Current.CancellationToken));
+        }
+
+        Assert.Throws<ArgumentException>(() => new AzureLogsIngestionOutput(
+            baseOptions with { StreamName = "Custom-" + new string('a', 260) },
+            new ThrowingCredential(null)));
     }
 
     private sealed class CancelThenThrowHandler(
