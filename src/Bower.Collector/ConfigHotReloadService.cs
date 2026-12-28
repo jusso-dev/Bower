@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Text;
 using System.Threading.Channels;
 
@@ -265,14 +266,21 @@ public sealed partial class ConfigHotReloadService(
 
     private static string? ReadLinkTarget(string path)
     {
-        FileInfo file = new(path);
-        if (file.LinkTarget is { Length: > 0 } fileTarget)
+        try
         {
-            return fileTarget;
-        }
+            FileInfo file = new(path);
+            if (file.LinkTarget is { Length: > 0 } fileTarget)
+            {
+                return fileTarget;
+            }
 
-        DirectoryInfo directory = new(path);
-        return directory.LinkTarget is { Length: > 0 } dirTarget ? dirTarget : null;
+            DirectoryInfo directory = new(path);
+            return directory.LinkTarget is { Length: > 0 } dirTarget ? dirTarget : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return null;
+        }
     }
 
     private PosixSignalRegistration? RegisterSighup()

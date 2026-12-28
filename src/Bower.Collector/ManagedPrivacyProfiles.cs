@@ -280,9 +280,16 @@ public static class ManagedPrivacyProfileCache
         }
         finally
         {
-            if (File.Exists(temporary))
+            try
             {
-                File.Delete(temporary);
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup: never mask an error from writing or moving the cache file.
             }
         }
     }

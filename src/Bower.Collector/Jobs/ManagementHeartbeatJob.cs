@@ -88,6 +88,7 @@ public sealed partial class ManagementHeartbeatJob(
         catch (Exception exception) when (exception is not OperationCanceledException
             || !cancellationToken.IsCancellationRequested)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Collection and delivery continue when management is unreachable.
             LogHeartbeatFailure(logger, exception.GetType().Name);
         }
@@ -291,6 +292,7 @@ public sealed partial class ManagementHeartbeatJob(
         catch (Exception exception) when (exception is HttpRequestException or IOException
             || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
         {
+            callerToken.ThrowIfCancellationRequested();
             // Best-effort drain so keep-alive connections can return to the pool without masking status handling.
         }
     }

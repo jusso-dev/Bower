@@ -318,6 +318,7 @@ public sealed partial class ManagedEndpointControlSyncJob(
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return;
             }
         }
@@ -424,6 +425,7 @@ public sealed partial class ManagedEndpointControlSyncJob(
         catch (Exception exception) when (exception is HttpRequestException or IOException
             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
     }

@@ -41,7 +41,8 @@ public static class RelayCertificates
             or UnauthorizedAccessException
             or DecoderFallbackException
             or CryptographicException
-            or ArgumentException)
+            or ArgumentException
+            or NotSupportedException)
         {
             throw new InvalidOperationException($"{settingNames} must name a readable PEM certificate and its private key.");
         }

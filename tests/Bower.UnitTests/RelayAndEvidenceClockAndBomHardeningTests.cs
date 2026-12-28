@@ -507,6 +507,195 @@ public sealed class RelayAndEvidenceClockAndBomHardeningTests
         }
     }
 
+    [Fact]
+    public async Task CollectorSettingsPaths_AndManagementJobs_ValidatePathsAndPropagateCallerCancellation()
+    {
+        using SqliteTemporaryDirectory directory = new();
+        (_, string trustedPublicPem, _) = DetachedSigner.GenerateKeyPair();
+        string trustedKeyFile = Path.Combine(directory.Path, "trusted.pem");
+        await File.WriteAllTextAsync(trustedKeyFile, trustedPublicPem, Cancellation);
+
+        // 1. Secret/certificate file readers reject control characters and unpaired surrogates with clean InvalidOperationException.
+        foreach (string badPath in new[] { "secret\r\n.txt", "secret\0.txt", "secret\uD800.txt" })
+        {
+            Assert.Throws<ArgumentException>(() => CollectorSettings.ReadBoundedFileStrictUtf8(badPath, 4096));
+
+            InvalidOperationException tokenError = Assert.Throws<InvalidOperationException>(() =>
+                CollectorSettings.FromEnvironment(name => name == "BOWER_INGEST_TOKEN_FILE" ? badPath : null));
+            Assert.Contains("BOWER_INGEST_TOKEN_FILE", tokenError.Message, StringComparison.Ordinal);
+
+            CollectorSettings proxySettings = new()
+            {
+                ListenUrl = "http://127.0.0.1:4319",
+                QueuePath = Path.Combine(directory.Path, "queue.db"),
+                PolicyDirectory = directory.Path,
+                CollectorId = "edge-bad-path",
+                ManagementProxy = new Uri("http://127.0.0.1:8888"),
+                ManagementProxyUsername = "proxy-user",
+                ManagementProxyPasswordFile = badPath
+            };
+            InvalidOperationException proxyError = Assert.Throws<InvalidOperationException>(() =>
+                ManagementHttp.CreateHandler(proxySettings));
+            Assert.Contains("BOWER_MANAGEMENT_PROXY_PASSWORD_FILE", proxyError.Message, StringComparison.Ordinal);
+
+            InvalidOperationException certError = Assert.Throws<InvalidOperationException>(() =>
+                RelayCertificates.Load(badPath, badPath, "BOWER_RELAY_CERTIFICATE_FILE/KEY"));
+            Assert.Contains("BOWER_RELAY_CERTIFICATE_FILE/KEY", certError.Message, StringComparison.Ordinal);
+        }
+
+        string tokenFile = Path.Combine(directory.Path, "enrol.token");
+        await File.WriteAllTextAsync(tokenFile, "bwe1.synthetic-enrolment-token", Cancellation);
+        CollectorSettings settings = new()
+        {
+            ListenUrl = "http://127.0.0.1:4319",
+            QueuePath = Path.Combine(directory.Path, "queue.db"),
+            PolicyDirectory = directory.Path,
+            CollectorId = "edge-cancel-test",
+            ManagementEndpoint = new Uri("https://management.example.test/"),
+            ManagementScope = "api://bower-management/.default",
+            ManagementEnrolmentTokenFile = tokenFile,
+            ManagementCommandTrustedKeyFiles = [trustedKeyFile],
+            PrivacyProfileSource = PrivacyProfileSources.Management,
+            ManagedPrivacyTrustedKeyFiles = [trustedKeyFile]
+        };
+        PolicyBundle bundle = PolicyBundle.Load(settings.PolicySources());
+
+        // 2. ManagementEnrolment.RotateAsync and ManagementCommandWorker propagate caller cancellation on transport errors
+        //    and leave the command started (interrupted on restart) rather than failed.
+        {
+            bool enrolled = false;
+            using CancellationTokenSource rotateCts = new();
+            using ManagementEnrolment enrolment = new(
+                new SingleFactory(new RespondingHandler(async request =>
+                {
+                    if (!enrolled)
+                    {
+                        enrolled = true;
+                        JsonNode body = (await JsonNode.ParseAsync(await request.Content!.ReadAsStreamAsync(Cancellation), cancellationToken: Cancellation))!;
+                        string keyId = DetachedSigner.KeyIdFromPublicKeyPem(body["publicKey"]!.GetValue<string>());
+                        return new HttpResponseMessage(HttpStatusCode.Accepted)
+                        {
+                            Content = JsonContent.Create(new
+                            {
+                                collectorId = settings.CollectorId,
+                                credentialId = keyId,
+                                status = "Pending",
+                                issuedAt = TestEvents.Now,
+                                expiresAt = TestEvents.Now.AddDays(30)
+                            })
+                        };
+                    }
+
+                    rotateCts.Cancel();
+                    throw new HttpRequestException("connection reset on shutdown");
+                })),
+                settings,
+                bundle,
+                new FakeClock(TestEvents.Now),
+                NullLogger<ManagementEnrolment>.Instance);
+
+            await enrolment.EnsureEnrolledAsync(Cancellation);
+            Assert.True(enrolment.Enrolled);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => enrolment.RotateAsync(rotateCts.Token));
+
+            // Now verify ManagementCommandWorker propagates cancellation without marking the ledger entry ExecutionFailed.
+            using CancellationTokenSource workerCts = new();
+            using ManagementEnrolment workerEnrolment = new(
+                new SingleFactory(new RespondingHandler(_ =>
+                {
+                    workerCts.Cancel();
+                    throw new HttpRequestException("connection reset during command");
+                })),
+                settings,
+                bundle,
+                new FakeClock(TestEvents.Now),
+                NullLogger<ManagementEnrolment>.Instance);
+            ManagementCommandLedger ledger = new(settings.ManagementCommandDirectory, new FakeClock(TestEvents.Now));
+            VerifiedManagementCommand command = new(
+                "0123456789abcdef0123456789abcdef",
+                ManagementCommandTypes.RotateCredential,
+                "nonce-1",
+                TestEvents.Now,
+                TestEvents.Now.AddMinutes(10));
+            Assert.Equal(CommandAdmission.Accepted, ledger.Admit(command));
+
+            SqliteEventStore store = new(settings.QueuePath, settings.MaximumQueueBytes);
+            await store.InitializeAsync(Cancellation);
+            SecurityEventProcessor processor = new(
+                new Bower.Redaction.JsonEventRedactor(),
+                new Bower.PolicyEngine.DeterministicPolicyEvaluator(bundle.Policies),
+                store,
+                new FakeClock(TestEvents.Now));
+            using ManagementCommandWorker worker = new(
+                new ManagementCommandInbox(),
+                ledger,
+                new RecurringJobRegistry(new FakeClock(TestEvents.Now)),
+                processor,
+                new CollectorIdentity(settings.CollectorId, settings.Version, "local-http", settings.ConfigurationHash()),
+                settings,
+                new FakeClock(TestEvents.Now),
+                new NoopLifetime(),
+                NullLogger<ManagementCommandWorker>.Instance,
+                enrolment: workerEnrolment);
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                worker.ExecuteOneAsync(command, workerCts.Token));
+            Assert.Empty(ledger.PendingResults());
+        }
+
+        // 3. ManagementHeartbeatJob, ManagedPrivacyProfileJob and ManagedEndpointControlSyncJob propagate caller cancellation.
+        {
+            SqliteEventStore store = new(settings.QueuePath, settings.MaximumQueueBytes);
+            await store.InitializeAsync(Cancellation);
+            using CancellationTokenSource hbCts = new();
+            ManagementHeartbeatJob heartbeat = new(
+                new SingleFactory(new RespondingHandler(_ =>
+                {
+                    hbCts.Cancel();
+                    throw new HttpRequestException("shutdown abort");
+                })),
+                new StaticCredential(),
+                store,
+                new BackgroundJobCatalog(new RecurringJobRegistry(new FakeClock(TestEvents.Now))),
+                settings,
+                bundle,
+                NullLogger<ManagementHeartbeatJob>.Instance,
+                clock: new FakeClock(TestEvents.Now));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heartbeat.RunAsync(hbCts.Token));
+
+            using CancellationTokenSource ppCts = new();
+            ManagedPrivacyProfileJob privacyJob = new(
+                new SingleFactory(new RespondingHandler(_ =>
+                {
+                    ppCts.Cancel();
+                    throw new HttpRequestException("shutdown abort");
+                })),
+                new StaticCredential(),
+                settings,
+                bundle,
+                ManagedPrivacyProfileState.Local,
+                new NoopLifetime(),
+                NullLogger<ManagedPrivacyProfileJob>.Instance,
+                clock: new FakeClock(TestEvents.Now));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => privacyJob.RunAsync(ppCts.Token));
+
+            using CancellationTokenSource epCts = new();
+            ManagedEndpointControlSyncJob endpointJob = new(
+                new SingleFactory(new RespondingHandler(_ =>
+                {
+                    epCts.Cancel();
+                    throw new HttpRequestException("shutdown abort");
+                })),
+                new StaticCredential(),
+                settings,
+                new ProducerAuthorizationHolder(new ProducerAuthorization(null, singleTrustDomain: true)),
+                new CollectorIntakeGate(),
+                new FakeClock(TestEvents.Now),
+                NullLogger<ManagedEndpointControlSyncJob>.Instance);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => endpointJob.RunAsync(epCts.Token));
+        }
+    }
+
     private static async Task AssertHangingTokenTimeoutAsync(Func<HttpClient, TokenCredential, TimeProvider, Task> invoke)
     {
         ManualTimeProvider clock = new(TestEvents.Now);

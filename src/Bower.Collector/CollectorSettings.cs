@@ -1267,6 +1267,11 @@ public sealed record CollectorSettings
     internal static string? ReadBoundedFileStrictUtf8(string path, int maximumBytes, bool clearBuffer = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (path.Any(char.IsControl) || HasUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("File path must not contain control characters or unpaired surrogates.", nameof(path));
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
         int rawLimit = maximumBytes <= int.MaxValue - 3 ? maximumBytes + 3 : int.MaxValue;
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -1342,7 +1347,7 @@ public sealed record CollectorSettings
         {
             throw new InvalidOperationException($"{settingName} must name an existing readable file.");
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             throw new InvalidOperationException($"{settingName} must name a readable file.");
         }

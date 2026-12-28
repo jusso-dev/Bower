@@ -103,7 +103,7 @@ public static class ManagementHttp
         {
             throw new InvalidOperationException("BOWER_MANAGEMENT_PROXY_PASSWORD_FILE must be valid UTF-8.");
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             throw new InvalidOperationException("BOWER_MANAGEMENT_PROXY_PASSWORD_FILE must name a readable file.");
         }

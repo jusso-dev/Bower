@@ -273,7 +273,7 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
                         MaximumWireEnvelopeBytes,
                         readTimeout.Token);
                 }
-                catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)
+                catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception) when (!context.RequestAborted.IsCancellationRequested)
                 {
                     int statusCode = exception.StatusCode == StatusCodes.Status413PayloadTooLarge
                         ? StatusCodes.Status413PayloadTooLarge
@@ -322,6 +322,11 @@ public sealed partial class WefListener : IHostedService, IAsyncDisposable
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !context.RequestAborted.IsCancellationRequested)
         {
+            if (context.RequestAborted.IsCancellationRequested)
+            {
+                return;
+            }
+
             LogRequestFailure(logger, exception.GetType().Name);
             if (!context.Response.HasStarted)
             {

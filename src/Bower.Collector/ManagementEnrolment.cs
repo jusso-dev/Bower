@@ -175,9 +175,16 @@ public sealed class ManagementCredentialStore(string directory)
         }
         finally
         {
-            if (File.Exists(temporary))
+            try
             {
-                File.Delete(temporary);
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup: never mask an error from writing or moving the credential file.
             }
         }
     }
@@ -438,6 +445,7 @@ public sealed partial class ManagementEnrolment(
                 catch (Exception exception) when (exception is HttpRequestException or IOException
                     || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     return (ManagementCommandResults.Failed, RotationFailed);
                 }
             }
@@ -466,6 +474,7 @@ public sealed partial class ManagementEnrolment(
                 catch (Exception exception) when (exception is InvalidDataException or HttpRequestException or IOException
                     || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     return (ManagementCommandResults.Failed, RotationFailed);
                 }
 
@@ -506,6 +515,7 @@ public sealed partial class ManagementEnrolment(
         catch (Exception exception) when (exception is HttpRequestException or IOException
             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Best-effort drain on error responses; preserve HTTP status handling.
         }
     }

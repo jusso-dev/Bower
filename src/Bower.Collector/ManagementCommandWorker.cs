@@ -266,6 +266,7 @@ public sealed partial class ManagementCommandWorker(
         catch (Exception exception) when (exception is not OperationCanceledException
             || !cancellationToken.IsCancellationRequested)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             LogExecutionFailed(logger, command.Command, exception.GetType().Name);
             try
             {

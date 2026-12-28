@@ -91,6 +91,7 @@ public sealed partial class ManagedPrivacyProfileJob(
             catch (Exception exception) when (exception is HttpRequestException
                 || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // Collection and delivery continue with the current privacy profile.
                 LogUnreachable(logger, exception.GetType().Name);
                 throw;
@@ -122,6 +123,7 @@ public sealed partial class ManagedPrivacyProfileJob(
                         catch (Exception exception) when (exception is HttpRequestException or IOException
                             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             LogUnreachable(logger, exception.GetType().Name);
                             throw;
                         }
@@ -264,6 +266,7 @@ public sealed partial class ManagedPrivacyProfileJob(
         catch (Exception exception) when (exception is HttpRequestException or IOException
             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Best-effort drain on non-200 responses; preserve HTTP status handling.
         }
     }
