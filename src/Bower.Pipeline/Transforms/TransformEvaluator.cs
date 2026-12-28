@@ -315,7 +315,7 @@ internal sealed class TransformEvaluator(
         }
 
         // The remaining functions take a string subject first; null in gives null out.
-        string?[] extra = [.. values.Skip(1).Select(value => call.Name == "split" && value.Kind == TransformKind.Int ? null : RequireString(value))];
+        string?[] extra = [.. values.Skip(1).Select((value, index) => call.Name == "split" && index == 1 && value.Kind == TransformKind.Int ? null : RequireString(value))];
         if (first.Kind == TransformKind.Null)
         {
             return TransformValue.Null;

@@ -288,6 +288,31 @@ public sealed class AirGappedBundleTests
         Assert.Contains("binding verification failed", tampered.Error, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task OfflineImport_RejectsInvalidReportMetadataNegativeCountsAndControlChars()
+    {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        ManagementStore store = new(Path.Combine(directory.Path, "mgmt.db"));
+        await store.InitializeAsync(cancellation);
+
+        OfflineSiteReportDocument valid = new(
+            OfflineSiteReportDocument.CurrentKind, "b1", "airgap-site-01", "airgap-host", "scif-south",
+            "1.0.1", "sha256:pol1", "default", 1, AirGappedBundleManifest.GenesisBundleHash,
+            "sha256:bundle1", 10, "sha256:head10", 5, 1, 0, Now.ToString("O"));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.ImportOfflineSiteReportAsync(valid with { QueueDepth = -1 }, "actor-1", "Operator", Now, cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.ImportOfflineSiteReportAsync(valid with { DeadLettered = -1 }, "actor-1", "Operator", Now, cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.ImportOfflineSiteReportAsync(valid with { LedgerSequence = -1 }, "actor-1", "Operator", Now, cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.ImportOfflineSiteReportAsync(valid with { Environment = "bad\nenv" }, "actor-1", "Operator", Now, cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.ImportOfflineSiteReportAsync(valid with { BundleHash = "   " }, "actor-1", "Operator", Now, cancellation));
+    }
+
     private static AirGappedBundleManifest BuildManifest(
         string bundleId,
         string collectorId,

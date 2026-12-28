@@ -26,9 +26,25 @@ public sealed partial class ManagementStore
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(report);
-        if (string.IsNullOrWhiteSpace(report.CollectorId) || report.BundleSequence < 1)
+        if (string.IsNullOrWhiteSpace(report.CollectorId)
+            || report.BundleSequence < 1
+            || report.LedgerSequence < 0
+            || report.EventCount < 0
+            || report.QueueDepth < 0
+            || report.DeadLettered < 0
+            || !IsSafeOfflineField(report.BundleId, required: true)
+            || !IsSafeOfflineField(report.CollectorId, required: true, maxLength: 128)
+            || !IsSafeOfflineField(report.MachineName, required: true)
+            || !IsSafeOfflineField(report.Environment, required: true, maxLength: 128)
+            || !IsSafeOfflineField(report.Version, required: true, maxLength: 64)
+            || !IsSafeOfflineField(report.PolicyHash, required: true)
+            || !IsSafeOfflineField(report.PrivacyProfileHash, required: true)
+            || !IsSafeOfflineField(report.PreviousBundleHash, required: true)
+            || !IsSafeOfflineField(report.BundleHash, required: true)
+            || !IsSafeOfflineField(report.LedgerHeadHash, required: true)
+            || !IsSafeOfflineField(report.ExportedAt, required: true, maxLength: 64))
         {
-            throw new ArgumentException("Offline report must include a collector id and positive bundle sequence.");
+            throw new ArgumentException("Offline report contains invalid metadata, negative counts or unsupported characters.");
         }
 
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
@@ -52,7 +68,7 @@ public sealed partial class ManagementStore
                         $"Collector '{report.CollectorId}' is registered as an online collector and cannot be updated by offline import.");
                 }
 
-                if (existingStatus is "Suspended" or "Revoked")
+                if (existingStatus is "Suspended" or "Revoked" or "Rejected")
                 {
                     throw new OfflineBundleChainException(
                         $"Offline collector '{report.CollectorId}' is {existingStatus} and cannot be reactivated by bundle import.");
@@ -155,5 +171,43 @@ public sealed partial class ManagementStore
             cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return (await GetAsync(report.CollectorId, cancellationToken))!;
+    }
+
+    private static bool IsSafeOfflineField(string? value, bool required, int maxLength = 256)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return !required;
+        }
+
+        if (value.Length > maxLength)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsControl(current))
+            {
+                return false;
+            }
+
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return false;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

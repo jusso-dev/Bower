@@ -313,4 +313,35 @@ public sealed class TransformConformanceTests
             program.Execute("""{"event":"a","event":"b"}""", DateTimeOffset.UnixEpoch));
         Assert.Equal(TransformErrorCodes.InputInvalid, ex.Code);
     }
+
+    [Fact]
+    public void Execute_SplitRejectsIntegerSeparatorWithTypeErrorInsteadOfCrashing()
+    {
+        TransformProgram twoArg = TransformProgram.Compile(new TransformDefinition(
+            [".parts = split(.msg, .sep)"],
+            null,
+            [
+                new CustomLogField("msg", CustomLogValueType.Text, null, null, Sensitive: false),
+                new CustomLogField("sep", CustomLogValueType.Text, null, null, Sensitive: false),
+                new CustomLogField("parts", CustomLogValueType.Text, null, null, Sensitive: false)
+            ]));
+
+        TransformException nonNullSubject = Assert.Throws<TransformException>(() =>
+            twoArg.Execute("""{"msg":"a,b,c","sep":42}""", DateTimeOffset.UnixEpoch));
+        Assert.Equal(TransformErrorCodes.TypeError, nonNullSubject.Code);
+
+        TransformException nullSubject = Assert.Throws<TransformException>(() =>
+            twoArg.Execute("""{"msg":null,"sep":42}""", DateTimeOffset.UnixEpoch));
+        Assert.Equal(TransformErrorCodes.TypeError, nullSubject.Code);
+
+        TransformProgram threeArg = TransformProgram.Compile(new TransformDefinition(
+            [".parts = split(.msg, \",\", 2)"],
+            null,
+            [
+                new CustomLogField("msg", CustomLogValueType.Text, null, null, Sensitive: false),
+                new CustomLogField("parts", CustomLogValueType.Text, null, null, Sensitive: false)
+            ]));
+        TransformOutput ok = threeArg.Execute("""{"msg":"a,b,c"}""", DateTimeOffset.UnixEpoch);
+        Assert.Contains("""["a","b,c"]""", ok.RecordJson, StringComparison.Ordinal);
+    }
 }
