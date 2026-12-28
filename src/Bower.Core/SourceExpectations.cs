@@ -76,6 +76,11 @@ public static class SourceExpectationsLoader
             json = json[1..];
         }
 
+        if (HttpGuardHelpers.ContainsUnpairedSurrogate(json))
+        {
+            throw new InvalidDataException("Source expectations must not contain unpaired UTF-16 surrogates.");
+        }
+
         if (System.Text.Encoding.UTF8.GetByteCount(json) > MaximumBytes)
         {
             throw new InvalidDataException("Source expectations exceed 256 KiB.");
@@ -121,10 +126,10 @@ public static class SourceExpectationsLoader
                 || string.IsNullOrWhiteSpace(source.Environment)
                 || source.Application.Length > 128
                 || source.Environment.Length > 128
-                || source.Application.Any(char.IsControl)
-                || source.Environment.Any(char.IsControl))
+                || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(source.Application)
+                || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(source.Environment))
             {
-                throw new InvalidDataException("Each expected source needs an application and an environment (1-128 characters) without control characters.");
+                throw new InvalidDataException("Each expected source needs an application and an environment (1-128 characters) without control characters or unpaired surrogates.");
             }
 
             if (source.MaximumSilenceMinutes is < 1 or > MaximumSilenceMinutesLimit)

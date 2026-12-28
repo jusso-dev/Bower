@@ -179,7 +179,7 @@ public static partial class PackArchive
                     File.Delete(tempOutput);
                 }
             }
-            catch (IOException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 // Best-effort cleanup of incomplete temporary archive.
             }

@@ -177,6 +177,7 @@ public static class HttpGuardHelpers
             or InvalidDataException
             or UnauthorizedAccessException
             or ArgumentException
+            or NotSupportedException
             or CryptographicException)
         {
             DisposeCollection(roots);
@@ -199,6 +200,61 @@ public static class HttpGuardHelpers
         return roots;
     }
 
+    /// <summary>Returns true when <paramref name="value"/> contains an unpaired UTF-16 surrogate.</summary>
+    public static bool ContainsUnpairedSurrogate(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        for (int index = 0; index < value.Length; index++)
+        {
+            char character = value[index];
+            if (char.IsHighSurrogate(character))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Returns true when <paramref name="value"/> contains a control character or an unpaired UTF-16 surrogate.</summary>
+    public static bool ContainsControlOrUnpairedSurrogate(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        for (int index = 0; index < value.Length; index++)
+        {
+            char character = value[index];
+            if (char.IsControl(character))
+            {
+                return true;
+            }
+
+            if (char.IsHighSurrogate(character))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Synchronously reads at most <paramref name="maximumBytes"/> from a local file without
     /// relying on a TOCTOU pre-check; returns null when the file exceeds the limit.
@@ -209,6 +265,11 @@ public static class HttpGuardHelpers
     private static byte[]? ReadBoundedFileBytesCore(string path, int maximumBytes, bool clearIntermediate)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (ContainsControlOrUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("File path must not contain control characters or unpaired surrogates.", nameof(path));
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         byte[] buffer = new byte[(int)Math.Min((long)maximumBytes + 1, 8192)];

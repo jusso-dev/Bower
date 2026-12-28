@@ -63,9 +63,19 @@ public sealed class ProducerAuthorization
             return authorization;
         }
 
+        if (json[0] == '\uFEFF')
+        {
+            json = json[1..];
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return authorization;
+            }
+        }
+
         try
         {
-            if (System.Text.Encoding.UTF8.GetByteCount(json) > MaximumScopesBytes)
+            if (HttpGuardHelpers.ContainsUnpairedSurrogate(json)
+                || System.Text.Encoding.UTF8.GetByteCount(json) > MaximumScopesBytes)
             {
                 throw new FormatException();
             }
@@ -101,8 +111,8 @@ public sealed class ProducerAuthorization
         foreach (JsonElement item in document.RootElement.EnumerateArray())
         {
             CheckObject(item, ["producer", "application", "source"]);
-            string producer = RequiredString(item, "producer");
-            if (producer.Length > 64 || producer.Any(character => char.IsWhiteSpace(character) || char.IsControl(character)))
+            string producer = RequiredString(item, "producer", configuration: true);
+            if (producer.Length > 64 || producer.Any(char.IsWhiteSpace))
             {
                 throw new FormatException();
             }
@@ -164,9 +174,9 @@ public sealed class ProducerAuthorization
         }
 
         return new Identity(
-            RequiredString(application, "name"), RequiredString(application, "environment"),
-            OptionalString(application, "tenantId"), OptionalString(application, "instance"),
-            OptionalString(source, "hostname"), OptionalString(source, "ipAddress"),
+            RequiredString(application, "name", configuration), RequiredString(application, "environment", configuration),
+            OptionalString(application, "tenantId", configuration), OptionalString(application, "instance", configuration),
+            OptionalString(source, "hostname", configuration), OptionalString(source, "ipAddress", configuration),
             parsedPort);
     }
 
@@ -207,13 +217,21 @@ public sealed class ProducerAuthorization
         }
     }
 
-    private static string RequiredString(JsonElement value, string name) =>
-        OptionalString(value, name) is { } text && !string.IsNullOrWhiteSpace(text)
+    private static string RequiredString(JsonElement value, string name, bool configuration) =>
+        OptionalString(value, name, configuration) is { } text && !string.IsNullOrWhiteSpace(text)
             ? text : throw new FormatException();
 
-    private static string? OptionalString(JsonElement value, string name) =>
-        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement field)
+    private static string? OptionalString(JsonElement value, string name, bool configuration)
+    {
+        string? text = value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement field)
             ? field.GetString() : null;
+        if (configuration && text is not null && HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(text))
+        {
+            throw new FormatException();
+        }
+
+        return text;
+    }
 }
 
 /// <summary>

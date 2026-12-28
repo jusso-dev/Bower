@@ -269,6 +269,11 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
             }
             catch (Exception exception) when (IsTransientStorageFailure(exception))
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 input.State = "backpressure";
                 Interlocked.Increment(ref input.Counters.Backpressure);
                 failures = 0;
@@ -276,6 +281,11 @@ public sealed class MicrosoftCloudSource : IAsyncDisposable
             }
             catch (Exception exception)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 // Keep the cursor, back off and retry. The state carries the code; nothing else
                 // is reported, so a body, URL or token can never reach status or logs.
                 if (exception is not MicrosoftCloudException)

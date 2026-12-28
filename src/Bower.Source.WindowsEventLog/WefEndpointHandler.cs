@@ -141,6 +141,7 @@ public sealed class WefSubscriptionEndpointHandler
             }
             catch (Exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Bookmark store is temporarily unavailable; retry later.");
             }
         }
@@ -220,6 +221,7 @@ public sealed class WefSubscriptionEndpointHandler
             }
             catch (Exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Bookmark store is temporarily unavailable; retry later.");
             }
 
@@ -243,6 +245,7 @@ public sealed class WefSubscriptionEndpointHandler
             }
             catch (Exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Event submission failed; retry later.");
             }
 
@@ -272,6 +275,7 @@ public sealed class WefSubscriptionEndpointHandler
                     catch (Exception)
                     {
                         atomic?.EndRecord(handled: false);
+                        cancellationToken.ThrowIfCancellationRequested();
                         return Fault(503, envelope.MessageId, WefEndpointFailures.SubmitFailed, "Event submission failed; retry later.");
                     }
 

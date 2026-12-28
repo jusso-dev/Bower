@@ -312,6 +312,11 @@ public sealed class FileTailSource : IAsyncDisposable
             }
             catch (Exception exception) when (IsTransientStorageFailure(exception))
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 input.State = "backpressure";
                 Interlocked.Increment(ref input.Counters.Backpressure);
                 failures = 0;
@@ -319,6 +324,11 @@ public sealed class FileTailSource : IAsyncDisposable
             }
             catch (Exception exception)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 // Path refused, read, storage or sink failure: keep the cursor, back off and
                 // retry. The state carries the code; nothing else is reported.
                 if (exception is not FileTailException)
@@ -434,6 +444,12 @@ public sealed class FileTailSource : IAsyncDisposable
                     }
                     catch (Exception exception)
                     {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            next = batch.RewindTo(line);
+                            break;
+                        }
+
                         Interlocked.Increment(ref input.Counters.SubmitFailures);
                         failure = exception;
                         next = batch.RewindTo(line);
@@ -574,6 +590,14 @@ public sealed class FileTailSource : IAsyncDisposable
                 }
                 catch (Exception exception)
                 {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        committed = merged.OriginCursor;
+                        multiline.Clear();
+                        stoppedEarly = true;
+                        return false;
+                    }
+
                     Interlocked.Increment(ref input.Counters.SubmitFailures);
                     failure = exception;
                     committed = merged.OriginCursor;

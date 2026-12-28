@@ -330,6 +330,51 @@ public sealed class CoreAndAbstractionsHardeningTests
         Assert.Equal(0, session.RateLimited);
     }
 
+    [Fact]
+    public void HttpGuardHelpers_ProducerAuthorization_AndSourceExpectations_EnforcePathBomAndSurrogateRules()
+    {
+        const string loneHigh = "\uD800";
+        const string loneLow = "\uDC00";
+
+        // Valid surrogate pair passes; lone surrogates and control chars fail.
+        Assert.False(HttpGuardHelpers.ContainsUnpairedSurrogate("ok-\U0001F512"));
+        Assert.False(HttpGuardHelpers.ContainsControlOrUnpairedSurrogate("ok-\U0001F512"));
+        Assert.True(HttpGuardHelpers.ContainsUnpairedSurrogate($"bad{loneHigh}"));
+        Assert.True(HttpGuardHelpers.ContainsUnpairedSurrogate($"bad{loneLow}"));
+        Assert.True(HttpGuardHelpers.ContainsControlOrUnpairedSurrogate("bad\u0007path"));
+
+        // ReadBoundedFileBytes rejects control chars and unpaired surrogates in paths.
+        Assert.Throws<ArgumentException>(() => HttpGuardHelpers.ReadBoundedFileBytes($"bad{loneHigh}.pem", 1024));
+        Assert.Throws<ArgumentException>(() => HttpGuardHelpers.ReadBoundedFileBytes("bad\0.pem", 1024));
+
+        // ReadCaBundle fails closed with InvalidOperationException naming the setting on bad paths.
+        InvalidOperationException caError = Assert.Throws<InvalidOperationException>(
+            () => HttpGuardHelpers.ReadCaBundle($"bad{loneHigh}.pem", "BOWER_TEST_CA"));
+        Assert.Contains("BOWER_TEST_CA", caError.Message, StringComparison.Ordinal);
+
+        // ProducerAuthorization.FromJson accepts UTF-8 BOM and treats BOM + whitespace as default deny.
+        ProducerAuthorization bomBlank = ProducerAuthorization.FromJson("\uFEFF   ");
+        Assert.Equal(0, bomBlank.ScopeCount);
+
+        const string validScopes = """[{"producer":"edge-1","application":{"name":"billing","environment":"prod"}}]""";
+        ProducerAuthorization bomValid = ProducerAuthorization.FromJson("\uFEFF" + validScopes);
+        Assert.Equal(1, bomValid.ScopeCount);
+
+        // ProducerAuthorization.FromJson rejects JSON-escaped lone surrogates and control characters.
+        Assert.Throws<FormatException>(() => ProducerAuthorization.FromJson(
+            """[{"producer":"edge-\uD800","application":{"name":"billing","environment":"prod"}}]"""));
+        Assert.Throws<FormatException>(() => ProducerAuthorization.FromJson(
+            """[{"producer":"edge-1","application":{"name":"bill\uD800ing","environment":"prod"}}]"""));
+        Assert.Throws<FormatException>(() => ProducerAuthorization.FromJson(
+            """[{"producer":"edge-1","application":{"name":"billing","environment":"prod"},"source":{"hostname":"host\u0007"}}]"""));
+
+        // SourceExpectationsLoader.Parse rejects raw and JSON-escaped unpaired surrogates.
+        Assert.Throws<InvalidDataException>(() => SourceExpectationsLoader.Parse(
+            $"{{\"apiVersion\":\"bower.security/v1\",\"kind\":\"SourceExpectations\",\"sources\":[{{\"application\":\"app{loneHigh}\",\"environment\":\"prod\",\"maximumSilenceMinutes\":5}}]}}"));
+        Assert.Throws<InvalidDataException>(() => SourceExpectationsLoader.Parse(
+            """{"apiVersion":"bower.security/v1","kind":"SourceExpectations","sources":[{"application":"app\uD800","environment":"prod","maximumSilenceMinutes":5}]}"""));
+    }
+
     private sealed class NonCallerCancellingRedactor : IEventRedactor
     {
         public bool Called { get; private set; }

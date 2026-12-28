@@ -334,6 +334,11 @@ public sealed class WindowsEventLogSource : IAsyncDisposable
             }
             catch (Exception exception) when (IsTransientStorageFailure(exception))
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 // A different failure may have replaced the visible state since the
                 // conflict. A busy read cannot reconcile it: restore the persistent
                 // unhealthy state until the pending reposition is actually resolved.
@@ -345,6 +350,11 @@ public sealed class WindowsEventLogSource : IAsyncDisposable
             }
             catch (Exception exception)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 // Channel missing, access denied, storage or sink failure: keep the bookmark,
                 // back off and retry. The state carries the code; nothing else is reported.
                 if (exception is not WindowsEventChannelException)
@@ -666,6 +676,7 @@ public sealed class WindowsEventLogSource : IAsyncDisposable
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref counters.SubmitFailures);
             throw new WindowsEventChannelException(WindowsEventChannelFailures.SubmitFailed, exception);
         }

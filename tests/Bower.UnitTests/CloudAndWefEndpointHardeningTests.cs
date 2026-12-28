@@ -768,6 +768,172 @@ public sealed class CloudAndWefEndpointHardeningTests
             Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(dupBookmarkChildrenSoap)).Code);
     }
 
+    [Fact]
+    public async Task WefWindowsEventLogAndFileTail_PropagateCancellationOnTransportOrStorageErrorDuringShutdown()
+    {
+        WindowsEventLogSourceConfiguration wefConfig = new(
+            "bower.security/v1",
+            "WindowsEventLogSource",
+            [
+                new WindowsEventSubscriptionOptions(
+                    "security-logon",
+                    "Security",
+                    [4625],
+                    "windows-security-logon",
+                    0,
+                    ["Microsoft-Windows-Security-Auditing"])
+            ]);
+        FakeClock clock = new(TestEvents.Now);
+
+        // 1. WefSubscriptionEndpointHandler propagates cancellation instead of returning 503 when cursor read or submit throws IOException after cancel.
+        using CancellationTokenSource enumCancel = new();
+        WefSubscriptionEndpointHandler failingEnumCursorHandler = new(
+            wefConfig,
+            new RecordingSink(),
+            new CancelCtsThenThrowCursorStore(enumCancel),
+            clock);
+        const string enumSoap = """
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing">
+              <s:Header>
+                <a:Action>http://schemas.xmlsoap.org/ws/2004/09/enumeration/Enumerate</a:Action>
+                <a:MessageID>uuid:enum-cancel</a:MessageID>
+              </s:Header>
+              <s:Body />
+            </s:Envelope>
+            """;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => failingEnumCursorHandler.HandleAsync(Encoding.UTF8.GetBytes(enumSoap), "dc01.corp.local", enumCancel.Token));
+
+        string eventsSoap = BuildWefEventsSoap(
+            "bower-security-logon",
+            "dc01.corp.local",
+            "uuid:evt-cancel",
+            null,
+            [EventXml(4625, 42)]);
+        using CancellationTokenSource eventCursorCancel = new();
+        WefSubscriptionEndpointHandler failingEventCursorHandler = new(
+            wefConfig,
+            new RecordingSink(),
+            new CancelCtsThenThrowCursorStore(eventCursorCancel),
+            clock);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => failingEventCursorHandler.HandleAsync(Encoding.UTF8.GetBytes(eventsSoap), "dc01.corp.local", eventCursorCancel.Token));
+
+        using CancellationTokenSource eventSubmitCancel = new();
+        WefSubscriptionEndpointHandler failingSubmitHandler = new(
+            wefConfig,
+            new CancelCtsThenThrowWindowsSink(eventSubmitCancel),
+            new FakeCursorStore(),
+            clock);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => failingSubmitHandler.HandleAsync(Encoding.UTF8.GetBytes(eventsSoap), "dc01.corp.local", eventSubmitCancel.Token));
+
+        // 2. WindowsEventLogSource propagates cancellation on IOException from sink during shutdown without incrementing SubmitFailures.
+        WindowsEventLogSourceConfiguration winPollConfig = new(
+            "bower.security/v1",
+            "WindowsEventLogSource",
+            [
+                new WindowsEventSubscriptionOptions(
+                    "security-logon",
+                    "Security",
+                    [4625],
+                    "windows-security-logon",
+                    0,
+                    ["Microsoft-Windows-Security-Auditing"],
+                    ReadExisting: true)
+            ]);
+        using CancellationTokenSource explicitWinCancel = new();
+        await using WindowsEventLogSource winSourceCancelled = new(
+            winPollConfig,
+            new CancelCtsThenThrowWindowsSink(explicitWinCancel),
+            new FakeCursorStore(),
+            new SingleEventChannelFactory(43, EventXml(4625, 43)),
+            clock);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => winSourceCancelled.PollOnceAsync("security-logon", explicitWinCancel.Token));
+        WindowsEventSubscriptionStatus winStatus = Assert.Single(winSourceCancelled.Snapshot());
+        Assert.Equal(0, winStatus.SubmitFailures);
+
+        // 3. FileTailSource rewinds cleanly without incrementing SubmitFailures when sink throws IOException during shutdown.
+        using TemporaryDirectory tempDir = new();
+        string logPath = Path.Combine(tempDir.Path, "auth.log");
+        await File.WriteAllTextAsync(logPath, "first line\nsecond line\n", TestContext.Current.CancellationToken);
+        FileTailSourceConfiguration fileConfig = new(
+            "bower.security/v1",
+            "FileTailSource",
+            [tempDir.Path],
+            [new FileTailInputOptions("auth", logPath, new FileTailRoute("linux-authlog-ssh", 0), StartAt: "beginning")]);
+        using CancellationTokenSource fileCancel = new();
+        await using FileTailSource fileSource = new(
+            fileConfig,
+            new CancelCtsThenThrowFileSink(fileCancel),
+            new FakeCursorStore(),
+            clock);
+        await fileSource.PollOnceAsync("auth", fileCancel.Token);
+        FileTailInputStatus fileStatus = Assert.Single(fileSource.Snapshot());
+        Assert.Equal(0, fileStatus.SubmitFailures);
+    }
+
+    private sealed class CancelCtsThenThrowCursorStore(CancellationTokenSource cts) : ISourceCursorStore
+    {
+        public Task<SourceCursorSnapshot?> ReadAsync(string sourceId, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new IOException("Simulated SQLite error during shutdown.");
+        }
+
+        public Task<bool> TryAdvanceAsync(string sourceId, long expectedVersion, string value, DateTimeOffset updatedAt, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new IOException("Simulated SQLite error during shutdown.");
+        }
+    }
+
+    private sealed class CancelCtsThenThrowWindowsSink(CancellationTokenSource cts) : IWindowsEventSink
+    {
+        public ValueTask<WindowsEventSubmitOutcome> SubmitAsync(WindowsEventSubscriptionOptions subscription, string record, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new IOException("Simulated sink IO error during shutdown.");
+        }
+    }
+
+    private sealed class SingleEventChannelFactory(long recordId, string xml) : IWindowsEventChannelFactory
+    {
+        public IWindowsEventChannel Open(string channel) => new SingleEventChannel(recordId, xml);
+
+        private sealed class SingleEventChannel(long recordId, string xml) : IWindowsEventChannel
+        {
+            private bool yielded;
+
+            public WindowsChannelRange GetRange() => new(1, 100);
+
+            public IReadOnlyList<WindowsRawEvent> Read(WindowsEventQuery query, int maximum, bool includeMessage, CancellationToken cancellationToken)
+            {
+                if (yielded)
+                {
+                    return [];
+                }
+
+                yielded = true;
+                return [new WindowsRawEvent(recordId, xml, null)];
+            }
+
+            public void Dispose()
+            {
+            }
+        }
+    }
+
+    private sealed class CancelCtsThenThrowFileSink(CancellationTokenSource cts) : IFileTailSink
+    {
+        public ValueTask<FileTailSubmitOutcome> SubmitAsync(FileTailInputOptions input, string record, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new IOException("Simulated sink IO error during shutdown.");
+        }
+    }
+
     private sealed class FixedTokenProvider(string token) : IMicrosoftCloudTokenProvider
     {
         public ValueTask<string> GetTokenAsync(
