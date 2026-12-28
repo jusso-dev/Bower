@@ -81,6 +81,7 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
         int bytes = 0;
         foreach (QueuedEvent item in events)
         {
+            ArgumentNullException.ThrowIfNull(item, nameof(events));
             if (string.IsNullOrEmpty(item.Payload))
             {
                 failures.Add(new DeliveryFailure(item.EventId, "payload-invalid-json", false, null));
@@ -402,6 +403,9 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
             return response is { SchemaVersion: RelayProtocol.SchemaVersion, Results: not null, Ledger: not null }
                 && RelayProtocol.IsValidIdentifier(response.RelayId)
                 && response.Ledger.Sequence >= 0
+                && !string.IsNullOrWhiteSpace(response.Ledger.Hash)
+                && response.Ledger.Hash.Length <= 256
+                && !HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(response.Ledger.Hash)
                 && response.Results.All(result => result is { EventId: not null, Status: not null })
                     ? response
                     : null;

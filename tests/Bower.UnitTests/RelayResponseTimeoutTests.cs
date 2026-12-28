@@ -292,6 +292,39 @@ public sealed class RelayResponseTimeoutTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelledClient.IsReachableAsync(clientCancel.Token));
     }
 
+    [Fact]
+    public async Task RelayOutput_RejectsNullEventEntriesAndInvalidLedgerHashResponses()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using (HttpClient unused = new(new LambdaHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))))
+        { BaseAddress = new Uri("https://relay.example.test") })
+        {
+            RelayOutput output = new(unused, "edge-01");
+            await Assert.ThrowsAsync<ArgumentNullException>(() => output.DeliverAsync([null!], ct));
+        }
+
+        foreach (string badLedger in new[]
+        {
+            """{"schemaVersion":1,"relayId":"relay-01","ledger":{"sequence":1,"hash":""},"results":[{"eventId":"e1","status":"accepted"}]}""",
+            """{"schemaVersion":1,"relayId":"relay-01","ledger":{"sequence":1,"hash":"bad\nhash"},"results":[{"eventId":"e1","status":"accepted"}]}"""
+        })
+        {
+            using HttpClient client = new(new LambdaHandler((_, _) => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(badLedger)
+                })))
+            { BaseAddress = new Uri("https://relay.example.test") };
+            RelayOutput output = new(client, "edge-01");
+            DeliveryResult result = await output.DeliverAsync([new QueuedEvent("e1", "f1", "{}", DateTimeOffset.UtcNow)], ct);
+
+            Assert.Empty(result.AcknowledgedEventIds);
+            DeliveryFailure failure = Assert.Single(result.Failures);
+            Assert.Equal("destination-relay-response-invalid", failure.Code);
+            Assert.True(failure.IsRetryable);
+        }
+    }
+
     private sealed class LambdaHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

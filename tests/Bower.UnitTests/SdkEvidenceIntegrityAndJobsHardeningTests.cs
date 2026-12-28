@@ -211,8 +211,15 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
 
         DetachedSignature hugeSig = new(DetachedSignature.EcdsaP256Sha256, keyId, new string('A', 200));
         DetachedSignature shortSig = new(DetachedSignature.EcdsaP256Sha256, keyId, Convert.ToBase64String(new byte[32]));
+        DetachedSignature upperKeyIdSig = new(DetachedSignature.EcdsaP256Sha256, keyId.ToUpperInvariant(), DetachedSigner.Sign(content, privatePem).Value);
         Assert.False(DetachedSigner.Verify(content, hugeSig, [publicPem]));
         Assert.False(DetachedSigner.Verify(content, shortSig, [publicPem]));
+        Assert.False(DetachedSigner.Verify(content, upperKeyIdSig, [publicPem]));
+
+        string hugePemString = new('A', (64 * 1024) + 1);
+        Assert.Throws<ArgumentException>(() => DetachedSigner.Sign(content, hugePemString));
+        Assert.Throws<ArgumentException>(() => DetachedSigner.KeyIdFromPublicKeyPem(hugePemString));
+        Assert.Throws<ArgumentNullException>(() => Sha256Hex.Of((string)null!));
     }
 
     [Fact]

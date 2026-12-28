@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using Bower.Abstractions;
 
 namespace Bower.Output.Http;
 
@@ -263,28 +264,8 @@ public sealed record HttpOutputOptions
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    private static bool HasUnpairedSurrogate(string value)
-    {
-        for (int index = 0; index < value.Length; index++)
-        {
-            char current = value[index];
-            if (char.IsHighSurrogate(current))
-            {
-                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
-                {
-                    return true;
-                }
-
-                index++;
-            }
-            else if (char.IsLowSurrogate(current))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static bool HasUnpairedSurrogate(string value) =>
+        HttpGuardHelpers.ContainsUnpairedSurrogate(value);
 
     private static void RequireMetadata(string value, string name)
     {

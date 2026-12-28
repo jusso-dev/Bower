@@ -1062,6 +1062,13 @@ public sealed class HttpOutputTests
         Assert.Equal("destination-http-429", failure.Code);
         Assert.True(failure.IsRetryable);
         Assert.Equal(Now.AddSeconds(45), failure.RetryAfter);
+
+        Assert.Throws<ArgumentNullException>(() => HttpOutput.Join(null!));
+        Assert.Throws<ArgumentNullException>(() => output.AcknowledgementFor(null!));
+        Assert.Null(output.Encode(new QueuedEvent("e-null-payload", "f1", null!, Now), out string? nullPayloadPoison));
+        Assert.Equal("payload-invalid-json", nullPayloadPoison);
+        Assert.Null(output.Encode(new QueuedEvent("e-null-fp", null!, """{"eventId":"e-null-fp"}""", Now), out string? nullFpPoison));
+        Assert.Equal("payload-invalid-json", nullFpPoison);
     }
 
     private sealed class StalledStatusHandler(System.Net.HttpStatusCode status, int retryAfterSeconds) : HttpMessageHandler

@@ -114,9 +114,12 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
     /// accepted request of the delivery reported. Metadata only, kept with every event the
     /// delivery acknowledged.
     /// </summary>
-    public string AcknowledgementFor(IEnumerable<int> nearCapacityCodes) =>
-        Acknowledgement + string.Concat(nearCapacityCodes.Distinct().Order().Select((code, index) =>
+    public string AcknowledgementFor(IEnumerable<int> nearCapacityCodes)
+    {
+        ArgumentNullException.ThrowIfNull(nearCapacityCodes);
+        return Acknowledgement + string.Concat(nearCapacityCodes.Distinct().Order().Select((code, index) =>
             string.Create(CultureInfo.InvariantCulture, $"{(index == 0 ? ":near-capacity" : string.Empty)}:hec-{code}")));
+    }
 
     public void Dispose()
     {
@@ -274,6 +277,7 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
     /// </summary>
     public static byte[] Join(IEnumerable<byte[]> records)
     {
+        ArgumentNullException.ThrowIfNull(records);
         using MemoryStream body = new();
         foreach (byte[] record in records)
         {
@@ -291,6 +295,13 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
     public byte[]? Encode(QueuedEvent item, out string? poison)
     {
         ArgumentNullException.ThrowIfNull(item);
+        if (string.IsNullOrEmpty(item.Payload)
+            || (options.Format == HttpOutputFormat.SplunkHec && item.Fingerprint is null))
+        {
+            poison = "payload-invalid-json";
+            return null;
+        }
+
         byte[] originalUtf8;
         try
         {

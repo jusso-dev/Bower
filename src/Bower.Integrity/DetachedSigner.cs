@@ -23,6 +23,11 @@ public static class DetachedSigner
     public static DetachedSignature Sign(ReadOnlySpan<byte> content, string privateKeyPem)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(privateKeyPem);
+        if (privateKeyPem.Length > MaximumPemFileBytes)
+        {
+            throw new ArgumentException($"Private key PEM exceeds {MaximumPemFileBytes} characters.", nameof(privateKeyPem));
+        }
+
         using ECDsa key = ECDsa.Create();
         key.ImportFromPem(privateKeyPem);
         RequireP256(key);
@@ -43,7 +48,9 @@ public static class DetachedSigner
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(signature.KeyId) || signature.KeyId.Length != KeyIdLength)
+        if (string.IsNullOrWhiteSpace(signature.KeyId)
+            || signature.KeyId.Length != KeyIdLength
+            || !signature.KeyId.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
         {
             return false;
         }
@@ -119,6 +126,11 @@ public static class DetachedSigner
     public static string KeyIdFromPublicKeyPem(string publicKeyPem)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(publicKeyPem);
+        if (publicKeyPem.Length > MaximumPemFileBytes)
+        {
+            throw new ArgumentException($"Public key PEM exceeds {MaximumPemFileBytes} characters.", nameof(publicKeyPem));
+        }
+
         using ECDsa key = ECDsa.Create();
         key.ImportFromPem(publicKeyPem);
         RequireP256(key);
@@ -288,5 +300,9 @@ public static class Sha256Hex
     public static string Of(ReadOnlySpan<byte> content) =>
         Convert.ToHexStringLower(SHA256.HashData(content));
 
-    public static string Of(string content) => Of(Encoding.UTF8.GetBytes(content));
+    public static string Of(string content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return Of(Encoding.UTF8.GetBytes(content));
+    }
 }
