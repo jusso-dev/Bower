@@ -43,13 +43,12 @@ function groupByProfile(versions: PrivacyProfileVersionSummary[]) {
 
 export function PrivacyProfilesPage() {
   const api = useApi();
-  const [refresh, setRefresh] = useState(0);
-  const versions = useResource<PrivacyProfileVersionSummary[]>("/api/privacy-profiles", refresh);
+  const [detailRefresh, setDetailRefresh] = useState(0);
+  const versions = useResource<PrivacyProfileVersionSummary[]>("/api/privacy-profiles");
   const assignments = useResource<PrivacyProfileAssignment[]>(
-    "/api/privacy-profiles/assignments",
-    refresh
+    "/api/privacy-profiles/assignments"
   );
-  const collectors = useResource<Collector[]>("/api/collectors", refresh);
+  const collectors = useResource<Collector[]>("/api/collectors");
   const access = useAccess();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("version");
@@ -82,6 +81,7 @@ export function PrivacyProfilesPage() {
     refreshInFlight.current = true;
     setRefreshing(true);
     try {
+      setDetailRefresh((value) => value + 1);
       await Promise.all([versions.revalidate(), collectors.revalidate(), assignments.revalidate()]);
     } finally {
       refreshInFlight.current = false;
@@ -133,7 +133,8 @@ export function PrivacyProfilesPage() {
 
   function changed(text: string) {
     setMessage({ tone: "positive", text });
-    setRefresh((value) => value + 1);
+    setDetailRefresh((value) => value + 1);
+    void Promise.all([versions.revalidate(), collectors.revalidate(), assignments.revalidate()]);
   }
 
   return (
@@ -261,7 +262,7 @@ export function PrivacyProfilesPage() {
           id={selectedId}
           access={access.data}
           collectors={collectors.data}
-          refresh={refresh}
+          refresh={detailRefresh}
           onChanged={changed}
         />
       )}

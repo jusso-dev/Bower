@@ -25,10 +25,9 @@ const POLL_MILLISECONDS = 15000;
 export function SourcesPage() {
   const [params, setParams] = useSearchParams();
   const requestId = params.get("request");
-  const [refresh, setRefresh] = useState(0);
   const [refreshingRequests, setRefreshingRequests] = useState(false);
   const types = useResource<SourceTypeDefinition[]>("/api/sources/types");
-  const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests", refresh);
+  const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests");
   const access = useAccess();
   const canOperate = access.canOperate;
   const refreshInFlight = useRef(false);
@@ -42,7 +41,7 @@ export function SourcesPage() {
   }, []);
 
   async function refreshRequests() {
-    if (refreshInFlight.current) {
+    if (refreshInFlight.current || requests.loading) {
       return;
     }
     refreshInFlight.current = true;
@@ -82,7 +81,7 @@ export function SourcesPage() {
               canOperate={canOperate}
               accessLoaded={access.data !== null}
               onSubmitted={(id) => {
-                setRefresh((value) => value + 1);
+                void requests.revalidate();
                 setParams({ request: id });
               }}
             />

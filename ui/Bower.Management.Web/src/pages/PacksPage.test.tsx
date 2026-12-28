@@ -458,4 +458,83 @@ describe("PacksPage", () => {
     resolvePost(new Response(JSON.stringify({ error: "Temporarily busy" }), { status: 503 }));
     await waitFor(() => expect(reasonBox.disabled).toBe(false));
   });
+
+  it("revalidates gallery and install requests in place after submitting without flashing a reload spinner", async () => {
+    const createdRequest: PackInstallRequestRecord = {
+      id: "0123456789abcdef0123456789abcdef",
+      packId: "linux-ssh-gateway",
+      packVersion: "1.0.0",
+      packName: "Linux SSH Gateway",
+      packHash: "abcdef0123456789abcdef0123456789",
+      signedByKeyId: "key-prod-1",
+      targetEnvironment: "production",
+      targetCollectorId: null,
+      status: "pending-review",
+      diff: {
+        packId: "linux-ssh-gateway",
+        packVersion: "1.0.0",
+        packHash: "abcdef0123456789abcdef0123456789",
+        eventTypesAdded: ["auth.ssh.failed"],
+        policyChanges: [],
+        affectedCollectors: []
+      },
+      requestedByObjectId: "op-1",
+      requestedByName: "Alex Operator",
+      requestedAt: "2026-12-28T01:00:00Z",
+      reason: "Change BWR-505",
+      reviewerName: null,
+      reviewedAt: null,
+      reviewReason: null
+    };
+
+    let packsCalls = 0;
+    let resolveSecondPacks!: (response: Response) => void;
+    fetchMock.mockImplementation((input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/packs")) {
+        packsCalls += 1;
+        if (packsCalls === 1) {
+          return Promise.resolve(new Response(JSON.stringify(galleryFixture), { status: 200 }));
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSecondPacks = resolve;
+        });
+      }
+      if (url.endsWith("/api/packs/install-requests") && init?.method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify(createdRequest), { status: 201 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider
+            data={{
+              objectId: "op-1",
+              displayName: "Alex Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: false
+            }}
+            loading={false}
+            error={null}
+            reload={() => {}}
+          >
+            <PacksPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Install to group" }));
+    fireEvent.change(screen.getByLabelText("Reason for change"), { target: { value: "Change BWR-505" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+
+    await waitFor(() => expect(packsCalls).toBe(2));
+    expect(screen.getByText("Linux SSH Gateway")).toBeTruthy();
+    expect(screen.queryByText("Loading…")).toBeNull();
+
+    resolveSecondPacks(new Response(JSON.stringify(galleryFixture), { status: 200 }));
+    await waitFor(() => expect(screen.getByText(/Pack install submitted for approval:/)).toBeTruthy());
+  });
 });

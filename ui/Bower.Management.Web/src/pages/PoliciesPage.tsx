@@ -114,7 +114,7 @@ export function PoliciesPage() {
   }
 
   async function refreshTemplates() {
-    if (refreshInFlight.current) {
+    if (refreshInFlight.current || templates.loading) {
       return;
     }
     refreshInFlight.current = true;

@@ -38,13 +38,23 @@ export function PrivacyProfileVersionPanel({
   refresh: number;
   onChanged: (message: string) => void;
 }) {
-  const detail = useResource<PrivacyProfileVersionDetail>(versionPath(id), refresh);
-  // Kept outside ResourceState so per-collector results survive the post-assignment reload.
+  const detail = useResource<PrivacyProfileVersionDetail>(versionPath(id));
+  const { revalidate } = detail;
+  const lastRefresh = useRef(refresh);
+  // Kept outside ResourceState so per-collector results survive the post-assignment refresh.
   const [assignResults, setAssignResults] = useState<AssignResult[]>([]);
 
   useEffect(() => {
     setAssignResults([]);
   }, [id]);
+
+  useEffect(() => {
+    if (refresh === lastRefresh.current) {
+      return;
+    }
+    lastRefresh.current = refresh;
+    void revalidate();
+  }, [refresh, revalidate]);
   return (
     <section className="sheet section-gap" aria-labelledby={versionDetailHeadingId}>
       <div className="section-heading">

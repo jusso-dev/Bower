@@ -819,6 +819,45 @@ describe("Privacy profiles page", () => {
     resolveClear(json(collectors[0]));
     await Promise.resolve();
   });
+
+  it("revalidates version panel and lists in place on Refresh without flashing a reload spinner", async () => {
+    let detailCalls = 0;
+    let resolveDetailRefresh!: (response: Response) => void;
+    stubApi({
+      roles: ["Bower.Viewer"],
+      handler: (path, init) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET" && path === `/api/privacy-profiles/versions/${approvedSummary.id}`) {
+          detailCalls += 1;
+          if (detailCalls >= 2) {
+            return new Promise<Response>((resolve) => {
+              resolveDetailRefresh = resolve;
+            }) as unknown as Response;
+          }
+        }
+        return undefined;
+      }
+    });
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={[`/privacy-profiles?version=${approvedSummary.id}`]}>
+          <PrivacyProfilesPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByRole("heading", { name: "contoso-hr@1.0.0" })).toBeTruthy();
+    expect(detailCalls).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(detailCalls).toBe(2));
+    expect(screen.getByRole("heading", { name: "contoso-hr@1.0.0" })).toBeTruthy();
+    expect(screen.queryByText("Loading…")).toBeNull();
+
+    resolveDetailRefresh(json(details[approvedSummary.id]));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" }).hasAttribute("disabled")).toBe(false));
+  });
 });
 
 function renderApp(path: string) {

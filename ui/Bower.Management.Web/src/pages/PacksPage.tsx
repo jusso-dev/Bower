@@ -14,9 +14,8 @@ import type {
 
 export function PacksPage() {
   const api = useApi();
-  const [refresh, setRefresh] = useState(0);
-  const gallery = useResource<PackGalleryResponse>("/api/packs", refresh);
-  const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests", refresh);
+  const gallery = useResource<PackGalleryResponse>("/api/packs");
+  const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests");
   const access = useAccess();
   const canOperate = access.canOperate;
   const [installingKey, setInstallingKey] = useState<string | null>(null);
@@ -95,7 +94,7 @@ export function PacksPage() {
       }
       setSubmitted(created);
       setInstallingKey(null);
-      setRefresh((value) => value + 1);
+      await Promise.all([gallery.revalidate(), requests.revalidate()]);
     } catch (submitError) {
       if (!mounted.current) {
         return;

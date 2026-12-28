@@ -101,7 +101,7 @@ export function EndpointControlsPage() {
   }
 
   async function refreshAll() {
-    if (refreshInFlight.current) {
+    if (refreshInFlight.current || scopes.loading || configs.loading) {
       return;
     }
     refreshInFlight.current = true;
