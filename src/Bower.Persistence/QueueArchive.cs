@@ -204,8 +204,9 @@ public sealed class QueueArchive
                 anchor,
                 cancellationToken);
         }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException)
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return ArchiveVerification.Broken(0, manifests.Count, null, "segment-corrupt");
         }
     }
@@ -268,8 +269,9 @@ public sealed class QueueArchive
                 ? new ArchiveCoverage(true, first, through, null)
                 : ArchiveCoverage.Refused("lineage-mismatch", first, through);
         }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException)
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             verifiedPrefix = null;
             return ArchiveCoverage.Refused("segment-unreadable", first);
         }
@@ -342,8 +344,9 @@ public sealed class QueueArchive
         {
             return "manifest-invalid";
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return "segment-unreadable";
         }
 

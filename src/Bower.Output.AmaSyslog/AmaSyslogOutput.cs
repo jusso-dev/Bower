@@ -312,9 +312,15 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
 
             if (error == SocketError.WouldBlock)
             {
+                TimeSpan remaining = Remaining(started);
+                if (remaining <= TimeSpan.Zero)
+                {
+                    return SendOutcome.Busy;
+                }
+
                 // Linux reports a full receiver queue or send buffer as EAGAIN. Wait for room
                 // without holding a thread, up to the busy wait or until delivery is cancelled.
-                using CancellationTokenSource timer = new(Remaining(started), clock);
+                using CancellationTokenSource timer = new(remaining, clock);
                 using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
                 try
                 {
@@ -329,6 +335,12 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
                 }
                 catch (SocketException exception)
                 {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        Reset();
+                        return SendOutcome.Cancelled;
+                    }
+
                     error = exception.SocketErrorCode;
                 }
             }

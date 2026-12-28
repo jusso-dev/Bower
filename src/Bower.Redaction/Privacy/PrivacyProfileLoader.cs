@@ -419,6 +419,11 @@ public static class PrivacyProfileLoader
     public static byte[] ReadKeyFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (path.Any(char.IsControl) || KeyedFieldHasher.HasUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("HMAC key file path must not contain control characters or unpaired surrogates.", nameof(path));
+        }
+
         byte[] raw = ReadBoundedKeyFile(path);
         int textOffset = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF ? 3 : 0;
         string text = Encoding.UTF8.GetString(raw, textOffset, raw.Length - textOffset).Trim();

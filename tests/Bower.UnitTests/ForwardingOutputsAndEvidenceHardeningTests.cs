@@ -7,12 +7,17 @@ using Bower.Core;
 using Bower.Evidence;
 using Bower.Forwarding;
 using Bower.Integrity;
+using Bower.Jobs;
 using Bower.Output.AmaSpool;
 using Bower.Output.AmaSyslog;
 using Bower.Output.AzureLogsIngestion;
 using Bower.Output.Http;
 using Bower.Output.S3;
 using Bower.Packs;
+using Bower.Persistence;
+using Bower.Redaction.Privacy;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Bower.UnitTests;
 
@@ -282,6 +287,196 @@ public sealed class ForwardingOutputsAndEvidenceHardeningTests
             cancellationToken);
         (string privatePem, _, _) = DetachedSigner.GenerateKeyPair();
         Assert.Throws<InvalidDataException>(() => PackArchive.Build(badPackDir, privatePem, Path.Combine(temp.Path, "out")));
+    }
+
+    [Fact]
+    public async Task OutputsRelayJobsArchiveAndRedaction_PropagateCallerCancellationAndRejectInvalidKeyPaths()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        // 1. PrivacyProfileLoader.ReadKeyFile rejects control characters and unpaired surrogates.
+        foreach (string badPath in new[] { "hmac\r\n.key", "hmac\0.key", "hmac\uD800.key" })
+        {
+            Assert.Throws<ArgumentException>(() => PrivacyProfileLoader.ReadKeyFile(badPath));
+        }
+
+        // 2. HttpOutput preserves batch 1 acknowledgements with destination-http-cancelled when batch 2 aborts on caller cancellation,
+        //    and propagates OperationCanceledException on batch 1 error-body IOException during caller cancellation.
+        {
+            using CancellationTokenSource cts = new();
+            int sendCount = 0;
+            using HttpOutput output = new(
+                new HttpOutputOptions
+                {
+                    Endpoint = new Uri("https://splunk.example.test:8088/services/collector/event"),
+                    HecHost = "collector-01",
+                    MaximumBatchEvents = 1
+                },
+                "synthetic-hec-token",
+                new CallbackHandler(_ =>
+                {
+                    if (Interlocked.Increment(ref sendCount) == 1)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent("""{"text":"Success","code":0}""", Encoding.UTF8, "application/json")
+                        };
+                    }
+
+                    cts.Cancel();
+                    throw new HttpRequestException("socket reset on shutdown");
+                }));
+
+            DeliveryResult result = await output.DeliverAsync(
+                [
+                    new QueuedEvent("evt-http-1", "sha256:1", """{"eventId":"evt-http-1","timeGenerated":"2026-11-05T01:02:03Z"}""", TestEvents.Now),
+                    new QueuedEvent("evt-http-2", "sha256:2", """{"eventId":"evt-http-2","timeGenerated":"2026-11-05T01:02:04Z"}""", TestEvents.Now)
+                ],
+                cts.Token);
+
+            Assert.Equal(["evt-http-1"], result.AcknowledgedEventIds);
+            DeliveryFailure failure = Assert.Single(result.Failures);
+            Assert.Equal("evt-http-2", failure.EventId);
+            Assert.Equal("destination-http-cancelled", failure.Code);
+        }
+
+        {
+            using CancellationTokenSource cts = new();
+            using HttpOutput output = new(
+                new HttpOutputOptions
+                {
+                    Format = HttpOutputFormat.Ndjson,
+                    Endpoint = new Uri("https://ndjson.example.test/events"),
+                    HecHost = "collector-01",
+                    MaximumBatchEvents = 1
+                },
+                "synthetic-ndjson-token",
+                new CallbackHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StreamContent(new CancelAndThrowIoStream(cts))
+                }));
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => output.DeliverAsync(
+                [new QueuedEvent("evt-ndjson-1", "sha256:1", """{"eventId":"evt-ndjson-1"}""", TestEvents.Now)],
+                cts.Token));
+        }
+
+        // 3. RelayOutput propagates caller cancellation when non-200 error body drain throws IOException.
+        {
+            using CancellationTokenSource cts = new();
+            using HttpClient relayClient = new(new CallbackHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            {
+                Content = new StreamContent(new CancelAndThrowIoStream(cts))
+            }))
+            {
+                BaseAddress = new Uri("https://relay.example.test/")
+            };
+            using RelayOutput relayOutput = new(relayClient, "edge-01");
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => relayOutput.DeliverAsync(
+                [new QueuedEvent("evt-relay-1", "sha256:1", """{"eventId":"evt-relay-1"}""", TestEvents.Now)],
+                cts.Token));
+        }
+
+        // 4. RecurringJobScheduler treats transport errors during host shutdown as cancellation without logging warnings or retrying.
+        {
+            FakeClock clock = new(TestEvents.Now);
+            RecurringJobRegistry registry = new(clock);
+            int attempts = 0;
+            TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            registry.AddOrUpdate<IServiceProvider>(
+                "shutdown-cancel-job",
+                async (_, token) =>
+                {
+                    Interlocked.Increment(ref attempts);
+                    started.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw new HttpRequestException("aborted on host shutdown");
+                    }
+                },
+                "* * * * *",
+                retryAttempts: 3);
+            registry.Trigger("shutdown-cancel-job");
+
+            CapturingLogger<RecurringJobScheduler> logger = new();
+            using ServiceProvider provider = new ServiceCollection().BuildServiceProvider();
+            using RecurringJobScheduler scheduler = new(
+                registry,
+                new BackgroundJobOptions("test-host", 1) { PollingInterval = TimeSpan.FromMilliseconds(20) },
+                provider.GetRequiredService<IServiceScopeFactory>(),
+                logger,
+                clock);
+
+            await scheduler.StartAsync(cancellationToken);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            await scheduler.StopAsync(cancellationToken);
+            Assert.Equal(1, attempts);
+            Assert.Empty(logger.Warnings);
+        }
+
+        // 5. QueueArchive verification methods propagate caller cancellation instead of reporting corrupt/unreadable segments.
+        {
+            using SqliteTemporaryDirectory temp = new();
+            FakeClock clock = new(TestEvents.Now);
+            SqliteEventStore store = new(Path.Combine(temp.Path, "queue.db"), 32L * 1024 * 1024, clock);
+            await store.InitializeAsync(cancellationToken);
+            await store.EnqueueAsync(
+                new QueuedEvent("arch-1", "sha256:arch-1", """{"eventId":"arch-1"}""", TestEvents.Now),
+                cancellationToken);
+            QueueArchive archive = new(Path.Combine(temp.Path, "archive"), "collector-01", clock);
+            await archive.ArchiveAsync(store, cancellationToken);
+            ArchiveCoverage coverage = await archive.VerifyCoverageAsync(store, cancellationToken);
+            Assert.True(coverage.Verified);
+
+            using CancellationTokenSource cancelled = new();
+            cancelled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => archive.VerifyAsync(cancellationToken: cancelled.Token));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => archive.VerifyCoverageAsync(store, cancelled.Token));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => archive.VerifySegmentsForPurgeAsync([1L], cancelled.Token));
+        }
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<string> Warnings { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception));
+            }
+        }
+    }
+
+    private sealed class CallbackHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
+    private sealed class CancelAndThrowIoStream(CancellationTokenSource cts) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cts.Cancel();
+            throw new IOException("socket reset on shutdown");
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class HangingRequestHandler : HttpMessageHandler

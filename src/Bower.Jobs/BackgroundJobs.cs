@@ -375,6 +375,7 @@ internal sealed partial class RecurringJobScheduler : BackgroundService
                 catch (Exception exception) when (exception is not OperationCanceledException
                     || !stoppingToken.IsCancellationRequested)
                 {
+                    stoppingToken.ThrowIfCancellationRequested();
                     // Exception type only: job exceptions can carry paths or remote detail.
                     LogJobFailed(logger, job.Id, attempt + 1, exception.GetType().Name);
                     if (attempt >= retryAttempts)

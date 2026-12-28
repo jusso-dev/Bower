@@ -504,6 +504,7 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
                     catch (Exception exception) when (exception is HttpRequestException or IOException
                         || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         // Preserve HTTP status and Retry-After even if the HEC error body stalls or resets.
                     }
                 }
@@ -521,6 +522,7 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
                 catch (Exception exception) when (exception is HttpRequestException or IOException
                     || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     // Preserve HTTP status and Retry-After even if the error body stalls.
                 }
             }
@@ -531,6 +533,7 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Transport and TLS failures (an untrusted certificate included). Text is never kept.
             return (0, new DeliveryFailure(string.Empty, "destination-http-unavailable", true, null), false, null);
         }

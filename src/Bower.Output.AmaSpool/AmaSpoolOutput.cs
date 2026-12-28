@@ -104,13 +104,22 @@ public sealed class AmaSpoolOutput : IOutputAdapter
             failures.AddRange(events.Where(item => !settled.Contains(item.EventId)).Select(item =>
                 new DeliveryFailure(item.EventId, "destination-ama-cancelled", true, null)));
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException && acknowledged.Count > 0)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            if (acknowledged.Count == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw;
+            }
+
             // Earlier files are already in ReadyDirectory for AMA to collect. Preserve their
             // acknowledgements and retry only the events whose file did not publish.
+            string failureCode = cancellationToken.IsCancellationRequested
+                ? "destination-ama-cancelled"
+                : "destination-ama-io-error";
             HashSet<string> settled = new(acknowledged.Concat(failures.Select(item => item.EventId)), StringComparer.Ordinal);
             failures.AddRange(events.Where(item => !settled.Contains(item.EventId)).Select(item =>
-                new DeliveryFailure(item.EventId, "destination-ama-io-error", true, null)));
+                new DeliveryFailure(item.EventId, failureCode, true, null)));
         }
 
         string? acknowledgement = acknowledged.Count == 0

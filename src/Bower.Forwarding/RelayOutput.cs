@@ -228,6 +228,7 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
                     exception is HttpRequestException or IOException
                         || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     // Preserve the relay's HTTP status code and Retry-After header when an error body stalls.
                 }
             }
