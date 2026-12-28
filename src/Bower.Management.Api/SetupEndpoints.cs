@@ -41,9 +41,9 @@ internal static partial class SetupEndpoints
                     string? workspaceResourceId = Optional(request.WorkspaceResourceId);
                     string? dcrResourceId = Optional(request.DcrResourceId);
                     string table = Optional(request.Table) ?? SentinelSchema.Default.TableName;
-                    if (!Guid.TryParseExact(workspaceId, "D", out _))
+                    if (!Guid.TryParseExact(workspaceId, "D", out Guid parsedWorkspaceId) || parsedWorkspaceId == Guid.Empty)
                     {
-                        errors["workspaceId"] = ["Enter the workspace ID as a GUID, for example 6f1c2b9e-3d4a-4e5f-8a7b-9c0d1e2f3a4b."];
+                        errors["workspaceId"] = ["Enter the workspace ID as a non-empty GUID, for example 6f1c2b9e-3d4a-4e5f-8a7b-9c0d1e2f3a4b."];
                     }
 
                     if (workspaceResourceId is not null && !WorkspaceResourceIdPattern().IsMatch(workspaceResourceId))
@@ -431,9 +431,12 @@ internal static partial class SetupEndpoints
                 run.CompletedAt);
         }
 
+        (string defaultMessage, string defaultFix) = SetupOutcomes.Describe(run.Outcome);
+        string message = run.Message ?? defaultMessage;
+        string fix = run.Fix ?? defaultFix;
         SetupCheck check = run.Mode == EvidenceModes.Simulated
-            ? Warn("proof", run.Message!, run.Fix!)
-            : Fail("proof", run.Message!, run.Fix!);
+            ? Warn("proof", message, fix)
+            : Fail("proof", message, fix);
         return new SetupStep(SetupStepIds.Proof, SetupStepStates.Attention, [check], run.RequestedBy, run.CompletedAt);
     }
 
@@ -484,7 +487,7 @@ internal static partial class SetupEndpoints
                     : Findings("table", $"Table {destination.Table} matches Bower's schema.", DcrDrift.CompareTable(table.ToJsonString(), SentinelSchema.Default)));
             }
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Type only: Azure messages stay server side.
             LogCheckFailed(loggers.CreateLogger("Bower.Management.Setup"), exception.GetType().Name);

@@ -172,12 +172,17 @@ internal static class PolicyFormEndpoints
                         return Results.BadRequest(new ErrorResponse("Policy YAML content is required."));
                     }
 
+                    if (HttpGuardHelpers.ContainsUnpairedSurrogate(request.Content))
+                    {
+                        return Results.BadRequest(new ErrorResponse("Policy YAML content must not contain unpaired UTF-16 surrogates."));
+                    }
+
                     LoadedPolicy baseline;
                     try
                     {
                         baseline = PolicyLoader.LoadYaml(request.Content, "policy.yaml");
                     }
-                    catch (Exception exception) when (exception is InvalidDataException or YamlException)
+                    catch (Exception exception) when (exception is InvalidDataException or YamlException or ArgumentException)
                     {
                         return Results.BadRequest(new ErrorResponse(
                             $"Baseline policy YAML is invalid: {exception.Message}"));
@@ -198,7 +203,7 @@ internal static class PolicyFormEndpoints
                     {
                         candidate = PolicyLoader.LoadYaml(editedYaml, "policy.yaml");
                     }
-                    catch (Exception exception) when (exception is InvalidDataException or YamlException)
+                    catch (Exception exception) when (exception is InvalidDataException or YamlException or ArgumentException)
                     {
                         return Results.Ok(new PolicyFormResult(
                             request.Form ?? ToForm(baseline.Policy),
@@ -375,6 +380,16 @@ internal static class PolicyFormEndpoints
         TelemetryPolicy a = before.Policy;
         TelemetryPolicy b = after.Policy;
 
+        foreach (string added in b.Match.EventCategories.Except(a.Match.EventCategories, StringComparer.Ordinal))
+        {
+            changes.Add(new("event-category-added", $"Now matches event category '{added}'."));
+        }
+
+        foreach (string removed in a.Match.EventCategories.Except(b.Match.EventCategories, StringComparer.Ordinal))
+        {
+            changes.Add(new("event-category-removed", $"No longer matches event category '{removed}'."));
+        }
+
         foreach (string added in b.Match.EventTypes.Except(a.Match.EventTypes, StringComparer.Ordinal))
         {
             changes.Add(new("event-type-added", $"Now accepts event type '{added}'."));
@@ -393,6 +408,16 @@ internal static class PolicyFormEndpoints
         foreach (string removed in a.Requirements.RequiredFields.Except(b.Requirements.RequiredFields, StringComparer.Ordinal))
         {
             changes.Add(new("required-field-removed", $"No longer requires '{removed}'."));
+        }
+
+        foreach (string added in b.Requirements.AtLeastOne.Except(a.Requirements.AtLeastOne, StringComparer.Ordinal))
+        {
+            changes.Add(new("at-least-one-added", $"Added '{added}' to at-least-one field requirements."));
+        }
+
+        foreach (string removed in a.Requirements.AtLeastOne.Except(b.Requirements.AtLeastOne, StringComparer.Ordinal))
+        {
+            changes.Add(new("at-least-one-removed", $"Removed '{removed}' from at-least-one field requirements."));
         }
 
         if (!string.Equals(a.Decision.Action, b.Decision.Action, StringComparison.OrdinalIgnoreCase))

@@ -318,6 +318,20 @@ public sealed class DurableIngestManagementTests
             })
             .Build();
         Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badConfig));
+
+        // Nested case-insensitive duplicate JSON properties in dead-letter items or reasonCounts fail closed.
+        string nestedDupJson = """{"queueName":"bower-events","activeMessages":0,"deadLetterMessages":1,"scheduledMessages":0,"reasonCounts":[{"reason":"a","Reason":"b","count":1}],"items":[]}""";
+        using HttpClient dupHttp = new(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(nestedDupJson, Encoding.UTF8, "application/json")
+        }));
+        using HttpDurableIngestClient dupClient = HttpDurableIngestClient.Create(
+            new Uri("https://func.example.test"),
+            audience: null,
+            credential: null,
+            httpClient: dupHttp);
+        await Assert.ThrowsAsync<DurableIngestUnavailableException>(() =>
+            dupClient.GetDeadLettersAsync(10, TestContext.Current.CancellationToken));
     }
 
     private sealed class CancellingTokenCredential(CancellationTokenSource cts) : TokenCredential

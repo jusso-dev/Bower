@@ -434,41 +434,37 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
     }
 
-    internal static bool HasUnpairedSurrogate(string value)
+    internal static bool HasUnpairedSurrogate(string value) =>
+        HttpGuardHelpers.ContainsUnpairedSurrogate(value);
+
+    private static bool HasCaseInsensitiveDuplicateProperties(JsonElement element)
     {
-        for (int index = 0; index < value.Length; index++)
+        switch (element.ValueKind)
         {
-            char current = value[index];
-            if (char.IsHighSurrogate(current))
-            {
-                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+            case JsonValueKind.Object:
+                HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty property in element.EnumerateObject())
                 {
-                    return true;
+                    if (!seen.Add(property.Name) || HasCaseInsensitiveDuplicateProperties(property.Value))
+                    {
+                        return true;
+                    }
                 }
 
-                index++;
-            }
-            else if (char.IsLowSurrogate(current))
-            {
-                return true;
-            }
+                return false;
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    if (HasCaseInsensitiveDuplicateProperties(item))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
         }
-
-        return false;
-    }
-
-    private static bool HasCaseInsensitiveDuplicateProperties(JsonElement root)
-    {
-        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
-        foreach (JsonProperty property in root.EnumerateObject())
-        {
-            if (!seen.Add(property.Name))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private async Task<HttpResponseMessage> SendAsync(

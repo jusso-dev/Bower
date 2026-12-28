@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Text;
 using System.Text.Encodings.Web;
 using Bower.Management.Api;
 using Bower.PolicyEngine;
@@ -140,6 +141,46 @@ public sealed class PolicyFormApiTests
         PolicyFormResult edited = (await editResp.Content.ReadFromJsonAsync(ManagementJsonContext.Default.PolicyFormResult, ct))!;
         Assert.False(edited.Valid);
         Assert.Contains(edited.Errors, error => error.Contains("duplicate YAML keys", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task PolicyForm_DiffsEventCategoriesAndAtLeastOne_AndRejectsUnpairedSurrogates()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory temp = new();
+        await using WebApplication app = await StartManagementAsync(temp.Path, ct);
+        using HttpClient client = app.GetTestClient();
+
+        using HttpRequestMessage loadReq = Request(HttpMethod.Post, "/api/policies/form", "op-1", "Operator", BowerRoles.Operator);
+        loadReq.Content = JsonContent.Create(new PolicyFormRequest(BaselineYaml, null), ManagementJsonContext.Default.PolicyFormRequest);
+        PolicyFormResult loaded = (await (await client.SendAsync(loadReq, ct))
+            .Content.ReadFromJsonAsync(ManagementJsonContext.Default.PolicyFormResult, ct))!;
+
+        PolicyForm modified = loaded.Form with
+        {
+            Version = "1.1.0",
+            EventCategories = ["authorization"],
+            AtLeastOne = ["actor.userId"]
+        };
+        using HttpRequestMessage editReq = Request(HttpMethod.Post, "/api/policies/form", "op-1", "Operator", BowerRoles.Operator);
+        editReq.Content = JsonContent.Create(new PolicyFormRequest(BaselineYaml, modified), ManagementJsonContext.Default.PolicyFormRequest);
+        PolicyFormResult result = (await (await client.SendAsync(editReq, ct))
+            .Content.ReadFromJsonAsync(ManagementJsonContext.Default.PolicyFormResult, ct))!;
+
+        Assert.True(result.Valid);
+        Assert.False(result.Diff!.SemanticallyIdentical);
+        Assert.Contains(result.Diff.Changes, change => change.Change == "event-category-added" && change.Detail.Contains("authorization", StringComparison.Ordinal));
+        Assert.Contains(result.Diff.Changes, change => change.Change == "event-category-removed" && change.Detail.Contains("authentication", StringComparison.Ordinal));
+        Assert.Contains(result.Diff.Changes, change => change.Change == "at-least-one-added" && change.Detail.Contains("actor.userId", StringComparison.Ordinal));
+        Assert.Contains(result.Diff.Changes, change => change.Change == "at-least-one-removed" && change.Detail.Contains("actor.username", StringComparison.Ordinal));
+
+        using HttpRequestMessage badReq = Request(HttpMethod.Post, "/api/policies/form", "op-1", "Operator", BowerRoles.Operator);
+        badReq.Content = new StringContent(
+            """{"content":"apiVersion: bower.security/v1\n# bad-\uD800","form":null}""",
+            Encoding.UTF8,
+            "application/json");
+        HttpResponseMessage badResp = await client.SendAsync(badReq, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
     }
 
     private static async Task<WebApplication> StartManagementAsync(string root, CancellationToken cancellationToken)

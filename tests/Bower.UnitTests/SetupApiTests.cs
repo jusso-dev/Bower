@@ -92,6 +92,7 @@ public sealed partial class SetupApiTests
 
     [Theory]
     [InlineData("not-a-guid", null, null, null, "workspace ID")]
+    [InlineData("00000000-0000-0000-0000-000000000000", null, null, null, "workspace ID")]
     [InlineData(WorkspaceId, $"/subscriptions/{Subscription}/resourceGroups/../providers/Microsoft.OperationalInsights/workspaces/law", null, null, "workspace resource ID")]
     [InlineData(WorkspaceId, null, $"/subscriptions/{Subscription}/resourceGroups/rg/providers/Microsoft.Insights/dataCollectionRules/bad?x=1", null, "rule resource ID")]
     [InlineData(WorkspaceId, null, null, "Bower Security", "table")]
