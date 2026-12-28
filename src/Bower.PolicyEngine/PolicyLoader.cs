@@ -16,6 +16,10 @@ public static class PolicyLoader
     public static IReadOnlyList<LoadedPolicy> LoadDirectory(string directory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(directory))
+        {
+            throw new ArgumentException("Policy directory path must not contain control characters or unpaired surrogates.", nameof(directory));
+        }
 
         if (!Directory.Exists(directory))
         {
@@ -79,7 +83,7 @@ public static class PolicyLoader
             yaml = yaml[1..];
         }
 
-        if (ContainsUnpairedSurrogate(yaml))
+        if (HttpGuardHelpers.ContainsUnpairedSurrogate(yaml))
         {
             throw new InvalidDataException($"Policy '{Path.GetFileName(sourceName ?? string.Empty)}' contains an unpaired UTF-16 surrogate.");
         }
@@ -132,10 +136,14 @@ public static class PolicyLoader
 
         if (policy.Metadata.Id.Length > 256
             || policy.Metadata.Version.Length > 128
-            || ContainsControlCharacter(policy.Metadata.Id)
-            || ContainsControlCharacter(policy.Metadata.Version))
+            || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(policy.Metadata.Id)
+            || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(policy.Metadata.Version)
+            || (policy.Metadata.Name is not null && HttpGuardHelpers.ContainsUnpairedSurrogate(policy.Metadata.Name))
+            || (policy.Metadata.Owner is not null && HttpGuardHelpers.ContainsUnpairedSurrogate(policy.Metadata.Owner))
+            || (policy.Routing?.Profile is not null && HttpGuardHelpers.ContainsUnpairedSurrogate(policy.Routing.Profile))
+            || (policy.Routing?.Destination is not null && HttpGuardHelpers.ContainsUnpairedSurrogate(policy.Routing.Destination)))
         {
-            throw new InvalidDataException("Policy metadata id and version must not contain control characters or exceed length bounds.");
+            throw new InvalidDataException("Policy metadata and routing fields must not contain control characters, unpaired surrogates, or exceed length bounds.");
         }
 
         // Default deny: a policy must name the exact event types it approves. A
@@ -146,7 +154,7 @@ public static class PolicyLoader
             throw new InvalidDataException("Policy match must list at least one eventType.");
         }
 
-        if (eventTypes.Count > 256 || eventTypes.Any(value => value.Length > 256 || ContainsControlCharacter(value)))
+        if (eventTypes.Count > 256 || eventTypes.Any(value => value.Length > 256 || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(value)))
         {
             throw new InvalidDataException("Policy match eventTypes must contain at most 256 values of at most 256 characters.");
         }
@@ -173,7 +181,7 @@ public static class PolicyLoader
                 "Policy match eventCategories must be a list of non-blank values.");
         }
 
-        if (policy.Match.EventCategories.Count > 256 || policy.Match.EventCategories.Any(value => value.Length > 256 || ContainsControlCharacter(value)))
+        if (policy.Match.EventCategories.Count > 256 || policy.Match.EventCategories.Any(value => value.Length > 256 || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(value)))
         {
             throw new InvalidDataException(
                 "Policy match eventCategories must contain at most 256 values of at most 256 characters.");
@@ -294,7 +302,7 @@ public static class PolicyLoader
     private static void ValidatePredicate(List<string>? values, string name, string[]? allowed = null)
     {
         if (values is not null && (values.Count is 0 or > 256
-            || values.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 256 || ContainsControlCharacter(value)
+            || values.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 256 || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(value)
                 || allowed is not null && !allowed.Contains(value, StringComparer.Ordinal))))
         {
             throw new InvalidDataException($"Policy match {name} must contain 1–256 approved non-blank values.");
@@ -309,48 +317,11 @@ public static class PolicyLoader
                 $"Policy requirements {name} must be a list of non-blank field paths.");
         }
 
-        if (paths.Count > 256 || paths.Any(value => value.Length > 256 || ContainsControlCharacter(value)))
+        if (paths.Count > 256 || paths.Any(value => value.Length > 256 || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(value)))
         {
             throw new InvalidDataException(
                 $"Policy requirements {name} must contain at most 256 paths of at most 256 characters.");
         }
-    }
-
-    private static bool ContainsControlCharacter(string value)
-    {
-        foreach (char character in value)
-        {
-            if (char.IsControl(character))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool ContainsUnpairedSurrogate(string value)
-    {
-        for (int index = 0; index < value.Length; index++)
-        {
-            char current = value[index];
-            if (!char.IsSurrogate(current))
-            {
-                continue;
-            }
-
-            if (char.IsHighSurrogate(current)
-                && index + 1 < value.Length
-                && char.IsLowSurrogate(value[index + 1]))
-            {
-                index++;
-                continue;
-            }
-
-            return true;
-        }
-
-        return false;
     }
 
     /// <summary>Parses a named action. Numeric values are rejected.</summary>

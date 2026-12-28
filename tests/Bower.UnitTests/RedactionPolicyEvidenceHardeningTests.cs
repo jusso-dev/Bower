@@ -249,6 +249,20 @@ public sealed class RedactionPolicyEvidenceHardeningTests
         Assert.Equal(PolicyLoader.LoadYaml(validYaml, "bom.yaml").Hash, fromBom.Hash);
 
         Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(validYaml + "\n# \uD800\n", "surrogate.yaml"));
+        Assert.Throws<ArgumentException>(() => PolicyLoader.LoadDirectory("policies\0dir"));
+        Assert.Throws<ArgumentException>(() => PolicyLoader.LoadDirectory("policies-\uD800-dir"));
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(
+            validYaml.Replace("name: Hardening test policy", "name: \"Hardening \\uD800 policy\"", StringComparison.Ordinal),
+            "escaped-name-surrogate.yaml"));
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(
+            validYaml.Replace("owner: Test", "owner: \"Test \\uD800 owner\"", StringComparison.Ordinal),
+            "escaped-owner-surrogate.yaml"));
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(
+            validYaml.Replace("- authentication_failure", "- \"auth_\\uD800_fail\"", StringComparison.Ordinal),
+            "escaped-eventtype-surrogate.yaml"));
+        Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(
+            validYaml + "\nrouting:\n  profile: \"sentinel-\\uD800\"\n",
+            "escaped-routing-surrogate.yaml"));
         Assert.Throws<ArgumentException>(() => PolicyLoader.ValidateSet([null!]));
         Assert.Throws<ArgumentException>(() => new DeterministicPolicyEvaluator([null!]));
     }

@@ -282,8 +282,15 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
             // Never expose exception text, response bodies or event data.
             lock (stateLock)
             {
-                lastFailureCode = "sender-unexpected-failure";
-                stoppedCode = "sender-faulted";
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    lastFailureCode = "shutdown-timeout";
+                }
+                else
+                {
+                    lastFailureCode = "sender-unexpected-failure";
+                    stoppedCode = "sender-faulted";
+                }
             }
         }
         finally
