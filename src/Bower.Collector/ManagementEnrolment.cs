@@ -281,6 +281,18 @@ public sealed partial class ManagementEnrolment(
         try
         {
             current = Mine(State);
+            if (current is not null
+                && (tokenHash == current.ConsumedTokenSha256 || tokenHash == current.RefusedTokenSha256))
+            {
+                RemoveTokenAfterUse(tokenHash);
+                if (!Usable(current, clock.GetUtcNow()))
+                {
+                    LogNotEnrolled(logger);
+                }
+
+                return;
+            }
+
             string pending = current?.PendingPrivateKeyPem ?? DetachedSigner.GenerateKeyPair().PrivateKeyPem;
             ManagementCredentialState prepared = (current ?? Empty()) with { PendingPrivateKeyPem = pending };
             Save(prepared);
@@ -361,7 +373,7 @@ public sealed partial class ManagementEnrolment(
         DateTimeOffset now = clock.GetUtcNow();
         if (Usable(current, now) && ParseExpiry(current!) - now <= RotateBefore)
         {
-            (string status, string code) = await RotateAsync(cancellationToken);
+            (string status, string code) = await RotateCoreAsync(onlyIfDue: true, cancellationToken);
             if (status != ManagementCommandResults.Succeeded)
             {
                 LogRotationFailed(logger, code);
@@ -373,16 +385,25 @@ public sealed partial class ManagementEnrolment(
     /// Registers a new key under the current credential and switches to it. The new key is
     /// persisted as pending first, so a lost response is retried with the same key.
     /// </summary>
-    public async Task<(string Status, string Code)> RotateAsync(CancellationToken cancellationToken)
+    public Task<(string Status, string Code)> RotateAsync(CancellationToken cancellationToken) =>
+        RotateCoreAsync(onlyIfDue: false, cancellationToken);
+
+    private async Task<(string Status, string Code)> RotateCoreAsync(bool onlyIfDue, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         await gate.WaitAsync(cancellationToken);
         try
         {
             ManagementCredentialState? current = Mine(State);
-            if (!Usable(current, clock.GetUtcNow()))
+            DateTimeOffset now = clock.GetUtcNow();
+            if (!Usable(current, now))
             {
                 return (ManagementCommandResults.Failed, NotEnrolled);
+            }
+
+            if (onlyIfDue && ParseExpiry(current!) - now > RotateBefore)
+            {
+                return (ManagementCommandResults.Succeeded, CredentialRotated);
             }
 
             string pending = current!.PendingPrivateKeyPem ?? DetachedSigner.GenerateKeyPair().PrivateKeyPem;

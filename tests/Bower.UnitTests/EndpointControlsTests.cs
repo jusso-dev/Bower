@@ -254,6 +254,47 @@ public sealed class EndpointControlsTests
         Assert.Equal(1, afterReplay.Queued);
     }
 
+    [Fact]
+    public void ManagedEndpointControlVerifier_FailsClosedOnEscapedLoneSurrogatesInPayloads()
+    {
+        (_, string publicPem, string keyId) = DetachedSigner.GenerateKeyPair();
+        string issuedAt = ManagementCommandVerifier.FormatTimestamp(Now);
+        string expiresAt = ManagementCommandVerifier.FormatTimestamp(Now.AddHours(1));
+
+        string badScopesJson = $$"""
+            {
+              "kind": "{{ManagedEndpointControlVerifier.ProducerScopesKind}}",
+              "collectorId": "edge-01",
+              "environment": "production",
+              "issuedAt": "{{issuedAt}}",
+              "expiresAt": "{{expiresAt}}",
+              "scopesHash": "sha256:0000",
+              "scopes": [{"producer": "p\uD800"}],
+              "signature": {"algorithm": "ECDSA-P256-SHA256", "keyId": "{{keyId}}", "value": "AAAA"}
+            }
+            """;
+        Assert.Null(ManagedEndpointControlVerifier.VerifyProducerScopes(
+            Encoding.UTF8.GetBytes(badScopesJson), "edge-01", [publicPem], Now.AddMinutes(1)));
+
+        string badConfigJson = $$"""
+            {
+              "kind": "{{ManagedEndpointControlVerifier.EndpointConfigKind}}",
+              "collectorId": "edge-01",
+              "environment": "production",
+              "configId": "cfg-1",
+              "configHash": "sha256:0000",
+              "outputMode": "ama-spool",
+              "amaSpoolPath": "/var/spool/bad\uD800",
+              "intakePaused": false,
+              "issuedAt": "{{issuedAt}}",
+              "expiresAt": "{{expiresAt}}",
+              "signature": {"algorithm": "ECDSA-P256-SHA256", "keyId": "{{keyId}}", "value": "AAAA"}
+            }
+            """;
+        Assert.Null(ManagedEndpointControlVerifier.VerifyEndpointConfig(
+            Encoding.UTF8.GetBytes(badConfigJson), "edge-01", [publicPem], Now.AddMinutes(1)));
+    }
+
     private static VerifiedManagementCommand Command(string id, string command) =>
         new(id, command, $"nonce-{id}", Now, Now.AddMinutes(15));
 

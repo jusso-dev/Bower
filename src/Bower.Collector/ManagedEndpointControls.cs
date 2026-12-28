@@ -83,30 +83,40 @@ public static class ManagedEndpointControlVerifier
         if (!TryExtractSignature(sigNode, out DetachedSignature? signature)
             || !ManagementCommandVerifier.TryParseTimestamp(issuedText, out DateTimeOffset issuedAt)
             || !ManagementCommandVerifier.TryParseTimestamp(expiresText, out DateTimeOffset expiresAt)
-            || issuedAt > now + ManagementCommandVerifier.MaximumClockSkew
+            || issuedAt - now > ManagementCommandVerifier.MaximumClockSkew
             || expiresAt <= issuedAt
             || expiresAt <= now)
         {
             return null;
         }
 
-        string actualHash = "sha256:" + Sha256Hex.Of(CanonicalJson.Bytes(scopesNode));
-        if (!string.Equals(actualHash, scopesHash, StringComparison.Ordinal))
+        byte[] signedBytes;
+        try
+        {
+            string actualHash = "sha256:" + Sha256Hex.Of(CanonicalJson.Bytes(scopesNode));
+            if (!string.Equals(actualHash, scopesHash, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            JsonObject signedPayload = new()
+            {
+                ["kind"] = ProducerScopesKind,
+                ["collectorId"] = docCollector,
+                ["environment"] = environment,
+                ["issuedAt"] = issuedText,
+                ["expiresAt"] = expiresText,
+                ["scopesHash"] = scopesHash,
+                ["scopes"] = scopesNode.DeepClone()
+            };
+            signedBytes = CanonicalJson.Bytes(signedPayload);
+        }
+        catch (InvalidDataException)
         {
             return null;
         }
 
-        JsonObject signedPayload = new()
-        {
-            ["kind"] = ProducerScopesKind,
-            ["collectorId"] = docCollector,
-            ["environment"] = environment,
-            ["issuedAt"] = issuedText,
-            ["expiresAt"] = expiresText,
-            ["scopesHash"] = scopesHash,
-            ["scopes"] = scopesNode.DeepClone()
-        };
-        if (!DetachedSigner.Verify(CanonicalJson.Bytes(signedPayload), signature!, trustedPublicKeyPems))
+        if (!DetachedSigner.Verify(signedBytes, signature!, trustedPublicKeyPems))
         {
             return null;
         }
@@ -173,7 +183,7 @@ public static class ManagedEndpointControlVerifier
         if (!TryExtractSignature(sigNode, out DetachedSignature? signature)
             || !ManagementCommandVerifier.TryParseTimestamp(issuedText, out DateTimeOffset issuedAt)
             || !ManagementCommandVerifier.TryParseTimestamp(expiresText, out DateTimeOffset expiresAt)
-            || issuedAt > now + ManagementCommandVerifier.MaximumClockSkew
+            || issuedAt - now > ManagementCommandVerifier.MaximumClockSkew
             || expiresAt <= issuedAt
             || expiresAt <= now)
         {
@@ -184,24 +194,35 @@ public static class ManagedEndpointControlVerifier
         {
             return null;
         }
-        JsonObject signedPayload = new()
+
+        byte[] signedBytes;
+        try
         {
-            ["kind"] = EndpointConfigKind,
-            ["collectorId"] = docCollector,
-            ["environment"] = environment,
-            ["configId"] = configId,
-            ["configHash"] = configHash,
-            ["outputMode"] = outputMode,
-            ["amaSyslogFacility"] = root["amaSyslogFacility"]?.DeepClone(),
-            ["amaSyslogMaxBytes"] = root["amaSyslogMaxBytes"]?.DeepClone(),
-            ["amaSpoolPath"] = root["amaSpoolPath"]?.DeepClone(),
-            ["ingestRatePerMinute"] = root["ingestRatePerMinute"]?.DeepClone(),
-            ["intakePaused"] = intakePaused,
-            ["heartbeatIntervalSeconds"] = root["heartbeatIntervalSeconds"]?.DeepClone(),
-            ["issuedAt"] = issuedText,
-            ["expiresAt"] = expiresText
-        };
-        if (!DetachedSigner.Verify(CanonicalJson.Bytes(signedPayload), signature!, trustedPublicKeyPems))
+            JsonObject signedPayload = new()
+            {
+                ["kind"] = EndpointConfigKind,
+                ["collectorId"] = docCollector,
+                ["environment"] = environment,
+                ["configId"] = configId,
+                ["configHash"] = configHash,
+                ["outputMode"] = outputMode,
+                ["amaSyslogFacility"] = root["amaSyslogFacility"]?.DeepClone(),
+                ["amaSyslogMaxBytes"] = root["amaSyslogMaxBytes"]?.DeepClone(),
+                ["amaSpoolPath"] = root["amaSpoolPath"]?.DeepClone(),
+                ["ingestRatePerMinute"] = root["ingestRatePerMinute"]?.DeepClone(),
+                ["intakePaused"] = intakePaused,
+                ["heartbeatIntervalSeconds"] = root["heartbeatIntervalSeconds"]?.DeepClone(),
+                ["issuedAt"] = issuedText,
+                ["expiresAt"] = expiresText
+            };
+            signedBytes = CanonicalJson.Bytes(signedPayload);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+
+        if (!DetachedSigner.Verify(signedBytes, signature!, trustedPublicKeyPems))
         {
             return null;
         }

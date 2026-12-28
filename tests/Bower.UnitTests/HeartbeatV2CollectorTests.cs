@@ -249,6 +249,40 @@ public sealed class HeartbeatV2CollectorTests
     }
 
     [Fact]
+    public void LedgerAndVerifier_HandleMaxTimestampWithoutOverflowAndAcceptUtf8Bom()
+    {
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(Now);
+        ManagementCommandLedger ledger = new(directory.Path, clock);
+        VerifiedManagementCommand extreme = new(
+            new string('a', 32),
+            ManagementCommandTypes.RunCanary,
+            new string('b', 32),
+            Now,
+            DateTimeOffset.MaxValue);
+
+        Assert.Equal(CommandAdmission.Accepted, ledger.Admit(extreme));
+        ledger.Complete(extreme.CommandId, ManagementCommandResults.Succeeded, ManagementCommandResults.CanaryQueued);
+        // Admitting another command runs Prune(); ExpiresAt = DateTimeOffset.MaxValue must not overflow.
+        Assert.Equal(CommandAdmission.Accepted, ledger.Admit(Verified("2", "c")));
+
+        // Prefixing ledger.json with a UTF-8 BOM still loads cleanly.
+        string ledgerPath = Path.Combine(directory.Path, ManagementCommandLedger.FileName);
+        byte[] raw = File.ReadAllBytes(ledgerPath);
+        File.WriteAllBytes(ledgerPath, [0xEF, 0xBB, 0xBF, .. raw]);
+        ManagementCommandLedger reopened = new(directory.Path, clock);
+        Assert.True(reopened.Available);
+        Assert.Equal(CommandAdmission.Duplicate, reopened.Admit(extreme));
+
+        // Verifying with clock near DateTimeOffset.MaxValue must not overflow now + MaximumClockSkew.
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        JsonObject valid = Command(privatePem);
+        ManagementCommandVerification expired = ManagementCommandVerifier.Verify(
+            JsonSerializer.SerializeToElement(valid), CollectorId, [publicPem], DateTimeOffset.MaxValue);
+        Assert.Equal(ManagementCommandResults.Expired, expired.RejectionCode);
+    }
+
+    [Fact]
     public async Task Heartbeat_ReportsV2MetadataRunsVerifiedCommandsAndReportsResultsNextTime()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;

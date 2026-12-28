@@ -653,6 +653,71 @@ public sealed class EnrolmentTests
         Assert.Equal(CredentialRefusals.InvalidLifetime, CollectorEnrolment.TryReadAssertion(elevenMinutes, Start, out _));
     }
 
+    [Fact]
+    public async Task ConcurrentEnrolmentAndScheduledRotation_RunOnlyOnce()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(Start);
+        await using WebApplication app = await StartAsync(directory, clock, ct);
+        string token = await CreateTokenAsync(app, ct);
+        CollectorSettings settings = EnrolmentSettings(directory, token);
+        Bower.Packs.PolicyBundle bundle = Bower.Packs.PolicyBundle.Load(settings.PolicySources());
+
+        int enrolRequests = 0;
+        int rotateRequests = 0;
+        TaskCompletionSource enrolEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseEnrol = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource rotateEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseRotate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        InterceptingFactory factory = new(app, async (request, send, tokenArg) =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/api/collectors/enrol", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref enrolRequests);
+                enrolEntered.TrySetResult();
+                await releaseEnrol.Task.WaitAsync(TimeSpan.FromSeconds(10), tokenArg);
+            }
+            else if (path.EndsWith("/credentials/rotate", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref rotateRequests);
+                rotateEntered.TrySetResult();
+                await releaseRotate.Task.WaitAsync(TimeSpan.FromSeconds(10), tokenArg);
+            }
+
+            return await send(request, tokenArg);
+        });
+
+        using ManagementEnrolment enrolment = new(
+            factory, settings, bundle, clock, NullLogger<ManagementEnrolment>.Instance);
+
+        Task firstEnrol = enrolment.EnsureEnrolledAsync(ct);
+        await enrolEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Task secondEnrol = enrolment.EnsureEnrolledAsync(ct);
+        releaseEnrol.TrySetResult();
+        await Task.WhenAll(firstEnrol, secondEnrol);
+
+        Assert.Equal(1, Volatile.Read(ref enrolRequests));
+        Assert.True(enrolment.Enrolled);
+        Assert.Null(enrolment.State?.RefusedTokenSha256);
+
+        // Approve the enrolled collector so rotation succeeds, then trigger two concurrent due rotations.
+        using HttpResponseMessage approved = await Client(app, BowerRoles.Approver).PostAsJsonAsync(
+            $"/api/approvals/{CollectorId}/approve", new ApprovalRequest("Expected collector"), ct);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+
+        clock.Advance(CollectorEnrolment.CredentialLifetime - ManagementEnrolment.RotateBefore);
+        Task firstRotate = enrolment.RotateIfDueAsync(ct);
+        await rotateEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Task secondRotate = enrolment.RotateIfDueAsync(ct);
+        releaseRotate.TrySetResult();
+        await Task.WhenAll(firstRotate, secondRotate);
+
+        Assert.Equal(1, Volatile.Read(ref rotateRequests));
+    }
+
     private static Task<WebApplication> StartAsync(TemporaryDirectory directory, FakeClock clock, CancellationToken ct) =>
         ManagementApiTests.StartAsync(directory, clock, ct, "--BOWER_MANAGEMENT_ENROLMENT_RATE_PER_MINUTE=1000");
 
@@ -792,5 +857,26 @@ public sealed class EnrolmentTests
     private sealed class TestServerFactory(WebApplication app) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => app.GetTestClient();
+    }
+
+    private sealed class InterceptingFactory(
+        WebApplication app,
+        Func<HttpRequestMessage, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>, CancellationToken, Task<HttpResponseMessage>> intercept)
+        : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) =>
+            new(new InterceptingHandler(app.GetTestServer().CreateHandler(), intercept))
+            {
+                BaseAddress = new Uri("http://localhost/")
+            };
+
+        private sealed class InterceptingHandler(
+            HttpMessageHandler inner,
+            Func<HttpRequestMessage, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>, CancellationToken, Task<HttpResponseMessage>> intercept)
+            : DelegatingHandler(inner)
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                intercept(request, base.SendAsync, cancellationToken);
+        }
     }
 }

@@ -209,7 +209,7 @@ public static class ManagementCommandVerifier
             return ManagementCommandVerification.Reject(ManagementCommandResults.UnknownCommand, commandId);
         }
 
-        if (issuedAt > now + MaximumClockSkew)
+        if (issuedAt - now > MaximumClockSkew)
         {
             return ManagementCommandVerification.Reject(ManagementCommandResults.NotYetValid, commandId);
         }
@@ -345,7 +345,7 @@ public sealed class ManagementCommandLedger
 
         try
         {
-            byte[]? bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumLedgerBytes);
+            byte[]? bytes = HttpGuardHelpers.ReadBoundedFileBytes(path, MaximumLedgerBytes + 3);
             if (bytes is null)
             {
                 return;
@@ -355,6 +355,10 @@ public sealed class ManagementCommandLedger
                 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
                     ? bytes.AsSpan(3)
                     : bytes;
+            if (payload.Length > MaximumLedgerBytes)
+            {
+                return;
+            }
             CommandLedgerDocument? document = JsonSerializer.Deserialize(
                 payload, CollectorJsonContext.Default.CommandLedgerDocument);
             if (document is not { SchemaVersion: 1, Entries: not null }
@@ -469,8 +473,17 @@ public sealed class ManagementCommandLedger
                 return;
             }
 
-            entries[index] = entries[index] with { Status = status, Code = code, CompletedAt = clock.GetUtcNow() };
-            Save();
+            CommandLedgerEntry previous = entries[index];
+            entries[index] = previous with { Status = status, Code = code, CompletedAt = clock.GetUtcNow() };
+            try
+            {
+                Save();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                entries[index] = previous;
+                throw;
+            }
         }
     }
 
@@ -478,8 +491,17 @@ public sealed class ManagementCommandLedger
     {
         lock (gate)
         {
+            CanaryReport? previous = lastCanary;
             lastCanary = report;
-            Save();
+            try
+            {
+                Save();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                lastCanary = previous;
+                throw;
+            }
         }
     }
 
@@ -504,8 +526,18 @@ public sealed class ManagementCommandLedger
                 return false;
             }
 
+            DateTimeOffset? previous = lastReloadAt;
             lastReloadAt = now;
-            Save();
+            try
+            {
+                Save();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                lastReloadAt = previous;
+                throw;
+            }
+
             return true;
         }
     }
@@ -536,15 +568,14 @@ public sealed class ManagementCommandLedger
         lock (gate)
         {
             HashSet<string> acknowledged = new(commandIds, StringComparer.Ordinal);
-            rejections.RemoveAll(result => result.CommandId is null
-                ? reported.Contains(result)
-                : acknowledged.Contains(result.CommandId));
+            List<CommandLedgerEntry>? previousEntries = null;
             bool changed = false;
             for (int index = 0; index < entries.Count; index++)
             {
                 CommandLedgerEntry entry = entries[index];
                 if (!entry.Acknowledged && entry.Status != Started && acknowledged.Contains(entry.CommandId))
                 {
+                    previousEntries ??= [.. entries];
                     entries[index] = entry with { Acknowledged = true };
                     changed = true;
                 }
@@ -553,8 +584,21 @@ public sealed class ManagementCommandLedger
             if (changed)
             {
                 Prune();
-                Save();
+                try
+                {
+                    Save();
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    entries.Clear();
+                    entries.AddRange(previousEntries!);
+                    throw;
+                }
             }
+
+            rejections.RemoveAll(result => result.CommandId is null
+                ? reported.Contains(result)
+                : acknowledged.Contains(result.CommandId));
         }
     }
 
@@ -582,7 +626,7 @@ public sealed class ManagementCommandLedger
         DateTimeOffset now = clock.GetUtcNow();
         entries.RemoveAll(entry => entry.Status != Started
             && ((entry.Acknowledged && entry.ExpiresAt <= now)
-                || entry.ExpiresAt + UnacknowledgedRetention <= now));
+                || now - entry.ExpiresAt >= UnacknowledgedRetention));
     }
 
     private void Save()
