@@ -247,6 +247,12 @@ internal sealed partial class BufferedBowerClient : IBowerTelemetry, IAsvsTeleme
                         sent = true;
                         break;
                     }
+                    catch (Exception exception) when (exception is System.Text.Json.JsonException or ArgumentException)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        lock (stateLock) lastFailureCode = "event-serialization-failed";
+                        break;
+                    }
                     catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
                     {
                         cancellationToken.ThrowIfCancellationRequested();

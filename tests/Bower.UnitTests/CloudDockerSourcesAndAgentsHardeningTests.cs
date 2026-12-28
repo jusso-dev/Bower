@@ -395,6 +395,29 @@ public sealed class CloudDockerSourcesAndAgentsHardeningTests
         };
         Assert.Equal(1, CloudHealth.Check(badCloudHealth, TimeProvider.System));
 
+        // 2b. CloudHealth fails closed when no sources are configured, and SQS ParseQueue rejects mismatched account IDs.
+        CloudAgentSettings emptyCloudHealth = new()
+        {
+            AgentId = "cloud-empty",
+            CollectorUrl = new Uri("https://collector.example.test/"),
+            HeartbeatDirectory = Path.GetTempPath()
+        };
+        Assert.Equal(1, CloudHealth.Check(emptyCloudHealth, TimeProvider.System));
+
+        Assert.Throws<InvalidOperationException>(() => CloudAgentSettings.FromEnvironment(name => name switch
+        {
+            "BOWER_AWS_SQS_QUEUE_URL" => "https://sqs.ap-southeast-2.amazonaws.com/123456789012/bower-events",
+            "BOWER_AWS_ACCOUNT_ID" => "999999999999",
+            _ => null
+        }));
+        CloudAgentSettings matchingAccount = CloudAgentSettings.FromEnvironment(name => name switch
+        {
+            "BOWER_AWS_SQS_QUEUE_URL" => "https://sqs.ap-southeast-2.amazonaws.com/123456789012/bower-events",
+            "BOWER_AWS_ACCOUNT_ID" => "123456789012",
+            _ => null
+        });
+        Assert.Equal("123456789012", matchingAccount.Aws!.AccountId);
+
         // 3. DockerLogEventMapper rejects shorthand and octal IPv4 literals while accepting canonical IPv4 and IPv6.
         DockerContainer container = new(
             new string('b', 64),

@@ -324,6 +324,15 @@ public sealed partial record CloudAgentSettings
                 $"BOWER_AWS_REGION ({region}) does not match the queue URL region ({urlRegion}).");
         }
 
+        if (accountId is not null
+            && urlAccount is { Length: 12 }
+            && urlAccount.All(char.IsAsciiDigit)
+            && !string.Equals(accountId, urlAccount, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"BOWER_AWS_ACCOUNT_ID ({accountId}) does not match the queue URL account id ({urlAccount}).");
+        }
+
         string resolvedRegion = urlRegion ?? region
             ?? throw new InvalidOperationException("Set BOWER_AWS_REGION; it cannot be read from the queue URL.");
         string resolvedAccount = accountId ?? urlAccount

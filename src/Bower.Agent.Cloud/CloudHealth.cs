@@ -13,6 +13,7 @@ public static class CloudHealth
 
     public static int Check(CloudAgentSettings settings, TimeProvider? clock = null)
     {
+        ArgumentNullException.ThrowIfNull(settings);
         clock ??= TimeProvider.System;
         List<string> sources = [];
         if (settings.Aws is not null)
@@ -23,6 +24,11 @@ public static class CloudHealth
         if (settings.Gcp is not null)
         {
             sources.Add("gcp-pubsub");
+        }
+
+        if (sources.Count == 0)
+        {
+            return 1;
         }
 
         foreach (string source in sources)
@@ -39,7 +45,10 @@ public static class CloudHealth
                     ? raw.AsSpan(3)
                     : raw;
                 string value = StrictUtf8.GetString(span).Trim();
-                DateTimeOffset last = DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
+                DateTimeOffset last = DateTimeOffset.Parse(
+                    value,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
                 if (clock.GetUtcNow() - last > Allowed)
                 {
                     return 1;

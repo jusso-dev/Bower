@@ -10,6 +10,7 @@ public static class SidecarHealth
 
     public static int Check(SidecarSettings settings, TimeProvider? clock = null)
     {
+        ArgumentNullException.ThrowIfNull(settings);
         clock ??= TimeProvider.System;
         try
         {
@@ -23,7 +24,10 @@ public static class SidecarHealth
                 ? raw.AsSpan(3)
                 : raw;
             string value = StrictUtf8.GetString(span).Trim();
-            DateTimeOffset last = DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
+            DateTimeOffset last = DateTimeOffset.Parse(
+                value,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
             long pollTicks = Math.Max(0, settings.PollInterval.Ticks);
             long sixPolls = pollTicks > long.MaxValue / 6 ? long.MaxValue : pollTicks * 6;
             TimeSpan allowed = TimeSpan.FromTicks(Math.Max(sixPolls, TimeSpan.FromMinutes(3).Ticks));

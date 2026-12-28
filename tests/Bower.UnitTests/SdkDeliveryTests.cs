@@ -107,6 +107,36 @@ public sealed class SdkDeliveryTests
         Assert.Equal("collector-unavailable", Snapshot(client).LastFailureCode);
     }
 
+    [Fact]
+    public async Task Event_with_unpaired_surrogate_does_not_fault_sender_for_subsequent_events()
+    {
+        int received = 0;
+        await using WebApplication server = await Server(async context =>
+        {
+            using System.Text.Json.JsonDocument doc = await System.Text.Json.JsonDocument.ParseAsync(
+                context.Request.Body, cancellationToken: context.RequestAborted);
+            Assert.Equal(System.Text.Json.JsonValueKind.Object, doc.RootElement.ValueKind);
+            Interlocked.Increment(ref received);
+            context.Response.StatusCode = StatusCodes.Status202Accepted;
+        });
+
+        await using ServiceProvider provider = Client(server);
+        IBowerTelemetry client = provider.GetRequiredService<IBowerTelemetry>();
+
+        await client.AuthenticationFailedAsync(new AuthenticationFailedEvent
+        {
+            Username = $"bad{(char)0xD800}user",
+            FailureReason = "bad_password",
+            CorrelationId = Guid.NewGuid().ToString()
+        }, TestContext.Current.CancellationToken);
+        await Emit(client);
+
+        await Until(() => Snapshot(client).Delivered + Snapshot(client).Failed == 2);
+        Assert.True(Snapshot(client).Delivered >= 1);
+        Assert.Equal(Snapshot(client).Delivered, Volatile.Read(ref received));
+        Assert.Equal("running", Snapshot(client).SenderState);
+    }
+
     private static DeliveryStatus Snapshot(IBowerTelemetry client) =>
         ((IBowerTelemetryDiagnostics)client).DeliveryStatus;
 
