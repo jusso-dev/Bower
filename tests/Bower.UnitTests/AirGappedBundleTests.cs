@@ -244,6 +244,50 @@ public sealed class AirGappedBundleTests
         Assert.False(File.Exists(outputPath));
     }
 
+    [Fact]
+    public void Verify_RejectsOfflineStatusReportWithTamperedMetadataSignedByTrustedKey()
+    {
+        using TemporaryDirectory directory = new();
+        (string privatePem, string publicPem, _) = DetachedSigner.GenerateKeyPair();
+        string originalPath = Path.Combine(directory.Path, "orig.bowerbundle");
+        string tamperedPath = Path.Combine(directory.Path, "tampered.bowerbundle");
+        AirGappedBundle.Create(
+            originalPath,
+            new AirGappedBundleManifest(
+                AirGappedBundleManifest.CurrentKind, "b-bind", "airgap-site-01", "airgap-host", "scif-south",
+                "1.0.1", "sha256:pol1", "default", 1, AirGappedBundleManifest.GenesisBundleHash,
+                1, 1, "sha256:head1", 1, 2, 0, string.Empty, false, Now.ToString("O")),
+            ["{\"eventId\":\"e1\"}"],
+            privatePem);
+
+        AirGappedBundleVerification baseline = AirGappedBundle.Verify(originalPath, [publicPem]);
+        Assert.True(baseline.Valid);
+
+        // Re-sign status-report.json with the same trusted key and matching BundleHash/Id/Sequence
+        // but tampered EventCount and PolicyHash; Verify must reject the mismatch.
+        OfflineSiteReportDocument alteredReport = baseline.OfflineReport!.Report with
+        {
+            EventCount = 999,
+            PolicyHash = "sha256:tampered"
+        };
+        byte[] reportCanonical = CanonicalJson.Bytes(
+            System.Text.Json.JsonSerializer.SerializeToNode(alteredReport, AirGappedBundleJsonContext.Default.OfflineSiteReportDocument)!);
+        SignedOfflineSiteReport forgedSignedReport = new(alteredReport, DetachedSigner.Sign(reportCanonical, privatePem));
+
+        File.Copy(originalPath, tamperedPath);
+        using (System.IO.Compression.ZipArchive zip = new(File.Open(tamperedPath, FileMode.Open, FileAccess.ReadWrite), System.IO.Compression.ZipArchiveMode.Update))
+        {
+            zip.GetEntry("status-report.json")!.Delete();
+            System.IO.Compression.ZipArchiveEntry replaced = zip.CreateEntry("status-report.json");
+            using Stream stream = replaced.Open();
+            stream.Write(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(forgedSignedReport, AirGappedBundleJsonContext.Default.SignedOfflineSiteReport));
+        }
+
+        AirGappedBundleVerification tampered = AirGappedBundle.Verify(tamperedPath, [publicPem]);
+        Assert.False(tampered.Valid);
+        Assert.Contains("binding verification failed", tampered.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static AirGappedBundleManifest BuildManifest(
         string bundleId,
         string collectorId,

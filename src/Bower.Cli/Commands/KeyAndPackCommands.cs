@@ -28,7 +28,7 @@ internal static class KeyCommands
 
         (string privatePem, string publicPem, string keyId) = DetachedSigner.GenerateKeyPair();
         WritePrivateFile(privatePath, privatePem);
-        File.WriteAllText(publicPath, publicPem);
+        WriteNewPublicFile(publicPath, publicPem);
         Console.WriteLine($"Key id:      {keyId}");
         Console.WriteLine($"Private key: {privatePath} (keep secret; store in a vault or HSM)");
         Console.WriteLine($"Public key:  {publicPath} (distribute to collectors and verifiers)");
@@ -60,7 +60,9 @@ internal static class KeyCommands
     {
         if (OperatingSystem.IsWindows())
         {
-            File.WriteAllText(path, content);
+            using FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using StreamWriter windowsWriter = new(stream, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            windowsWriter.Write(content);
             return;
         }
 
@@ -73,6 +75,13 @@ internal static class KeyCommands
             UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
         };
         using StreamWriter writer = new(path, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), options);
+        writer.Write(content);
+    }
+
+    private static void WriteNewPublicFile(string path, string content)
+    {
+        using FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using StreamWriter writer = new(stream, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         writer.Write(content);
     }
 }
@@ -193,8 +202,8 @@ internal static class PackCommands
     /// <summary>bower pack diff OLD NEW --trusted-key PUBLIC.pem: policy population diff.</summary>
     public static int Diff(string[] args)
     {
-        string[] files = args.Where(arg => arg.EndsWith(".bowerpack", StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (files.Length != 2)
+        List<string> files = DiffFiles(args);
+        if (files.Count != 2)
         {
             throw new ArgumentException("Provide two .bowerpack files: old then new.");
         }
@@ -215,6 +224,23 @@ internal static class PackCommands
         }
 
         return changes.Any(change => change.Change == "version-not-bumped") ? 1 : 0;
+    }
+
+    internal static List<string> DiffFiles(string[] args)
+    {
+        List<string> files = [];
+        for (int index = 0; index < args.Length; index++)
+        {
+            if (args[index].StartsWith("--", StringComparison.Ordinal))
+            {
+                index++;
+                continue;
+            }
+
+            files.Add(args[index]);
+        }
+
+        return files;
     }
 
     private static LoadedPack Load(string[] args)

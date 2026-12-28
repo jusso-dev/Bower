@@ -815,8 +815,7 @@ internal static class DoctorCommand
                     expiringSoon++;
                 }
 
-                X509BasicConstraintsExtension? constraints = cert.Extensions.OfType<X509BasicConstraintsExtension>().FirstOrDefault();
-                if (constraints is not null && !constraints.CertificateAuthority)
+                if (cert.Extensions.OfType<X509BasicConstraintsExtension>().Any(constraints => !constraints.CertificateAuthority))
                 {
                     nonCa++;
                 }

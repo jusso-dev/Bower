@@ -190,29 +190,46 @@ internal static class QueueCommands
     }
 
     /// <summary>bower queue verify --database FILE [--expect-head SEQUENCE:HASH]</summary>
-    public static async Task<int> VerifyAsync(string[] args)
+    public static Task<int> VerifyAsync(string[] args) => VerifyAsync(args, Console.Out);
+
+    internal static async Task<int> VerifyAsync(string[] args, TextWriter output)
     {
+        LedgerHead? expectedHead = CliOptions.Get(args, "--expect-head") is { } expected
+            ? ParseExpectedHead(expected)
+            : null;
         SqliteEventStore store = await OpenAsync(args);
         LedgerVerification result = await store.VerifyLedgerAsync();
-        Console.WriteLine($"Ledger entries: {result.Entries}; head {result.HeadSequence}:{result.HeadHash}");
+        output.WriteLine($"Ledger entries: {result.Entries}; head {result.HeadSequence}:{result.HeadHash}");
         foreach (LedgerIssue issue in result.Issues.Take(50))
         {
-            Console.WriteLine($"  {issue.Code,-18} seq {issue.Sequence,-8} {issue.EventId} {issue.Detail}");
+            output.WriteLine($"  {issue.Code,-18} seq {issue.Sequence,-8} {issue.EventId} {issue.Detail}");
         }
 
         bool headOk = true;
-        if (CliOptions.Get(args, "--expect-head") is { } expected)
+        if (expectedHead is not null)
         {
-            LedgerHead expectedHead = ParseExpectedHead(expected);
-            headOk = result.HeadSequence > expectedHead.Sequence
-                || (result.HeadSequence == expectedHead.Sequence && expectedHead.Hash == result.HeadHash);
+            if (result.HeadSequence < expectedHead.Sequence)
+            {
+                headOk = false;
+            }
+            else if (result.HeadSequence == expectedHead.Sequence)
+            {
+                headOk = string.Equals(expectedHead.Hash, result.HeadHash, StringComparison.Ordinal);
+            }
+            else
+            {
+                string? hashAtExpected = await store.GetLedgerHashAtAsync(expectedHead.Sequence);
+                headOk = hashAtExpected is null
+                    || string.Equals(hashAtExpected, expectedHead.Hash, StringComparison.Ordinal);
+            }
+
             if (!headOk)
             {
-                Console.WriteLine("  head-regression    The ledger is behind or differs from the witnessed head.");
+                output.WriteLine("  head-regression    The ledger is behind or differs from the witnessed head.");
             }
         }
 
-        Console.WriteLine(result.Intact && headOk ? "Ledger intact." : "Ledger verification FAILED.");
+        output.WriteLine(result.Intact && headOk ? "Ledger intact." : "Ledger verification FAILED.");
         return result.Intact && headOk ? 0 : 1;
     }
 

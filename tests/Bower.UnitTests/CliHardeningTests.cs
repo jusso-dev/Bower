@@ -1183,6 +1183,49 @@ public sealed class CliHardeningTests
             Task.FromResult(respond(request));
     }
 
+    [Fact]
+    public async Task QueueCommands_VerifyAsync_RejectsForkedLedgerBeyondWitnessedHeadAndAcceptsTrueDescendant()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using TemporaryDirectory temp = new();
+        FakeClock clock = new(TestEvents.Now);
+        string dbA = Path.Combine(temp.Path, "queue-a.db");
+        string dbB = Path.Combine(temp.Path, "queue-b.db");
+
+        Bower.Persistence.SqliteEventStore storeA = new(dbA, 10 * 1024 * 1024, clock);
+        await storeA.InitializeAsync(ct);
+        await storeA.EnqueueAsync(new("evt-a1", "fp-a1", "{\"eventId\":\"evt-a1\"}", clock.GetUtcNow()), ct);
+        Bower.Abstractions.LedgerHead witnessed = await storeA.GetLedgerHeadAsync(ct);
+        await storeA.EnqueueAsync(new("evt-a2", "fp-a2", "{\"eventId\":\"evt-a2\"}", clock.GetUtcNow().AddSeconds(1)), ct);
+
+        // True descendant passes when HeadSequence > witnessed.Sequence and hash at witnessed.Sequence matches.
+        using StringWriter okOut = new();
+        int okExit = await QueueCommands.VerifyAsync(
+            ["--database", dbA, "--expect-head", $"{witnessed.Sequence}:{witnessed.Hash}"],
+            okOut);
+        Assert.Equal(0, okExit);
+        Assert.Contains("Ledger intact.", okOut.ToString(), StringComparison.Ordinal);
+
+        // Independent forged queue with MORE events (HeadSequence > witnessed.Sequence) must fail verification.
+        Bower.Persistence.SqliteEventStore storeB = new(dbB, 10 * 1024 * 1024, clock);
+        await storeB.InitializeAsync(ct);
+        await storeB.EnqueueAsync(new("evt-b1", "fp-b1", "{\"eventId\":\"evt-b1\"}", clock.GetUtcNow()), ct);
+        await storeB.EnqueueAsync(new("evt-b2", "fp-b2", "{\"eventId\":\"evt-b2\"}", clock.GetUtcNow().AddSeconds(1)), ct);
+        await storeB.EnqueueAsync(new("evt-b3", "fp-b3", "{\"eventId\":\"evt-b3\"}", clock.GetUtcNow().AddSeconds(2)), ct);
+
+        using StringWriter forkedOut = new();
+        int forkedExit = await QueueCommands.VerifyAsync(
+            ["--database", dbB, "--expect-head", $"{witnessed.Sequence}:{witnessed.Hash}"],
+            forkedOut);
+        Assert.Equal(1, forkedExit);
+        Assert.Contains("head-regression", forkedOut.ToString(), StringComparison.Ordinal);
+
+        // PackCommands.DiffFiles ignores option values even when they end in .bowerpack.
+        Assert.Equal(
+            ["old.bowerpack", "new.bowerpack"],
+            PackCommands.DiffFiles(["--trusted-key", "decoy.bowerpack", "old.bowerpack", "new.bowerpack"]));
+    }
+
     private sealed class NullArmReader : Bower.Evidence.IArmReader
     {
         public Task<System.Text.Json.Nodes.JsonObject?> GetAsync(

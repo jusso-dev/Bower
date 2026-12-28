@@ -412,11 +412,24 @@ public static class AirGappedBundle
                 }
 
                 string bundleHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(manifestCanonical));
+                OfflineSiteReportDocument report = signedReport.Report;
                 if (!VerifyOfflineSiteReport(signedReport, keys)
-                    || !string.Equals(signedReport.Report.BundleHash, bundleHash, StringComparison.Ordinal)
-                    || !string.Equals(signedReport.Report.BundleId, manifest.BundleId, StringComparison.Ordinal)
-                    || !string.Equals(signedReport.Report.CollectorId, manifest.CollectorId, StringComparison.Ordinal)
-                    || signedReport.Report.BundleSequence != manifest.BundleSequence)
+                    || !string.Equals(report.BundleHash, bundleHash, StringComparison.Ordinal)
+                    || !string.Equals(report.BundleId, manifest.BundleId, StringComparison.Ordinal)
+                    || !string.Equals(report.CollectorId, manifest.CollectorId, StringComparison.Ordinal)
+                    || !string.Equals(report.MachineName, manifest.MachineName, StringComparison.Ordinal)
+                    || !string.Equals(report.Environment, manifest.Environment, StringComparison.Ordinal)
+                    || !string.Equals(report.Version, manifest.Version, StringComparison.Ordinal)
+                    || !string.Equals(report.PolicyHash, manifest.PolicyHash, StringComparison.Ordinal)
+                    || !string.Equals(report.PrivacyProfileHash, manifest.PrivacyProfileHash, StringComparison.Ordinal)
+                    || report.BundleSequence != manifest.BundleSequence
+                    || !string.Equals(report.PreviousBundleHash, manifest.PreviousBundleHash, StringComparison.Ordinal)
+                    || report.LedgerSequence != manifest.ToLedgerSequence
+                    || !string.Equals(report.LedgerHeadHash, manifest.LedgerHeadHash, StringComparison.Ordinal)
+                    || report.EventCount != manifest.EventCount
+                    || report.QueueDepth != manifest.QueueDepth
+                    || report.DeadLettered != manifest.DeadLettered
+                    || !string.Equals(report.ExportedAt, manifest.CreatedAt, StringComparison.Ordinal))
                 {
                     return Invalid("Bundle offline status report signature or binding verification failed.");
                 }
