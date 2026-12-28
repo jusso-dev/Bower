@@ -107,6 +107,67 @@ public sealed class EvidenceArchivePolicyAndWefHardeningTests
             badBundleId,
             ["""{"eventId":"e1"}"""],
             privatePem));
+
+        Assert.Throws<ArgumentException>(() => AirGappedBundle.ReadEncryptionKeyFile("key\r\n.bin"));
+        Assert.Throws<ArgumentException>(() => AirGappedBundle.ReadEncryptionKeyFile("key\0.bin"));
+        Assert.Throws<ArgumentException>(() => AirGappedBundle.ReadEncryptionKeyFile("key\uD800.bin"));
+    }
+
+    [Fact]
+    public async Task EvidenceClientsAndRunner_PropagateCallerCancellationOnTransportErrors()
+    {
+        using CancellationTokenSource cts = new();
+        using HttpClient queryHttp = new(new CancelAndThrowBodyHandler(HttpStatusCode.InternalServerError, cts));
+        LogAnalyticsQueryClient queryClient = new(queryHttp, new StaticTokenCredential());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            queryClient.QueryAsync("ws-1", "BowerSecurity_CL | take 1", TimeSpan.FromMinutes(5), cts.Token));
+
+        using CancellationTokenSource armCts = new();
+        using HttpClient armHttp = new(new CancelAndThrowBodyHandler(HttpStatusCode.ServiceUnavailable, armCts));
+        ArmReader armReader = new(armHttp, new StaticTokenCredential());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            armReader.GetAsync("/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws", "2023-09-01", armCts.Token));
+
+        using CancellationTokenSource canaryCts = new();
+        using HttpClient canaryHttp = new(new CancelAndThrowBodyHandler(HttpStatusCode.Unauthorized, canaryCts));
+        HttpCanarySender canarySender = new(canaryHttp);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            canarySender.SendAsync(new Uri("https://collector.example.test/"), "valid-token", "{}", canaryCts.Token));
+
+        using CancellationTokenSource runnerCts = new();
+        runnerCts.Cancel();
+        EvidenceRunner statusRunner = new(
+            new CancellingParserSender(throwOnStatus: true),
+            query: null,
+            arm: null,
+            new FakeClock(TestEvents.Now));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            statusRunner.RunAsync(new EvidenceOptions { CollectorUrl = new Uri("https://collector.example.test/") }, runnerCts.Token));
+
+        EvidenceRunner pollRunner = new(
+            new CancellingParserSender(throwOnStatus: false),
+            new ThrowingQueryClient(),
+            arm: null,
+            new FakeClock(TestEvents.Now));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            pollRunner.RunAsync(new EvidenceOptions
+            {
+                CollectorUrl = new Uri("https://collector.example.test/"),
+                WorkspaceId = "ws-1",
+                Timeout = TimeSpan.Zero
+            }, runnerCts.Token));
+
+        EvidenceRunner retentionRunner = new(
+            new CancellingParserSender(throwOnStatus: false),
+            query: null,
+            arm: new ThrowingArmReader(),
+            new FakeClock(TestEvents.Now));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            retentionRunner.RunAsync(new EvidenceOptions
+            {
+                CollectorUrl = new Uri("https://collector.example.test/"),
+                WorkspaceResourceId = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws"
+            }, runnerCts.Token));
     }
 
     [Fact]
@@ -412,5 +473,59 @@ public sealed class EvidenceArchivePolicyAndWefHardeningTests
     {
         public DateTimeOffset Now { get; set; } = now;
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class CancelAndThrowBodyHandler(HttpStatusCode status, CancellationTokenSource cts) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StreamContent(new CancelAndThrowStream(cts))
+            });
+
+        private sealed class CancelAndThrowStream(CancellationTokenSource cts) : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                cts.Cancel();
+                throw new IOException("socket reset on shutdown");
+            }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+
+    private sealed class CancellingParserSender(bool throwOnStatus) : ICanarySender, IParserProbeSender
+    {
+        public Task<(int Status, JsonObject? Body)> SendAsync(Uri collectorUrl, string? token, string eventJson, CancellationToken cancellationToken) =>
+            Task.FromResult<(int Status, JsonObject? Body)>((202, JsonNode.Parse("""{"decision":"accept"}""") as JsonObject));
+
+        public Task<(int Status, JsonObject? Body)> GetStatusAsync(Uri collectorUrl, string? token, CancellationToken cancellationToken) =>
+            throwOnStatus
+                ? Task.FromException<(int Status, JsonObject? Body)>(new HttpRequestException("aborted on shutdown"))
+                : Task.FromResult<(int Status, JsonObject? Body)>((200, JsonNode.Parse("""{}""") as JsonObject));
+
+        public Task<(int Status, JsonObject? Body)> SendRecordAsync(Uri collectorUrl, string? token, string packId, int parserIndex, string recordJson, CancellationToken cancellationToken) =>
+            Task.FromResult<(int Status, JsonObject? Body)>((202, null));
+    }
+
+    private sealed class ThrowingQueryClient : ILogAnalyticsQuery
+    {
+        public Task<QueryRows> QueryAsync(string workspaceId, string kql, TimeSpan timespan, CancellationToken cancellationToken) =>
+            Task.FromException<QueryRows>(new HttpRequestException("aborted on shutdown"));
+    }
+
+    private sealed class ThrowingArmReader : IArmReader
+    {
+        public Task<JsonObject?> GetAsync(string resourceId, string apiVersion, CancellationToken cancellationToken) =>
+            Task.FromException<JsonObject?>(new HttpRequestException("aborted on shutdown"));
     }
 }

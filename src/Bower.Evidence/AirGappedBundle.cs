@@ -228,9 +228,16 @@ public static class AirGappedBundle
             }
             finally
             {
-                if (File.Exists(tempPath))
+                try
                 {
-                    File.Delete(tempPath);
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort temp cleanup must not mask the original export error.
                 }
             }
 
@@ -494,7 +501,7 @@ public static class AirGappedBundle
                 }
             }
         }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or CryptographicException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or CryptographicException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
             return Invalid($"Bundle verification failed ({exception.GetType().Name}).");
         }
@@ -587,6 +594,11 @@ public static class AirGappedBundle
     public static byte[] ReadEncryptionKeyFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (BoundedResponseReader.ContainsControlCharacter(path) || BoundedResponseReader.ContainsUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("Encryption key file path contains invalid control or unpaired surrogate characters.", nameof(path));
+        }
+
         byte[] buffer = new byte[MaximumKeyFileBytes + 3 + 1];
         try
         {

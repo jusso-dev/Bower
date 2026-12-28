@@ -125,9 +125,9 @@ public sealed class LogAnalyticsQueryClient(HttpClient http, TokenCredential cre
         {
             return await BoundedResponseReader.ReadStringAsync(content, MaximumResponseBytes, attemptToken);
         }
-        catch (Exception exception) when ((exception is IOException or HttpRequestException && !callerToken.IsCancellationRequested)
-            || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
+        catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException)
         {
+            callerToken.ThrowIfCancellationRequested();
             return null;
         }
     }
@@ -534,9 +534,9 @@ internal static class BoundedResponseReader
                 drained += read;
             }
         }
-        catch (Exception exception) when ((exception is IOException or HttpRequestException && !callerToken.IsCancellationRequested)
-            || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
+        catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException)
         {
+            callerToken.ThrowIfCancellationRequested();
             // Keep-alive draining is best effort and must not mask the HTTP status.
         }
     }

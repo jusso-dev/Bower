@@ -121,9 +121,9 @@ public sealed class HttpCanarySender(HttpClient http, TimeProvider? clock = null
             {
             }
             catch (Exception exception) when (!response.IsSuccessStatusCode
-                && !cancellationToken.IsCancellationRequested
                 && exception is IOException or HttpRequestException or OperationCanceledException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // Preserve non-2xx HTTP status (e.g. 401/403/503) if the error body stalls or resets.
             }
 
@@ -331,6 +331,7 @@ public sealed partial class EvidenceRunner(
         }
         catch (HttpRequestException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -502,6 +503,7 @@ public sealed partial class EvidenceRunner(
             }
             catch (HttpRequestException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 result = new QueryRows([], ProbeOutcomes.QueryTransportCode);
             }
 
@@ -664,6 +666,7 @@ public sealed partial class EvidenceRunner(
             }
             catch (HttpRequestException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 result = new QueryRows([], ProbeOutcomes.QueryTransportCode);
             }
 
@@ -717,6 +720,7 @@ public sealed partial class EvidenceRunner(
         }
         catch (HttpRequestException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -746,6 +750,7 @@ public sealed partial class EvidenceRunner(
         }
         catch (HttpRequestException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
