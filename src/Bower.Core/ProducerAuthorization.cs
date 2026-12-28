@@ -63,15 +63,6 @@ public sealed class ProducerAuthorization
             return authorization;
         }
 
-        if (json[0] == '\uFEFF')
-        {
-            json = json[1..];
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return authorization;
-            }
-        }
-
         try
         {
             if (HttpGuardHelpers.ContainsUnpairedSurrogate(json)

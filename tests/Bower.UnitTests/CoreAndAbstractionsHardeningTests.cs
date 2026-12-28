@@ -352,15 +352,8 @@ public sealed class CoreAndAbstractionsHardeningTests
             () => HttpGuardHelpers.ReadCaBundle($"bad{loneHigh}.pem", "BOWER_TEST_CA"));
         Assert.Contains("BOWER_TEST_CA", caError.Message, StringComparison.Ordinal);
 
-        // ProducerAuthorization.FromJson accepts UTF-8 BOM and treats BOM + whitespace as default deny.
-        ProducerAuthorization bomBlank = ProducerAuthorization.FromJson("\uFEFF   ");
-        Assert.Equal(0, bomBlank.ScopeCount);
-
-        const string validScopes = """[{"producer":"edge-1","application":{"name":"billing","environment":"prod"}}]""";
-        ProducerAuthorization bomValid = ProducerAuthorization.FromJson("\uFEFF" + validScopes);
-        Assert.Equal(1, bomValid.ScopeCount);
-
-        // ProducerAuthorization.FromJson rejects JSON-escaped lone surrogates and control characters.
+        // ProducerAuthorization.FromJson rejects inline UTF-8 BOM, JSON-escaped lone surrogates, and control characters.
+        Assert.Throws<FormatException>(() => ProducerAuthorization.FromJson("\uFEFF[]"));
         Assert.Throws<FormatException>(() => ProducerAuthorization.FromJson(
             """[{"producer":"edge-\uD800","application":{"name":"billing","environment":"prod"}}]"""));
         Assert.Throws<FormatException>(() => ProducerAuthorization.FromJson(
