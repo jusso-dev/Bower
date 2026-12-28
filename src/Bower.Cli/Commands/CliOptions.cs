@@ -173,6 +173,11 @@ internal static partial class CliOptions
     public static string ReadBoundedText(string path, int maximumBytes, string label, bool clearBuffer = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (ContainsControlCharacter(path) || HasUnpairedSurrogate(path))
+        {
+            throw new ArgumentException($"{label} path must not contain control characters or unpaired surrogates.", nameof(path));
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegative(maximumBytes);
         byte[]? bytes;
         try
@@ -346,6 +351,7 @@ internal static partial class CliOptions
         catch (Exception exception) when ((exception is IOException or HttpRequestException && !cancellationToken.IsCancellationRequested)
             || CliFailures.IsHttpTimeout(exception))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Keep-alive draining is best effort and must not hide the HTTP status code.
         }
     }
@@ -465,6 +471,34 @@ internal static partial class CliOptions
         new(
             $"The response body was canceled due to the configured timeout of {timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds elapsing.",
             new TimeoutException($"Response body timed out after {timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds.", inner));
+
+    internal static TaskCanceledException CreateRequestTimeoutException(TimeSpan timeout, Exception inner) =>
+        new(
+            $"The HTTP request was canceled due to the configured timeout of {timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds elapsing.",
+            new TimeoutException($"Request timed out after {timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds.", inner));
+
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Returns true when <paramref name="value"/> contains any control character.</summary>
     public static bool ContainsControlCharacter(string value)

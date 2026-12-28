@@ -16,7 +16,10 @@ public sealed partial class CollectorStalenessJob(
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = clock.GetUtcNow();
-        int marked = await store.MarkStaleAsync(now - StaleAfter, now, cancellationToken);
+        DateTimeOffset cutoff = now > DateTimeOffset.MinValue + StaleAfter
+            ? now - StaleAfter
+            : DateTimeOffset.MinValue;
+        int marked = await store.MarkStaleAsync(cutoff, now, cancellationToken);
         if (marked > 0)
         {
             LogMarkedStale(logger, marked);

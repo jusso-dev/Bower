@@ -414,9 +414,16 @@ internal sealed partial class SetupCanaryService(
         }
         catch (Exception exception)
         {
-            // Type only: messages can carry host names, paths or Azure response text.
-            LogRunFailed(logger, run.Id, exception.GetType().Name);
-            result = new SetupCanaryResult(EvidenceModes.Failed, OutcomeFor(exception), false, null, null, false, null);
+            if (stopping.IsCancellationRequested)
+            {
+                result = new SetupCanaryResult(null, SetupOutcomes.Interrupted, false, null, null, false, null);
+            }
+            else
+            {
+                // Type only: messages can carry host names, paths or Azure response text.
+                LogRunFailed(logger, run.Id, exception.GetType().Name);
+                result = new SetupCanaryResult(EvidenceModes.Failed, OutcomeFor(exception), false, null, null, false, null);
+            }
         }
 
         try
@@ -591,6 +598,7 @@ internal sealed partial class SetupCanaryService(
             }
             catch (HttpRequestException)
             {
+                stopping.ThrowIfCancellationRequested();
                 return new QueryRows([], ProbeOutcomes.QueryTransportCode);
             }
         }
@@ -603,6 +611,7 @@ internal sealed partial class SetupCanaryService(
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !stopping.IsCancellationRequested)
             {
+                stopping.ThrowIfCancellationRequested();
                 // Retention and region are supporting detail; their absence never changes the outcome.
                 return null;
             }
@@ -618,6 +627,7 @@ internal sealed partial class SetupCanaryService(
                 exception is HttpRequestException or TimeoutException
                 || (exception is OperationCanceledException && !stopping.IsCancellationRequested))
             {
+                stopping.ThrowIfCancellationRequested();
                 throw new SetupCanaryFailure(SetupOutcomes.CollectorUnreachable);
             }
         }

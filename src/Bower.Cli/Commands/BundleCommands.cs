@@ -204,12 +204,6 @@ internal static class BundleCommands
             throw new ArgumentException("At least one --trusted-key PUBLIC.pem is required.");
         }
 
-        string[] keys = trustedKeyPaths
-            .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
-            .ToArray();
-        byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
-            ? AirGappedBundle.ReadEncryptionKeyFile(decFile)
-            : null;
         bool dryRun = CliOptions.Has(args, "--dry-run");
         string? collectorUrl = CliOptions.Get(args, "--collector-url");
         string? managementUrl = CliOptions.Get(args, "--management-url");
@@ -219,6 +213,12 @@ internal static class BundleCommands
         Uri? managementBase = string.IsNullOrWhiteSpace(managementUrl)
             ? null
             : CliOptions.ValidateEndpointUrl(managementUrl, "--management-url");
+        string[] keys = trustedKeyPaths
+            .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
+            .ToArray();
+        byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
+            ? AirGappedBundle.ReadEncryptionKeyFile(decFile)
+            : null;
 
         AirGappedBundleVerification verification;
         IReadOnlyList<string>? verifiedEvents;

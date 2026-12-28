@@ -62,6 +62,7 @@ public sealed partial class AlertNotificationJob(
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     LogChannelFailure(logger, channel.Name, attention.Id, exception.GetType().Name);
                 }
             }

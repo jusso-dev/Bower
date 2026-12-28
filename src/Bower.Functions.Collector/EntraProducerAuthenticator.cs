@@ -159,6 +159,7 @@ internal sealed class EntraJwtValidator
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Metadata retrieval failed (network or service). Retryable, never a credential verdict.
             return (null, AuthenticationFailure.Unavailable);
         }

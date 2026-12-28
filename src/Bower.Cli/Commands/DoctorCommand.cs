@@ -69,7 +69,7 @@ internal static class DoctorCommand
             {
                 trustedKeys.Add(CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Trusted key"));
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
             {
                 Fail("pack", $"Trusted key {Path.GetFileName(keyPath)} could not be read: {exception.Message}");
             }
@@ -115,7 +115,7 @@ internal static class DoctorCommand
                 privacy = PrivacyProfileLoader.Load(profileYaml, hmacKey).Policy;
                 Pass("privacy", $"Privacy profile loads; {privacy.FieldRules.Count} field rule(s), max field length {privacy.MaximumFieldLength}.");
             }
-            catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 Fail("privacy", exception.Message);
             }
@@ -278,7 +278,7 @@ internal static class DoctorCommand
                         Warn("queue", $"{snapshot.DeadLettered} dead-lettered event(s); inspect with 'bower queue dead-letters'.");
                     }
                 }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or InvalidDataException)
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or InvalidDataException or ArgumentException or NotSupportedException)
                 {
                     Fail("ledger", $"Queue database could not be verified: {exception.Message}");
                 }

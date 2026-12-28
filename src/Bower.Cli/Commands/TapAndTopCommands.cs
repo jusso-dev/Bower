@@ -257,19 +257,31 @@ internal static class TapAndTopCommands
         Authorize(request, readEnv);
         using CancellationTokenSource timer = new(timeout, clock);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
-        using HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
-        if (!response.IsSuccessStatusCode)
+        HttpResponseMessage response;
+        try
         {
-            await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, timeout, clock, cancellationToken);
-            throw new InvalidOperationException(response.StatusCode == HttpStatusCode.Unauthorized
-                ? "/v1/status returned HTTP 401: set BOWER_INGEST_TOKEN."
-                : $"/v1/status returned HTTP {(int)response.StatusCode}.");
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timer.IsCancellationRequested)
+        {
+            throw CliOptions.CreateRequestTimeoutException(timeout, exception);
         }
 
-        const int maximumStatusBytes = 2 * 1024 * 1024;
-        byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, maximumStatusBytes + 3, timeout, clock, cancellationToken)
-            ?? throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
-        return ParseStatusJson(bytes, maximumStatusBytes);
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                await CliOptions.DrainBestEffortWithTimeoutAsync(response.Content, 16 * 1024, timeout, clock, cancellationToken);
+                throw new InvalidOperationException(response.StatusCode == HttpStatusCode.Unauthorized
+                    ? "/v1/status returned HTTP 401: set BOWER_INGEST_TOKEN."
+                    : $"/v1/status returned HTTP {(int)response.StatusCode}.");
+            }
+
+            const int maximumStatusBytes = 2 * 1024 * 1024;
+            byte[]? bytes = await CliOptions.ReadBoundedWithTimeoutAsync(response.Content, maximumStatusBytes + 3, timeout, clock, cancellationToken)
+                ?? throw new InvalidDataException("/v1/status response exceeded the 2 MiB limit.");
+            return ParseStatusJson(bytes, maximumStatusBytes);
+        }
     }
 
     internal static JsonDocument ParseStatusJson(byte[] bytes, int maximumBytes = 2 * 1024 * 1024)

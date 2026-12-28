@@ -87,6 +87,18 @@ public sealed class EntraAuthenticationTests
     }
 
     [Fact]
+    public async Task Metadata_transport_error_during_caller_cancellation_propagates_cancellation()
+    {
+        using TestEntra entra = new();
+        using CancellationTokenSource cts = new();
+        EntraProducerAuthenticator authenticator = new(
+            TestEntra.Tenant, TestEntra.Audience, "oid", new CancellingMetadata(cts));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            authenticator.AuthenticateAsync("Bearer " + entra.Token(), cts.Token));
+    }
+
+    [Fact]
     public void Authenticator_rejects_non_guid_tenant_and_unknown_producer_claim()
     {
         Assert.Throws<ArgumentException>(() => new EntraProducerAuthenticator("common", TestEntra.Audience, "oid"));
@@ -187,6 +199,19 @@ public sealed class EntraAuthenticationTests
     {
         public Task<OpenIdConnectConfiguration> GetConfigurationAsync(CancellationToken cancel) =>
             throw new InvalidOperationException("metadata endpoint unreachable");
+
+        public void RequestRefresh()
+        {
+        }
+    }
+
+    private sealed class CancellingMetadata(CancellationTokenSource cts) : IConfigurationManager<OpenIdConnectConfiguration>
+    {
+        public Task<OpenIdConnectConfiguration> GetConfigurationAsync(CancellationToken cancel)
+        {
+            cts.Cancel();
+            throw new HttpRequestException("metadata fetch aborted on cancellation");
+        }
 
         public void RequestRefresh()
         {

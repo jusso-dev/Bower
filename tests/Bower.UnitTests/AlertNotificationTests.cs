@@ -156,6 +156,69 @@ public sealed class AlertNotificationTests
         Assert.Contains(fallback.Sent, m => m.ConditionId == "offline");
     }
 
+    [Fact]
+    public async Task ManagementJobs_PropagateCallerCancellationAndClampMinValueClockCutoffs()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using SqliteTemporaryDirectory temp = new();
+        MutableClock clock = new(new DateTimeOffset(2026, 11, 22, 0, 0, 0, TimeSpan.Zero));
+        using CancellationTokenSource jobCts = new();
+        CancellingTransportChannel cancellingChannel = new(jobCts);
+        RecordingChannel fallback = new();
+
+        await using WebApplication app = await StartManagementAsync(temp.Path, clock, [cancellingChannel, fallback], ct);
+        using HttpClient client = app.GetTestClient();
+
+        using (HttpRequestMessage reg = Request(HttpMethod.Post, "/api/collectors/register", "sp-cancel", "col-cancel", BowerRoles.Collector))
+        {
+            reg.Content = JsonContent.Create(
+                new CollectorRegistration("col-cancel", "host-cancel", "prod", "1.0.1", "cfg", "pol", [], []),
+                ManagementJsonContext.Default.CollectorRegistration);
+            Assert.Equal(HttpStatusCode.Accepted, (await client.SendAsync(reg, ct)).StatusCode);
+        }
+
+        using (HttpRequestMessage appr = Request(HttpMethod.Post, "/api/approvals/col-cancel/approve", "adm-1", "Admin", BowerRoles.Administrator))
+        {
+            appr.Content = JsonContent.Create(new ApprovalRequest("Approved"), ManagementJsonContext.Default.ApprovalRequest);
+            Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(appr, ct)).StatusCode);
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(20));
+
+        // 1. AlertNotificationJob propagates caller cancellation when a channel throws a transport error on shutdown.
+        AlertNotificationJob alertJob = app.Services.GetRequiredService<AlertNotificationJob>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => alertJob.RunAsync(jobCts.Token));
+        Assert.Empty(fallback.Sent);
+
+        // 2. CollectorStalenessJob and CollectorInactivityJob clamp cutoff dates when clock is at DateTimeOffset.MinValue.
+        ManagementStore store = app.Services.GetRequiredService<ManagementStore>();
+        MutableClock minClock = new(DateTimeOffset.MinValue);
+        CollectorStalenessJob stalenessJob = new(
+            store,
+            minClock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CollectorStalenessJob>.Instance);
+        CollectorInactivityJob inactivityJob = new(
+            store,
+            minClock,
+            app.Configuration,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CollectorInactivityJob>.Instance);
+
+        await stalenessJob.RunAsync(ct);
+        await inactivityJob.RunAsync(ct);
+    }
+
+    private sealed class CancellingTransportChannel(CancellationTokenSource cts) : IAlertNotificationChannel
+    {
+        public string Name => "cancelling-transport";
+        public bool IsConfigured => true;
+
+        public Task SendAsync(AlertNotificationMessage message, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new HttpRequestException("socket reset on shutdown");
+        }
+    }
+
     private sealed class TimingOutChannel : IAlertNotificationChannel
     {
         public int Attempts { get; private set; }

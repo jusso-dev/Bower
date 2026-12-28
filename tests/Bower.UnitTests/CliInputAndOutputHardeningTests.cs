@@ -407,6 +407,71 @@ public sealed class CliInputAndOutputHardeningTests
             ["--database", dbPath, "--event", "evt\r\n1"]));
     }
 
+    [Fact]
+    public async Task CliPathValidation_BundleImportUrlBeforeKeyLoad_DoctorBadPaths_AndTopTimeout_BehaveCleanly()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string highSurrogate = ((char)0xD800).ToString();
+
+        // 1. CliOptions.ReadBoundedText rejects control characters and unpaired surrogates in file paths.
+        foreach (string badPath in new[] { "key\r\n.pem", "key\0.pem", $"key{highSurrogate}.pem" })
+        {
+            Assert.Throws<ArgumentException>(() => CliOptions.ReadBoundedText(badPath, 1024, "Trusted key"));
+        }
+
+        // 2. BundleCommands.ImportAsync validates --collector-url / --management-url before reading --decrypt-key-file.
+        using StringWriter importOut = new();
+        using StringWriter importErr = new();
+        ArgumentException urlError = await Assert.ThrowsAsync<ArgumentException>(() => BundleCommands.ImportAsync(
+            [
+                "--bundle", "/nonexistent/bundle.bowerbundle",
+                "--trusted-key", "/nonexistent/key.pem",
+                "--decrypt-key-file", "/nonexistent/decryption.key",
+                "--collector-url", "ftp://collector.example.test"
+            ],
+            handler: null,
+            importOut,
+            importErr));
+        Assert.Contains("--collector-url", urlError.Message, StringComparison.Ordinal);
+
+        // 3. DoctorCommand reports a clean FAIL check (no unhandled crash) when given a control-char trusted key or database path.
+        int doctorExit = await DoctorCommand.RunAsync(
+            ["--trusted-key", $"key{highSurrogate}.pem", "--database", "queue\0.db", "--json"]);
+        Assert.NotEqual(0, doctorExit);
+
+        // 4. TapAndTopCommands.TopAsync translates clock-driven /v1/status header timeout cleanly via CliFailures.IsHttpTimeout.
+        ManualTimeProvider topClock = new(TestEvents.Now);
+        TaskCompletionSource requestStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using AsyncStubHttpHandler hangingStatus = new(async (_, token) =>
+        {
+            requestStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        using StringWriter topOut = new();
+        using StringWriter topErr = new();
+        Task<int> topTask = TapAndTopCommands.TopAsync(
+            ["--collector", "http://127.0.0.1:4319", "--once"],
+            hangingStatus,
+            topOut,
+            topErr,
+            _ => null,
+            topClock,
+            ct);
+        await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        while (topClock.ActiveTimers == 0 && !topTask.IsCompleted)
+        {
+            await Task.Delay(1, ct);
+        }
+
+        topClock.Advance(TimeSpan.FromSeconds(16));
+        TaskCanceledException topTimeout = await Assert.ThrowsAsync<TaskCanceledException>(
+            () => topTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.True(CliFailures.IsHttpTimeout(topTimeout));
+        Assert.True(CliFailures.IsReportable(topTimeout));
+        Assert.IsType<TimeoutException>(topTimeout.InnerException);
+    }
+
     private sealed class SignalingByteContent(byte[] content, TaskCompletionSource disposed) : ByteArrayContent(content)
     {
         protected override void Dispose(bool disposing)

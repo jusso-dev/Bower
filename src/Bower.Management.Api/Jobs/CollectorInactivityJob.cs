@@ -23,7 +23,10 @@ public sealed partial class CollectorInactivityJob(
         }
 
         DateTimeOffset now = clock.GetUtcNow();
-        int suspended = await store.SuspendInactiveAsync(now.AddDays(-days), now, cancellationToken);
+        DateTimeOffset cutoff = now > DateTimeOffset.MinValue.AddDays(days)
+            ? now.AddDays(-days)
+            : DateTimeOffset.MinValue;
+        int suspended = await store.SuspendInactiveAsync(cutoff, now, cancellationToken);
         if (suspended > 0)
         {
             LogSuspended(logger, suspended, days);
