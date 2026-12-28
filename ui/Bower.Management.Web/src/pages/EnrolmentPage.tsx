@@ -63,12 +63,13 @@ export function EnrolmentPage() {
     const environment = String(form.get("environment") ?? "").trim();
     const reason = String(form.get("reason") ?? "").trim();
     const collectorId = String(form.get("collectorId") ?? "").trim();
-    const hours = Number(form.get("expiresInHours") ?? 24);
+    const rawHours = String(form.get("expiresInHours") ?? "24").trim();
+    const hours = /^\d+$/.test(rawHours) ? Number(rawHours) : Number.NaN;
     if (!environment || !reason) {
       setMessage({ tone: "danger", text: "Enter an environment and a reason." });
       return;
     }
-    if (!Number.isInteger(hours) || hours < 1 || hours > 168) {
+    if (!Number.isSafeInteger(hours) || hours < 1 || hours > 168) {
       setMessage({ tone: "danger", text: "Enter a whole number of hours between 1 and 168." });
       return;
     }
@@ -275,11 +276,13 @@ export function EnrolmentPage() {
               maxLength={500}
               disabled={busy}
               aria-invalid={message?.tone === "danger" ? true : undefined}
-              aria-describedby={message?.tone === "danger" ? "enrolment-message" : undefined}
+              aria-describedby={
+                message?.tone === "danger" ? "token-reason-help enrolment-message" : "token-reason-help"
+              }
               placeholder="Example: new on-prem gateway for change BWR-142"
               required
             />
-            <p className="form-help">Recorded in the management audit.</p>
+            <p className="form-help" id="token-reason-help">Recorded in the management audit.</p>
             <button className="button button--primary" type="submit" disabled={busy}>
               {busy ? "Creating…" : "Create token"}
             </button>

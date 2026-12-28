@@ -1,7 +1,7 @@
 import { KeyRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
-import { Page, ResourceState } from "../components/ui";
+import { CopyButton, Page, ResourceState } from "../components/ui";
 import { useAccess } from "../hooks/useAccess";
 import { useResource } from "../hooks/useResource";
 import { formatDate } from "../lib/format";
@@ -118,11 +118,11 @@ export function EndpointControlsPage() {
 
   function parseIntegerInRange(raw: string, min: number, max: number): number | null {
     const trimmed = raw.trim();
-    if (!trimmed) {
+    if (!/^\d+$/.test(trimmed)) {
       return null;
     }
     const parsed = Number(trimmed);
-    if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
       return null;
     }
     return parsed;
@@ -524,25 +524,43 @@ export function EndpointControlsPage() {
 
           {onboarding && (
             <div className="sheet sheet-body section-gap">
-              <h3>
-                Developer onboarding kit: {onboarding.applicationName} ({onboarding.applicationEnvironment})
-              </h3>
+              <div className="section-heading">
+                <h3>
+                  Developer onboarding kit: {onboarding.applicationName} ({onboarding.applicationEnvironment})
+                </h3>
+                <button
+                  className="button button--secondary"
+                  type="button"
+                  onClick={() => setOnboarding(null)}
+                >
+                  Close kit
+                </button>
+              </div>
               <p>
                 <strong>Target:</strong> {onboarding.collectorHint} · <strong>Pack:</strong> {onboarding.packId}
               </p>
-              <h4>
-                .NET (<code>Bower.Sdk</code>)
-              </h4>
+              <div className="subsection-heading">
+                <h4>
+                  .NET (<code>Bower.Sdk</code>)
+                </h4>
+                <CopyButton text={onboarding.dotNetSnippet} label="Copy .NET snippet" />
+              </div>
               <pre className="code-block" tabIndex={0}>
                 {onboarding.dotNetSnippet}
               </pre>
-              <h4>
-                Smoke test (<code>curl</code>)
-              </h4>
+              <div className="subsection-heading">
+                <h4>
+                  Smoke test (<code>curl</code>)
+                </h4>
+                <CopyButton text={onboarding.curlSnippet} label="Copy curl smoke test" />
+              </div>
               <pre className="code-block" tabIndex={0}>
                 {onboarding.curlSnippet}
               </pre>
-              <h4>Producer scope JSON</h4>
+              <div className="subsection-heading">
+                <h4>Producer scope JSON</h4>
+                <CopyButton text={onboarding.producerScopeJson} label="Copy scope JSON" />
+              </div>
               <pre className="code-block" tabIndex={0}>
                 {onboarding.producerScopeJson}
               </pre>
@@ -841,9 +859,21 @@ export function EndpointControlsPage() {
 
           {envPreview && (
             <div className="sheet sheet-body section-gap">
-              <h3>
-                Exportable <code>/etc/bower/bower.env</code>
-              </h3>
+              <div className="section-heading">
+                <h3>
+                  Exportable <code>/etc/bower/bower.env</code>
+                </h3>
+                <div className="button-row">
+                  <CopyButton text={envPreview.envContent} label="Copy bower.env" />
+                  <button
+                    className="button button--secondary"
+                    type="button"
+                    onClick={() => setEnvPreview(null)}
+                  >
+                    Close preview
+                  </button>
+                </div>
+              </div>
               <pre className="code-block" tabIndex={0}>
                 {envPreview.envContent}
               </pre>

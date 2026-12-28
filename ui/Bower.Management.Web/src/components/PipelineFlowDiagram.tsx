@@ -1,7 +1,7 @@
 import { Activity, ArrowRight, Eye, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
-import { EmptyState, ResourceState } from "./ui";
+import { CopyButton, EmptyState, ResourceState } from "./ui";
 import { useResource } from "../hooks/useResource";
 import { formatDate, shortHash } from "../lib/format";
 import type { CollectorPipelineFlow, PipelineTapResponse } from "../types";
@@ -33,7 +33,7 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
   }, []);
 
   async function refreshFlow() {
-    if (refreshInFlight.current) {
+    if (refreshInFlight.current || flows.loading) {
       return;
     }
     refreshInFlight.current = true;
@@ -405,6 +405,9 @@ export function PipelineFlowDiagram({ canOperate }: { canOperate: boolean }) {
                     <pre className="code-block" tabIndex={0}>
                       <code>{visibleTapResult.command}</code>
                     </pre>
+                    <div className="button-row">
+                      <CopyButton text={visibleTapResult.command} label="Copy tap command" />
+                    </div>
                     {visibleTapResult.frames.length > 0 && (
                       <ul className="compact-list">
                         {visibleTapResult.frames.map((frame, index) => (

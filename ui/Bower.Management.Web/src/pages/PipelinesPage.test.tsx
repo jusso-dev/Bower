@@ -102,6 +102,7 @@ describe("PipelinesPage visual flow", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Sample redacted events/i }));
     expect(await screen.findByText(/bower tap --collector/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy tap command" })).toBeTruthy();
   });
 
   it("hides the tap button for Viewers", async () => {

@@ -545,4 +545,115 @@ describe("EndpointControlsPage", () => {
     );
     expect(await screen.findByRole("button", { name: "Run bulk command" })).toBeTruthy();
   });
+
+  it("offers copy and close controls for onboarding kits and bower.env previews and rejects scientific notation integers", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/access/me")) {
+          return json({
+            objectId: "admin-1",
+            displayName: "Admin",
+            roles: ["Bower.Administrator"],
+            developmentAuthentication: true
+          });
+        }
+        if (url.includes("/api/producer-scopes/scope-1/onboarding")) {
+          return json({
+            scopeId: "scope-1",
+            applicationName: "checkout-api",
+            applicationEnvironment: "production",
+            collectorHint: "production",
+            packId: "owasp-asvs-app-logging",
+            dotNetSnippet: "builder.Services.AddBower();",
+            curlSnippet: "curl http://127.0.0.1:4319/v1/events",
+            producerScopeJson: "{\"producer\":\"default\"}"
+          });
+        }
+        if (url.includes("/api/producer-scopes")) {
+          return json([
+            {
+              id: "scope-1",
+              collectorId: null,
+              environment: "production",
+              producer: "default",
+              applicationName: "checkout-api",
+              applicationEnvironment: "production",
+              tenantId: null,
+              instance: null,
+              sourceHostname: null,
+              sourceIpAddress: null,
+              sourcePort: null,
+              packId: "owasp-asvs-app-logging",
+              reason: "Onboard checkout",
+              status: "Approved",
+              authorObjectId: "author-1",
+              authorName: "Alice",
+              createdAt: "2026-11-29T08:00:00Z",
+              reviewerName: "Bob",
+              reviewedAt: "2026-11-29T08:05:00Z",
+              reviewReason: "Approved"
+            }
+          ]);
+        }
+        if (url.includes("/api/endpoint-configs/cfg-1/env")) {
+          return json({ id: "cfg-1", envContent: "BOWER_OUTPUT=ama-syslog\n" });
+        }
+        if (url.includes("/api/endpoint-configs")) {
+          return json([
+            {
+              id: "cfg-1",
+              collectorId: null,
+              environment: "production",
+              outputMode: "ama-syslog",
+              amaSyslogFacility: "local4",
+              amaSyslogMaxBytes: 7680,
+              ingestRatePerMinute: 600,
+              intakePaused: false,
+              reason: "Standard",
+              status: "Approved",
+              authorObjectId: "author-1",
+              authorName: "Alice",
+              createdAt: "2026-11-29T08:00:00Z",
+              reviewerName: "Bob",
+              reviewedAt: "2026-11-29T08:05:00Z",
+              reviewReason: "Approved"
+            }
+          ]);
+        }
+        return json({});
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <EndpointControlsPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Dev kit" }));
+    expect(await screen.findByRole("button", { name: "Copy .NET snippet" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy curl smoke test" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy scope JSON" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close kit" }));
+    expect(screen.queryByRole("button", { name: "Copy .NET snippet" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Collector endpoint & AMA config" }));
+    fireEvent.click(await screen.findByRole("button", { name: "View bower.env" }));
+    expect(await screen.findByRole("button", { name: "Copy bower.env" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
+    expect(screen.queryByRole("button", { name: "Copy bower.env" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Fleet bulk actions" }));
+    fireEvent.change(screen.getByLabelText("Max collectors (canary batch cap, 1 to 100)"), {
+      target: { value: "1e2" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run bulk command" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Max collectors must be a whole number between 1 and 100."
+    );
+  });
 });

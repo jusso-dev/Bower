@@ -301,7 +301,7 @@ export function CustomLogWorkbench() {
                   value={path}
                   disabled={busy !== null}
                   aria-invalid={error ? true : undefined}
-                  aria-describedby={error ? "custom-log-error" : undefined}
+                  aria-describedby={error ? "custom-log-path-help custom-log-error" : "custom-log-path-help"}
                   onChange={(event) => {
                     setPath(event.target.value);
                     if (error) {
@@ -311,7 +311,7 @@ export function CustomLogWorkbench() {
                   placeholder="/var/log/example/security.log"
                   spellCheck={false}
                 />
-                <p className="form-help">
+                <p className="form-help" id="custom-log-path-help">
                   Path must be under a root listed in{" "}
                   <code>BOWER_CUSTOM_LOG_ROOTS</code>. Symbolic links are rejected.
                 </p>
