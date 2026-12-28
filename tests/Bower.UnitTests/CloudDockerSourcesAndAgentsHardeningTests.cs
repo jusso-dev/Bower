@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Bower.Abstractions;
 using Bower.Agent.Cloud;
 using Bower.Agent.Cloud.Aws;
 using Bower.Agent.Cloud.Gcp.Auth;
@@ -471,6 +472,93 @@ public sealed class CloudDockerSourcesAndAgentsHardeningTests
                 TimeProvider.System,
                 NullLogger<CloudForwarderWorker>.Instance);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.ProcessOnceAsync(cts.Token));
+        }
+
+        // 5. DockerSidecarWorker persists progress past already-forwarded lines when cancelled mid-batch.
+        using TemporaryDirectory dockerTemp = new();
+        string containerId = new('c', 64);
+        string containerDir = Path.Combine(dockerTemp.Path, containerId);
+        Directory.CreateDirectory(containerDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(containerDir, "config.v2.json"),
+            """{"Name":"/sidecar-cancel","Config":{"Image":"app:1","Labels":{"bower.collect":"true","bower.application":"auth-api"}}}""",
+            TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(
+            Path.Combine(containerDir, "hostconfig.json"),
+            """{"LogConfig":{"Type":"json-file"}}""",
+            TestContext.Current.CancellationToken);
+        string line1 = """{"log":"Failed password for alice from 192.0.2.10 port 22 ssh2\n","stream":"stderr","time":"2026-12-28T01:00:00Z"}""" + "\n";
+        string line2 = """{"log":"Failed password for bob from 192.0.2.11 port 22 ssh2\n","stream":"stderr","time":"2026-12-28T01:00:01Z"}""" + "\n";
+        await File.WriteAllTextAsync(
+            Path.Combine(containerDir, $"{containerId}-json.log"),
+            line1 + line2,
+            TestContext.Current.CancellationToken);
+
+        using CancellationTokenSource sidecarCts = new();
+        using HttpClient partialHttp = new(new CancelOnSecondSendHandler(sidecarCts))
+        {
+            BaseAddress = new Uri("http://127.0.0.1:4319/")
+        };
+        CollectorClient partialCollector = new(partialHttp, "synthetic-token");
+        MemoryCursorStore cursorStore = new();
+        DockerSidecarWorker sidecar = new(
+            new SidecarSettings
+            {
+                SidecarId = "sidecar-cancel-test",
+                DockerRoot = dockerTemp.Path,
+                CollectorUrl = new Uri("http://127.0.0.1:4319/"),
+                IngestToken = "synthetic-token",
+                ReadExistingLogs = true,
+                HeartbeatPath = Path.Combine(dockerTemp.Path, "heartbeat")
+            },
+            cursorStore,
+            partialCollector,
+            TimeProvider.System,
+            NullLogger<DockerSidecarWorker>.Instance);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sidecar.ProcessOnceAsync(sidecarCts.Token));
+        SourceCursorSnapshot? savedSnapshot = await cursorStore.ReadAsync($"docker:{containerId}", TestContext.Current.CancellationToken);
+        Assert.NotNull(savedSnapshot);
+        DockerLogCursor? savedCursor = DockerLogCursor.Deserialize(savedSnapshot.Value);
+        Assert.NotNull(savedCursor);
+        Assert.Equal(Encoding.UTF8.GetByteCount(line1), savedCursor.Offset);
+    }
+
+    private sealed class CancelOnSecondSendHandler(CancellationTokenSource cts) : HttpMessageHandler
+    {
+        private int count;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref count) == 1)
+            {
+                string body = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return ForwardingReceiptTests.Receipt(body, HttpStatusCode.Accepted);
+            }
+
+            cts.Cancel();
+            throw new HttpRequestException("aborted on shutdown");
+        }
+    }
+
+    private sealed class MemoryCursorStore : ISourceCursorStore
+    {
+        private readonly Dictionary<string, SourceCursorSnapshot> snapshots = new(StringComparer.Ordinal);
+
+        public Task<SourceCursorSnapshot?> ReadAsync(string sourceId, CancellationToken cancellationToken) =>
+            Task.FromResult(snapshots.TryGetValue(sourceId, out SourceCursorSnapshot? snap) ? snap : null);
+
+        public Task<bool> TryAdvanceAsync(string sourceId, long expectedVersion, string value, DateTimeOffset updatedAt, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            long current = snapshots.TryGetValue(sourceId, out SourceCursorSnapshot? snap) ? snap.Version : 0;
+            if (current != expectedVersion)
+            {
+                return Task.FromResult(false);
+            }
+
+            snapshots[sourceId] = new SourceCursorSnapshot(value, current + 1);
+            return Task.FromResult(true);
         }
     }
 

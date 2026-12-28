@@ -59,6 +59,11 @@ public sealed partial class DockerSidecarWorker(
             }
             catch (Exception exception)
             {
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 LogPassFailure(logger, exception.GetType().Name);
                 backoff = NextBackoff(backoff);
             }
@@ -98,8 +103,19 @@ public sealed partial class DockerSidecarWorker(
 
             DockerLogCursor next = batch.Cursor;
             SendOutcome? stoppedBy = null;
+            bool cancelledMidBatch = false;
             foreach (DockerLogRecord record in batch.Records)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    next = new DockerLogCursor(
+                        DockerLogCursor.CurrentSchemaVersion,
+                        record.FileFingerprint,
+                        record.StartOffset, FileId: record.FileId);
+                    cancelledMidBatch = true;
+                    break;
+                }
+
                 DockerMappedEvent mapped = mapper.Map(container, record, clock.GetUtcNow());
                 if (mapped.Json is null)
                 {
@@ -107,7 +123,21 @@ public sealed partial class DockerSidecarWorker(
                     continue;
                 }
 
-                SendOutcome outcome = await collector.SendAsync(mapped.Json, cancellationToken);
+                SendOutcome outcome;
+                try
+                {
+                    outcome = await collector.SendAsync(mapped.Json, cancellationToken);
+                }
+                catch (Exception) when (cancellationToken.IsCancellationRequested)
+                {
+                    next = new DockerLogCursor(
+                        DockerLogCursor.CurrentSchemaVersion,
+                        record.FileFingerprint,
+                        record.StartOffset, FileId: record.FileId);
+                    cancelledMidBatch = true;
+                    break;
+                }
+
                 if (outcome is SendOutcome.Accepted)
                 {
                     forwarded++;
@@ -135,11 +165,16 @@ public sealed partial class DockerSidecarWorker(
                     snapshot?.Version ?? 0,
                     next.Serialize(),
                     clock.GetUtcNow(),
-                    cancellationToken);
+                    CancellationToken.None);
                 if (!advanced)
                 {
                     LogCursorConflict(logger, container.Name);
                 }
+            }
+
+            if (cancelledMidBatch)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
             }
 
             if (stoppedBy is SendOutcome.InvalidReceipt) LogInvalidReceipt(logger);

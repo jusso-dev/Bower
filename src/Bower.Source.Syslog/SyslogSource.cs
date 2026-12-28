@@ -1221,6 +1221,7 @@ public sealed class SyslogSource : IAsyncDisposable
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 Interlocked.Increment(ref listener.Counters.SubmitFailures);
                 return FrameDisposition.Close;
             }

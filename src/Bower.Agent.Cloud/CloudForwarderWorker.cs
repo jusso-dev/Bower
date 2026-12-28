@@ -66,6 +66,11 @@ public sealed partial class CloudForwarderWorker(
             }
             catch (Exception exception)
             {
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 // Receive failures (credentials, network, throttling) never crash the host.
                 LogPassFailure(logger, source.Name, exception.GetType().Name);
                 wait = true;

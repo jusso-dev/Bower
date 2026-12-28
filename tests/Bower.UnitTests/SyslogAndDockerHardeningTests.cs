@@ -419,4 +419,14 @@ public sealed class SyslogAndDockerHardeningTests
         Assert.Null(failure);
         Assert.Contains("\"user\":\"guest\",\"user\":\"admin\"", record, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void SyslogSourceConfigurationLoader_RejectsBadPathsAndUnpairedSurrogates()
+    {
+        const string loneHigh = "\uD800";
+        Assert.Throws<ArgumentException>(() => SyslogSourceConfigurationLoader.LoadFile("syslog\0.json"));
+        Assert.Throws<ArgumentException>(() => SyslogSourceConfigurationLoader.LoadFile($"syslog-{loneHigh}.json"));
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(
+            $"{{\"apiVersion\":\"bower.security/v1\",\"kind\":\"SyslogSource\",\"listeners\":[{{\"id\":\"a{loneHigh}\"}}]}}"));
+    }
 }

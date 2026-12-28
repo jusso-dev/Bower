@@ -179,6 +179,11 @@ public static class SyslogSourceConfigurationLoader
     public static SyslogSourceConfiguration LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (path.Any(char.IsControl) || HasUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("Syslog source configuration path must not contain control characters or unpaired surrogates.", nameof(path));
+        }
+
         try
         {
             return Parse(ReadBoundedUtf8(path, MaximumBytes));
@@ -234,6 +239,11 @@ public static class SyslogSourceConfigurationLoader
         if (json.Length > 0 && json[0] == '\uFEFF')
         {
             json = json[1..];
+        }
+
+        if (HasUnpairedSurrogate(json))
+        {
+            throw new InvalidDataException("Syslog source configuration must not contain unpaired UTF-16 surrogates.");
         }
 
         if (Encoding.UTF8.GetByteCount(json) > MaximumBytes)
