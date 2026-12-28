@@ -456,6 +456,63 @@ public sealed class PacksPipelineAndRelayHardeningTests
         Assert.Equal("pack-detection-failed", activeResult.FailureCode);
     }
 
+    [Theory]
+    [InlineData("[::1]")]
+    [InlineData("[2001:db8::1]:443")]
+    [InlineData("10.1")]
+    [InlineData("10.020.0.1")]
+    [InlineData("fe80::1%eth0")]
+    public void PackRuntime_RejectsBracketedPortedOrNonCanonicalIpAddresses(string badIp)
+    {
+        CustomLogParserConfiguration parser = new(
+            "1.0",
+            CustomLogFormat.Json,
+            [
+                new CustomLogField("id", CustomLogValueType.Text, null, null, false),
+                new CustomLogField("ts", CustomLogValueType.DateTime, null, null, false),
+                new CustomLogField("kind", CustomLogValueType.Text, null, null, false),
+                new CustomLogField("ip", CustomLogValueType.IpAddress, null, null, false)
+            ],
+            Runtime: new CustomLogRuntimeMapping(
+                "app",
+                "production",
+                "authentication",
+                "authentication_failure",
+                "login.failed",
+                "failure",
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["kind"] = "login" },
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["eventId"] = "id",
+                    ["timeGenerated"] = "ts",
+                    ["source.ipAddress"] = "ip"
+                }));
+
+        SecurityEventEnvelope? valid = PackRuntime.Parse(
+            parser,
+            """{"id":"evt-ip-ok","ts":"2026-12-28T00:00:00Z","kind":"login","ip":"2001:db8::1"}""",
+            TestEvents.Now);
+        Assert.NotNull(valid);
+        Assert.Equal("2001:db8::1", valid!.Source?.IpAddress);
+
+        string record = $$"""{"id":"evt-ip-1","ts":"2026-12-28T00:00:00Z","kind":"login","ip":"{{badIp}}"}""";
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() => PackRuntime.Parse(parser, record, TestEvents.Now));
+        Assert.Equal("pack-field-type-invalid", ex.Message);
+    }
+
+    [Fact]
+    public void DetachedSigner_RejectsControlAndSurrogatePathsCleanly()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            DetachedSigner.LoadOptionalPrivateKey("/tmp/bad\0key.pem", "BOWER_SIGNING_KEY"));
+        Assert.Throws<InvalidOperationException>(() =>
+            DetachedSigner.LoadOptionalPrivateKey("/tmp/bad\uD800key.pem", "BOWER_SIGNING_KEY"));
+
+        List<string> keys = DetachedSigner.LoadTrustedPublicKeys(["/tmp/bad\uD800pub.pem"], out string? failureType);
+        Assert.Empty(keys);
+        Assert.Equal(nameof(ArgumentException), failureType);
+    }
+
     private sealed class FixedOutputRedactor(string output) : IEventRedactor
     {
         public RedactionResult Redact(string json) => new(true, output, [], [], null);

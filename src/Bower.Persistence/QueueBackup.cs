@@ -229,7 +229,7 @@ public static class QueueBackup
         finally
         {
             DeleteTemporary(temporary);
-            if (Directory.Exists(stagingDirectory)) Directory.Delete(stagingDirectory, recursive: true);
+            DeleteStagingDirectory(stagingDirectory);
         }
     }
 
@@ -544,10 +544,32 @@ public static class QueueBackup
     {
         foreach (string path in new[] { temporary, temporary + "-wal", temporary + "-shm", temporary + "-journal" })
         {
-            if (File.Exists(path))
+            try
             {
-                File.Delete(path);
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
             }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup so a transient file lock never masks the primary outcome.
+            }
+        }
+    }
+
+    private static void DeleteStagingDirectory(string stagingDirectory)
+    {
+        try
+        {
+            if (Directory.Exists(stagingDirectory))
+            {
+                Directory.Delete(stagingDirectory, recursive: true);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup so a transient file lock never masks the restore outcome.
         }
     }
 
@@ -586,7 +608,17 @@ public static class QueueBackup
         }
         finally
         {
-            File.Delete(temporary);
+            try
+            {
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup of temporary manifest file.
+            }
         }
     }
 

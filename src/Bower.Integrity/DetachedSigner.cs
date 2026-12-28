@@ -147,6 +147,7 @@ public static class DetachedSigner
             or InvalidDataException
             or UnauthorizedAccessException
             or ArgumentException
+            or NotSupportedException
             or CryptographicException)
         {
             throw new InvalidOperationException(
@@ -178,6 +179,7 @@ public static class DetachedSigner
                 or InvalidDataException
                 or UnauthorizedAccessException
                 or ArgumentException
+                or NotSupportedException
                 or CryptographicException)
             {
                 failureType = exception.GetType().Name;
@@ -190,6 +192,12 @@ public static class DetachedSigner
 
     private static string ReadBoundedPemText(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (path.Any(char.IsControl) || HasUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("PEM key file path contains invalid control or surrogate characters.", nameof(path));
+        }
+
         byte[] buffer = new byte[MaximumPemFileBytes + 3 + 1];
         try
         {
@@ -225,6 +233,29 @@ public static class DetachedSigner
         {
             CryptographicOperations.ZeroMemory(buffer);
         }
+    }
+
+    private static bool HasUnpairedSurrogate(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                {
+                    return true;
+                }
+
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void RequireP256(ECDsa key)

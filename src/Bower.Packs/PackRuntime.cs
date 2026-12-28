@@ -235,7 +235,13 @@ public static class PackRuntime
 
     private static bool IsAddress(string text)
     {
-        if (text.Contains('%') || !IPAddress.TryParse(text, out IPAddress? address)) { return false; }
+        if (string.IsNullOrEmpty(text)
+            || !text.All(static character => char.IsAsciiHexDigit(character) || character is ':' or '.')
+            || !IPAddress.TryParse(text, out IPAddress? address))
+        {
+            return false;
+        }
+
         if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) { return text == address.ToString(); }
         if (!text.Contains('.')) { return true; }
         string ipv4 = text[(text.LastIndexOf(':') + 1)..];
