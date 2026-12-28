@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Bower.Agent.Cloud.Gcp.Auth;
@@ -77,6 +78,10 @@ internal static class GoogleOAuth
         {
             // The parser message is safe, but the body may contain secrets; say nothing more.
             throw new InvalidOperationException($"{operation} returned malformed JSON.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(body);
         }
 
         return parsed ?? throw new InvalidOperationException($"{operation} returned an empty response.");

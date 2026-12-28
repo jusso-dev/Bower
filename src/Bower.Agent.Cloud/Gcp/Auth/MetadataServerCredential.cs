@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace Bower.Agent.Cloud.Gcp.Auth;
 
 /// <summary>
@@ -45,9 +47,9 @@ internal sealed class MetadataServerCredential(GoogleAuthHttp http, Uri root, IR
                     TimeSpan.FromSeconds(3));
                 return HasFlavor(result);
             }
-            catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidOperationException
-                && !cancellationToken.IsCancellationRequested)
+            catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidOperationException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // Not reachable (yet); try again.
             }
         }
@@ -70,6 +72,7 @@ internal sealed class MetadataServerCredential(GoogleAuthHttp http, Uri root, IR
             cancellationToken);
         if (!HasFlavor(result))
         {
+            CryptographicOperations.ZeroMemory(result.Body);
             throw new InvalidOperationException("The metadata server response is missing Metadata-Flavor: Google.");
         }
 

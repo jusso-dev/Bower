@@ -337,6 +337,7 @@ public sealed class AzureLogsIngestionOutput : IOutputAdapter, IOutputConcurrenc
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
             {
+                token.ThrowIfCancellationRequested();
                 // Credential/transport exceptions may contain secrets. Never retain text, only
                 // whether the credential was rejected (expired, revoked or disabled
                 // credential, wrong tenant): operators must tell that from a network outage.

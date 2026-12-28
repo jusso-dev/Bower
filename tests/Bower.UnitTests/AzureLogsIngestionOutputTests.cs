@@ -777,6 +777,81 @@ public sealed class AzureLogsIngestionOutputTests
             new StaticCredential()));
     }
 
+    [Fact]
+    public async Task Deliver_PropagatesCallerCancellationWhenTransportThrowsNonCancelException()
+    {
+        AzureLogsIngestionOptions baseOptions = new()
+        {
+            Id = "sentinel",
+            Endpoint = new Uri("https://example.ingest.monitor.azure.com"),
+            DcrImmutableId = "dcr-0123456789abcdef0123456789abcdef",
+            StreamName = "Custom-BowerSecurity",
+            MaximumConcurrency = 1
+        };
+
+        // 1. Single batch: transport throws HttpRequestException after caller cancels -> propagates OperationCanceledException.
+        using (CancellationTokenSource cts = new())
+        using (CancelThenThrowHandler handler = new(cts, succeedFirst: false, () => new HttpRequestException("socket aborted")))
+        using (HttpClient httpClient = new(handler))
+        using (AzureLogsIngestionOutput output = new(
+            baseOptions,
+            new ThrowingCredential(null),
+            new LogsIngestionClientOptions
+            {
+                Transport = new HttpClientTransport(httpClient),
+                Retry = { MaxRetries = 0 }
+            }))
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => output.DeliverAsync([Event("c1")], cts.Token));
+        }
+
+        // 2. Multi-batch: first batch succeeds, second batch cancels caller and throws AuthenticationFailedException ->
+        // preserves first batch acknowledgement and records destination-azure-cancelled (not credential-failed).
+        string largeDetail = new('a', 600_000);
+        QueuedEvent first = Event("c-ok", largeDetail);
+        QueuedEvent second = Event("c-cancel", largeDetail);
+        using (CancellationTokenSource cts = new())
+        using (CancelThenThrowHandler handler = new(cts, succeedFirst: true, () => new Azure.Identity.AuthenticationFailedException("aborted on shutdown")))
+        using (HttpClient httpClient = new(handler))
+        using (AzureLogsIngestionOutput output = new(
+            baseOptions,
+            new ThrowingCredential(null),
+            new LogsIngestionClientOptions
+            {
+                Transport = new HttpClientTransport(httpClient),
+                Retry = { MaxRetries = 0 }
+            }))
+        {
+            DeliveryResult result = await output.DeliverAsync([first, second], cts.Token);
+            Assert.Equal(["c-ok"], result.AcknowledgedEventIds);
+            DeliveryFailure failure = Assert.Single(result.Failures);
+            Assert.Equal("c-cancel", failure.EventId);
+            Assert.Equal("destination-azure-cancelled", failure.Code);
+            Assert.True(failure.IsRetryable);
+        }
+    }
+
+    private sealed class CancelThenThrowHandler(
+        CancellationTokenSource cts,
+        bool succeedFirst,
+        Func<Exception> exceptionFactory) : HttpMessageHandler
+    {
+        private int calls;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (succeedFirst && Interlocked.Increment(ref calls) == 1)
+            {
+                HttpResponseMessage ok = new(HttpStatusCode.NoContent) { Content = new StringContent("{}") };
+                ok.Headers.Add("x-ms-request-id", Guid.NewGuid().ToString());
+                return Task.FromResult(ok);
+            }
+
+            cts.Cancel();
+            throw exceptionFactory();
+        }
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

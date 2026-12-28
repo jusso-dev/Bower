@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -69,6 +70,7 @@ internal sealed partial class AwsSubjectTokenSource
 
         string url = verificationUrl.Replace("{region}", region, StringComparison.Ordinal);
         if (url.Any(char.IsControl)
+            || CloudAgentSettings.HasUnpairedSurrogate(url)
             || !Uri.TryCreate(url, UriKind.Absolute, out Uri? target)
             || target.Scheme != Uri.UriSchemeHttps
             || !string.IsNullOrEmpty(target.UserInfo)
@@ -171,19 +173,23 @@ internal sealed partial class AwsSubjectTokenSource
     private async Task<string> GetTextAsync(HttpRequestMessage request, string operation, CancellationToken cancellationToken)
     {
         HttpResult result = await http.SendAsync(request, operation, GoogleAuthHttp.MaximumResponseBytes, cancellationToken);
-        ReadOnlySpan<byte> payload = result.Body.Length >= 3
-            && result.Body[0] == 0xEF
-            && result.Body[1] == 0xBB
-            && result.Body[2] == 0xBF
-                ? result.Body.AsSpan(3)
-                : result.Body;
         try
         {
+            ReadOnlySpan<byte> payload = result.Body.Length >= 3
+                && result.Body[0] == 0xEF
+                && result.Body[1] == 0xBB
+                && result.Body[2] == 0xBF
+                    ? result.Body.AsSpan(3)
+                    : result.Body;
             return StrictUtf8.GetString(payload).Trim();
         }
         catch (DecoderFallbackException)
         {
             throw new InvalidOperationException($"{operation} returned invalid UTF-8.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(result.Body);
         }
     }
 
@@ -212,6 +218,7 @@ internal sealed partial class AwsSubjectTokenSource
         }
 
         return !value.Any(char.IsControl)
+            && !CloudAgentSettings.HasUnpairedSurrogate(value)
             && Uri.TryCreate(value, UriKind.Absolute, out Uri? url)
             && url.Scheme == Uri.UriSchemeHttp
             && string.IsNullOrEmpty(url.UserInfo)

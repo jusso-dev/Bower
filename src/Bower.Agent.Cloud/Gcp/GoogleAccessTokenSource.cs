@@ -133,6 +133,13 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
 
     internal IGoogleCredential FromFile(string path, string origin)
     {
+        if (string.IsNullOrWhiteSpace(path)
+            || path.Any(char.IsControl)
+            || CloudAgentSettings.HasUnpairedSurrogate(path))
+        {
+            throw new InvalidOperationException($"The Google credential file path from {origin} is invalid.");
+        }
+
         const int maximumRawBytes = GoogleCredentialFile.MaximumBytes + 3;
         byte[] buffer = new byte[maximumRawBytes + 1];
         int total = 0;
@@ -158,7 +165,7 @@ public sealed class GoogleAccessTokenSource : IGoogleAccessTokenSource, IDisposa
                     total += read;
                 }
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
                 throw new InvalidOperationException(
                     $"The Google credential file from {origin} could not be read ({exception.GetType().Name}).");

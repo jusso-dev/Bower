@@ -78,11 +78,28 @@ internal static class AwsSignatureV4
             scope,
             Hex(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalRequest))));
 
-        byte[] key = Hmac(Encoding.UTF8.GetBytes("AWS4" + credentials.SecretAccessKey), date);
-        key = Hmac(key, region);
-        key = Hmac(key, service);
-        key = Hmac(key, "aws4_request");
-        string signature = Hex(Hmac(key, stringToSign));
+        byte[] secretBytes = Encoding.UTF8.GetBytes("AWS4" + credentials.SecretAccessKey);
+        byte[]? kDate = null;
+        byte[]? kRegion = null;
+        byte[]? kService = null;
+        byte[]? kSigning = null;
+        string signature;
+        try
+        {
+            kDate = Hmac(secretBytes, date);
+            kRegion = Hmac(kDate, region);
+            kService = Hmac(kRegion, service);
+            kSigning = Hmac(kService, "aws4_request");
+            signature = Hex(Hmac(kSigning, stringToSign));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secretBytes);
+            if (kDate is not null) CryptographicOperations.ZeroMemory(kDate);
+            if (kRegion is not null) CryptographicOperations.ZeroMemory(kRegion);
+            if (kService is not null) CryptographicOperations.ZeroMemory(kService);
+            if (kSigning is not null) CryptographicOperations.ZeroMemory(kSigning);
+        }
         string authorization =
             $"{Algorithm} Credential={credentials.AccessKeyId}/{scope}, SignedHeaders={signedHeaders}, Signature={signature}";
 

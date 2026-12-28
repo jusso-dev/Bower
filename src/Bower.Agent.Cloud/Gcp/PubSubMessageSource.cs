@@ -119,9 +119,9 @@ public sealed class PubSubMessageSource(
             {
                 await HttpGuardHelpers.DrainBoundedAsync(response.Content, 16 * 1024, requestTimeout.Token);
             }
-            catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException
-                && !cancellationToken.IsCancellationRequested)
+            catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // Preserve the HTTP status code when the error body fails or stalls.
             }
 

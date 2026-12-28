@@ -476,6 +476,139 @@ public sealed class ForwardingAndCloudHardeningTests
         Assert.Equal(["m1", "m2"], source.AckAttempts);
     }
 
+    [Fact]
+    public async Task GoogleAuthAndPubSub_WipeTokenBuffersPropagateCallerCancellationAndRejectMalformedPaths()
+    {
+        // 1. GoogleOAuth.Deserialize zeroes the input buffer on both valid and malformed JSON.
+        byte[] validTokenBytes = Encoding.UTF8.GetBytes("""{"access_token":"synthetic-secret-token","token_type":"Bearer","expires_in":3600}""");
+        Bower.Agent.Cloud.Gcp.Auth.OAuthTokenResponse parsed = Bower.Agent.Cloud.Gcp.Auth.GoogleOAuth.Deserialize(
+            validTokenBytes,
+            Bower.Agent.Cloud.Gcp.Auth.GoogleAuthJsonContext.Default.OAuthTokenResponse,
+            "test-token");
+        Assert.Equal("synthetic-secret-token", parsed.AccessToken);
+        Assert.All(validTokenBytes, b => Assert.Equal((byte)0, b));
+
+        byte[] invalidTokenBytes = Encoding.UTF8.GetBytes("""{"access_token":"synthetic-secret-token","broken":""");
+        Assert.Throws<InvalidOperationException>(() => Bower.Agent.Cloud.Gcp.Auth.GoogleOAuth.Deserialize(
+            invalidTokenBytes,
+            Bower.Agent.Cloud.Gcp.Auth.GoogleAuthJsonContext.Default.OAuthTokenResponse,
+            "test-token"));
+        Assert.All(invalidTokenBytes, b => Assert.Equal((byte)0, b));
+
+        // 2. MetadataServerCredential.IsAvailableAsync propagates caller cancellation when transport throws HttpRequestException.
+        using (CancellationTokenSource cts = new())
+        using (Bower.Agent.Cloud.Gcp.Auth.GoogleAuthHttp authHttp = new(
+            new CancelThenThrowHttpHandler(cts, () => new HttpRequestException("aborted")),
+            new CancelThenThrowHttpHandler(cts, () => new HttpRequestException("aborted")),
+            disposeHandlers: true))
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                Bower.Agent.Cloud.Gcp.Auth.MetadataServerCredential.IsAvailableAsync(
+                    authHttp,
+                    new Uri("http://169.254.169.254/"),
+                    cts.Token));
+        }
+
+        // 3. GoogleAuthHttp.SendAsync propagates caller cancellation when error-body drain throws IOException after cancel.
+        using (CancellationTokenSource cts = new())
+        using (Bower.Agent.Cloud.Gcp.Auth.GoogleAuthHttp authHttp = new(
+            new CancelDuringErrorDrainHandler(cts, HttpStatusCode.BadRequest),
+            new CancelDuringErrorDrainHandler(cts, HttpStatusCode.BadRequest),
+            disposeHandlers: true))
+        using (HttpRequestMessage request = new(HttpMethod.Post, "https://sts.googleapis.com/v1/token"))
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                authHttp.SendAsync(request, "STS exchange", 1024, cts.Token));
+        }
+
+        // 4. PubSubMessageSource propagates caller cancellation when error-body drain throws IOException after cancel.
+        using (CancellationTokenSource cts = new())
+        using (HttpClient http = new(new CancelDuringErrorDrainHandler(cts, HttpStatusCode.BadGateway))
+        {
+            BaseAddress = new Uri("https://pubsub.googleapis.com/")
+        })
+        {
+            PubSubMessageSource source = new(
+                http,
+                new StaticGoogleTokenSource("synthetic-token"),
+                "projects/bower-prod/subscriptions/audit");
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.ReceiveAsync(1, cts.Token));
+        }
+
+        // 5. GoogleAccessTokenSource.FromFile rejects NUL/control characters and unpaired surrogates cleanly.
+        using (GoogleAccessTokenSource tokenSource = new(allowServiceAccountKey: false))
+        {
+            Assert.Throws<InvalidOperationException>(() => tokenSource.FromFile("/tmp/cred\0.json", "test"));
+            Assert.Throws<InvalidOperationException>(() => tokenSource.FromFile("/tmp/cred\uD800.json", "test"));
+        }
+
+        // 6. AwsSubjectTokenSource rejects unpaired surrogates in metadata and verification URLs.
+        using (Bower.Agent.Cloud.Gcp.Auth.GoogleAuthHttp authHttp = new(
+            new BomJsonHandler(HttpStatusCode.OK, "{}"),
+            new BomJsonHandler(HttpStatusCode.OK, "{}"),
+            disposeHandlers: true))
+        {
+            Bower.Agent.Cloud.Gcp.Auth.CredentialSource badRegionSource = new()
+            {
+                EnvironmentId = "aws1",
+                RegionUrl = "http://169.254.169.254/az\uD800",
+                RegionalCredVerificationUrl = "https://sts.{region}.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15"
+            };
+            Assert.Throws<InvalidOperationException>(() => new Bower.Agent.Cloud.Gcp.Auth.AwsSubjectTokenSource(
+                badRegionSource,
+                "//iam.googleapis.com/projects/123456/locations/global/workloadIdentityPools/p/providers/id",
+                authHttp,
+                _ => null,
+                TimeProvider.System));
+        }
+    }
+
+    private sealed class CancelThenThrowHttpHandler(CancellationTokenSource cts, Func<Exception> factory) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw factory();
+        }
+    }
+
+    private sealed class CancelDuringErrorDrainHandler(CancellationTokenSource cts, HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response = new(status)
+            {
+                Content = new StreamContent(new CancelThenIoExceptionStream(cts))
+            };
+            return Task.FromResult(response);
+        }
+    }
+
+    private sealed class CancelThenIoExceptionStream(CancellationTokenSource cts) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            cts.Cancel();
+            throw new IOException("aborted on shutdown");
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cts.Cancel();
+            return ValueTask.FromException<int>(new IOException("aborted on shutdown"));
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class HangingGoogleTokenSource : IGoogleAccessTokenSource
     {
         public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -152,18 +153,26 @@ internal sealed partial class GoogleAuthHttp : IDisposable
         CancellationToken requestToken,
         CancellationToken callerToken)
     {
+        byte[]? errorBody = null;
         try
         {
-            byte[]? errorBody = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
+            errorBody = await Bower.Abstractions.HttpGuardHelpers.ReadBoundedAsync(
                 content,
                 maximumBytes,
                 requestToken);
             return errorBody is null ? null : ErrorCode(errorBody);
         }
-        catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException
-            && !callerToken.IsCancellationRequested)
+        catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException)
         {
+            callerToken.ThrowIfCancellationRequested();
             return null;
+        }
+        finally
+        {
+            if (errorBody is not null)
+            {
+                CryptographicOperations.ZeroMemory(errorBody);
+            }
         }
     }
 
