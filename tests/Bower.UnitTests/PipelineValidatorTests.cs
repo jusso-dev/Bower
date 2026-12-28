@@ -266,6 +266,44 @@ public sealed class PipelineValidatorTests
         }
     }
 
+    [Fact]
+    public void Validate_DoesNotEmitRedundantTypeIssuesOrEchoControlCharactersAndLongKeysInMessages()
+    {
+        string oversizedSecretKey = "apiKey_" + new string('k', 200);
+        TelemetryPipeline pipeline = new(
+            "sanitize",
+            "Sanitize",
+            "1.0.0",
+            string.Empty,
+            [
+                new PipelineNode("s", PipelineNodeKind.Source, "bad\r\ntype\uD800", new Dictionary<string, string>
+                {
+                    [oversizedSecretKey] = "v"
+                }),
+                new PipelineNode("o", PipelineNodeKind.Output, "   ")
+            ],
+            [
+                new PipelineEdge("s", "o"),
+                new PipelineEdge("missing\r\nfrom\uD800", "missing\tend")
+            ]);
+
+        PipelineValidationResult result = PipelineValidator.Validate(pipeline);
+
+        Assert.False(result.IsValid);
+        Assert.Equal(2, result.Issues.Count(issue => issue.Code == "node-type"));
+        Assert.DoesNotContain(result.Issues, issue => issue.Code is "source-type" or "output-type");
+
+        PipelineValidationIssue edgeIssue = Assert.Single(result.Issues, issue => issue.Code == "edge-unknown-node");
+        Assert.DoesNotContain('\r', edgeIssue.Message);
+        Assert.DoesNotContain('\n', edgeIssue.Message);
+        Assert.DoesNotContain('\t', edgeIssue.Message);
+        Assert.DoesNotContain((char)0xD800, edgeIssue.Message);
+
+        PipelineValidationIssue secretIssue = Assert.Single(result.Issues, issue => issue.Code == "secret-in-config");
+        Assert.Contains("...", secretIssue.Message, StringComparison.Ordinal);
+        Assert.True(secretIssue.Message.Length < 220);
+    }
+
     private static TelemetryPipeline Connected(PipelineNodeKind middle, string type) => new(
         "p",
         "P",

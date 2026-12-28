@@ -61,6 +61,7 @@ public sealed class WefSubscriptionEndpointHandler
     private const string SubscriptionManagerNamespace = "http://schemas.microsoft.com/wbem/wsman/1/windows/EventLog/Subscription";
 
     private readonly Dictionary<string, WindowsEventSubscriptionOptions> subscriptions;
+    private readonly IReadOnlyList<WindowsEventSubscriptionOptions> orderedSubscriptions;
     private readonly IWindowsEventSink sink;
     private readonly ISourceCursorStore cursors;
     private readonly TimeProvider clock;
@@ -84,12 +85,35 @@ public sealed class WefSubscriptionEndpointHandler
         this.cursors = cursors;
         this.clock = clock ?? TimeProvider.System;
         this.requireMatchingMachineId = requireMatchingMachineId;
+        if (configuration.Subscriptions is null)
+        {
+            throw new ArgumentException("WEF configuration must list subscriptions.", nameof(configuration));
+        }
+
         subscriptions = new Dictionary<string, WindowsEventSubscriptionOptions>(StringComparer.OrdinalIgnoreCase);
+        List<WindowsEventSubscriptionOptions> ordered = [];
         foreach (WindowsEventSubscriptionOptions subscription in configuration.Subscriptions)
         {
-            subscriptions[subscription.Id] = subscription;
-            subscriptions["bower-" + subscription.Id] = subscription;
+            if (subscription is null
+                || string.IsNullOrWhiteSpace(subscription.Id)
+                || !WefSoapResponses.IsSafeXmlHeaderText(subscription.Id))
+            {
+                throw new ArgumentException("WEF subscriptions must be non-null with valid non-control ids.", nameof(configuration));
+            }
+
+            string advertisedId = "bower-" + subscription.Id;
+            if (!subscriptions.TryAdd(subscription.Id, subscription)
+                || !subscriptions.TryAdd(advertisedId, subscription))
+            {
+                throw new ArgumentException(
+                    $"WEF subscription '{subscription.Id}' collides with another subscription identifier.",
+                    nameof(configuration));
+            }
+
+            ordered.Add(subscription);
         }
+
+        orderedSubscriptions = [.. ordered.OrderBy(item => item.Id, StringComparer.Ordinal)];
     }
 
     public async Task<WefEndpointResponse> HandleAsync(
@@ -434,9 +458,7 @@ public sealed class WefSubscriptionEndpointHandler
         XNamespace subNs = SubscriptionManagerNamespace;
 
         List<XElement> items = [];
-        foreach (WindowsEventSubscriptionOptions subscription in subscriptions.Values
-            .DistinctBy(item => item.Id, StringComparer.Ordinal)
-            .OrderBy(item => item.Id, StringComparer.Ordinal))
+        foreach (WindowsEventSubscriptionOptions subscription in orderedSubscriptions)
         {
             string xpath = WindowsEventQuery.For(subscription, afterRecordId: 0).ToXPath(includeRecordPosition: false);
             SourceCursorSnapshot? bookmark = await cursors.ReadAsync(CursorKey(subscription.Id, machineId), cancellationToken);

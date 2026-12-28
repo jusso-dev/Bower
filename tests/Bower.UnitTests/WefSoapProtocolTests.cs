@@ -429,6 +429,55 @@ public sealed class WefSoapProtocolTests
         Assert.True(status.HasBookmark);
     }
 
+    [Fact]
+    public void EndpointHandler_RejectsCollidingSubscriptionIdsAndInvalidIdsAtConstruction()
+    {
+        WindowsEventSubscriptionOptions plain = SecurityLogonSubscription with { Id = "security-logon" };
+        WindowsEventSubscriptionOptions prefixed = SecurityLogonSubscription with { Id = "bower-security-logon", Channel = "System", EventIds = [7045] };
+        WindowsEventSubscriptionOptions duplicateCase = SecurityLogonSubscription with { Id = "SECURITY-LOGON", Channel = "System", EventIds = [7045] };
+        WindowsEventSubscriptionOptions controlCharId = SecurityLogonSubscription with { Id = "bad\nid" };
+        Bower.Abstractions.ISourceCursorStore cursors = new NoOpCursorStore();
+
+        Assert.Throws<ArgumentException>(() => new WefSubscriptionEndpointHandler(
+            new WindowsEventLogSourceConfiguration("bower.security/v1", "WindowsEventLogSource", [plain, prefixed]),
+            new NoOpWindowsEventSink(),
+            cursors));
+
+        Assert.Throws<ArgumentException>(() => new WefSubscriptionEndpointHandler(
+            new WindowsEventLogSourceConfiguration("bower.security/v1", "WindowsEventLogSource", [prefixed, plain]),
+            new NoOpWindowsEventSink(),
+            cursors));
+
+        Assert.Throws<ArgumentException>(() => new WefSubscriptionEndpointHandler(
+            new WindowsEventLogSourceConfiguration("bower.security/v1", "WindowsEventLogSource", [plain, duplicateCase]),
+            new NoOpWindowsEventSink(),
+            cursors));
+
+        Assert.Throws<ArgumentException>(() => new WefSubscriptionEndpointHandler(
+            new WindowsEventLogSourceConfiguration("bower.security/v1", "WindowsEventLogSource", [controlCharId]),
+            new NoOpWindowsEventSink(),
+            cursors));
+
+        Assert.Throws<ArgumentException>(() => new WefSubscriptionEndpointHandler(
+            new WindowsEventLogSourceConfiguration("bower.security/v1", "WindowsEventLogSource", [null!]),
+            new NoOpWindowsEventSink(),
+            cursors));
+    }
+
+    private sealed class NoOpCursorStore : Bower.Abstractions.ISourceCursorStore
+    {
+        public Task<Bower.Abstractions.SourceCursorSnapshot?> ReadAsync(string sourceId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Bower.Abstractions.SourceCursorSnapshot?>(null);
+
+        public Task<bool> TryAdvanceAsync(
+            string sourceId,
+            long expectedVersion,
+            string value,
+            DateTimeOffset updatedAt,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+    }
+
     private sealed class RecordingAtomicSink : IWindowsEventSink, IWindowsEventBatchSink
     {
         public int AtomicCursorCommits { get; private set; }

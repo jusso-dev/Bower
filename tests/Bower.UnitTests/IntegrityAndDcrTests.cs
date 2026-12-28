@@ -112,6 +112,28 @@ public sealed partial class IntegrityAndDcrTests
     }
 
     [Fact]
+    public void DriftAndLint_FlagDuplicateColumnsInSchemaRuleAndTable()
+    {
+        SentinelSchema dupSchema = SentinelSchema.Default with
+        {
+            TableColumns = [.. SentinelSchema.Default.TableColumns, new TableColumn("eventtype", "string", "x")]
+        };
+        Assert.Contains(DcrDrift.LintSchema(dupSchema), f => f.Code == "column-duplicate" && f.Level == FindingLevel.Error);
+
+        JsonObject template = DcrTemplateGenerator.Generate(new DcrTemplateOptions());
+        JsonObject rule = Resource(template, "Microsoft.Insights/dataCollectionRules");
+        JsonObject table = Resource(template, "Microsoft.OperationalInsights/workspaces/tables");
+
+        ((JsonArray)rule["properties"]!["streamDeclarations"]!["Custom-BowerSecurity"]!["columns"]!)
+            .Add(new JsonObject { ["name"] = "eventType", ["type"] = "int" });
+        ((JsonArray)table["properties"]!["schema"]!["columns"]!)
+            .Add(new JsonObject { ["name"] = "eventtype", ["type"] = "int" });
+
+        Assert.Contains(DcrDrift.CompareRule(rule.ToJsonString(), SentinelSchema.Default), f => f.Code == "stream-column-duplicate");
+        Assert.Contains(DcrDrift.CompareTable(table.ToJsonString(), SentinelSchema.Default), f => f.Code == "table-column-duplicate");
+    }
+
+    [Fact]
     public void Preflight_CatchesWhatAzureWouldSilentlyTruncateOrCoerce()
     {
         JsonObject record = new()

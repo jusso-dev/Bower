@@ -61,7 +61,7 @@ public static partial class DcrDrift
         }
         else
         {
-            Dictionary<string, string> deployed = Columns(stream["columns"] as JsonArray);
+            Dictionary<string, string> deployed = Columns(stream["columns"] as JsonArray, "stream-column-duplicate", findings);
             foreach (StreamColumn column in expected.StreamColumns)
             {
                 if (!deployed.TryGetValue(column.Name, out string? type))
@@ -121,7 +121,7 @@ public static partial class DcrDrift
         JsonObject root = ParseObject(deployedTableJson, "table");
         JsonObject properties = root["properties"] as JsonObject ?? root;
         JsonObject? schema = properties["schema"] as JsonObject;
-        Dictionary<string, string> deployed = Columns(schema?["columns"] as JsonArray);
+        Dictionary<string, string> deployed = Columns(schema?["columns"] as JsonArray, "table-column-duplicate", findings);
         foreach (TableColumn column in expected.TableColumns)
         {
             if (!deployed.TryGetValue(column.Name, out string? type))
@@ -151,7 +151,7 @@ public static partial class DcrDrift
     {
         ArgumentNullException.ThrowIfNull(schema);
         List<DcrFinding> findings = [];
-        if (!schema.TableName.EndsWith("_CL", StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(schema.TableName) || !schema.TableName.EndsWith("_CL", StringComparison.Ordinal))
         {
             findings.Add(new(FindingLevel.Error, "table-name", "Custom tables must end in _CL."));
         }
@@ -161,12 +161,18 @@ public static partial class DcrDrift
             findings.Add(new(FindingLevel.Error, "time-generated", "Tables need a TimeGenerated datetime column."));
         }
 
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
         foreach (TableColumn column in schema.TableColumns)
         {
-            if (!ColumnName().IsMatch(column.Name) || ReservedColumns.Contains(column.Name))
+            if (string.IsNullOrEmpty(column.Name) || !ColumnName().IsMatch(column.Name) || ReservedColumns.Contains(column.Name))
             {
                 findings.Add(new(FindingLevel.Error, "column-name",
                     $"Column '{column.Name}' is reserved or invalid (start with a letter; letters, digits, underscore; 45 characters max)."));
+            }
+            else if (!seen.Add(column.Name))
+            {
+                findings.Add(new(FindingLevel.Error, "column-duplicate",
+                    $"Column '{column.Name}' is defined more than once."));
             }
         }
 
@@ -210,16 +216,24 @@ public static partial class DcrDrift
         return findings;
     }
 
-    private static Dictionary<string, string> Columns(JsonArray? columns)
+    private static Dictionary<string, string> Columns(JsonArray? columns, string duplicateCode, List<DcrFinding> findings)
     {
         Dictionary<string, string> result = new(StringComparer.Ordinal);
+        HashSet<string> reportedDuplicates = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seenIgnoreCase = new(StringComparer.OrdinalIgnoreCase);
         foreach (JsonObject column in columns?.OfType<JsonObject>() ?? [])
         {
             string? name = ReadString(column["name"]);
             string? type = ReadString(column["type"]);
             if (name is not null && type is not null)
             {
-                result[name] = type;
+                if (!seenIgnoreCase.Add(name) && reportedDuplicates.Add(name))
+                {
+                    findings.Add(new(FindingLevel.Error, duplicateCode,
+                        $"Column '{name}' is defined more than once."));
+                }
+
+                result.TryAdd(name, type);
             }
         }
 

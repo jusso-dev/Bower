@@ -135,7 +135,7 @@ public static class PipelineValidator
                 issues.Add(
                     new PipelineValidationIssue(
                         "edge-unknown-node",
-                        $"Edge '{edge?.From}' -> '{edge?.To}' references unknown node."));
+                        $"Edge '{SanitizeForMessage(edge?.From)}' -> '{SanitizeForMessage(edge?.To)}' references unknown node."));
                 continue;
             }
 
@@ -360,14 +360,12 @@ public static class PipelineValidator
         {
             issues.Add(new PipelineValidationIssue("node-type", "Node type is required, must be <= 128 chars and cannot contain control or invalid surrogate characters.", node.Id));
         }
-
-        if (node.Kind == PipelineNodeKind.Source &&
+        else if (node.Kind == PipelineNodeKind.Source &&
             !AllowedSourceTypes.Contains(node.Type))
         {
             issues.Add(new PipelineValidationIssue("source-type", $"Unknown source type '{node.Type}'. Supported: {SupportedSourceTypes}.", node.Id));
         }
-
-        if (node.Kind == PipelineNodeKind.Output &&
+        else if (node.Kind == PipelineNodeKind.Output &&
             !AllowedOutputTypes.Contains(node.Type))
         {
             issues.Add(new PipelineValidationIssue("output-type", $"Unknown output type '{node.Type}'. Supported: {SupportedOutputTypes}.", node.Id));
@@ -410,12 +408,13 @@ public static class PipelineValidator
                 || SecretKeyFragments.Any(fragment => normalized.Contains(fragment, StringComparison.OrdinalIgnoreCase));
             bool looksLikeSecretValue = value is not null && SecretValuePrefixes.Any(
                 prefix => value.Contains(prefix, StringComparison.OrdinalIgnoreCase));
+            string displayKey = SanitizeForMessage(key);
             if (looksLikeSecretKey || looksLikeSecretValue)
             {
                 issues.Add(
                     new PipelineValidationIssue(
                         "secret-in-config",
-                        $"Node config key '{key}' looks like a secret and is not allowed.",
+                        $"Node config key '{displayKey}' looks like a secret and is not allowed.",
                         node.Id));
             }
 
@@ -424,7 +423,7 @@ public static class PipelineValidator
                 issues.Add(
                     new PipelineValidationIssue(
                         "config-too-large",
-                        $"Config value for '{key}' exceeds 4 KiB.",
+                        $"Config value for '{displayKey}' exceeds 4 KiB.",
                         node.Id));
             }
 
@@ -433,7 +432,7 @@ public static class PipelineValidator
                 issues.Add(
                     new PipelineValidationIssue(
                         "config-invalid-value",
-                        $"Config value for '{key}' cannot contain NUL bytes or unpaired surrogates.",
+                        $"Config value for '{displayKey}' cannot contain NUL bytes or unpaired surrogates.",
                         node.Id));
             }
         }
@@ -460,6 +459,58 @@ public static class PipelineValidator
         }
 
         return false;
+    }
+
+    private static string SanitizeForMessage(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        if (value.Length <= MaximumConfigKeyLength && !value.Any(char.IsControl) && !HasUnpairedSurrogate(value))
+        {
+            return value;
+        }
+
+        System.Text.StringBuilder cleaned = new(Math.Min(value.Length, MaximumConfigKeyLength));
+        for (int index = 0; index < value.Length && cleaned.Length < MaximumConfigKeyLength; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
+                {
+                    if (cleaned.Length + 2 > MaximumConfigKeyLength)
+                    {
+                        break;
+                    }
+
+                    cleaned.Append(current);
+                    cleaned.Append(value[index + 1]);
+                    index++;
+                }
+                else
+                {
+                    cleaned.Append('?');
+                }
+            }
+            else if (char.IsLowSurrogate(current) || char.IsControl(current))
+            {
+                cleaned.Append('?');
+            }
+            else
+            {
+                cleaned.Append(current);
+            }
+        }
+
+        if (value.Length > MaximumConfigKeyLength)
+        {
+            cleaned.Append("...");
+        }
+
+        return cleaned.ToString();
     }
 
     private static bool TryTopologicalSort(
