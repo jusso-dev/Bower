@@ -19,6 +19,7 @@ public sealed record WindowsEventQuery(
     {
         ArgumentNullException.ThrowIfNull(subscription);
         ArgumentOutOfRangeException.ThrowIfNegative(afterRecordId);
+        Validate(subscription.Channel, subscription.EventIds, subscription.Providers);
         return new WindowsEventQuery(subscription.Channel, subscription.EventIds, subscription.Providers, afterRecordId);
     }
 
@@ -30,6 +31,8 @@ public sealed record WindowsEventQuery(
     /// <param name="includeRecordPosition">The native reader uses false and seeks with a receiving-log bookmark separately.</param>
     public string ToXPath(bool includeRecordPosition = true)
     {
+        Validate(Channel, EventIds, Providers);
+        ArgumentOutOfRangeException.ThrowIfNegative(AfterRecordId);
         StringBuilder builder = new("*[System[(");
         builder.AppendJoin(" or ", EventIds.Select(id => "EventID=" + id.ToString(CultureInfo.InvariantCulture)));
         builder.Append(')');
@@ -49,6 +52,31 @@ public sealed record WindowsEventQuery(
         }
         builder.Append("]]");
         return builder.ToString();
+    }
+
+    private static void Validate(string channel, IReadOnlyList<int> eventIds, IReadOnlyList<string>? providers)
+    {
+        if (!WindowsEventLogSourceConfigurationLoader.IsName(channel, allowSlash: true))
+        {
+            throw new ArgumentException("Windows Event Log channel name is invalid.", nameof(channel));
+        }
+
+        if (eventIds is not { Count: >= 1 and <= WindowsEventLogSourceConfigurationLoader.MaximumEventIds }
+            || eventIds.Any(eventId => eventId is < 0 or > 65_535))
+        {
+            throw new ArgumentException(
+                $"Windows Event Log query requires 1-{WindowsEventLogSourceConfigurationLoader.MaximumEventIds} event IDs between 0 and 65535.",
+                nameof(eventIds));
+        }
+
+        if (providers is not null
+            && (providers is not { Count: >= 1 and <= WindowsEventLogSourceConfigurationLoader.MaximumProviders }
+                || providers.Any(provider => !WindowsEventLogSourceConfigurationLoader.IsName(provider, allowSlash: false))))
+        {
+            throw new ArgumentException(
+                $"Windows Event Log query providers must list 1-{WindowsEventLogSourceConfigurationLoader.MaximumProviders} valid provider names.",
+                nameof(providers));
+        }
     }
 
     /// <summary>The same filter as <see cref="ToXPath"/>, for in-memory test channels.</summary>

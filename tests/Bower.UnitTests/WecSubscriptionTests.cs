@@ -88,6 +88,34 @@ public sealed class WecSubscriptionTests
     }
 
     [Fact]
+    public void Generate_And_Query_RejectUnsafeProgrammaticSubscriptionValues()
+    {
+        WindowsEventSubscriptionOptions baseline = Security();
+
+        // Channel CDATA / XPath injection must fail closed.
+        Assert.Throws<ArgumentException>(() => WecSubscription.Generate(
+            baseline with { Channel = "Security]]>injected" }, new WecSubscriptionOptions()));
+        Assert.Throws<ArgumentException>(() => WindowsEventQuery.For(
+            baseline with { Channel = "Security' or 1=1" }, 0));
+
+        // Empty or out-of-range EventIds must fail closed.
+        Assert.Throws<ArgumentException>(() => WecSubscription.Generate(
+            baseline with { EventIds = [] }, new WecSubscriptionOptions()));
+        Assert.Throws<ArgumentException>(() => WindowsEventQuery.For(
+            baseline with { EventIds = [70_000] }, 0));
+
+        // Provider XPath quote injection must fail closed.
+        Assert.Throws<ArgumentException>(() => WecSubscription.Generate(
+            baseline with { Providers = ["Evil' or 1=1 or @Name='x"] }, new WecSubscriptionOptions()));
+        Assert.Throws<ArgumentException>(() => new WindowsEventQuery(
+            "Security", [4625], ["Evil' or 1=1 or @Name='x"], 0).ToXPath());
+
+        // Unsafe derived SubscriptionId (without explicit options.SubscriptionId) fails closed.
+        Assert.Throws<ArgumentException>(() => WecSubscription.Generate(
+            baseline with { Id = "bad id/with spaces" }, new WecSubscriptionOptions()));
+    }
+
+    [Fact]
     public void Generate_IsWellFormedAndHasNoDtd()
     {
         string xml = WecSubscription.Generate(Security(), new WecSubscriptionOptions());

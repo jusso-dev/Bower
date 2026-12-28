@@ -247,8 +247,10 @@ public sealed class WefSubscriptionEndpointHandler
             }
 
             IWindowsEventAtomicBatch? atomic = batch as IWindowsEventAtomicBatch;
+            bool bookmarkChanged = envelope.BookmarkXml is not null
+                && !string.Equals(envelope.BookmarkXml, snapshot?.Value, StringComparison.Ordinal);
             bool commitWithCursor = atomic is not null
-                && envelope.BookmarkXml is not null
+                && bookmarkChanged
                 && atomic.CanAdvanceCursor(cursors);
 
             try
@@ -325,6 +327,7 @@ public sealed class WefSubscriptionEndpointHandler
                         if (tracker is not null)
                         {
                             Interlocked.Increment(ref tracker.Backpressure);
+                            UpdateLastSeen(tracker, now.UtcTicks);
                         }
 
                         return Fault(503, envelope.MessageId, WefEndpointFailures.Backpressure, "Collector queue refused batch commit; retry later.");
@@ -352,13 +355,13 @@ public sealed class WefSubscriptionEndpointHandler
                         if (tracker is not null)
                         {
                             Interlocked.Increment(ref tracker.Backpressure);
+                            UpdateLastSeen(tracker, now.UtcTicks);
                         }
 
                         return Fault(503, envelope.MessageId, WefEndpointFailures.Backpressure, "Collector queue refused batch commit; retry later.");
                     }
 
-                    if (envelope.BookmarkXml is not null
-                        && !string.Equals(envelope.BookmarkXml, snapshot?.Value, StringComparison.Ordinal))
+                    if (bookmarkChanged)
                     {
                         bool advanced;
                         try
@@ -366,7 +369,7 @@ public sealed class WefSubscriptionEndpointHandler
                             advanced = await cursors.TryAdvanceAsync(
                                 clientKey,
                                 snapshot?.Version ?? 0,
-                                envelope.BookmarkXml,
+                                envelope.BookmarkXml!,
                                 clock.GetUtcNow(),
                                 CancellationToken.None);
                         }
@@ -398,7 +401,8 @@ public sealed class WefSubscriptionEndpointHandler
                 Interlocked.Add(ref tracker.EventsFilteredOut, evaluation.FilteredOutCount);
                 Interlocked.Add(ref tracker.EventsMalformed, evaluation.MalformedCount);
                 Interlocked.Add(ref tracker.EventsOversized, evaluation.OversizedCount);
-                if (envelope.BookmarkXml is not null)
+                if (envelope.BookmarkXml is not null
+                    || (snapshot is not null && IsSafeXmlBookmark(snapshot.Value) && WefSoapEnvelopeParser.IsValidBookmarkXml(snapshot.Value)))
                 {
                     tracker.HasBookmark = true;
                 }

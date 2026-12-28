@@ -365,6 +365,117 @@ public sealed class WefSoapProtocolTests
         Assert.DoesNotContain(":Bookmark", response.SoapXml, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task EndpointHandler_And_Parser_PreserveUnchangedAtomicBookmarkVersionExistingBookmarkStatusAndRejectCommentSurrogates()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // Raw unpaired UTF-16 surrogates inside XML comments fail closed in Parse(string) too.
+        string commentSurrogate = BuildEventsEnvelope([]).Replace("<s:Body>", "<!-- \uD800 --><s:Body>", StringComparison.Ordinal);
+        Assert.Equal(WefSoapFailures.XmlInvalid, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(commentSurrogate)).Code);
+
+        using SqliteTemporaryDirectory temp = new();
+        Bower.Persistence.EfSourceCursorStore cursors = new(Path.Combine(temp.Path, "wef-atomic.db"));
+        await cursors.InitializeAsync(ct);
+
+        WindowsEventLogSourceConfiguration config = new(
+            "bower.security/v1",
+            "WindowsEventLogSource",
+            [SecurityLogonSubscription]);
+        RecordingAtomicSink sink = new();
+        WefSubscriptionEndpointHandler handler = new(config, sink, cursors, new FakeClock(TestEvents.Now));
+
+        const string bookmark = """<BookmarkList><Bookmark Channel="Security" RecordId="501" IsCurrent="true"/></BookmarkList>""";
+        string firstPush = BuildEventsEnvelope(
+            [$"<wl:Event>{System.Security.SecurityElement.Escape(SampleEventXml(4625, 501))}</wl:Event>"],
+            subscriptionId: "bower-" + SecurityLogonSubscription.Id,
+            machineId: "dc05.corp.example",
+            bookmarkXml: bookmark);
+        WefEndpointResponse firstResponse = await handler.HandleAsync(Encoding.UTF8.GetBytes(firstPush), "dc05.corp.example", ct);
+        Assert.Equal(200, firstResponse.StatusCode);
+        Assert.Equal(1, sink.AtomicCursorCommits);
+        Assert.Equal(0, sink.PlainBatchCommits);
+
+        string cursorKey = WefSubscriptionEndpointHandler.CursorKey(SecurityLogonSubscription.Id, "dc05.corp.example");
+        Bower.Abstractions.SourceCursorSnapshot? storedAfterFirst = await cursors.ReadAsync(cursorKey, ct);
+        Assert.NotNull(storedAfterFirst);
+        long initialVersion = storedAfterFirst!.Version;
+
+        // Replaying the identical bookmark must commit the event batch without bumping cursor version.
+        string duplicateBookmarkPush = BuildEventsEnvelope(
+            [$"<wl:Event>{System.Security.SecurityElement.Escape(SampleEventXml(4625, 502))}</wl:Event>"],
+            subscriptionId: "bower-" + SecurityLogonSubscription.Id,
+            machineId: "dc05.corp.example",
+            bookmarkXml: bookmark);
+        WefEndpointResponse secondResponse = await handler.HandleAsync(Encoding.UTF8.GetBytes(duplicateBookmarkPush), "dc05.corp.example", ct);
+        Assert.Equal(200, secondResponse.StatusCode);
+        Assert.Equal(1, sink.AtomicCursorCommits);
+        Assert.Equal(1, sink.PlainBatchCommits);
+
+        Bower.Abstractions.SourceCursorSnapshot? storedAfterSecond = await cursors.ReadAsync(cursorKey, ct);
+        Assert.NotNull(storedAfterSecond);
+        Assert.Equal(initialVersion, storedAfterSecond!.Version);
+
+        // Fresh handler after restart recognises the persisted bookmark even when an Events batch omits <Bookmark>.
+        WefSubscriptionEndpointHandler restarted = new(config, sink, cursors, new FakeClock(TestEvents.Now));
+        string noBookmarkPush = BuildEventsEnvelope(
+            [$"<wl:Event>{System.Security.SecurityElement.Escape(SampleEventXml(4625, 503))}</wl:Event>"],
+            subscriptionId: "bower-" + SecurityLogonSubscription.Id,
+            machineId: "dc05.corp.example",
+            bookmarkXml: null);
+        WefEndpointResponse thirdResponse = await restarted.HandleAsync(Encoding.UTF8.GetBytes(noBookmarkPush), "dc05.corp.example", ct);
+        Assert.Equal(200, thirdResponse.StatusCode);
+        WefClientStatus status = Assert.Single(restarted.Snapshot());
+        Assert.True(status.HasBookmark);
+    }
+
+    private sealed class RecordingAtomicSink : IWindowsEventSink, IWindowsEventBatchSink
+    {
+        public int AtomicCursorCommits { get; private set; }
+        public int PlainBatchCommits { get; private set; }
+
+        public ValueTask<IWindowsEventBatch> BeginBatchAsync(CancellationToken cancellationToken) =>
+            ValueTask.FromResult<IWindowsEventBatch>(new AtomicBatch(this));
+
+        public ValueTask<WindowsEventSubmitOutcome> SubmitAsync(
+            WindowsEventSubscriptionOptions subscription,
+            string recordJson,
+            CancellationToken cancellationToken) =>
+            ValueTask.FromResult(WindowsEventSubmitOutcome.Queued);
+
+        private sealed class AtomicBatch(RecordingAtomicSink owner) : IWindowsEventAtomicBatch
+        {
+            public void Join() { }
+
+            public Task<bool> CommitAsync(CancellationToken cancellationToken)
+            {
+                owner.PlainBatchCommits++;
+                return Task.FromResult(true);
+            }
+
+            public bool CanAdvanceCursor(Bower.Abstractions.ISourceCursorStore cursors) => true;
+
+            public void BeginRecord() { }
+
+            public void EndRecord(bool handled) { }
+
+            public async Task<WindowsEventAtomicCommit> CommitWithCursorAsync(
+                Bower.Abstractions.ISourceCursorStore cursors,
+                string sourceId,
+                long expectedVersion,
+                string value,
+                DateTimeOffset updatedAt,
+                CancellationToken cancellationToken)
+            {
+                owner.AtomicCursorCommits++;
+                bool advanced = await cursors.TryAdvanceAsync(sourceId, expectedVersion, value, updatedAt, cancellationToken);
+                return advanced ? WindowsEventAtomicCommit.Committed : WindowsEventAtomicCommit.Conflict;
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class NoOpWindowsEventSink : IWindowsEventSink
     {
         public ValueTask<WindowsEventSubmitOutcome> SubmitAsync(

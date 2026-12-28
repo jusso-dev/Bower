@@ -65,9 +65,35 @@ public static partial class WecSubscription
             throw new ArgumentException("Subscription id and pack must contain valid non-control XML characters.", nameof(subscription));
         }
 
+        if (!WindowsEventLogSourceConfigurationLoader.IsName(subscription.Channel, allowSlash: true))
+        {
+            throw new ArgumentException("Subscription channel must be a valid channel name.", nameof(subscription));
+        }
+
+        if (subscription.EventIds is not { Count: >= 1 and <= WindowsEventLogSourceConfigurationLoader.MaximumEventIds }
+            || subscription.EventIds.Any(eventId => eventId is < 0 or > 65_535))
+        {
+            throw new ArgumentException(
+                $"Subscription eventIds must list 1-{WindowsEventLogSourceConfigurationLoader.MaximumEventIds} values between 0 and 65535.",
+                nameof(subscription));
+        }
+
+        if (subscription.Providers is not null
+            && (subscription.Providers is not { Count: >= 1 and <= WindowsEventLogSourceConfigurationLoader.MaximumProviders }
+                || subscription.Providers.Any(provider => !WindowsEventLogSourceConfigurationLoader.IsName(provider, allowSlash: false))))
+        {
+            throw new ArgumentException(
+                $"Subscription providers must list 1-{WindowsEventLogSourceConfigurationLoader.MaximumProviders} valid provider names.",
+                nameof(subscription));
+        }
+
         Validate(options);
 
         string id = options.SubscriptionId ?? "bower-" + subscription.Id;
+        if (!SubscriptionName().IsMatch(id))
+        {
+            throw new ArgumentException("Resolved subscription id must be 1-128 letters, digits, '-', '_' or '.'.", nameof(subscription));
+        }
         // The query filter forwarders apply at source: the collector's generated XPath with no
         // record position (a forwarder has its own bookmark per subscription).
         string select = WindowsEventQuery.For(subscription, 0).ToXPath(includeRecordPosition: false);

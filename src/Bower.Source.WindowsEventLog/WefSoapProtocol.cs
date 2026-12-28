@@ -129,7 +129,17 @@ public static class WefSoapEnvelopeParser
             soapXml = soapXml[1..];
         }
 
-        if (Encoding.UTF8.GetByteCount(soapXml) > WefSoapLimits.MaximumEnvelopeBytes)
+        int byteCount;
+        try
+        {
+            byteCount = StrictUtf8.GetByteCount(soapXml);
+        }
+        catch (EncoderFallbackException)
+        {
+            throw new WefSoapException(WefSoapFailures.XmlInvalid);
+        }
+
+        if (byteCount > WefSoapLimits.MaximumEnvelopeBytes)
         {
             throw new WefSoapException(WefSoapFailures.EnvelopeTooLarge);
         }
