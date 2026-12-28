@@ -43,7 +43,7 @@ export function SourcePlanView({ plan, headingLevel = 3 }: { plan: SourceSetupPl
             <Heading>Settings for the {componentName(component)}</Heading>
             <p className="form-help">Environment variables, for example in its service or container definition.</p>
             <CodeBlock label={`Environment variables for the ${componentName(component)}`} text={lines} />
-            <CopyButton text={lines} label="Copy settings" />
+            <CopyButton text={lines} label={`Copy ${componentName(component)} settings`} />
           </section>
         );
       })}
@@ -68,13 +68,15 @@ export function SourcePreviewView({ preview }: { preview: SourceSetupPreview }) 
   if (!preview.valid || !preview.redacted) {
     return <p className="alert" role="status">Bower could not build a preview for these settings.</p>;
   }
+  const formatted = pretty(preview.redacted);
   return (
     <div className="source-plan__item">
       <p className="form-help">
         A made-up event of this kind after Bower's privacy rules, exactly as the collector would store it.
         It holds no real data. Rules: {preview.rules}
       </p>
-      <CodeBlock label="Example event after redaction" text={pretty(preview.redacted)} />
+      <CodeBlock label="Example event after redaction" text={formatted} />
+      <CopyButton text={formatted} label="Copy example event" />
       {preview.findings.length > 0 && (
         <ul className="source-plan__findings" aria-label="What Bower protected">
           {preview.findings.map((finding, index) => (

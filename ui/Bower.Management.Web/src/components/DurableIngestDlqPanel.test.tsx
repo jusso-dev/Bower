@@ -515,4 +515,43 @@ describe("DurableIngestDlqPanel", () => {
     expect(await screen.findByText("Azure durable ingest queue")).toBeTruthy();
     expect(document.body.textContent).not.toContain("NaN");
   });
+
+  it("toggles all visible dead letters with the header select-all checkbox", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({
+            objectId: "op-1",
+            displayName: "Operator",
+            roles: ["Bower.Operator"],
+            developmentAuthentication: false
+          });
+        }
+        if (path === "/api/durable-ingest/dead-letters") {
+          return respond(sampleDlq);
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <DurableIngestDlqPanel />
+      </AuthenticationProvider>
+    );
+
+    const selectAll = (await screen.findByLabelText("Select all visible dead letters")) as HTMLInputElement;
+    expect(selectAll.checked).toBe(false);
+    expect(screen.getByRole("button", { name: /Replay matching dead letters/i })).toBeTruthy();
+
+    fireEvent.click(selectAll);
+    expect(selectAll.checked).toBe(true);
+    expect(screen.getByRole("button", { name: /Replay selected \(2\)/i })).toBeTruthy();
+
+    fireEvent.click(selectAll);
+    expect(selectAll.checked).toBe(false);
+    expect(screen.getByRole("button", { name: /Replay matching dead letters/i })).toBeTruthy();
+  });
 });

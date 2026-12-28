@@ -73,6 +73,16 @@ export function DurableIngestDlqPanel({ refreshKey = 0 }: { refreshKey?: number 
     : snapshot.items;
   const visibleSequences = new Set(visibleItems.map((item) => item.sequenceNumber));
   const activeSelected = selected.filter((sequenceNumber) => visibleSequences.has(sequenceNumber));
+  const allVisibleSelected = visibleItems.length > 0 && activeSelected.length === visibleItems.length;
+
+  function toggleAllVisible() {
+    setReplayError(null);
+    if (allVisibleSelected) {
+      setSelected([]);
+    } else {
+      setSelected(visibleItems.map((item) => item.sequenceNumber));
+    }
+  }
 
   async function refreshQueue() {
     if (refreshInFlight.current) {
@@ -239,7 +249,17 @@ export function DurableIngestDlqPanel({ refreshKey = 0 }: { refreshKey?: number 
             <table>
               <thead>
                 <tr>
-                  {canReplay && <th>Select</th>}
+                  {canReplay && (
+                    <th>
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible dead letters"
+                        checked={allVisibleSelected}
+                        disabled={replaying}
+                        onChange={toggleAllVisible}
+                      />
+                    </th>
+                  )}
                   <th>Reason</th>
                   <th>Event type</th>
                   <th>Enqueued</th>
@@ -320,6 +340,7 @@ export function DurableIngestDlqPanel({ refreshKey = 0 }: { refreshKey?: number 
             onClick={() => {
               setReasonFilter("");
               setSelected([]);
+              setReplayError(null);
             }}
           >
             Clear filter

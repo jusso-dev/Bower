@@ -122,7 +122,8 @@ describe("Background jobs page", () => {
     });
 
     renderApp("/jobs");
-    fireEvent.click(await screen.findByRole("button", { name: /Run now/ }));
+    const runButton = await screen.findByRole("button", { name: "Run now: collector-staleness" });
+    fireEvent.click(runButton);
 
     expect(await screen.findByText(/Queued collector-staleness/)).toBeTruthy();
     await waitFor(() =>
@@ -268,7 +269,8 @@ describe("Background jobs page", () => {
     );
 
     renderApp("/jobs");
-    fireEvent.click(await screen.findByRole("button", { name: /Run now/ }));
+    const runButton = await screen.findByRole("button", { name: "Run now: collector-staleness" });
+    fireEvent.click(runButton);
 
     expect(await screen.findByText(/Queued collector-staleness/)).toBeTruthy();
     // Existing table rows remain visible in place while revalidation is still in flight.

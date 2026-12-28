@@ -208,6 +208,7 @@ export function JobsPage() {
                             <button
                               className="button button--secondary"
                               type="button"
+                              aria-label={busyId === job.id ? `Queuing ${job.id}` : `Run now: ${job.id}`}
                               disabled={busyId !== null}
                               onClick={() => void runNow(job.id)}
                             >

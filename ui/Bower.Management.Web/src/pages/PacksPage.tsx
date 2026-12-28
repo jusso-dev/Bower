@@ -397,7 +397,7 @@ export function PacksPage() {
               <EmptyState
                 icon={<CheckCircle2 aria-hidden="true" />}
                 title="No pack install requests yet"
-                detail="Choose a verified pack above and click Install to group to create a four-eyes approval request."
+                detail="Choose a verified pack above and select Install to group to create a four-eyes approval request."
               />
             ) : (
               <div className="responsive-table">
