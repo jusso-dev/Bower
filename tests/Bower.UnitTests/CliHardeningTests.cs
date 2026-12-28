@@ -83,29 +83,30 @@ public sealed class CliHardeningTests
     [Fact]
     public async Task TapAndTop_ErrorCodeAsync_HandlesNonStringOversizedAndMalformedErrorPayloads()
     {
+        CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpResponseMessage validError = new(HttpStatusCode.Forbidden)
         {
             Content = new StringContent("""{"error":"not-allowed"}""", Encoding.UTF8, "application/json")
         };
-        Assert.Equal("not-allowed", await TapAndTopCommands.ErrorCodeAsync(validError));
+        Assert.Equal("not-allowed", await TapAndTopCommands.ErrorCodeAsync(validError, cancellationToken: ct));
 
         using HttpResponseMessage numericError = new(HttpStatusCode.BadRequest)
         {
             Content = new StringContent("""{"error":12345}""", Encoding.UTF8, "application/json")
         };
-        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(numericError));
+        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(numericError, cancellationToken: ct));
 
         using HttpResponseMessage malformed = new(HttpStatusCode.BadGateway)
         {
             Content = new StringContent("<html>bad gateway</html>", Encoding.UTF8, "text/html")
         };
-        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(malformed));
+        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(malformed, cancellationToken: ct));
 
         using HttpResponseMessage huge = new(HttpStatusCode.InternalServerError)
         {
             Content = new StringContent(new string('A', 80_000), Encoding.UTF8, "application/json")
         };
-        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(huge));
+        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(huge, cancellationToken: ct));
     }
 
     [Fact]
@@ -497,21 +498,22 @@ public sealed class CliHardeningTests
     [Fact]
     public async Task TapAndTop_ErrorCodeAsync_StripsBomRejectsControlCharsAndHandlesBrokenStream()
     {
+        CancellationToken ct = TestContext.Current.CancellationToken;
         byte[] bomJson = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("""{"error":"tap-disabled"}""")];
         using HttpResponseMessage bomResponse = new(HttpStatusCode.NotFound) { Content = new ByteArrayContent(bomJson) };
-        Assert.Equal("tap-disabled", await TapAndTopCommands.ErrorCodeAsync(bomResponse));
+        Assert.Equal("tap-disabled", await TapAndTopCommands.ErrorCodeAsync(bomResponse, cancellationToken: ct));
 
         using HttpResponseMessage ctrlResponse = new(HttpStatusCode.BadRequest)
         {
             Content = new StringContent("""{"error":"bad\r\ncode"}""", Encoding.UTF8, "application/json")
         };
-        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(ctrlResponse));
+        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(ctrlResponse, cancellationToken: ct));
 
         using HttpResponseMessage brokenResponse = new(HttpStatusCode.BadGateway)
         {
             Content = new StreamContent(new ThrowingStream())
         };
-        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(brokenResponse));
+        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(brokenResponse, cancellationToken: ct));
     }
 
     [Fact]
@@ -611,7 +613,7 @@ public sealed class CliHardeningTests
         {
             Content = new StringContent("""{"error":"first","error":"second"}""", Encoding.UTF8, "application/json")
         };
-        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(dupError));
+        Assert.Null(await TapAndTopCommands.ErrorCodeAsync(dupError, cancellationToken: ct));
 
         // 5. Archive replay rejects inverted --from/--to window cleanly.
         using TemporaryDirectory directory = new();

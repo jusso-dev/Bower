@@ -266,7 +266,8 @@ public sealed class CliInputAndOutputHardeningTests
             stdout,
             stderr,
             headerTimeout: TimeSpan.FromMilliseconds(50),
-            readEnv: _ => null);
+            readEnv: _ => null,
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(1, exitCode);
         Assert.Contains("Tap request timed out", stderr.ToString(), StringComparison.Ordinal);
@@ -341,12 +342,12 @@ public sealed class CliInputAndOutputHardeningTests
         byte[] exactBomError = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(exactErrorJson)];
         using (HttpResponseMessage exactResp = new(HttpStatusCode.BadRequest) { Content = new ByteArrayContent(exactBomError) })
         {
-            Assert.Equal("tap-limit", await TapAndTopCommands.ErrorCodeAsync(exactResp, clock));
+            Assert.Equal("tap-limit", await TapAndTopCommands.ErrorCodeAsync(exactResp, clock, ct));
         }
 
         using (HttpResponseMessage overResp = new(HttpStatusCode.BadRequest) { Content = new ByteArrayContent([.. exactBomError, (byte)' ']) })
         {
-            Assert.Null(await TapAndTopCommands.ErrorCodeAsync(overResp, clock));
+            Assert.Null(await TapAndTopCommands.ErrorCodeAsync(overResp, clock, ct));
         }
 
         // 4. CanaryCommands.EmitAsync accepts exact 256 KiB + 3-byte BOM and rejects 1 byte past.
@@ -470,6 +471,36 @@ public sealed class CliInputAndOutputHardeningTests
         Assert.True(CliFailures.IsHttpTimeout(topTimeout));
         Assert.True(CliFailures.IsReportable(topTimeout));
         Assert.IsType<TimeoutException>(topTimeout.InnerException);
+
+        // 5. DoctorCommand reports a clean FAIL check on control/surrogate --policy-directory and warns cleanly on bad token file paths.
+        int badPolicyDirExit = await DoctorCommand.RunAsync(
+            ["--policy-directory", $"policies{highSurrogate}dir", "--json"]);
+        Assert.NotEqual(0, badPolicyDirExit);
+
+        // 6. TapAndTopCommands.TapAsync propagates caller cancellation instead of reporting a header timeout.
+        using CancellationTokenSource tapCancel = new();
+        TaskCompletionSource tapStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using AsyncStubHttpHandler hangingTap = new(async (_, token) =>
+        {
+            tapStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        using StringWriter tapOut = new();
+        using StringWriter tapErr = new();
+        Task<int> tapTask = TapAndTopCommands.TapAsync(
+            ["--collector", "http://127.0.0.1:4319"],
+            hangingTap,
+            tapOut,
+            tapErr,
+            TimeSpan.FromSeconds(30),
+            _ => null,
+            new ManualTimeProvider(TestEvents.Now),
+            tapCancel.Token);
+        await tapStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        await tapCancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => tapTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
     }
 
     private sealed class SignalingByteContent(byte[] content, TaskCompletionSource disposed) : ByteArrayContent(content)

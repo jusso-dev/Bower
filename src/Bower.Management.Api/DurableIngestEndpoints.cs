@@ -122,6 +122,7 @@ internal static partial class DurableIngestEndpoints
                     }
                     catch (Exception)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         return ApiResults.ServiceUnavailable(
                             "Audit store unavailable; dead-letter replay refused before dispatch.");
                     }

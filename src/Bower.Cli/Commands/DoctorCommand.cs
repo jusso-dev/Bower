@@ -46,7 +46,11 @@ internal static class DoctorCommand
         List<LoadedPolicy> policies = [];
         try
         {
-            if (Directory.Exists(policyDirectory))
+            if (CliOptions.ContainsControlCharacter(policyDirectory) || CliOptions.ContainsUnpairedSurrogate(policyDirectory))
+            {
+                Fail("policies", "Policy directory path must not contain control characters or unpaired surrogates.");
+            }
+            else if (Directory.Exists(policyDirectory))
             {
                 policies.AddRange(PolicyLoader.LoadDirectory(policyDirectory));
                 Pass("policies", $"{policies.Count} policies load strictly from {policyDirectory}.");
@@ -56,7 +60,7 @@ internal static class DoctorCommand
                 Warn("policies", $"Policy directory {policyDirectory} not found (fine if packs supply policies).");
             }
         }
-        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             Fail("policies", exception.Message);
         }
@@ -88,7 +92,7 @@ internal static class DoctorCommand
                 packProfile ??= loaded.PrivacyProfileYaml;
                 Pass("pack", $"{loaded.Manifest.Id}@{loaded.Manifest.Version} signature and hashes verified (key {loaded.SignedByKeyId}).");
             }
-            catch (Exception exception) when (exception is PackVerificationException or InvalidDataException or IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException)
+            catch (Exception exception) when (exception is PackVerificationException or InvalidDataException or IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
             {
                 Fail("pack", $"{Path.GetFileName(pack)}: {exception.Message}");
             }
@@ -636,7 +640,7 @@ internal static class DoctorCommand
                 warn("collector", exception.Message);
                 return null;
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 warn("collector", $"{fileEnvName} could not be read: {exception.Message}");
                 return null;

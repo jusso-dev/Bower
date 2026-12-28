@@ -218,6 +218,16 @@ public sealed class ManagementApiValidationHardeningTests
             [],
             LastCanary: new CanaryReport("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", $"ok-{HighSurrogate}", TestEvents.Now, "evt-1"));
         await Assert.ThrowsAsync<ArgumentException>(() => store.HeartbeatAsync("col-hb-1", badCanaryOutcome, "principal-1", TestEvents.Now, Cancellation));
+
+        // PackGalleryService fails closed cleanly (never crashes with ArgumentException) when configured with control/surrogate gallery paths.
+        foreach (string badDir in new[] { "/tmp/packs\0dir", $"/tmp/packs-{HighSurrogate}-dir" })
+        {
+            PackGalleryService gallery = new(badDir, []);
+            Assert.False(gallery.Configured);
+            (IReadOnlyList<PackGalleryItem> items, int trustedCount) = gallery.List(TimeProvider.System);
+            Assert.Empty(items);
+            Assert.Equal(0, trustedCount);
+        }
     }
 
     private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

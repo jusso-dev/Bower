@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Bower.Abstractions;
 using Bower.Integrity;
 using Bower.Packs;
 using Bower.Redaction.Privacy;
@@ -23,8 +24,31 @@ public sealed class PackGalleryService
 
     public PackGalleryService(string? galleryDirectory, IReadOnlyList<string> trustedKeyFiles)
     {
-        _galleryDirectory = string.IsNullOrWhiteSpace(galleryDirectory) ? null : Path.GetFullPath(galleryDirectory.Trim());
+        if (string.IsNullOrWhiteSpace(galleryDirectory))
+        {
+            _galleryDirectory = null;
+        }
+        else
+        {
+            string trimmed = galleryDirectory.Trim();
+            _galleryDirectory = HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(trimmed)
+                ? null
+                : TryGetFullPath(trimmed);
+        }
+
         _trustedKeyFiles = trustedKeyFiles;
+    }
+
+    private static string? TryGetFullPath(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     public static PackGalleryService FromConfiguration(IConfiguration configuration)
@@ -111,7 +135,9 @@ public sealed class PackGalleryService
 
     private string[] EnumerateArchives()
     {
-        if (_galleryDirectory is null || !Directory.Exists(_galleryDirectory))
+        if (_galleryDirectory is null
+            || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(_galleryDirectory)
+            || !Directory.Exists(_galleryDirectory))
         {
             return [];
         }
@@ -123,7 +149,7 @@ public sealed class PackGalleryService
                 .Take(MaximumArchives)
                 .ToArray();
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return [];
         }

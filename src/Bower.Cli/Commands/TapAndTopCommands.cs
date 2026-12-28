@@ -28,7 +28,8 @@ internal static class TapAndTopCommands
         TextWriter error,
         TimeSpan? headerTimeout = null,
         Func<string, string?>? readEnv = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        CancellationToken cancellationToken = default)
     {
         string collector = Collector(args);
         string queryString;
@@ -53,12 +54,13 @@ internal static class TapAndTopCommands
         TimeSpan timeout = headerTimeout ?? TapHeaderTimeout;
         TimeProvider time = clock ?? TimeProvider.System;
         using CancellationTokenSource headerCts = new(timeout, time);
+        using CancellationTokenSource headerLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, headerCts.Token);
         HttpResponseMessage response;
         try
         {
-            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerLinked.Token);
         }
-        catch (OperationCanceledException) when (headerCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && headerCts.IsCancellationRequested)
         {
             return Fail($"Tap request timed out after {timeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} seconds.", error);
         }
@@ -67,17 +69,17 @@ internal static class TapAndTopCommands
         {
             if (!response.IsSuccessStatusCode)
             {
-                return Fail(TapRefusal(response.StatusCode, await ErrorCodeAsync(response, time)), error);
+                return Fail(TapRefusal(response.StatusCode, await ErrorCodeAsync(response, time, cancellationToken)), error);
             }
 
-            await using Stream body = await response.Content.ReadAsStreamAsync();
+            await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
             using StreamReader reader = new(
                 body,
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
                 detectEncodingFromByteOrderMarks: false);
             string? eventName = null;
             bool firstLine = true;
-            while (await ReadBoundedLineAsync(reader, MaximumSseLineChars) is { } line)
+            while (await ReadBoundedLineAsync(reader, MaximumSseLineChars, cancellationToken) is { } line)
             {
                 if (firstLine)
                 {
@@ -338,7 +340,10 @@ internal static class TapAndTopCommands
         _ => $"Tap refused: HTTP {(int)status}{(error is null ? string.Empty : $" ({error})")}."
     };
 
-    internal static async Task<string?> ErrorCodeAsync(HttpResponseMessage response, TimeProvider? clock = null)
+    internal static async Task<string?> ErrorCodeAsync(
+        HttpResponseMessage response,
+        TimeProvider? clock = null,
+        CancellationToken cancellationToken = default)
     {
         try
         {
@@ -347,7 +352,8 @@ internal static class TapAndTopCommands
                 response.Content,
                 maximumErrorBytes + 3,
                 TimeSpan.FromSeconds(15),
-                clock: clock);
+                clock: clock,
+                cancellationToken: cancellationToken);
             if (bytes is null || bytes.Length == 0)
             {
                 return null;
