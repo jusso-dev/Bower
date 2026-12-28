@@ -147,15 +147,9 @@ public sealed class SyntheticAustralianCorpusTests
         string[] diskFiles = [$"{dbPath}-wal", $"{dbPath}-shm", dbPath];
         foreach (string file in diskFiles)
         {
-            byte[] bytes;
-            try
-            {
-                using FileStream fs = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using MemoryStream ms = new();
-                fs.CopyTo(ms);
-                bytes = ms.ToArray();
-            }
-            catch (FileNotFoundException) when (!string.Equals(file, dbPath, StringComparison.Ordinal))
+            bool isTransient = !string.Equals(file, dbPath, StringComparison.Ordinal);
+            byte[]? bytes = ReadDiskSnapshot(file, isTransient);
+            if (bytes is null)
             {
                 continue;
             }
@@ -168,6 +162,30 @@ public sealed class SyntheticAustralianCorpusTests
                     $"Raw seeded value '{needle}' leaked to on-disk SQLite file '{Path.GetFileName(file)}'.");
             }
         }
+    }
+
+    private static byte[]? ReadDiskSnapshot(string path, bool isTransient)
+    {
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using MemoryStream ms = new();
+                fs.CopyTo(ms);
+                return ms.ToArray();
+            }
+            catch (FileNotFoundException) when (isTransient)
+            {
+                return null;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(25);
+            }
+        }
+
+        return null;
     }
 
     [Fact]

@@ -424,14 +424,26 @@ public sealed class LocalStressAndChaosHarnessTests
             Encoding.UTF8.GetBytes(SyntheticAwsKeyCanary),
             Encoding.UTF8.GetBytes(SyntheticCardCanary)
         ];
+        // Scan transient WAL/SHM files before the main DB file so a concurrent SQLite checkpoint
+        // still lands in the main DB file if -wal/-shm are unlinked or truncated mid-scan.
+        string[] files =
+        [
+            .. Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+                .OrderBy(path => path.EndsWith("-wal", StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith("-shm", StringComparison.OrdinalIgnoreCase)
+                        ? 0
+                        : 1)
+                .ThenBy(path => path, StringComparer.Ordinal)
+        ];
         int hits = 0;
-        foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+        foreach (string file in files)
         {
-            byte[] bytes;
-            using (FileStream fs = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            bool isTransient = file.EndsWith("-wal", StringComparison.OrdinalIgnoreCase)
+                || file.EndsWith("-shm", StringComparison.OrdinalIgnoreCase);
+            byte[]? bytes = ReadDiskSnapshot(file, isTransient);
+            if (bytes is null)
             {
-                bytes = new byte[fs.Length];
-                fs.ReadExactly(bytes);
+                continue;
             }
 
             foreach (byte[] needle in needles)
@@ -444,6 +456,30 @@ public sealed class LocalStressAndChaosHarnessTests
         }
 
         return hits;
+    }
+
+    private static byte[]? ReadDiskSnapshot(string path, bool isTransient)
+    {
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using MemoryStream ms = new();
+                fs.CopyTo(ms);
+                return ms.ToArray();
+            }
+            catch (FileNotFoundException) when (isTransient)
+            {
+                return null;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(25);
+            }
+        }
+
+        return null;
     }
 
     private static string RepositoryRoot() => TestRepository.Root();
