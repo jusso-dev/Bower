@@ -416,6 +416,7 @@ public sealed class ForwardingOutputsAndEvidenceHardeningTests
             await scheduler.StopAsync(cancellationToken);
             Assert.Equal(1, attempts);
             Assert.Empty(logger.Warnings);
+            Assert.Equal(BackgroundJobStates.Scheduled, Assert.Single(registry.List()).LastState);
         }
 
         // 5. QueueArchive verification methods propagate caller cancellation instead of reporting corrupt/unreadable segments.
@@ -437,6 +438,45 @@ public sealed class ForwardingOutputsAndEvidenceHardeningTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => archive.VerifyAsync(cancellationToken: cancelled.Token));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => archive.VerifyCoverageAsync(store, cancelled.Token));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => archive.VerifySegmentsForPurgeAsync([1L], cancelled.Token));
+        }
+
+        // 6. Persistence and air-gapped bundle APIs reject control characters and unpaired UTF-16 surrogates in paths.
+        {
+            string badPath = $"bad{(char)0xD800}path";
+            string badControlPath = "bad\0path";
+
+            Assert.Throws<ArgumentException>(() => new SqliteEventStore(badPath, 1_048_576));
+            Assert.Throws<ArgumentException>(() => new SqliteEventStore(badControlPath, 1_048_576));
+            Assert.Throws<ArgumentException>(() => new EfSourceCursorStore(badPath));
+            Assert.Throws<ArgumentException>(() => new QueueArchive(badPath, "collector-01"));
+            await Assert.ThrowsAsync<ArgumentException>(() => QueueBackup.CreateAsync(badPath, "/tmp/out.db", "collector-01", cancellationToken: cancellationToken));
+            await Assert.ThrowsAsync<ArgumentException>(() => QueueBackup.CreateAsync("/tmp/in.db", badControlPath, "collector-01", cancellationToken: cancellationToken));
+            await Assert.ThrowsAsync<ArgumentException>(() => QueueBackup.RestoreAsync(badPath, "/tmp/out.db", cancellationToken: cancellationToken));
+            await Assert.ThrowsAsync<ArgumentException>(() => QueueBackup.RestoreAsync("/tmp/bak.db", badControlPath, cancellationToken: cancellationToken));
+
+            (string privatePem, string publicPem, _) = Bower.Integrity.DetachedSigner.GenerateKeyPair();
+            AirGappedBundleManifest manifest = new(
+                AirGappedBundleManifest.CurrentKind,
+                "bundle-path-check",
+                "collector-01",
+                "host-01",
+                "air-gapped",
+                "1.0.0",
+                "sha256:p",
+                "default",
+                1,
+                AirGappedBundleManifest.GenesisBundleHash,
+                0,
+                0,
+                "sha256:h",
+                0,
+                0,
+                0,
+                string.Empty,
+                false,
+                TestEvents.Now.ToString("O"));
+            Assert.Throws<ArgumentException>(() => AirGappedBundle.Create(badPath, manifest, [], privatePem));
+            Assert.Throws<ArgumentException>(() => AirGappedBundle.Verify(badControlPath, [publicPem]));
         }
     }
 

@@ -52,6 +52,11 @@ public sealed class QueueArchive
     public QueueArchive(string directory, string collectorId, TimeProvider? clock = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(directory))
+        {
+            throw new ArgumentException("Archive directory contains invalid control or unpaired surrogate characters.", nameof(directory));
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(collectorId);
         if (collectorId.Any(char.IsControl) || HasUnpairedSurrogate(collectorId))
         {

@@ -390,7 +390,8 @@ internal sealed partial class RecurringJobScheduler : BackgroundService
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Host shutdown: the next start reschedules the job.
+            // Host shutdown: keep the job in Scheduled state rather than reporting a false failure.
+            state = BackgroundJobStates.Scheduled;
         }
         finally
         {

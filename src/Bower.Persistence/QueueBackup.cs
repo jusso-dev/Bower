@@ -87,6 +87,15 @@ public static class QueueBackup
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(databasePath))
+        {
+            throw new ArgumentException("Database path must not contain control or unpaired surrogate characters.", nameof(databasePath));
+        }
+
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(outputPath))
+        {
+            throw new ArgumentException("Backup output path must not contain control or unpaired surrogate characters.", nameof(outputPath));
+        }
         if (collectorId is not null && (collectorId.Length > 128 || collectorId.Any(char.IsControl) || QueueArchive.HasUnpairedSurrogate(collectorId)))
         {
             throw new ArgumentException("Collector id must be at most 128 valid non-control characters.", nameof(collectorId));
@@ -166,6 +175,15 @@ public static class QueueBackup
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(backupPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(backupPath))
+        {
+            throw new ArgumentException("Backup path must not contain control or unpaired surrogate characters.", nameof(backupPath));
+        }
+
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(databasePath))
+        {
+            throw new ArgumentException("Database path must not contain control or unpaired surrogate characters.", nameof(databasePath));
+        }
         if (busyTimeout is { } configuredTimeout && configuredTimeout <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(busyTimeout), "Busy timeout must be positive.");

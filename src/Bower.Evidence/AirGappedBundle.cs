@@ -126,6 +126,10 @@ public static class AirGappedBundle
         byte[]? encryptionKey = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+        if (BoundedResponseReader.ContainsControlCharacter(outputPath) || BoundedResponseReader.ContainsUnpairedSurrogate(outputPath))
+        {
+            throw new ArgumentException("Bundle output path contains invalid control or unpaired surrogate characters.", nameof(outputPath));
+        }
         ArgumentNullException.ThrowIfNull(manifestTemplate);
         ArgumentNullException.ThrowIfNull(redactedEventJsonLines);
         ArgumentException.ThrowIfNullOrWhiteSpace(signingPrivateKeyPem);
@@ -312,6 +316,10 @@ public static class AirGappedBundle
     {
         verifiedPlainBytes = null;
         ArgumentException.ThrowIfNullOrWhiteSpace(bundlePath);
+        if (BoundedResponseReader.ContainsControlCharacter(bundlePath) || BoundedResponseReader.ContainsUnpairedSurrogate(bundlePath))
+        {
+            throw new ArgumentException("Bundle path contains invalid control or unpaired surrogate characters.", nameof(bundlePath));
+        }
         ArgumentNullException.ThrowIfNull(trustedPublicKeyPems);
         string[] keys = trustedPublicKeyPems.ToArray();
         if (keys.Length == 0)

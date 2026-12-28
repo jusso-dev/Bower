@@ -61,6 +61,11 @@ public sealed partial class SqliteEventStore : IDurableEventStore
     public SqliteEventStore(string databasePath, long maximumBytes, TimeProvider? clock, StorageGuard? storage)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(databasePath))
+        {
+            throw new ArgumentException("Database path must not contain control or unpaired surrogate characters.", nameof(databasePath));
+        }
+
         if (maximumBytes < 1_048_576)
         {
             throw new ArgumentOutOfRangeException(

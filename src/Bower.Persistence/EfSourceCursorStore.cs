@@ -30,6 +30,10 @@ public sealed class EfSourceCursorStore : ISourceCursorStore
     public EfSourceCursorStore(string databasePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(databasePath))
+        {
+            throw new ArgumentException("Database path must not contain control or unpaired surrogate characters.", nameof(databasePath));
+        }
 
         this.databasePath = Path.GetFullPath(databasePath);
         string? directory = Path.GetDirectoryName(this.databasePath);
