@@ -57,7 +57,11 @@ export function PipelinesPage() {
       <div className="section-gap">
         {canEdit ? (
           <CustomLogWorkbench />
-        ) : !access.error ? (
+        ) : access.loading ? (
+          <p className="home-card__note" role="status">
+            Checking your permissions…
+          </p>
+        ) : access.data ? (
           <p className="permission-note">
             Viewing only. An operator can sample redacted events and generate parser configuration. You can inspect live pipeline counters and read the available templates below.
           </p>

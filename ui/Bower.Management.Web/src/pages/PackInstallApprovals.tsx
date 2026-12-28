@@ -164,7 +164,7 @@ function PackInstallApprovalCard({
           </div>
         </dl>
       </div>
-      {!canApprove ? (
+      {!access ? null : !canApprove ? (
         <div className="permission-note">
           <KeyRound aria-hidden="true" />
           <p>

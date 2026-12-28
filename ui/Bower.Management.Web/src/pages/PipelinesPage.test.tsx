@@ -370,6 +370,46 @@ describe("PipelinesPage visual flow", () => {
     expect(screen.queryByText(/NaN/)).toBeNull();
   });
 
+  it("shows checking status instead of viewer-only copy while /api/access/me is still loading", async () => {
+    let resolveAccess!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return new Promise<Response>((resolve) => {
+            resolveAccess = resolve;
+          });
+        }
+        if (path === "/api/pipelines/live") {
+          return Promise.resolve(json([sampleFlow]));
+        }
+        if (path === "/api/pipelines/templates") {
+          return Promise.resolve(json([]));
+        }
+        return Promise.resolve(json({ error: `Unexpected ${path}` }, 500));
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <AuthenticationProvider>
+          <PipelinesPage />
+        </AuthenticationProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Checking your permissions…")).toBeTruthy();
+    expect(screen.queryByText(/Viewing only\./)).toBeNull();
+    expect(screen.queryByLabelText("Sample records")).toBeNull();
+
+    resolveAccess(
+      json({ objectId: "u1", displayName: "Alex", roles: ["Bower.Operator"], developmentAuthentication: true })
+    );
+    expect(await screen.findByLabelText("Sample records")).toBeTruthy();
+    expect(screen.queryByText("Checking your permissions…")).toBeNull();
+  });
+
   it("shows a retryable permission error banner when /api/access/me fails instead of a misleading viewer note", async () => {
     let accessCalls = 0;
     vi.stubGlobal(

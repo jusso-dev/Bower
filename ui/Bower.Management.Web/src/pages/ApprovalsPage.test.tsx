@@ -285,12 +285,81 @@ describe("ApprovalsPage", () => {
 
   it("surfaces a retryable permission check error without misleading viewer-only copy when access lookup fails", async () => {
     const reloadAccess = vi.fn();
+    const pendingSourceSummary = {
+      id: "src-req-1",
+      type: "syslog",
+      typeTitle: "Linux syslog",
+      collectorId: "edge-syd-01",
+      status: "pending-review",
+      contentHash: "sha256:src",
+      reason: "Enable syslog listener",
+      requestedByName: "Jordan Operator",
+      requestedAt: "2026-12-26T01:00:00Z",
+      reviewerName: null,
+      reviewedAt: null,
+      reviewReason: null,
+      check: {
+        state: "waiting",
+        label: "Waiting",
+        checks: [],
+        lastEventAt: null,
+        collectorSeenAt: null,
+        checkedAt: "2026-12-26T01:00:00Z"
+      }
+    };
+    const pendingSourceDetail = {
+      ...pendingSourceSummary,
+      requestedByObjectId: "other-op",
+      values: {},
+      plan: {
+        files: [],
+        variables: [],
+        snippets: [],
+        verification: { kind: "source", reportId: "linux-syslog", description: "Check syslog" },
+        contentHash: "sha256:src"
+      }
+    };
+    const pendingPack = {
+      id: "pack-req-access",
+      packId: "linux-ssh",
+      packVersion: "1.0.0",
+      packName: "Linux SSH",
+      packHash: "abcdef0123456789",
+      signedByKeyId: "key-1",
+      targetEnvironment: "production",
+      targetCollectorId: null,
+      status: "pending-review",
+      diff: {
+        packId: "linux-ssh",
+        packVersion: "1.0.0",
+        packHash: "abcdef0123456789",
+        eventTypesAdded: ["ssh.login"],
+        policyChanges: [],
+        affectedCollectors: ["edge-syd-01"]
+      },
+      reason: "Enable SSH telemetry",
+      requestedByObjectId: "other-op",
+      requestedByName: "Jordan Operator",
+      requestedAt: "2026-12-26T01:00:00Z",
+      reviewerName: null,
+      reviewedAt: null,
+      reviewReason: null
+    };
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.includes("/api/collectors?status=Pending")) {
           return respond([pendingCollector]);
+        }
+        if (url.includes("/api/sources/requests/src-req-1")) {
+          return respond(pendingSourceDetail);
+        }
+        if (url.includes("/api/sources/requests")) {
+          return respond([pendingSourceSummary]);
+        }
+        if (url.includes("/api/packs/install-requests")) {
+          return respond([pendingPack]);
         }
         return respond([]);
       })
@@ -307,8 +376,12 @@ describe("ApprovalsPage", () => {
     );
 
     expect(await screen.findByText("app-syd-01")).toBeTruthy();
+    expect(await screen.findByText("Linux syslog on edge-syd-01")).toBeTruthy();
+    expect(await screen.findByText(/Linux SSH/)).toBeTruthy();
     expect(screen.getByText(/Permission check failed:/)).toBeTruthy();
     expect(screen.queryByText(/Viewing only/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve source" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
     expect(reloadAccess).toHaveBeenCalledTimes(1);
     unmount();
@@ -323,7 +396,11 @@ describe("ApprovalsPage", () => {
       </AuthenticationProvider>
     );
     expect(await screen.findByText("Checking your permissions…")).toBeTruthy();
+    expect(await screen.findByText("Linux syslog on edge-syd-01")).toBeTruthy();
+    expect(await screen.findByText(/Linux SSH/)).toBeTruthy();
     expect(screen.queryByText(/Viewing only/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve source" })).toBeNull();
   });
 
   it("revalidates pack install approvals in place on manual refresh and preserves rows if refresh fails", async () => {

@@ -176,7 +176,7 @@ function SourceSetupApproval({
                 <Link className="inline-action" to={`/sources?request=${encodeURIComponent(detail.id)}`}>Open the request</Link>
               </p>
             </div>
-            {!canApprove ? (
+            {!access ? null : !canApprove ? (
               <div className="permission-note">
                 <KeyRound aria-hidden="true" />
                 <p>

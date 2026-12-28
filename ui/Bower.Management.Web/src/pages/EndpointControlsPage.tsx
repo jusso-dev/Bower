@@ -32,9 +32,9 @@ export function EndpointControlsPage() {
   const { canOperate, canApprove, canAdminister } = access;
   const isViewerOnly = Boolean(access.data && !canOperate);
   const isNonAdmin = Boolean(access.data && !canAdminister);
-  const availableBulkCommands = isNonAdmin
-    ? BULK_COMMANDS.filter((cmd) => !cmd.adminOnly)
-    : BULK_COMMANDS;
+  const availableBulkCommands = canAdminister
+    ? BULK_COMMANDS
+    : BULK_COMMANDS.filter((cmd) => !cmd.adminOnly);
   const [tab, setTab] = useState<ControlTab>("scopes");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -182,7 +182,7 @@ export function EndpointControlsPage() {
       </div>
       {access.error && (
         <div className="alert alert--danger" role="alert">
-          Could not check your permissions. Approval and administrator actions are unavailable until this check succeeds.
+          Could not check your permissions. Operator, approval and administrator actions are unavailable until this check succeeds.
           <button className="button button--secondary" type="button" onClick={() => void access.reload()}>
             Retry permission check
           </button>
@@ -259,15 +259,7 @@ export function EndpointControlsPage() {
             Propose an exact application identity tuple. A second reviewer with Approver or
             Administrator role must approve before collectors pull the signed scope list.
           </p>
-          {isViewerOnly ? (
-            <div className="permission-note">
-              <KeyRound aria-hidden="true" />
-              <p>
-                Viewing only. An Entra assignment for <code>Bower.Operator</code> or higher is
-                required to request a producer scope.
-              </p>
-            </div>
-          ) : (
+          {canOperate ? (
           <form
             className="parser-form"
             onSubmit={(event) => {
@@ -351,7 +343,19 @@ export function EndpointControlsPage() {
               {busy ? "Submitting…" : "Request scope"}
             </button>
           </form>
-          )}
+          ) : access.loading ? (
+            <p className="home-card__note" role="status">
+              Checking your permissions…
+            </p>
+          ) : isViewerOnly ? (
+            <div className="permission-note">
+              <KeyRound aria-hidden="true" />
+              <p>
+                Viewing only. An Entra assignment for <code>Bower.Operator</code> or higher is
+                required to request a producer scope.
+              </p>
+            </div>
+          ) : null}
 
           <h3 className="section-gap">Scope requests & active grants</h3>
           {(canApprove || canAdminister) && (
@@ -555,15 +559,7 @@ export function EndpointControlsPage() {
           className="sheet sheet-body section-gap"
         >
           <h2>Propose collector endpoint & AMA output configuration</h2>
-          {isViewerOnly ? (
-            <div className="permission-note">
-              <KeyRound aria-hidden="true" />
-              <p>
-                Viewing only. An Entra assignment for <code>Bower.Operator</code> or higher is
-                required to propose collector endpoint configuration.
-              </p>
-            </div>
-          ) : (
+          {canOperate ? (
           <form
             className="parser-form"
             onSubmit={(event) => {
@@ -698,7 +694,19 @@ export function EndpointControlsPage() {
               {busy ? "Submitting…" : "Propose config"}
             </button>
           </form>
-          )}
+          ) : access.loading ? (
+            <p className="home-card__note" role="status">
+              Checking your permissions…
+            </p>
+          ) : isViewerOnly ? (
+            <div className="permission-note">
+              <KeyRound aria-hidden="true" />
+              <p>
+                Viewing only. An Entra assignment for <code>Bower.Operator</code> or higher is
+                required to propose collector endpoint configuration.
+              </p>
+            </div>
+          ) : null}
 
           <h3 className="section-gap">Endpoint configuration history</h3>
           {canApprove && (
@@ -852,16 +860,7 @@ export function EndpointControlsPage() {
           className="sheet sheet-body section-gap"
         >
           <h2>Fleet & environment bulk controls</h2>
-          {isViewerOnly ? (
-            <div className="permission-note">
-              <KeyRound aria-hidden="true" />
-              <p>
-                Viewing only. An Entra assignment for <code>Bower.Operator</code> or higher is
-                required to run fleet bulk commands, and <code>Bower.Administrator</code> is
-                required for bulk policy or privacy profile rollouts.
-              </p>
-            </div>
-          ) : (
+          {canOperate ? (
             <>
           <div className="parser-form">
             <label>
@@ -949,15 +948,7 @@ export function EndpointControlsPage() {
           </div>
 
           <h3 className="section-gap">2. Assign policy hash across environment</h3>
-          {isNonAdmin ? (
-            <div className="permission-note">
-              <KeyRound aria-hidden="true" />
-              <p>
-                An Entra assignment for <code>Bower.Administrator</code> is required to assign a
-                policy hash across an environment.
-              </p>
-            </div>
-          ) : (
+          {canAdminister ? (
           <div className="button-row">
             <input
               aria-label="Bulk policy hash"
@@ -1011,18 +1002,18 @@ export function EndpointControlsPage() {
               Assign policy
             </button>
           </div>
-          )}
-
-          <h3 className="section-gap">3. Assign privacy profile version across environment</h3>
-          {isNonAdmin ? (
+          ) : isNonAdmin ? (
             <div className="permission-note">
               <KeyRound aria-hidden="true" />
               <p>
                 An Entra assignment for <code>Bower.Administrator</code> is required to assign a
-                privacy profile version across an environment.
+                policy hash across an environment.
               </p>
             </div>
-          ) : (
+          ) : null}
+
+          <h3 className="section-gap">3. Assign privacy profile version across environment</h3>
+          {canAdminister ? (
           <div className="button-row">
             <input
               aria-label="Bulk privacy profile version ID"
@@ -1076,7 +1067,15 @@ export function EndpointControlsPage() {
               Assign privacy profile
             </button>
           </div>
-          )}
+          ) : isNonAdmin ? (
+            <div className="permission-note">
+              <KeyRound aria-hidden="true" />
+              <p>
+                An Entra assignment for <code>Bower.Administrator</code> is required to assign a
+                privacy profile version across an environment.
+              </p>
+            </div>
+          ) : null}
 
           {bulkResult && (
             <div className="sheet sheet-body section-gap" role="status">
@@ -1095,7 +1094,20 @@ export function EndpointControlsPage() {
             </div>
           )}
             </>
-          )}
+          ) : access.loading ? (
+            <p className="home-card__note" role="status">
+              Checking your permissions…
+            </p>
+          ) : isViewerOnly ? (
+            <div className="permission-note">
+              <KeyRound aria-hidden="true" />
+              <p>
+                Viewing only. An Entra assignment for <code>Bower.Operator</code> or higher is
+                required to run fleet bulk commands, and <code>Bower.Administrator</code> is
+                required for bulk policy or privacy profile rollouts.
+              </p>
+            </div>
+          ) : null}
         </section>
       )}
     </Page>

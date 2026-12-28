@@ -179,7 +179,7 @@ describe("EndpointControlsPage", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Fleet bulk actions" }));
     expect(screen.getByRole("tabpanel")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Assign policy" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Assign policy" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Enter a policy hash before assigning.");
 
     fireEvent.click(screen.getByRole("button", { name: "Assign privacy profile" }));
@@ -269,7 +269,7 @@ describe("EndpointControlsPage", () => {
     );
 
     fireEvent.click(await screen.findByRole("tab", { name: "Fleet bulk actions" }));
-    fireEvent.click(screen.getByRole("button", { name: "Run bulk command" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Run bulk command" }));
     expect(await screen.findByText("Issued bulk command 'pause-intake' to production.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Assign policy" }));
@@ -325,10 +325,24 @@ describe("EndpointControlsPage", () => {
     );
 
     expect(await screen.findByText(/Could not check your permissions\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Request scope" })).toBeNull();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Collector endpoint & AMA config" }));
+    expect(screen.queryByRole("button", { name: "Propose config" })).toBeNull();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Fleet bulk actions" }));
+    expect(screen.queryByRole("button", { name: "Run bulk command" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Assign policy" })).toBeNull();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
+
     fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
     await waitFor(() => {
       expect(screen.queryByText(/Could not check your permissions\./)).toBeNull();
     });
+    expect(await screen.findByRole("button", { name: "Run bulk command" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Assign policy" })).toBeTruthy();
   });
 
   it("clears stale validation errors when editing inputs and guards state on unmount during in-flight actions", async () => {
@@ -487,5 +501,48 @@ describe("EndpointControlsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Run bulk command" }));
     expect(await screen.findByText("Issued bulk command 'run-canary' to production.")).toBeTruthy();
+  });
+
+  it("hides write forms and viewer-only copy while /api/access/me is still loading", async () => {
+    let resolveAccess!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/access/me")) {
+          return new Promise<Response>((resolve) => {
+            resolveAccess = resolve;
+          });
+        }
+        return Promise.resolve(json([]));
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <EndpointControlsPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText("Checking your permissions…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Request scope" })).toBeNull();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Fleet bulk actions" }));
+    expect(screen.getByText("Checking your permissions…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Run bulk command" })).toBeNull();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
+
+    resolveAccess(
+      json({
+        objectId: "admin-1",
+        displayName: "Admin",
+        roles: ["Bower.Administrator"],
+        developmentAuthentication: false
+      })
+    );
+    expect(await screen.findByRole("button", { name: "Run bulk command" })).toBeTruthy();
   });
 });
