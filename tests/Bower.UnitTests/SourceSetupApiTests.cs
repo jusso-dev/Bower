@@ -360,6 +360,38 @@ public sealed class SourceSetupApiTests
         Assert.Null(SyslogSourceConfigurationLoader.Parse(File(loopback.Plan!, "syslog.json")).Listeners[0].Tls);
     }
 
+    [Theory]
+    [InlineData("10.1")]
+    [InlineData("10.020.0.1")]
+    [InlineData("10.20.0.0/024")]
+    [InlineData("[::1]")]
+    [InlineData("10.20.0.5/24")]
+    public void SourceSetupRegistry_RejectsNonCanonicalAddressesAndLeadingZeroCidrs(string sender)
+    {
+        SourceSetupType syslog = SourceSetupRegistry.Find("syslog")!;
+        Dictionary<string, string> values = SyslogValues();
+        values["allowedSenders"] = sender;
+
+        (_, List<SetupCheck> checks) = SourceSetupRegistry.Normalise(syslog, values);
+
+        Assert.Contains(checks, check => check is { Id: "allowedSenders", State: SetupCheckStates.Fail });
+    }
+
+    [Fact]
+    public void SourceSetupRegistry_RejectsUnpairedSurrogatesAndC1ControlCharacters()
+    {
+        SourceSetupType syslog = SourceSetupRegistry.Find("syslog")!;
+        Dictionary<string, string> surrogateValues = SyslogValues();
+        surrogateValues["listenerId"] = "bad\uD800id";
+        (_, List<SetupCheck> surrogateChecks) = SourceSetupRegistry.Normalise(syslog, surrogateValues);
+        Assert.Contains(surrogateChecks, check => check is { Id: "listenerId", State: SetupCheckStates.Fail });
+
+        Dictionary<string, string> c1Values = SyslogValues();
+        c1Values["listenerId"] = "bad\u0085id";
+        (_, List<SetupCheck> c1Checks) = SourceSetupRegistry.Normalise(syslog, c1Values);
+        Assert.Contains(c1Checks, check => check is { Id: "listenerId", State: SetupCheckStates.Fail });
+    }
+
     [Fact]
     public async Task Plan_EscapesWindowsPathsInGeneratedCSharpAndYaml()
     {

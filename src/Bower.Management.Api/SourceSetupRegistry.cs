@@ -339,7 +339,12 @@ internal static partial class SourceSetupRegistry
     private static (string Message, string Fix)? Check(SourceFieldRule rule, string text)
     {
         SourceFieldDefinition field = rule.Definition;
-        if (field.Kind != SourceFieldKinds.AddressList && text.AsSpan().ContainsAny(ControlCharacters))
+        if (HttpDurableIngestClient.HasUnpairedSurrogate(text))
+        {
+            return ("contains invalid Unicode characters.", "Remove malformed characters and try again.");
+        }
+
+        if (field.Kind != SourceFieldKinds.AddressList && text.Any(char.IsControl))
         {
             return ("must be a single line of text.", "Remove line breaks and tabs.");
         }
@@ -409,8 +414,7 @@ internal static partial class SourceSetupRegistry
 
         foreach (string item in items)
         {
-            if (!(item.Contains('/', StringComparison.Ordinal) ? NetworkWithoutHostBits(item) : IPAddress.TryParse(item, out _))
-                || item.Contains('%', StringComparison.Ordinal))
+            if (!(item.Contains('/', StringComparison.Ordinal) ? NetworkWithoutHostBits(item) : TryParseCanonicalAddress(item, out _)))
             {
                 return (
                     "contains an entry that is not an IP address or a CIDR range with its host bits zero.",
@@ -421,11 +425,59 @@ internal static partial class SourceSetupRegistry
         return null;
     }
 
-    // The syslog loader refuses ranges with host bits set, so they are refused here too.
-    private static bool NetworkWithoutHostBits(string item) =>
-        IPNetwork.TryParse(item, out IPNetwork network)
-        && IPAddress.TryParse(item.AsSpan(0, item.IndexOf('/', StringComparison.Ordinal)), out IPAddress? address)
-        && network.BaseAddress.Equals(address);
+    // The syslog loader refuses shorthand/octal IPs, leading-zero prefixes and host bits set,
+    // so they are refused here too instead of silently rewriting typos.
+    private static bool NetworkWithoutHostBits(string item)
+    {
+        int slash = item.IndexOf('/', StringComparison.Ordinal);
+        if (slash <= 0 || item.IndexOf('/', slash + 1) >= 0)
+        {
+            return false;
+        }
+
+        string addressText = item[..slash];
+        string prefixText = item[(slash + 1)..];
+        if (!TryParseCanonicalAddress(addressText, out IPAddress? address)
+            || prefixText.Length is < 1 or > 3
+            || !prefixText.All(char.IsAsciiDigit)
+            || (prefixText.Length > 1 && prefixText[0] == '0'))
+        {
+            return false;
+        }
+
+        return IPNetwork.TryParse(item, out IPNetwork network)
+            && network.BaseAddress.Equals(address);
+    }
+
+    private static bool TryParseCanonicalAddress(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? address)
+    {
+        address = null;
+        if (string.IsNullOrEmpty(text)
+            || !text.All(character => char.IsAsciiHexDigit(character) || character is ':' or '.')
+            || !IPAddress.TryParse(text, out IPAddress? parsed))
+        {
+            return false;
+        }
+
+        if (parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            if (text != parsed.ToString())
+            {
+                return false;
+            }
+        }
+        else if (text.Contains('.', StringComparison.Ordinal))
+        {
+            string embedded = text[(text.LastIndexOf(':') + 1)..];
+            if (!IPAddress.TryParse(embedded, out IPAddress? ipv4) || embedded != ipv4.ToString())
+            {
+                return false;
+            }
+        }
+
+        address = parsed;
+        return true;
+    }
 
     private static string Canonical(SourceFieldDefinition field, string text) =>
         field.Kind switch
@@ -465,9 +517,6 @@ internal static partial class SourceSetupRegistry
     }
 
     private static readonly SearchValues<char> Wildcards = SearchValues.Create("*?[]{}");
-
-    private static readonly SearchValues<char> ControlCharacters = SearchValues.Create(
-        [.. Enumerable.Range(0, 32).Select(value => (char)value), '\u007f']);
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*\z")]
     internal static partial Regex IdentifierPattern();

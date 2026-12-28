@@ -392,6 +392,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             throw new DurableIngestUnavailableException("Failed to acquire managed identity token for durable ingest.");
         }
     }
@@ -485,6 +486,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             throw new DurableIngestUnavailableException("Could not reach the durable Azure ingest collector.");
         }
     }
@@ -511,6 +513,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             throw new DurableIngestUnavailableException("Timed out or failed while reading response from the durable Azure ingest collector.");
         }
     }
@@ -530,6 +533,7 @@ public sealed class HttpDurableIngestClient : IDurableIngestClient, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             // Ignore body drain timeout on error paths so the caller receives the error classification.
         }
     }

@@ -151,6 +151,11 @@ public sealed class AlertNotificationOptions
 
     private static string ReadBoundedSecretFile(string path, string settingName)
     {
+        if (path.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(path))
+        {
+            throw new InvalidOperationException($"{settingName} file path must not contain control or invalid Unicode characters.");
+        }
+
         const int maximumRawBytes = MaximumSecretFileBytes + 3;
         byte[] buffer = new byte[maximumRawBytes + 1];
         try
@@ -195,7 +200,7 @@ public sealed class AlertNotificationOptions
         {
             throw new InvalidOperationException($"{settingName} file must contain valid UTF-8 text.", exception);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             throw new InvalidOperationException($"{settingName} file could not be read.", exception);
         }
@@ -330,6 +335,7 @@ public sealed class TeamsWebhookAlertChannel(
             }
             catch (Exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // Best-effort drain on error responses so the HTTP status failure is not masked.
             }
 

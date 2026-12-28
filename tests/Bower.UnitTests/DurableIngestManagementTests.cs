@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -281,6 +282,57 @@ public sealed class DurableIngestManagementTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(respond(request));
+    }
+
+    [Fact]
+    public async Task DurableIngestClient_PropagatesCallerCancellationWhenTransportOrTokenThrowsAfterCancel()
+    {
+        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using HttpClient abortedHttp = new(new StubHandler(_ =>
+        {
+            cts.Cancel();
+            throw new HttpRequestException("aborted on cancellation");
+        }));
+        using HttpDurableIngestClient client = HttpDurableIngestClient.Create(
+            new Uri("https://func.example.test"),
+            audience: null,
+            credential: null,
+            httpClient: abortedHttp);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetDeadLettersAsync(10, cts.Token));
+
+        using CancellationTokenSource tokenCts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using HttpClient unusedHttp = new(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+        using HttpDurableIngestClient tokenClient = HttpDurableIngestClient.Create(
+            new Uri("https://func.example.test"),
+            audience: "api://bower-func",
+            credential: new CancellingTokenCredential(tokenCts),
+            httpClient: unusedHttp);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tokenClient.GetDeadLettersAsync(10, tokenCts.Token));
+
+        IConfiguration badConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AlertNotificationOptions.TeamsWebhookFileSetting] = "/tmp/bad\0webhook"
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => AlertNotificationOptions.FromConfiguration(badConfig));
+    }
+
+    private sealed class CancellingTokenCredential(CancellationTokenSource cts) : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new InvalidOperationException("token aborted");
+        }
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new InvalidOperationException("token aborted");
+        }
     }
 
     private sealed class HeaderAuthHandler(
