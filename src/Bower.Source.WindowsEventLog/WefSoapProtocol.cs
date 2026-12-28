@@ -361,12 +361,22 @@ public static class WefSoapEnvelopeParser
             return null;
         }
 
-        if (xml.Length > WefSoapLimits.MaximumBookmarkLength)
+        if (!IsValidBookmarkXml(xml))
         {
             throw new WefSoapException(WefSoapFailures.BookmarkInvalid);
         }
 
-        // Validate that the bookmark is well-formed XML rooted at <BookmarkList> with no DTD.
+        return xml;
+    }
+
+    /// <summary>Validates that a bookmark is bounded, well-formed DTD-free XML rooted at <c>&lt;BookmarkList&gt;</c>.</summary>
+    internal static bool IsValidBookmarkXml(string? xml)
+    {
+        if (string.IsNullOrWhiteSpace(xml) || xml.Length > WefSoapLimits.MaximumBookmarkLength)
+        {
+            return false;
+        }
+
         try
         {
             XmlReaderSettings settings = new()
@@ -377,17 +387,13 @@ public static class WefSoapEnvelopeParser
                 MaxCharactersFromEntities = 0
             };
             XDocument parsedDoc = WindowsEventXml.LoadBoundedDocument(xml, settings, maxDepth: 16);
-            if (parsedDoc.Root is null || !string.Equals(parsedDoc.Root.Name.LocalName, "BookmarkList", StringComparison.Ordinal))
-            {
-                throw new WefSoapException(WefSoapFailures.BookmarkInvalid);
-            }
+            return parsedDoc.Root is not null
+                && string.Equals(parsedDoc.Root.Name.LocalName, "BookmarkList", StringComparison.Ordinal);
         }
         catch (Exception exception) when (exception is XmlException or ArgumentException)
         {
-            throw new WefSoapException(WefSoapFailures.BookmarkInvalid);
+            return false;
         }
-
-        return xml;
     }
 
     private static XElement? SingleOptional(XElement parent, string duplicateFailureCode, params XName[] names)

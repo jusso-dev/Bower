@@ -119,8 +119,28 @@ public sealed class WindowsEventLogSourceTests
             { WindowsEventFixtures.Event(5, 1000, time: "2026-10-23T10:00:00+10:00"), WindowsEventFailures.SystemInvalid },
             { WindowsEventFixtures.Event(5, 1000, time: "2026-10-23T10:00:00.1234567890Z"), WindowsEventFailures.SystemInvalid },
             { WindowsEventFixtures.Event(5, 1000, data: [("blob", new string('x', WindowsEventXml.MaximumXmlCharacters))]), WindowsEventFailures.XmlTooLarge },
-            { WindowsEventFixtures.Event(5, 1000, data: [.. Enumerable.Range(0, 129).Select(index => ($"f{index}", "v"))]), WindowsEventFailures.RecordTooLarge }
+            { WindowsEventFixtures.Event(5, 1000, data: [.. Enumerable.Range(0, 129).Select(index => ($"f{index}", "v"))]), WindowsEventFailures.RecordTooLarge },
+            // Duplicate System header elements fail closed instead of picking first-wins.
+            { valid.Replace("<EventID>1000</EventID>", "<EventID>1000</EventID><EventID>4625</EventID>", StringComparison.Ordinal), WindowsEventFailures.SystemInvalid },
+            { valid.Replace("<Provider Name='BowerTest'/>", "<Provider Name='BowerTest'/><Provider Name='Other'/>", StringComparison.Ordinal), WindowsEventFailures.SystemInvalid },
+            { valid.Replace("<Channel>Application</Channel>", "<Channel>Application</Channel><Channel>Security</Channel>", StringComparison.Ordinal), WindowsEventFailures.SystemInvalid },
+            { valid.Replace("<EventRecordID>5</EventRecordID>", "<EventRecordID>5</EventRecordID><EventRecordID>6</EventRecordID>", StringComparison.Ordinal), WindowsEventFailures.SystemInvalid },
+            { valid.Replace("<Computer>host01</Computer>", "<Computer>host01</Computer><Computer>host02</Computer>", StringComparison.Ordinal), WindowsEventFailures.SystemInvalid },
+            { valid.Replace("</System>", "</System><System/>", StringComparison.Ordinal), WindowsEventFailures.SystemInvalid }
         };
+    }
+
+    [Theory]
+    [InlineData("S-1-SSS---")]
+    [InlineData("S-1-5-")]
+    [InlineData("S-1--5")]
+    [InlineData("S-1-")]
+    public void Parse_IgnoresMalformedSecuritySidHeaderValues(string badSid)
+    {
+        string xml = WindowsEventFixtures.Read("security-1102-userdata.xml")
+            .Replace("S-1-5-21-1111111111-2222222222-3333333333-500", badSid, StringComparison.Ordinal);
+        WindowsEvent parsed = WindowsEventXml.Parse(xml);
+        Assert.DoesNotContain(parsed.Header, item => item.Key == "userSid");
     }
 
     [Theory]

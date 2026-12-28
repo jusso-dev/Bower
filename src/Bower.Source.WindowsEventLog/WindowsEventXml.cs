@@ -140,23 +140,26 @@ public static class WindowsEventXml
             };
             document = LoadBoundedDocument(EscapeForbiddenCharacters(xml), settings, MaximumXmlDepth);
         }
-        catch (XmlException)
+        catch (Exception exception) when (exception is XmlException or ArgumentException)
         {
             throw new WindowsEventFormatException(WindowsEventFailures.XmlInvalid);
         }
 
         XNamespace ns = EventNamespace;
-        XElement root = document.Root!;
-        XElement system = root.Name == ns + "Event" ? root.Element(ns + "System") ?? throw SystemInvalid() : throw SystemInvalid();
+        if (document.Root is not { } root || root.Name != ns + "Event")
+        {
+            throw SystemInvalid();
+        }
 
-        string provider = Text(EscapeUnpairedSurrogates(system.Element(ns + "Provider")?.Attribute("Name")?.Value)) ?? throw SystemInvalid();
-        int eventId = Number(system.Element(ns + "EventID")?.Value, ushort.MaxValue) is ulong id ? (int)id : throw SystemInvalid();
-        long recordId = Number(system.Element(ns + "EventRecordID")?.Value, long.MaxValue) is ulong record && record > 0
+        XElement system = SingleRequired(root, ns + "System");
+        string provider = Text(EscapeUnpairedSurrogates(SingleRequired(system, ns + "Provider").Attribute("Name")?.Value)) ?? throw SystemInvalid();
+        int eventId = Number(SingleRequired(system, ns + "EventID").Value, ushort.MaxValue) is ulong id ? (int)id : throw SystemInvalid();
+        long recordId = Number(SingleRequired(system, ns + "EventRecordID").Value, long.MaxValue) is ulong record && record > 0
             ? (long)record
             : throw SystemInvalid();
-        DateTimeOffset created = ParseSystemTime(system.Element(ns + "TimeCreated")?.Attribute("SystemTime")?.Value) ?? throw SystemInvalid();
-        string channel = Text(EscapeUnpairedSurrogates(system.Element(ns + "Channel")?.Value)) ?? throw SystemInvalid();
-        string computer = Text(EscapeUnpairedSurrogates(system.Element(ns + "Computer")?.Value)) ?? throw SystemInvalid();
+        DateTimeOffset created = ParseSystemTime(SingleRequired(system, ns + "TimeCreated").Attribute("SystemTime")?.Value) ?? throw SystemInvalid();
+        string channel = Text(EscapeUnpairedSurrogates(SingleRequired(system, ns + "Channel").Value)) ?? throw SystemInvalid();
+        string computer = Text(EscapeUnpairedSurrogates(SingleRequired(system, ns + "Computer").Value)) ?? throw SystemInvalid();
 
         List<KeyValuePair<string, string>> header = [];
         AddNumber("version", system.Element(ns + "Version")?.Value, byte.MaxValue);
@@ -271,9 +274,49 @@ public static class WindowsEventXml
     private static bool IsHex64(string value) =>
         value.Length is >= 3 and <= 18 && value.StartsWith("0x", StringComparison.Ordinal) && value[2..].All(char.IsAsciiHexDigit);
 
-    private static bool IsSid(string value) =>
-        value.Length is >= 5 and <= 184 && value.StartsWith("S-1-", StringComparison.Ordinal)
-        && value.All(character => char.IsAsciiDigit(character) || character is 'S' or '-');
+    private static bool IsSid(string value)
+    {
+        if (value.Length is < 5 or > 184 || !value.StartsWith("S-1-", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        bool expectDigit = true;
+        for (int index = 4; index < value.Length; index++)
+        {
+            char character = value[index];
+            if (char.IsAsciiDigit(character))
+            {
+                expectDigit = false;
+            }
+            else if (character == '-' && !expectDigit)
+            {
+                expectDigit = true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        return !expectDigit;
+    }
+
+    private static XElement SingleRequired(XElement parent, XName name)
+    {
+        XElement? found = null;
+        foreach (XElement child in parent.Elements(name))
+        {
+            if (found is not null)
+            {
+                throw SystemInvalid();
+            }
+
+            found = child;
+        }
+
+        return found ?? throw SystemInvalid();
+    }
 
     /// <summary>
     /// Enforces a non-recursive XML element depth cap before loading into <see cref="XDocument"/>

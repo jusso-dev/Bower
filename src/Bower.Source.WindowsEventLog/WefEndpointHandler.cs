@@ -438,7 +438,9 @@ public sealed class WefSubscriptionEndpointHandler
                 new XElement(subNs + "Channel", subscription.Channel),
                 new XElement(subNs + "Query", xpath)
             ];
-            if (bookmark is not null && IsSafeXmlBookmark(bookmark.Value))
+            if (bookmark is not null
+                && IsSafeXmlBookmark(bookmark.Value)
+                && WefSoapEnvelopeParser.IsValidBookmarkXml(bookmark.Value))
             {
                 subElements.Add(new XElement(wsman + "Bookmark", bookmark.Value));
             }

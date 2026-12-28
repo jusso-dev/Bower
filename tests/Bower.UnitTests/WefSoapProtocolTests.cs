@@ -315,4 +315,62 @@ public sealed class WefSoapProtocolTests
         byte[] overByOneWithoutBom = [.. exactUtf8, (byte)' '];
         Assert.Equal(WefSoapFailures.EnvelopeTooLarge, Assert.Throws<WefSoapException>(() => WefSoapEnvelopeParser.Parse(overByOneWithoutBom)).Code);
     }
+
+    [Fact]
+    public async Task EvaluateBatch_And_Enumerate_RejectDuplicateEventSystemElementsAndNonBookmarkListCursors()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // An event with duplicate <EventID> elements fails closed as malformed rather than matching first-wins.
+        string dupIdEvent = SampleEventXml(4625, 401)
+            .Replace("<EventID>4625</EventID>", "<EventID>4625</EventID><EventID>9999</EventID>", StringComparison.Ordinal);
+        string validEvent = SampleEventXml(4625, 402);
+        string soap = BuildEventsEnvelope([
+            $"<wl:Event>{System.Security.SecurityElement.Escape(dupIdEvent)}</wl:Event>",
+            $"<wl:Event>{System.Security.SecurityElement.Escape(validEvent)}</wl:Event>"
+        ]);
+        WefSoapEnvelope parsed = WefSoapEnvelopeParser.Parse(soap);
+        WefBatchEvaluation evaluation = WefSoapEnvelopeParser.EvaluateBatch(parsed, SecurityLogonSubscription);
+        Assert.Equal(1, evaluation.MalformedCount);
+        Assert.Single(evaluation.Accepted);
+        Assert.Equal(402, evaluation.Accepted[0].Event.RecordId);
+
+        // Enumerate omits stored cursors that are not valid DTD-free <BookmarkList> XML.
+        using SqliteTemporaryDirectory temp = new();
+        Bower.Persistence.EfSourceCursorStore cursors = new(Path.Combine(temp.Path, "wef-cursors.db"));
+        await cursors.InitializeAsync(ct);
+        string key = WefSubscriptionEndpointHandler.CursorKey(SecurityLogonSubscription.Id, "dc01.corp.example");
+        await cursors.TryAdvanceAsync(key, 0, "<NotABookmark/>", TestEvents.Now, ct);
+
+        WindowsEventLogSourceConfiguration config = new(
+            "bower.security/v1",
+            "WindowsEventLogSource",
+            [SecurityLogonSubscription]);
+        WefSubscriptionEndpointHandler handler = new(config, new NoOpWindowsEventSink(), cursors, new FakeClock(TestEvents.Now));
+        const string enumerateSoap = """
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+                        xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+                        xmlns:m="http://schemas.microsoft.com/wbem/wsman/1/machineid">
+              <s:Header>
+                <a:Action>http://schemas.xmlsoap.org/ws/2004/09/enumeration/Enumerate</a:Action>
+                <a:MessageID>uuid:enum-1</a:MessageID>
+                <m:MachineID>dc01.corp.example</m:MachineID>
+              </s:Header>
+              <s:Body/>
+            </s:Envelope>
+            """;
+        WefEndpointResponse response = await handler.HandleAsync(Encoding.UTF8.GetBytes(enumerateSoap), "dc01.corp.example", ct);
+        Assert.Equal(200, response.StatusCode);
+        Assert.DoesNotContain("NotABookmark", response.SoapXml, StringComparison.Ordinal);
+        Assert.DoesNotContain(":Bookmark", response.SoapXml, StringComparison.Ordinal);
+    }
+
+    private sealed class NoOpWindowsEventSink : IWindowsEventSink
+    {
+        public ValueTask<WindowsEventSubmitOutcome> SubmitAsync(
+            WindowsEventSubscriptionOptions subscription,
+            string recordJson,
+            CancellationToken cancellationToken) =>
+            ValueTask.FromResult(WindowsEventSubmitOutcome.Queued);
+    }
 }
