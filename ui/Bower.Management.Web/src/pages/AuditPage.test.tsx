@@ -98,9 +98,13 @@ describe("AuditPage", () => {
     fireEvent.change(screen.getByLabelText("Find an action, target or actor"), { target: { value: "nonexistent" } });
     expect(screen.getByText("No matching audit records")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show all audit records" }));
     expect(screen.getByText("Showing 2 of 2 audit records")).toBeTruthy();
     expect(screen.getByText("tok-99")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "collector.approved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByText("Showing 2 of 2 audit records")).toBeTruthy();
   });
 
   it("surfaces refresh failures without clearing loaded audit records and supports initial retry", async () => {

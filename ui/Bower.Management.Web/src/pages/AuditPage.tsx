@@ -93,7 +93,7 @@ export function AuditPage() {
             const haystack = `${item.action} ${item.targetId} ${item.actorName} ${item.initiatedByName ?? ""} ${item.actorObjectId}`.toLocaleLowerCase();
             return haystack.includes(query);
           });
-          const hasFilter = Boolean(actionFilter || query);
+          const hasFilter = Boolean(actionFilter || search);
 
           return (
             <>
@@ -177,6 +177,13 @@ export function AuditPage() {
                   icon={<Search aria-hidden="true" />}
                   title="No matching audit records"
                   detail="Try a different action or search term, or clear the filters."
+                  action={{
+                    onClick: () => {
+                      setActionFilter("");
+                      setSearch("");
+                    },
+                    label: "Show all audit records"
+                  }}
                 />
               )}
             </>

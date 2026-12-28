@@ -32,6 +32,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
   const access = useAccess();
   const canOperate = access.canOperate;
   const [mutingId, setMutingId] = useState<string | null>(null);
+  const [unmutingId, setUnmutingId] = useState<string | null>(null);
   const [muteDuration, setMuteDuration] = useState(240);
   const [muteReason, setMuteReason] = useState("");
   const [muteBusy, setMuteBusy] = useState(false);
@@ -51,6 +52,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
 
   useEffect(() => {
     setMutingId(null);
+    setUnmutingId(null);
     setMuteReason("");
     setMuteError(null);
     setMuteStatus(null);
@@ -123,6 +125,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
       return;
     }
     muteInFlight.current = true;
+    setUnmutingId(item.id);
     setMuteBusy(true);
     setMuteError(null);
     setMuteStatus(null);
@@ -142,6 +145,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
     } finally {
       muteInFlight.current = false;
       if (mounted.current) {
+        setUnmutingId(null);
         setMuteBusy(false);
       }
     }
@@ -232,6 +236,11 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                 <h2 id="home-attention">What needs my attention?</h2>
                 <TrafficLight state={home.state} />
               </header>
+              {view === "alerts" && access.loading && home.attention.length > 0 && (
+                <p className="home-card__note" role="status">
+                  Checking your permissions…
+                </p>
+              )}
               {muteStatus && (
                 <div className="alert" role="status">
                   {muteStatus}
@@ -273,7 +282,7 @@ export function HomePage({ view = "home" }: { view?: "home" | "alerts" | "report
                                 disabled={muteBusy}
                                 onClick={() => void unmute(item)}
                               >
-                                Unmute notifications
+                                {unmutingId === item.id ? "Unmuting…" : "Unmute notifications"}
                               </button>
                             ) : mutingId === item.id ? (
                               <form

@@ -125,10 +125,13 @@ export function SetupPage() {
           const previous = status.steps[index - 1];
           const next = status.steps[index + 1];
           if (!step) {
-            return <>
-              <EmptyState title="No setup steps available" detail="Refresh setup progress. If this stays empty, ask your administrator to check the management service." />
-              <button className="button button--secondary" type="button" onClick={() => void setup.reload()}>Refresh setup progress</button>
-            </>;
+            return (
+              <EmptyState
+                title="No setup steps available"
+                detail="Refresh setup progress. If this stays empty, ask your administrator to check the management service."
+                action={{ onClick: () => void setup.reload(), label: "Refresh setup progress" }}
+              />
+            );
           }
           const stepTitle = stepCopy[step.id]?.title ?? step.id;
           return (

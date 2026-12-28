@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { AuthenticationProvider } from "../auth";
+import { HomePage } from "./HomePage";
 import type { Home } from "../types";
 
 const home: Home = {
@@ -342,6 +343,69 @@ describe("Home page", () => {
     cleanup();
     renderApp("/alerts");
     expect(await screen.findByText(/Alert mute actions are unavailable/)).toBeTruthy();
+  });
+
+  it("shows checking-permissions while alerts access loads and Unmuting progress while unmuting", async () => {
+    let resolveAccess!: (response: Response) => void;
+    let resolveUnmute!: (response: Response) => void;
+    const mutedHome: Home = {
+      ...home,
+      attention: [
+        {
+          ...home.attention[0]!,
+          muted: true,
+          muteId: "mute-1",
+          muteReason: "Planned maintenance",
+          mutedUntil: "2026-10-27T13:30:00Z"
+        }
+      ]
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return new Promise<Response>((resolve) => {
+            resolveAccess = resolve;
+          });
+        }
+        if (path === "/api/home") {
+          return Promise.resolve(json(mutedHome));
+        }
+        if (path === "/api/alerts/mutes/mute-1/unmute" && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveUnmute = resolve;
+          });
+        }
+        return Promise.resolve(json({}));
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/alerts"]}>
+          <HomePage view="alerts" />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText("Checking your permissions…")).toBeTruthy();
+    resolveAccess(
+      json({
+        objectId: "op-oid",
+        displayName: "Alex Operator",
+        roles: ["Bower.Operator"],
+        developmentAuthentication: false
+      })
+    );
+
+    const unmuteButton = await screen.findByRole("button", { name: "Unmute notifications" });
+    fireEvent.click(unmuteButton);
+    expect(await screen.findByRole("button", { name: "Unmuting…" })).toBeTruthy();
+
+    resolveUnmute(json({ ok: true }));
+    expect(await screen.findByText("Notifications unmuted.")).toBeTruthy();
   });
 });
 
