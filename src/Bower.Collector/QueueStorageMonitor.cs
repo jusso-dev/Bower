@@ -221,9 +221,12 @@ public sealed partial class QueueStorageMonitor(
 
     private StorageState loggedState = StorageState.Normal;
     private long loggedRefusals;
-    private DateTimeOffset nextRefusalLog = DateTimeOffset.MinValue;
-    private DateTimeOffset nextTrigger = DateTimeOffset.MinValue;
-    private DateTimeOffset nextFailureLog = DateTimeOffset.MinValue;
+    private bool hasLoggedRefusal;
+    private long lastRefusalLogTimestamp;
+    private bool hasTriggeredRetention;
+    private long lastTriggerTimestamp;
+    private bool hasLoggedFailure;
+    private long lastFailureLogTimestamp;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -241,10 +244,11 @@ public sealed partial class QueueStorageMonitor(
             catch (Exception exception)
             {
                 // A busy or full volume must never stop the monitor; report it rarely.
-                DateTimeOffset now = clock.GetUtcNow();
-                if (now >= nextFailureLog)
+                long nowTimestamp = clock.GetTimestamp();
+                if (IsRepeatDue(hasLoggedFailure, lastFailureLogTimestamp, nowTimestamp))
                 {
-                    nextFailureLog = now + RepeatInterval;
+                    hasLoggedFailure = true;
+                    lastFailureLogTimestamp = nowTimestamp;
                     LogSampleFailure(logger, exception.GetType().Name);
                 }
             }
@@ -268,7 +272,7 @@ public sealed partial class QueueStorageMonitor(
             return;
         }
 
-        DateTimeOffset now = clock.GetUtcNow();
+        long nowTimestamp = clock.GetTimestamp();
         StorageWatermarkSnapshot disk = guard.Evaluate(force: true);
         if (disk.State != loggedState)
         {
@@ -277,18 +281,19 @@ public sealed partial class QueueStorageMonitor(
         }
 
         IntakeMetricsSnapshot intake = telemetry.IntakeSnapshot();
-        if (intake.CapacityRefusals > loggedRefusals && now >= nextRefusalLog)
+        if (intake.CapacityRefusals > loggedRefusals && IsRepeatDue(hasLoggedRefusal, lastRefusalLogTimestamp, nowTimestamp))
         {
             StorageRefusalSnapshot storage = telemetry.StorageRefusalSnapshot();
             LogIntakeRefused(
                 logger,
                 intake.CapacityRefusals - loggedRefusals,
                 storage.LastRefusalAt >= intake.LastRefusalAt
-                    ? storage.LastRefusalReason!
+                    ? storage.LastRefusalReason ?? intake.LastRefusalReason ?? PipelineTelemetry.QueueCapacityReason
                     : intake.LastRefusalReason ?? PipelineTelemetry.QueueCapacityReason,
                 storage.Refusals);
             loggedRefusals = intake.CapacityRefusals;
-            nextRefusalLog = now + RepeatInterval;
+            hasLoggedRefusal = true;
+            lastRefusalLogTimestamp = nowTimestamp;
         }
 
         QueueStorageSnapshot files = await store.GetStorageSnapshotAsync(cancellationToken);
@@ -296,11 +301,15 @@ public sealed partial class QueueStorageMonitor(
         bool pressure = disk.State is StorageState.Warning or StorageState.Critical
             || files.PageUtilisationPercent >= PagePressurePercent
             || store.RefusedIntakePages > 0;
-        if (pressure && now >= nextTrigger && jobs.Trigger(QueueRetentionJob.Id))
+        if (pressure && IsRepeatDue(hasTriggeredRetention, lastTriggerTimestamp, nowTimestamp) && jobs.Trigger(QueueRetentionJob.Id))
         {
-            nextTrigger = now + RepeatInterval;
+            hasTriggeredRetention = true;
+            lastTriggerTimestamp = nowTimestamp;
         }
     }
+
+    private bool IsRepeatDue(bool hasRun, long lastTimestamp, long nowTimestamp) =>
+        !hasRun || clock.GetElapsedTime(lastTimestamp, nowTimestamp) >= RepeatInterval;
 
     private void LogTransition(StorageWatermarkSnapshot disk)
     {

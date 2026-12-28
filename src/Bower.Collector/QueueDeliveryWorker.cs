@@ -190,7 +190,10 @@ public sealed partial class QueueDeliveryWorker(
 
                 busyEscalated |= escalate;
 
-                await Task.Delay(deliveryOptions.BusyDelay, clock, stoppingToken);
+                if (!await TryDelayAsync(deliveryOptions.BusyDelay, stoppingToken))
+                {
+                    break;
+                }
             }
             catch (Exception exception)
             {
@@ -208,8 +211,24 @@ public sealed partial class QueueDeliveryWorker(
                     LogLoopFailure(logger, exception.GetType().Name, consecutiveFailures);
                 }
 
-                await Task.Delay(deliveryOptions.ErrorDelay, clock, stoppingToken);
+                if (!await TryDelayAsync(deliveryOptions.ErrorDelay, stoppingToken))
+                {
+                    break;
+                }
             }
+        }
+    }
+
+    private async Task<bool> TryDelayAsync(TimeSpan delay, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(delay, clock, stoppingToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return false;
         }
     }
 

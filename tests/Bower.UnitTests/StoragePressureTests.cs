@@ -1454,6 +1454,46 @@ public sealed class StoragePressureTests
         Assert.True((await restarted.VerifyLedgerAsync(Cancellation)).Intact);
     }
 
+    [Fact]
+    public async Task StorageGuard_AndMonitor_IgnoreBackwardWallClockJumps()
+    {
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(TestEvents.Now);
+        FakeDiskSpaceProbe probe = new(10 * GiB, 20 * GiB);
+        string path = Path.Combine(directory.Path, "queue.db");
+        StorageGuard guard = new(path, new StorageWatermarkOptions(), probe, clock);
+        SqliteEventStore store = new(path, 10 * MiB, clock, guard);
+        await store.InitializeAsync(Cancellation);
+
+        // First sample establishes baseline; then simulate an NTP backward step of 1 hour.
+        Assert.Equal(StorageState.Normal, guard.Evaluate().State);
+        Assert.Equal(1, probe.Calls);
+
+        clock.StepWallClock(-TimeSpan.FromHours(1));
+        probe.FreeBytes = 100 * MiB;
+        clock.Advance(guard.SampleInterval);
+        Assert.Equal(StorageState.Critical, guard.Evaluate().State);
+        Assert.Equal(2, probe.Calls);
+
+        // Monitor refusal summaries and retention triggers also stay responsive after a backward wall-clock jump.
+        PipelineTelemetry telemetry = new(clock);
+        Bower.Jobs.RecurringJobRegistry jobs = new(clock);
+        jobs.AddOrUpdate<QueueRetentionJob>(QueueRetentionJob.Id, (job, token) => job.RunAsync(token), Bower.Jobs.Cron.Hourly());
+        RecordingLogger<QueueStorageMonitor> logger = new();
+        QueueStorageMonitor monitor = new(store, telemetry, jobs, clock, logger);
+
+        telemetry.RecordCapacityRefusal(10, PipelineTelemetry.StorageCriticalReason);
+        await monitor.SampleAsync(Cancellation);
+        Assert.Contains(logger.Messages, message => message.Contains("Queue refused 1 event(s)", StringComparison.Ordinal));
+
+        clock.StepWallClock(-TimeSpan.FromHours(2));
+        telemetry.RecordCapacityRefusal(10, PipelineTelemetry.StorageCriticalReason);
+        telemetry.RecordCapacityRefusal(10, PipelineTelemetry.StorageCriticalReason);
+        clock.Advance(QueueStorageMonitor.RepeatInterval);
+        await monitor.SampleAsync(Cancellation);
+        Assert.Contains(logger.Messages, message => message.Contains("Queue refused 2 event(s)", StringComparison.Ordinal));
+    }
+
     private static CollectorSettings Settings() => new()
     {
         ListenUrl = "http://127.0.0.1:4319",

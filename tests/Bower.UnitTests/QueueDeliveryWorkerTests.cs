@@ -700,6 +700,41 @@ public sealed class QueueDeliveryWorkerTests
         Assert.DoesNotContain(1002, logger.EventIds);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Worker_ExitsCleanlyWhenStoppedDuringBusyOrErrorBackoff(bool busy)
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        (SqliteEventStore inner, _) = await CreateStoreAsync(directory, cancellationToken);
+        TaskCompletionSource enteredBackoff = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        FlakyStore store = new(inner, int.MaxValue, failureFactory: _ =>
+        {
+            enteredBackoff.TrySetResult();
+            return busy
+                ? new SqliteException("database is locked", 5)
+                : new IOException("simulated disk error");
+        });
+        using QueueDeliveryWorker worker = new(
+            store,
+            new FakeOutput(_ => throw new InvalidOperationException("not reached")),
+            TimeProvider.System,
+            new QueueDeliveryOptions
+            {
+                BusyDelay = TimeSpan.FromSeconds(30),
+                ErrorDelay = TimeSpan.FromSeconds(30)
+            },
+            NullLogger<QueueDeliveryWorker>.Instance);
+
+        await worker.StartAsync(cancellationToken);
+        await enteredBackoff.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        await worker.StopAsync(cancellationToken);
+
+        Assert.NotNull(worker.ExecuteTask);
+        Assert.Equal(TaskStatus.RanToCompletion, worker.ExecuteTask.Status);
+    }
+
     [Fact]
     public async Task AlternatingFailures_DoNotDefeatLogRateLimits()
     {

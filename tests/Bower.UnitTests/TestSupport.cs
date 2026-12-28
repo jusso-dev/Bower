@@ -100,13 +100,28 @@ internal sealed class FakeDiskSpaceProbe(long freeBytes, long totalBytes) : Bowe
 
 internal sealed class FakeClock(DateTimeOffset value) : TimeProvider
 {
+    private long monotonicTicks;
+
     public DateTimeOffset UtcNow { get; private set; } = value;
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public override long GetTimestamp() => Volatile.Read(ref monotonicTicks);
 
     public override DateTimeOffset GetUtcNow() => UtcNow;
 
     public void Advance(TimeSpan duration)
     {
         UtcNow = UtcNow.Add(duration);
+        if (duration > TimeSpan.Zero)
+        {
+            Interlocked.Add(ref monotonicTicks, duration.Ticks);
+        }
+    }
+
+    public void StepWallClock(TimeSpan delta)
+    {
+        UtcNow = UtcNow.Add(delta);
     }
 }
 

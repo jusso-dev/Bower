@@ -189,7 +189,8 @@ public sealed class StorageGuard
     private readonly TimeProvider clock;
     private readonly Lock gate = new();
     private StorageWatermarkSnapshot current;
-    private DateTimeOffset nextSample = DateTimeOffset.MinValue;
+    private bool hasSampled;
+    private long lastSampleTimestamp;
 
     public StorageGuard(
         string queuePath,
@@ -223,13 +224,15 @@ public sealed class StorageGuard
     {
         lock (gate)
         {
-            DateTimeOffset now = clock.GetUtcNow();
-            if (!force && now < nextSample)
+            long timestamp = clock.GetTimestamp();
+            if (!force && hasSampled && clock.GetElapsedTime(lastSampleTimestamp, timestamp) < SampleInterval)
             {
                 return current;
             }
 
-            nextSample = now + SampleInterval;
+            hasSampled = true;
+            lastSampleTimestamp = timestamp;
+            DateTimeOffset now = clock.GetUtcNow();
             DiskSpace? measured = probe.Measure(directory);
             StorageState state = measured is { } space ? Classify(space, current.State) : StorageState.Unknown;
             bool changed = state != current.State;
