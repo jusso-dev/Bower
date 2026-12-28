@@ -1115,7 +1115,7 @@ public static partial class CustomLogParser
         string canonical = Canonical(name);
         if (canonical.Contains("ip", StringComparison.Ordinal)
             && values.Length > 0
-            && values.All(value => IPAddress.TryParse(value, out _)))
+            && values.All(IsStrictIpAddress))
         {
             return CustomLogValueType.IpAddress;
         }
@@ -1217,7 +1217,7 @@ public static partial class CustomLogParser
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal,
                 out _),
-            CustomLogValueType.IpAddress => IPAddress.TryParse(value, out _),
+            CustomLogValueType.IpAddress => IsStrictIpAddress(value),
             CustomLogValueType.WholeNumber => long.TryParse(
                 value,
                 NumberStyles.Integer,
@@ -1226,6 +1226,43 @@ public static partial class CustomLogParser
             CustomLogValueType.Boolean => bool.TryParse(value, out _),
             _ => true
         };
+
+    private static bool IsStrictIpAddress(string value)
+    {
+        if (string.IsNullOrEmpty(value)
+            || !value.All(static ch => char.IsAsciiHexDigit(ch) || ch is ':' or '.')
+            || !IPAddress.TryParse(value, out IPAddress? parsed))
+        {
+            return false;
+        }
+
+        if (parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            return string.Equals(value, parsed.ToString(), StringComparison.Ordinal);
+        }
+
+        if (parsed.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6
+            || !value.Contains(':', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!value.Contains('.', StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        int lastColon = value.LastIndexOf(':');
+        if (lastColon < 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> embeddedIpv4 = value.AsSpan(lastColon + 1);
+        return IPAddress.TryParse(embeddedIpv4, out IPAddress? ipv4)
+            && ipv4.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+            && MemoryExtensions.Equals(embeddedIpv4, ipv4.ToString(), StringComparison.Ordinal);
+    }
 
     private static List<CustomLogParserTest> CreateTests(
         CustomLogParserConfiguration configuration,

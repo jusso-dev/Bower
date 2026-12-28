@@ -158,4 +158,55 @@ public sealed class CustomLogParserTests
                 null,
                 TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public void GenerateAndPreview_IpInferenceAndValidation_RequireStrictIpv4OrIpv6()
+    {
+        // Numeric fields whose names happen to contain "ip" must infer as WholeNumber, not IpAddress.
+        const string numericSample =
+            """
+            {"skip_count":0,"pipeline_id":42,"receipt_id":404,"source_ip":"192.0.2.10","client_ip":"2001:db8::1","mapped_ip":"::ffff:192.0.2.10"}
+            {"skip_count":3,"pipeline_id":99,"receipt_id":500,"source_ip":"198.51.100.4","client_ip":"2001:0db8:0000:0000:0000:0000:0000:0001","mapped_ip":"::ffff:198.51.100.4"}
+            """;
+
+        CustomLogGenerationResult generated = CustomLogParser.Generate(numericSample);
+        Assert.Contains(generated.Configuration.Fields, field => field.SourceName == "skip_count" && field.Type == CustomLogValueType.WholeNumber);
+        Assert.Contains(generated.Configuration.Fields, field => field.SourceName == "pipeline_id" && field.Type == CustomLogValueType.WholeNumber);
+        Assert.Contains(generated.Configuration.Fields, field => field.SourceName == "receipt_id" && field.Type == CustomLogValueType.WholeNumber);
+        Assert.Contains(generated.Configuration.Fields, field => field.SourceName == "source_ip" && field.Type == CustomLogValueType.IpAddress);
+        Assert.Contains(generated.Configuration.Fields, field => field.SourceName == "client_ip" && field.Type == CustomLogValueType.IpAddress);
+        Assert.Contains(generated.Configuration.Fields, field => field.SourceName == "mapped_ip" && field.Type == CustomLogValueType.IpAddress);
+        Assert.True(generated.Preview.IsValid);
+
+        // Non-canonical IPv4 (bare integers, shorthand, octal, hex), bracketed IPv6, or whitespace must not match IpAddress.
+        CustomLogParserConfiguration ipConfig = new(
+            "1.0",
+            CustomLogFormat.Json,
+            [new CustomLogField("source_ip", CustomLogValueType.IpAddress, "src_endpoint.ip", "SrcIpAddr", true)]);
+
+        foreach (string invalidIp in new[]
+        {
+            "42",
+            "3232235777",
+            "10.1",
+            "192.168.1",
+            "010.0.0.1",
+            "0x7f.0.0.1",
+            "[::1]",
+            "fe80::1%eth0",
+            " 192.0.2.10 ",
+            "::ffff:010.0.0.1"
+        })
+        {
+            CustomLogPreviewResult preview = CustomLogParser.Preview(ipConfig, $$"""{"source_ip":"{{invalidIp}}"}""");
+            Assert.False(preview.IsValid, $"Expected '{invalidIp}' to fail IpAddress validation.");
+        }
+
+        // Valid IPv4 and IPv6 addresses pass Preview validation.
+        foreach (string validIp in new[] { "192.0.2.10", "2001:db8::1", "::ffff:192.0.2.10" })
+        {
+            CustomLogPreviewResult preview = CustomLogParser.Preview(ipConfig, $$"""{"source_ip":"{{validIp}}"}""");
+            Assert.True(preview.IsValid, $"Expected '{validIp}' to pass IpAddress validation.");
+        }
+    }
 }
