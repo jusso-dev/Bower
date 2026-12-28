@@ -59,12 +59,12 @@ public sealed class PolicyApplicator
                 }
                 else
                 {
-                    builder.Append(hmacHasher!.Hash(span.ToString(), policy.HmacKeyId));
+                    builder.Append(RequireHmacHasher().Hash(span.ToString(), policy.HmacKeyId));
                 }
 
                 break;
             case PrivacyAction.Encrypt:
-                builder.Append(Encrypt(span.ToString()) ?? string.Empty);
+                builder.Append(Encrypt(span.ToString()));
                 break;
             default:
                 builder.Append(policy.ReplacementText);
@@ -182,7 +182,7 @@ public sealed class PolicyApplicator
             PrivacyAction.Replace => policy.ReplacementText,
             PrivacyAction.Mask => Mask(value, string.Empty),
             PrivacyAction.Sha256 => Sha256(value),
-            PrivacyAction.Hmac => string.IsNullOrWhiteSpace(value) ? value : hmacHasher!.Hash(value, policy.HmacKeyId),
+            PrivacyAction.Hmac => string.IsNullOrWhiteSpace(value) ? value : RequireHmacHasher().Hash(value, policy.HmacKeyId),
             PrivacyAction.Encrypt => Encrypt(value),
             PrivacyAction.Truncate => Truncate(value, maxLength ?? policy.MaximumFieldLength),
             _ => policy.ReplacementText
@@ -239,11 +239,16 @@ public sealed class PolicyApplicator
         }
     }
 
-    private string? Encrypt(string value)
+    private KeyedFieldHasher RequireHmacHasher() =>
+        hmacHasher ?? throw new InvalidOperationException(
+            "Privacy policy uses the Hmac action but no HMAC key of at least 32 bytes is configured.");
+
+    private string Encrypt(string value)
     {
         if (policy.EncryptionKey is not { Length: 32 } key)
         {
-            return null;
+            throw new InvalidOperationException(
+                "Privacy policy uses the Encrypt action but no 32-byte AES-256 encryption key is configured.");
         }
 
         byte[] plaintext = Encoding.UTF8.GetBytes(value);

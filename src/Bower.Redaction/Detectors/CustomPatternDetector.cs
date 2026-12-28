@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Bower.Redaction.Privacy;
@@ -83,6 +85,7 @@ public sealed class CustomPatternDetector : ISensitiveDetector
         }
         finally
         {
+            CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(buffer[..wrappedLength]));
             if (rented is not null)
             {
                 ArrayPool<char>.Shared.Return(rented);

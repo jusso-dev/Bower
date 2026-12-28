@@ -337,4 +337,84 @@ public sealed class CustomRedactionHardeningTests
         string oversizedVersion = $"apiVersion: bower.security/v1\nkind: PrivacyProfile\nmetadata:\n  id: ok\n  version: {new string('1', 129)}\n";
         Assert.Throws<InvalidDataException>(() => Load(oversizedVersion));
     }
+
+    [Fact]
+    public void PolicyApplicator_ApplyToValue_FailsClosedWhenUnkeyedHmacOrEncryptRequestedDirectly()
+    {
+        PolicyApplicator applicator = new(PrivacyPolicy.CreateDefault());
+
+        Assert.Throws<InvalidOperationException>(() => applicator.ApplyToValue("sensitive-value", PrivacyAction.Hmac));
+        Assert.Throws<InvalidOperationException>(() => applicator.ApplyToValue("sensitive-value", PrivacyAction.Encrypt));
+    }
+
+    [Fact]
+    public void Redaction_ClearsPooledByteAndCharBuffersBeforeReturningToArrayPool()
+    {
+        // Large JSON payload (>4 KiB) forces TryFastCleanJson to rent from ArrayPool<byte>.Shared,
+        // and the synthetic AWS access key forces bailout to the full redaction path.
+        string awsSentinel = "AKIAIOSFODNN7EXAMPLE";
+        string padding = new('x', 5_000);
+        string largeJson = $"{{\"note\":\"{padding} {awsSentinel}\"}}";
+        int utf8Length = System.Text.Encoding.UTF8.GetByteCount(largeJson);
+        byte[] sentinelUtf8 = System.Text.Encoding.UTF8.GetBytes(awsSentinel);
+
+        PrivacyEngine engine = new(PrivacyPolicy.CreateDefault());
+        PrivacyScanResult result = engine.RedactJson(largeJson);
+
+        Assert.DoesNotContain(awsSentinel, result.RedactedJson, StringComparison.Ordinal);
+
+        byte[] rentedBytes = System.Buffers.ArrayPool<byte>.Shared.Rent(utf8Length);
+        try
+        {
+            Assert.True(rentedBytes.AsSpan().IndexOf(sentinelUtf8) < 0);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rentedBytes);
+        }
+
+        // Whole-word custom detector on a >512-char value forces ArrayPool<char>.Shared rents
+        // in both CustomPatternDetector.Detect and PrivacyEngine.ApplyDetectorsToValue / HasAnyDetectorMatch.
+        string customSecret = "BOWER-POOL-SENTINEL-9942";
+        CustomDetectorDefinition definition = CustomDetectorDefinition.Create(
+            "custom.pool-sentinel",
+            "BOWER-POOL-SENTINEL-\\d{4}",
+            PrivacyAction.Remove,
+            wholeWord: true);
+        CustomPatternDetector detector = new(definition);
+        string largeValue = $"{new string('a', 700)} {customSecret}";
+        List<DetectionMatch> directMatches = [];
+        Assert.True(detector.Detect(largeValue, directMatches, limit: 16));
+        Assert.Single(directMatches);
+
+        char[] rentedChars = System.Buffers.ArrayPool<char>.Shared.Rent(largeValue.Length + 2);
+        try
+        {
+            Assert.True(rentedChars.AsSpan().IndexOf(customSecret.AsSpan(), StringComparison.Ordinal) < 0);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<char>.Shared.Return(rentedChars);
+        }
+
+        PrivacyPolicy customPolicy = new()
+        {
+            DefaultAction = PrivacyAction.Mask,
+            DetectorActions = new Dictionary<string, PrivacyAction>(PrivacyPolicy.CreateDefault().DetectorActions, StringComparer.Ordinal),
+            CustomDetectors = [definition]
+        };
+        PrivacyEngine customEngine = new(customPolicy);
+        PrivacyScanResult customResult = customEngine.RedactJson($"{{\"note\":\"{largeValue}\"}}");
+        Assert.DoesNotContain(customSecret, customResult.RedactedJson, StringComparison.Ordinal);
+
+        char[] rentedEngineChars = System.Buffers.ArrayPool<char>.Shared.Rent(largeValue.Length + 2);
+        try
+        {
+            Assert.True(rentedEngineChars.AsSpan().IndexOf(customSecret.AsSpan(), StringComparison.Ordinal) < 0);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<char>.Shared.Return(rentedEngineChars);
+        }
+    }
 }

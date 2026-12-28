@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -952,20 +954,25 @@ public sealed partial class PrivacyEngine : IEventRedactor
         ComputeTextProfile(span, out DetectorGate flags, out int digitCount, out int maxRunDigits);
 
         char[]? rentedWrap = null;
+        int wrappedLen = 0;
         ReadOnlySpan<char> wrappedSpan = default;
         if (hasWholeWordCustomDetectors && span.Length > 0 && span.Length <= CustomPatternDetector.MaximumScannedLength)
         {
-            int wrappedLen = span.Length + 2;
+            wrappedLen = span.Length + 2;
             rentedWrap = ArrayPool<char>.Shared.Rent(wrappedLen);
-            Span<char> targetWrap = rentedWrap.AsSpan(0, wrappedLen);
-            targetWrap[0] = CustomPatternTranslator.WholeWordSentinel;
-            span.CopyTo(targetWrap[1..]);
-            targetWrap[span.Length + 1] = CustomPatternTranslator.WholeWordSentinel;
-            wrappedSpan = targetWrap;
         }
 
         try
         {
+            if (rentedWrap is not null)
+            {
+                Span<char> targetWrap = rentedWrap.AsSpan(0, wrappedLen);
+                targetWrap[0] = CustomPatternTranslator.WholeWordSentinel;
+                span.CopyTo(targetWrap[1..]);
+                targetWrap[span.Length + 1] = CustomPatternTranslator.WholeWordSentinel;
+                wrappedSpan = targetWrap;
+            }
+
             foreach (CompiledDetector entry in activeDetectors)
             {
                 if (span.Length < entry.MinLength
@@ -1000,7 +1007,8 @@ public sealed partial class PrivacyEngine : IEventRedactor
         {
             if (rentedWrap is not null)
             {
-                System.Buffers.ArrayPool<char>.Shared.Return(rentedWrap);
+                CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(rentedWrap.AsSpan(0, wrappedLen)));
+                ArrayPool<char>.Shared.Return(rentedWrap);
             }
         }
 
@@ -1328,6 +1336,8 @@ public sealed partial class PrivacyEngine : IEventRedactor
         int byteCount = Encoding.UTF8.GetByteCount(json);
         byte[]? rented = byteCount <= 4_096 ? null : ArrayPool<byte>.Shared.Rent(byteCount);
         Span<byte> utf8 = rented is null ? stackalloc byte[4_096] : rented;
+        ArrayBufferWriter<byte>? outputBuffer = null;
+        bool succeeded = false;
         try
         {
             int written = Encoding.UTF8.GetBytes(json, utf8);
@@ -1357,7 +1367,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
             int arrayDepth = 0;
             int consecutiveSplitElements = 0;
 
-            ArrayBufferWriter<byte> outputBuffer = new(written);
+            outputBuffer = new ArrayBufferWriter<byte>(written);
             using Utf8JsonWriter writer = new(outputBuffer);
             writer.WriteStartObject();
 
@@ -1515,6 +1525,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
             }
 
             result = Encoding.UTF8.GetString(outputBuffer.WrittenSpan);
+            succeeded = true;
             return true;
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
@@ -1523,6 +1534,12 @@ public sealed partial class PrivacyEngine : IEventRedactor
         }
         finally
         {
+            CryptographicOperations.ZeroMemory(utf8[..byteCount]);
+            if (!succeeded)
+            {
+                outputBuffer?.Clear();
+            }
+
             if (rented is not null)
             {
                 ArrayPool<byte>.Shared.Return(rented);
@@ -1541,20 +1558,25 @@ public sealed partial class PrivacyEngine : IEventRedactor
         ComputeTextProfile(span, out DetectorGate flags, out int digitCount, out int maxRunDigits);
 
         char[]? rentedWrap = null;
+        int wrappedLen = 0;
         ReadOnlySpan<char> wrappedSpan = default;
         if (hasWholeWordCustomDetectors && span.Length > 0 && span.Length <= CustomPatternDetector.MaximumScannedLength)
         {
-            int wrappedLen = span.Length + 2;
+            wrappedLen = span.Length + 2;
             rentedWrap = ArrayPool<char>.Shared.Rent(wrappedLen);
-            Span<char> targetWrap = rentedWrap.AsSpan(0, wrappedLen);
-            targetWrap[0] = CustomPatternTranslator.WholeWordSentinel;
-            span.CopyTo(targetWrap[1..]);
-            targetWrap[span.Length + 1] = CustomPatternTranslator.WholeWordSentinel;
-            wrappedSpan = targetWrap;
         }
 
         try
         {
+            if (rentedWrap is not null)
+            {
+                Span<char> targetWrap = rentedWrap.AsSpan(0, wrappedLen);
+                targetWrap[0] = CustomPatternTranslator.WholeWordSentinel;
+                span.CopyTo(targetWrap[1..]);
+                targetWrap[span.Length + 1] = CustomPatternTranslator.WholeWordSentinel;
+                wrappedSpan = targetWrap;
+            }
+
             foreach (CompiledDetector entry in activeDetectors)
             {
                 if (span.Length < entry.MinLength
@@ -1589,6 +1611,7 @@ public sealed partial class PrivacyEngine : IEventRedactor
         {
             if (rentedWrap is not null)
             {
+                CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(rentedWrap.AsSpan(0, wrappedLen)));
                 ArrayPool<char>.Shared.Return(rentedWrap);
             }
         }
@@ -1650,30 +1673,50 @@ public sealed partial class PrivacyEngine : IEventRedactor
     /// Replaces each unpaired surrogate with U+FFFD, exactly as System.Text.Json (and the
     /// UTF-8 encoder's replacement fallback) writes it. Valid strings are returned as-is.
     /// </summary>
-    private static string ReplaceUnpairedSurrogates(string value) =>
-        value.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF')
-            ? Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(value))
-            : value;
+    private static string ReplaceUnpairedSurrogates(string value)
+    {
+        if (!value.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
+        {
+            return value;
+        }
+
+        byte[] bytes = Encoding.UTF8.GetBytes(value);
+        try
+        {
+            return Encoding.UTF8.GetString(bytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private static void ValidateUtf16JsonStrings(string json)
     {
         byte[] utf8 = StrictUtf8.GetBytes(json);
-        Utf8JsonReader reader = new(
-            utf8,
-            new JsonReaderOptions
-            {
-                AllowTrailingCommas = false,
-                CommentHandling = JsonCommentHandling.Disallow,
-                MaxDepth = 32
-            });
-        while (reader.Read())
+        try
         {
-            if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+            Utf8JsonReader reader = new(
+                utf8,
+                new JsonReaderOptions
+                {
+                    AllowTrailingCommas = false,
+                    CommentHandling = JsonCommentHandling.Disallow,
+                    MaxDepth = 32
+                });
+            while (reader.Read())
             {
-                _ = reader.GetString();
+                if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+                {
+                    _ = reader.GetString();
+                }
             }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(utf8);
         }
     }
 
