@@ -501,6 +501,16 @@ public sealed class CliInputAndOutputHardeningTests
         await tapCancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => tapTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // 7. Output path options validate control characters and unpaired surrogates up front before I/O or key reads.
+        Assert.Throws<ArgumentException>(() => KeyCommands.Generate(["--out-dir", $"keys{highSurrogate}dir"]));
+        Assert.Throws<ArgumentException>(() => PackCommands.Test(["pack.bowerpack", "--report", "report\0.json"]));
+        Assert.Throws<ArgumentException>(() => WecCommands.GenerateSubscription(["--config", "/nonexistent/wef.json", "--subscription", "sub", "--out", $"wec{highSurrogate}.xml"]));
+        Assert.Throws<ArgumentException>(() => DcrCommands.Generate(["--out", "dcr\0.json"]));
+        Assert.Throws<ArgumentException>(() => InitCommands.LinuxSyslog(["--out-dir", $"init{highSurrogate}dir"]));
+        ArgumentException evidenceOutError = await Assert.ThrowsAsync<ArgumentException>(() => EvidenceCommands.RunAsync(
+            ["--collector-url", "http://127.0.0.1:4319", "--signing-key", "/nonexistent/key.pem", "--out", $"ev{highSurrogate}.json"]));
+        Assert.Contains("--out", evidenceOutError.Message, StringComparison.Ordinal);
     }
 
     private sealed class SignalingByteContent(byte[] content, TaskCompletionSource disposed) : ByteArrayContent(content)

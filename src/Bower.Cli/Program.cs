@@ -88,7 +88,13 @@ static int Validate(string[] args)
 static int ValidatePipeline(string[] args)
 {
     string? path = CliOptions.Get(args, "--file") ?? CliOptions.Positional(args);
-    if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+    if (string.IsNullOrWhiteSpace(path))
+    {
+        return Fail("Provide an existing pipeline file with --file PATH.");
+    }
+
+    path = CliOptions.ValidatePath(path, "--file");
+    if (!File.Exists(path))
     {
         return Fail("Provide an existing pipeline file with --file PATH.");
     }
@@ -130,7 +136,10 @@ static async Task<int> InspectQueueAsync(string[] args)
 
 static int DeveloperInit(string[] args)
 {
-    string root = Path.GetFullPath(CliOptions.Get(args, "--path") ?? Directory.GetCurrentDirectory());
+    string rootRaw = CliOptions.Get(args, "--path") is { } explicitPath
+        ? CliOptions.ValidatePath(explicitPath, "--path")
+        : Directory.GetCurrentDirectory();
+    string root = Path.GetFullPath(rootRaw);
     if (!Directory.Exists(root))
     {
         return Fail($"Target directory does not exist: {root}");

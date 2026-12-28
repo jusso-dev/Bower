@@ -11,6 +11,9 @@ internal static class WecCommands
     /// </summary>
     public static int GenerateSubscription(string[] args)
     {
+        string? outputPath = CliOptions.Get(args, "--out") is { } rawOut
+            ? CliOptions.ValidatePath(rawOut, "--out")
+            : null;
         WindowsEventLogSourceConfiguration configuration =
             WindowsEventLogSourceConfigurationLoader.LoadFile(CliOptions.Required(args, "--config"));
         string id = CliOptions.Required(args, "--subscription");
@@ -49,10 +52,10 @@ internal static class WecCommands
             issuers.Count == 0 ? null : issuers,
             CliOptions.Get(args, "--log-file") ?? "ForwardedEvents");
         string xml = WecSubscription.Generate(subscription, options);
-        if (CliOptions.Get(args, "--out") is string path)
+        if (outputPath is not null)
         {
-            File.WriteAllText(path, xml, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            Console.Error.WriteLine($"Wrote {path}. On the WEC host: wecutil cs \"{path}\"");
+            File.WriteAllText(outputPath, xml, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            Console.Error.WriteLine($"Wrote {outputPath}. On the WEC host: wecutil cs \"{outputPath}\"");
         }
         else
         {

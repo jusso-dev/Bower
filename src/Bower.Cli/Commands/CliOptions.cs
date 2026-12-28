@@ -169,6 +169,19 @@ internal static partial class CliOptions
             : throw new ArgumentException($"{name} must be an integer.");
     }
 
+    /// <summary>Rejects blank paths and paths containing control characters or unpaired UTF-16 surrogates.</summary>
+    public static string ValidatePath(string value, string optionName)
+    {
+        if (string.IsNullOrWhiteSpace(value)
+            || ContainsControlCharacter(value)
+            || HasUnpairedSurrogate(value))
+        {
+            throw new ArgumentException($"{optionName} must be a valid path without control characters or unpaired surrogates.");
+        }
+
+        return value;
+    }
+
     /// <summary>Reads a strict UTF-8 text file bounded to <paramref name="maximumBytes"/>, stripping any leading UTF-8 BOM.</summary>
     public static string ReadBoundedText(string path, int maximumBytes, string label, bool clearBuffer = false)
     {

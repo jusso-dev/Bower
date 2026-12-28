@@ -41,8 +41,14 @@ internal static partial class InitCommands
             throw new ArgumentException("--output must be azure-logs-ingestion or ama-syslog.");
         }
 
-        string outDir = Path.GetFullPath(CliOptions.Get(args, "--out-dir") ?? Path.Combine(Directory.GetCurrentDirectory(), "bower-linux-syslog"));
-        string packSource = ResolvePackSource(CliOptions.Get(args, "--pack-source"));
+        string outDirRaw = CliOptions.Get(args, "--out-dir") is { } explicitOutDir
+            ? CliOptions.ValidatePath(explicitOutDir, "--out-dir")
+            : Path.Combine(Directory.GetCurrentDirectory(), "bower-linux-syslog");
+        string outDir = Path.GetFullPath(outDirRaw);
+        string? explicitPackSource = CliOptions.Get(args, "--pack-source") is { } rawPackSource
+            ? CliOptions.ValidatePath(rawPackSource, "--pack-source")
+            : null;
+        string packSource = ResolvePackSource(explicitPackSource);
         string? dceEndpoint = ValidateDceEndpoint(CliOptions.Get(args, "--dce-endpoint"));
         string? dcrId = ValidateDcrId(CliOptions.Get(args, "--dcr-id"));
         string? azureClientId = ValidateAzureClientId(CliOptions.Get(args, "--azure-client-id"));

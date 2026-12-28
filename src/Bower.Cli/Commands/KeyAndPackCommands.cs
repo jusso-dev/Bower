@@ -11,7 +11,7 @@ internal static class KeyCommands
     /// <summary>bower keys generate --out-dir DIR [--name NAME]</summary>
     public static int Generate(string[] args)
     {
-        string directory = CliOptions.Required(args, "--out-dir");
+        string directory = CliOptions.ValidatePath(CliOptions.Required(args, "--out-dir"), "--out-dir");
         string name = ValidateKeyName(CliOptions.Get(args, "--name") ?? "bower-signing");
         Directory.CreateDirectory(directory);
         string privatePath = Path.Combine(directory, $"{name}.key.pem");
@@ -146,6 +146,11 @@ internal static class PackCommands
         if (format is not null && report is null)
         {
             throw new ArgumentException("--report-format requires --report FILE.");
+        }
+
+        if (report is not null)
+        {
+            report = CliOptions.ValidatePath(report, "--report");
         }
 
         LoadedPack pack = Load(args);

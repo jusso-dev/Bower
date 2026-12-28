@@ -27,11 +27,14 @@ internal static class EvidenceCommands
             ProbeProfiles.ResolveParser(probeProfile);
         }
 
+        string? outputPath = CliOptions.Get(args, "--out") is { } rawOut
+            ? CliOptions.ValidatePath(rawOut, "--out")
+            : null;
+        Uri collectorUri = CliOptions.ValidateEndpointUrl(CliOptions.Required(args, "--collector-url"), "--collector-url");
         string? key = CliOptions.Get(args, "--signing-key") is { } keyPath
             ? CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true)
             : null;
         string? workspaceId = CliOptions.Get(args, "--workspace-id");
-        Uri collectorUri = CliOptions.ValidateEndpointUrl(CliOptions.Required(args, "--collector-url"), "--collector-url");
         using HttpClient collectorHttp = CliOptions.CreateHttpClient(collectorUri, TimeSpan.FromSeconds(30));
         using HttpClient azureHttp = CliOptions.CreateHttpClient(null, TimeSpan.FromSeconds(30));
         Azure.Core.TokenCredential? credential = workspaceId is null && CliOptions.Get(args, "--workspace-resource-id") is null
@@ -58,7 +61,7 @@ internal static class EvidenceCommands
 
         SignedEvidence signed = EvidenceRunner.Sign(bundle, key);
         string json = JsonSerializer.Serialize(signed, CliJsonContext.Default.SignedEvidence);
-        string output = CliOptions.Get(args, "--out") ?? $"bower-evidence-{bundle.GeneratedAt:yyyyMMddTHHmmssZ}.json";
+        string output = outputPath ?? $"bower-evidence-{bundle.GeneratedAt:yyyyMMddTHHmmssZ}.json";
         File.WriteAllText(output, json);
 
         Console.WriteLine($"Mode:     {bundle.Mode}");

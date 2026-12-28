@@ -12,6 +12,9 @@ internal static class DcrCommands
     /// <summary>bower dcr generate [--out FILE] [--rule-name NAME] [--retention-days N] [--total-retention-days N] [--plan Analytics|Basic]</summary>
     public static int Generate(string[] args)
     {
+        string? outputPath = CliOptions.Get(args, "--out") is { } rawOut
+            ? CliOptions.ValidatePath(rawOut, "--out")
+            : null;
         JsonObject template = DcrTemplateGenerator.Generate(new DcrTemplateOptions
         {
             RuleName = CliOptions.Get(args, "--rule-name") ?? "bower-dcr",
@@ -20,10 +23,10 @@ internal static class DcrCommands
             TotalRetentionInDays = CliOptions.Int(args, "--total-retention-days", 365)
         });
         string json = template.ToJsonString(Indented);
-        if (CliOptions.Get(args, "--out") is { } path)
+        if (outputPath is not null)
         {
-            File.WriteAllText(path, json);
-            Console.WriteLine($"Wrote {path}. Deploy with: az deployment group create -g <rg> -f {path} -p workspaceName=<workspace>");
+            File.WriteAllText(outputPath, json);
+            Console.WriteLine($"Wrote {outputPath}. Deploy with: az deployment group create -g <rg> -f {outputPath} -p workspaceName=<workspace>");
         }
         else
         {
