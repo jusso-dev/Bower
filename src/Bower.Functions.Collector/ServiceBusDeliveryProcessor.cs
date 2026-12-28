@@ -149,6 +149,7 @@ public sealed partial class ServiceBusDeliveryProcessor(
                     }
                     catch (Exception)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         // Best-effort reconciliation; never block delivery if Table Storage is transiently unavailable.
                     }
                 }
@@ -171,6 +172,8 @@ public sealed partial class ServiceBusDeliveryProcessor(
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 // Never log exception text: credential and transport errors can carry secrets.
                 LogBatchFailed(logger, DestinationExceptionReason, valid.Count);
                 delivery = new DeliveryResult(
@@ -240,6 +243,7 @@ public sealed partial class ServiceBusDeliveryProcessor(
                     }
                     catch (Exception)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         // Scheduling failed transiently; fall back to normal AbandonAsync so the event is never lost.
                     }
 
@@ -385,6 +389,7 @@ public sealed partial class ServiceBusDeliveryProcessor(
         }
         catch (Exception)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Message-local settlement error (e.g. lock lost): never log exception text or abort
             // settling the remaining acknowledged messages in the batch.
             LogSettlementFailed(logger, action);

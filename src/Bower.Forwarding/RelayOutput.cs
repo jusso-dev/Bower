@@ -236,6 +236,8 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
             exception is HttpRequestException or IOException
                 || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             // Transport and TLS failures. Exception text is never kept.
             return Fail(batch, new DeliveryFailure(string.Empty, "destination-relay-unavailable", true, null));
         }
@@ -377,15 +379,25 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
 
         try
         {
-            ReadOnlySpan<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
-                ? body.AsSpan(3)
+            ReadOnlyMemory<byte> payload = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF
+                ? body.AsMemory(3)
                 : body;
             if (payload.Length > RelayProtocol.MaximumResponseBytes)
             {
                 return null;
             }
 
-            RelayBatchResponse? response = JsonSerializer.Deserialize(payload, RelayJsonContext.Default.RelayBatchResponse);
+            using (JsonDocument document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 }))
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return null;
+                }
+            }
+
+            RelayBatchResponse? response = JsonSerializer.Deserialize(payload.Span, RelayJsonContext.Default.RelayBatchResponse);
             return response is { SchemaVersion: RelayProtocol.SchemaVersion, Results: not null, Ledger: not null }
                 && RelayProtocol.IsValidIdentifier(response.RelayId)
                 && response.Ledger.Sequence >= 0

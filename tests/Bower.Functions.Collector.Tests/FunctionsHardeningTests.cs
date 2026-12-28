@@ -937,6 +937,49 @@ public sealed class FunctionsHardeningTests
         Assert.Null(ServiceBusEnvelopeCodec.ExtractEventType("""{"eventType":"benign","eventType":"authentication_failure"}"""));
     }
 
+    [Fact]
+    public async Task ServiceBusDeliveryProcessor_PropagatesCancellationWhenTransportThrowsAfterShutdown()
+    {
+        using CancellationTokenSource shutdown = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        bool deadLettered = false;
+        bool abandoned = false;
+        (_, byte[] body) = ServiceBusEnvelopeCodec.Encode(
+            new Bower.Abstractions.QueuedEvent("evt-cancel-1", "fp-cancel-1", """{"eventType":"auth.failure"}""", DateTimeOffset.UtcNow));
+
+        DeliveryQueueMessage message = new(
+            SequenceNumber: 1,
+            MessageId: "fp-cancel-1",
+            DeliveryCount: Harness.Settings().ServiceBusMaxDeliveryCount,
+            Body: BinaryData.FromBytes(body),
+            CompleteAsync: _ => Task.CompletedTask,
+            AbandonAsync: _ => { abandoned = true; return Task.CompletedTask; },
+            DeadLetterAsync: (_, _, _) => { deadLettered = true; return Task.CompletedTask; });
+
+        ServiceBusDeliveryProcessor processor = new(
+            Harness.Settings(),
+            new CancellingTransportOutput(shutdown),
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ServiceBusDeliveryProcessor>.Instance);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            processor.ProcessBatchAsync([message], shutdown.Token));
+        Assert.False(deadLettered);
+        Assert.False(abandoned);
+    }
+
+    private sealed class CancellingTransportOutput(CancellationTokenSource shutdown) : Bower.Abstractions.IOutputAdapter
+    {
+        public string Id => "cancelling-transport";
+
+        public Task<Bower.Abstractions.DeliveryResult> DeliverAsync(
+            IReadOnlyList<Bower.Abstractions.QueuedEvent> events,
+            CancellationToken cancellationToken = default)
+        {
+            shutdown.Cancel();
+            throw new HttpRequestException("aborted during shutdown");
+        }
+    }
+
     private sealed class HangingTableHandler(TaskCompletionSource entered) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

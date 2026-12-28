@@ -222,6 +222,76 @@ public sealed class RelayResponseTimeoutTests
             collectorClient.SendAsync("{}", new string('a', OriginHeader.MaximumHeaderLength + 1), ct));
     }
 
+    [Fact]
+    public async Task RelayOutput_RejectsDuplicateKeysInRelayResponseAndPreservesCancellationOnTransportAbort()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // Duplicate JSON keys in the relay response must fail closed as invalid instead of silently acknowledging.
+        using (HttpClient dupClient = new(new LambdaHandler((_, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"schemaVersion":1,"relayId":"relay-01","ledger":{"sequence":1,"hash":"h"},"results":[{"eventId":"e1","status":"rejected","status":"accepted"}]}""")
+            })))
+        { BaseAddress = new Uri("https://relay.example.test") })
+        {
+            RelayOutput dupOutput = new(dupClient, "edge-01");
+            DeliveryResult dupResult = await dupOutput.DeliverAsync([new QueuedEvent("e1", "f1", "{}", DateTimeOffset.UtcNow)], ct);
+
+            Assert.Empty(dupResult.AcknowledgedEventIds);
+            DeliveryFailure failure = Assert.Single(dupResult.Failures);
+            Assert.Equal("destination-relay-response-invalid", failure.Code);
+            Assert.True(failure.IsRetryable);
+        }
+
+        // Transport abort after caller cancellation preserves prior acknowledgements and reports cancelled.
+        using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        int call = 0;
+        using (HttpClient abortClient = new(new LambdaHandler((_, _) =>
+        {
+            call++;
+            if (call == 1)
+            {
+                string results = string.Join(',', Enumerable.Range(0, RelayProtocol.MaximumBatchEvents)
+                    .Select(i => $$"""{"eventId":"e{{i}}","status":"accepted"}"""));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        $$"""{"schemaVersion":1,"relayId":"relay-01","ledger":{"sequence":1,"hash":"h"},"results":[{{results}}]}""")
+                });
+            }
+
+            cancellation.Cancel();
+            throw new HttpRequestException("socket aborted on shutdown");
+        }))
+        { BaseAddress = new Uri("https://relay.example.test") })
+        {
+            RelayOutput abortOutput = new(abortClient, "edge-01");
+            QueuedEvent[] events = [.. Enumerable.Range(0, RelayProtocol.MaximumBatchEvents + 1)
+                .Select(index => new QueuedEvent($"e{index}", $"f{index}", "{}", DateTimeOffset.UtcNow))];
+
+            DeliveryResult result = await abortOutput.DeliverAsync(events, cancellation.Token);
+
+            Assert.Equal(RelayProtocol.MaximumBatchEvents, result.AcknowledgedEventIds.Count);
+            DeliveryFailure remaining = Assert.Single(result.Failures);
+            Assert.Equal("destination-relay-cancelled", remaining.Code);
+        }
+
+        // CollectorClient propagates OperationCanceledException when a transport exception occurs after caller cancellation.
+        using CancellationTokenSource clientCancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using HttpClient abortedCollector = new(new LambdaHandler((_, _) =>
+        {
+            clientCancel.Cancel();
+            throw new IOException("stream aborted on cancellation");
+        }))
+        { BaseAddress = new Uri("https://collector.example.test/") };
+        CollectorClient cancelledClient = new(abortedCollector, ingestToken: null);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelledClient.SendAsync("""{"eventId":"e1"}""", clientCancel.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelledClient.IsReachableAsync(clientCancel.Token));
+    }
+
     private sealed class LambdaHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

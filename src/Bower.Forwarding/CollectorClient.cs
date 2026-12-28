@@ -130,6 +130,7 @@ public sealed class CollectorClient
             exception is HttpRequestException or IOException
                 || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return SendOutcome.RetryLater;
         }
     }
@@ -160,6 +161,7 @@ public sealed class CollectorClient
             exception is HttpRequestException or IOException or JsonException or ArgumentException
                 || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return false;
         }
     }
@@ -174,6 +176,7 @@ public sealed class CollectorClient
             exception is HttpRequestException or IOException
                 || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
         {
+            callerToken.ThrowIfCancellationRequested();
             // Keep the classified HTTP status even if draining the error body stalls or fails.
         }
     }
