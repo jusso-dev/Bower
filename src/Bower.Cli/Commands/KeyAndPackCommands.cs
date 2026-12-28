@@ -91,9 +91,15 @@ internal static class PackCommands
     /// <summary>bower pack build DIR --key PRIVATE.pem [--out DIR]</summary>
     public static int Build(string[] args)
     {
-        string source = CliOptions.Positional(args) ?? throw new ArgumentException("Provide the pack source directory.");
-        string key = CliOptions.ReadBoundedText(CliOptions.Required(args, "--key"), CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true);
-        string output = PackArchive.Build(source, key, CliOptions.Get(args, "--out") ?? "artifacts/packs");
+        string source = CliOptions.ValidatePath(
+            CliOptions.Positional(args) ?? throw new ArgumentException("Provide the pack source directory."),
+            "Pack source directory");
+        string outDir = CliOptions.Get(args, "--out") is { } rawOut
+            ? CliOptions.ValidatePath(rawOut, "--out")
+            : "artifacts/packs";
+        string keyPath = CliOptions.ValidatePath(CliOptions.Required(args, "--key"), "--key");
+        string key = CliOptions.ReadBoundedText(keyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true);
+        string output = PackArchive.Build(source, key, outDir);
         Console.WriteLine($"Built and signed {output}");
         return 0;
     }
@@ -153,6 +159,10 @@ internal static class PackCommands
             report = CliOptions.ValidatePath(report, "--report");
         }
 
+        string? keyFile = CliOptions.Get(args, "--hmac-key-file") is { } rawKeyFile
+            ? CliOptions.ValidatePath(rawKeyFile, "--hmac-key-file")
+            : null;
+
         LoadedPack pack = Load(args);
         byte[]? hmacKey = null;
         IReadOnlyList<PackSampleResult> results;
@@ -160,7 +170,7 @@ internal static class PackCommands
         try
         {
             PrivacyPolicy privacy;
-            if (CliOptions.Get(args, "--hmac-key-file") is { } keyFile && pack.PrivacyProfileYaml is not null)
+            if (keyFile is not null && pack.PrivacyProfileYaml is not null)
             {
                 hmacKey = PrivacyProfileLoader.ReadKeyFile(keyFile);
                 privacy = PrivacyProfileLoader.Load(pack.PrivacyProfileYaml, hmacKey).Policy;
@@ -213,9 +223,11 @@ internal static class PackCommands
             throw new ArgumentException("Provide two .bowerpack files: old then new.");
         }
 
+        string beforePath = CliOptions.ValidatePath(files[0], "Old pack path");
+        string afterPath = CliOptions.ValidatePath(files[1], "New pack path");
         string[] trusted = TrustedKeys(args);
-        LoadedPack before = PackArchive.Load(files[0], trusted);
-        LoadedPack after = PackArchive.Load(files[1], trusted);
+        LoadedPack before = PackArchive.Load(beforePath, trusted);
+        LoadedPack after = PackArchive.Load(afterPath, trusted);
         IReadOnlyList<PolicyChange> changes = PackDiff.Compare(before, after);
         Console.WriteLine($"{before.Manifest.Id} {before.Manifest.Version} -> {after.Manifest.Version}");
         foreach (PolicyChange change in changes)
@@ -250,7 +262,9 @@ internal static class PackCommands
 
     private static LoadedPack Load(string[] args)
     {
-        string file = CliOptions.Positional(args) ?? throw new ArgumentException("Provide a .bowerpack file.");
+        string file = CliOptions.ValidatePath(
+            CliOptions.Positional(args) ?? throw new ArgumentException("Provide a .bowerpack file."),
+            "Pack file");
         return PackArchive.Load(file, TrustedKeys(args));
     }
 

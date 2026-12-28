@@ -413,28 +413,8 @@ internal static partial class CliOptions
             : bytes;
 
     /// <summary>Returns true when <paramref name="value"/> contains an unpaired UTF-16 surrogate code unit.</summary>
-    public static bool ContainsUnpairedSurrogate(string value)
-    {
-        for (int index = 0; index < value.Length; index++)
-        {
-            char character = value[index];
-            if (char.IsHighSurrogate(character))
-            {
-                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
-                {
-                    return true;
-                }
-
-                index++;
-            }
-            else if (char.IsLowSurrogate(character))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public static bool ContainsUnpairedSurrogate(string value) =>
+        HttpGuardHelpers.ContainsUnpairedSurrogate(value);
 
     /// <summary>Bounds and strips control characters and unpaired surrogates from remote status strings before printing.</summary>
     public static string SanitiseStatusText(string? value, int maximumLength = 128)
@@ -490,28 +470,8 @@ internal static partial class CliOptions
             $"The HTTP request was canceled due to the configured timeout of {timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds elapsing.",
             new TimeoutException($"Request timed out after {timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds.", inner));
 
-    internal static bool HasUnpairedSurrogate(string value)
-    {
-        for (int index = 0; index < value.Length; index++)
-        {
-            char current = value[index];
-            if (char.IsHighSurrogate(current))
-            {
-                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
-                {
-                    return true;
-                }
-
-                index++;
-            }
-            else if (char.IsLowSurrogate(current))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    internal static bool HasUnpairedSurrogate(string value) =>
+        HttpGuardHelpers.ContainsUnpairedSurrogate(value);
 
     /// <summary>Returns true when <paramref name="value"/> contains any control character.</summary>
     public static bool ContainsControlCharacter(string value)

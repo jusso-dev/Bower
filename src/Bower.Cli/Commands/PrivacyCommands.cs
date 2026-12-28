@@ -20,14 +20,25 @@ internal static class PrivacyCommands
     public static int Validate(string[] args)
     {
         string? path = CliOptions.Positional(args);
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        if (string.IsNullOrWhiteSpace(path))
         {
             Console.Error.WriteLine("Provide an existing privacy profile file: bower privacy validate FILE.");
             return 1;
         }
 
-        string? keyFile = CliOptions.Get(args, "--hmac-key-file");
-        string? samplePath = CliOptions.Get(args, "--sample");
+        path = CliOptions.ValidatePath(path, "Privacy profile path");
+        if (!File.Exists(path))
+        {
+            Console.Error.WriteLine("Provide an existing privacy profile file: bower privacy validate FILE.");
+            return 1;
+        }
+
+        string? keyFile = CliOptions.Get(args, "--hmac-key-file") is { } rawKeyFile
+            ? CliOptions.ValidatePath(rawKeyFile, "--hmac-key-file")
+            : null;
+        string? samplePath = CliOptions.Get(args, "--sample") is { } rawSamplePath
+            ? CliOptions.ValidatePath(rawSamplePath, "--sample")
+            : null;
         byte[] key = keyFile is null ? RandomNumberGenerator.GetBytes(32) : PrivacyProfileLoader.ReadKeyFile(keyFile);
         PrivacyValidationOutput output;
         try

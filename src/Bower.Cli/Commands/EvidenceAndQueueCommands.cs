@@ -131,7 +131,9 @@ internal static class QueueCommands
 
     private static async Task<SqliteEventStore> OpenAsync(string[] args)
     {
-        string path = CliOptions.Get(args, "--database") ?? Path.Combine(Directory.GetCurrentDirectory(), "data", "bower.db");
+        string path = CliOptions.Get(args, "--database") is { } explicitPath
+            ? CliOptions.ValidatePath(explicitPath, "--database")
+            : Path.Combine(Directory.GetCurrentDirectory(), "data", "bower.db");
         if (!File.Exists(path))
         {
             throw new FileNotFoundException($"Queue database not found: {path}");
@@ -254,9 +256,11 @@ internal static class QueueCommands
     /// </summary>
     public static async Task<int> BackupAsync(string[] args)
     {
+        string databasePath = CliOptions.ValidatePath(CliOptions.Required(args, "--database"), "--database");
+        string outputPath = CliOptions.ValidatePath(CliOptions.Required(args, "--output"), "--output");
         QueueBackupManifest manifest = await QueueBackup.CreateAsync(
-            CliOptions.Required(args, "--database"),
-            CliOptions.Required(args, "--output"),
+            databasePath,
+            outputPath,
             CliOptions.Get(args, "--collector-id"));
         Console.WriteLine(QueueBackup.ToJson(manifest));
         if (manifest.Damaged)
@@ -276,9 +280,11 @@ internal static class QueueCommands
     /// </summary>
     public static async Task<int> RestoreAsync(string[] args)
     {
+        string backupPath = CliOptions.ValidatePath(CliOptions.Required(args, "--backup"), "--backup");
+        string databasePath = CliOptions.ValidatePath(CliOptions.Required(args, "--database"), "--database");
         QueueRestoreResult result = await QueueBackup.RestoreAsync(
-            CliOptions.Required(args, "--backup"),
-            CliOptions.Required(args, "--database"),
+            backupPath,
+            databasePath,
             allowDamaged: CliOptions.Has(args, "--allow-damaged"));
         Console.WriteLine(QueueBackup.ToJson(result));
         Console.Error.WriteLine(result.RestoredDamagedBackup

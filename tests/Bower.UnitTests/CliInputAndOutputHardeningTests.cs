@@ -513,6 +513,83 @@ public sealed class CliInputAndOutputHardeningTests
         Assert.Contains("--out", evidenceOutError.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task CliPathValidation_BundleQueueArchivePackPrivacyAndPolicy_ValidatePathsUpFrontBeforeIoAndKeyReads()
+    {
+        string highSurrogate = ((char)0xD800).ToString();
+
+        // BundleCommands: validate paths and options before opening SQLite or reading keys.
+        ArgumentException bundleExportOut = await Assert.ThrowsAsync<ArgumentException>(() => BundleCommands.ExportAsync(
+            ["--database", "/nonexistent/queue.db", "--out", $"out{highSurrogate}.bowerbundle", "--signing-key", "/nonexistent/priv.pem"]));
+        Assert.Contains("--out", bundleExportOut.Message, StringComparison.Ordinal);
+
+        ArgumentException bundleVerifyDec = Assert.Throws<ArgumentException>(() => BundleCommands.Verify(
+            ["--bundle", "/nonexistent/b.bowerbundle", "--trusted-key", "/nonexistent/pub.pem", "--decrypt-key-file", "dec\0.key"]));
+        Assert.Contains("--decrypt-key-file", bundleVerifyDec.Message, StringComparison.Ordinal);
+
+        ArgumentException bundleImportPath = await Assert.ThrowsAsync<ArgumentException>(() => BundleCommands.ImportAsync(
+            ["--bundle", $"b{highSurrogate}.bowerbundle", "--trusted-key", "/nonexistent/pub.pem"],
+            handler: null,
+            new StringWriter(),
+            new StringWriter()));
+        Assert.Contains("--bundle", bundleImportPath.Message, StringComparison.Ordinal);
+
+        // QueueCommands: validate --database, --output, --backup up front.
+        await Assert.ThrowsAsync<ArgumentException>(() => QueueCommands.OpenStoreAsync(["--database", "queue\0.db"]));
+        ArgumentException backupOut = await Assert.ThrowsAsync<ArgumentException>(() => QueueCommands.BackupAsync(
+            ["--database", "/nonexistent/queue.db", "--output", $"bak{highSurrogate}.db"]));
+        Assert.Contains("--output", backupOut.Message, StringComparison.Ordinal);
+        ArgumentException restoreBak = await Assert.ThrowsAsync<ArgumentException>(() => QueueCommands.RestoreAsync(
+            ["--backup", "bak\r\n.db", "--database", "/nonexistent/queue.db"]));
+        Assert.Contains("--backup", restoreBak.Message, StringComparison.Ordinal);
+
+        // ArchiveCommands & SourceCommands: validate paths and replay URL/time options before archive verification or SQLite open.
+        ArgumentException archiveCreate = await Assert.ThrowsAsync<ArgumentException>(() => ArchiveCommands.CreateAsync(
+            ["--database", "/nonexistent/queue.db", "--archive", $"arch{highSurrogate}"]));
+        Assert.Contains("--archive", archiveCreate.Message, StringComparison.Ordinal);
+        ArgumentException archiveVerify = await Assert.ThrowsAsync<ArgumentException>(() => ArchiveCommands.VerifyAsync(
+            ["--archive", "arch\0dir"]));
+        Assert.Contains("--archive", archiveVerify.Message, StringComparison.Ordinal);
+        ArgumentException archiveReplayUrl = await Assert.ThrowsAsync<ArgumentException>(() => ArchiveCommands.ReplayAsync(
+            ["--archive", "/nonexistent/archive", "--collector-url", "ftp://collector.example.test"],
+            handler: null,
+            new StringWriter(),
+            new StringWriter()));
+        Assert.Contains("--collector-url", archiveReplayUrl.Message, StringComparison.Ordinal);
+        ArgumentException sourceExpectations = await Assert.ThrowsAsync<ArgumentException>(() => SourceCommands.CheckAsync(
+            ["--expectations", $"exp{highSurrogate}.yaml", "--database", "/nonexistent/queue.db"]));
+        Assert.Contains("--expectations", sourceExpectations.Message, StringComparison.Ordinal);
+
+        // PackCommands: validate source, --out, --hmac-key-file, and pack paths before reading PEM keys.
+        ArgumentException packBuildOut = Assert.Throws<ArgumentException>(() => PackCommands.Build(
+            ["/nonexistent/pack", "--key", "/nonexistent/priv.pem", "--out", $"packs{highSurrogate}"]));
+        Assert.Contains("--out", packBuildOut.Message, StringComparison.Ordinal);
+        ArgumentException packTestHmac = Assert.Throws<ArgumentException>(() => PackCommands.Test(
+            ["/nonexistent/pack.bowerpack", "--trusted-key", "/nonexistent/pub.pem", "--hmac-key-file", "hmac\0.key"]));
+        Assert.Contains("--hmac-key-file", packTestHmac.Message, StringComparison.Ordinal);
+        Assert.Throws<ArgumentException>(() => PackCommands.Diff(
+            ["/nonexistent/a.bowerpack", $"b{highSurrogate}.bowerpack", "--trusted-key", "/nonexistent/pub.pem"]));
+
+        // PrivacyCommands: validate profile path and --sample before reading --hmac-key-file.
+        Assert.Throws<ArgumentException>(() => PrivacyCommands.Validate([$"profile{highSurrogate}.yaml"]));
+        using TemporaryDirectory temp = new();
+        string dummyProfile = Path.Combine(temp.Path, "profile.yaml");
+        File.WriteAllText(dummyProfile, "apiVersion: bower.security/v1\nkind: PrivacyProfile\n");
+        ArgumentException privacySample = Assert.Throws<ArgumentException>(() => PrivacyCommands.Validate(
+            [dummyProfile, "--hmac-key-file", "/nonexistent/hmac.key", "--sample", "sample\0.json"]));
+        Assert.Contains("--sample", privacySample.Message, StringComparison.Ordinal);
+
+        // PolicyCommands: validate bundle directories and key paths up front.
+        string dummyEvent = Path.Combine(temp.Path, "event.json");
+        File.WriteAllText(dummyEvent, "{}");
+        ArgumentException policyTestDir = await Assert.ThrowsAsync<ArgumentException>(() => PolicyCommands.TestAsync(
+            ["--policy-directory", $"pol{highSurrogate}", dummyEvent]));
+        Assert.Contains("--policy-directory", policyTestDir.Message, StringComparison.Ordinal);
+        ArgumentException policyDiffSide = Assert.Throws<ArgumentException>(() => PolicyCommands.BundleSources(
+            ["--candidate", $"cand{highSurrogate}"], "candidate"));
+        Assert.Contains("--candidate", policyDiffSide.Message, StringComparison.Ordinal);
+    }
+
     private sealed class SignalingByteContent(byte[] content, TaskCompletionSource disposed) : ByteArrayContent(content)
     {
         protected override void Dispose(bool disposing)

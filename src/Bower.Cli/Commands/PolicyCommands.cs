@@ -51,13 +51,35 @@ internal static class PolicyCommands
             expect = action.ToString().ToLowerInvariant();
         }
 
+        string policyDirectory = CliOptions.Get(args, "--policy-directory") is { } rawPolicyDir
+            ? CliOptions.ValidatePath(rawPolicyDir, "--policy-directory")
+            : Path.Combine("policies", "default");
+        IReadOnlyList<string> packs = CliOptions.All(args, "--pack");
+        foreach (string pack in packs)
+        {
+            CliOptions.ValidatePath(pack, "--pack");
+        }
+
+        IReadOnlyList<string> trustedKeyFiles = CliOptions.All(args, "--trusted-key");
+        foreach (string keyFile in trustedKeyFiles)
+        {
+            CliOptions.ValidatePath(keyFile, "--trusted-key");
+        }
+
+        string? privacyProfilePath = CliOptions.Get(args, "--privacy-profile") is { } rawPrivacyProfile
+            ? CliOptions.ValidatePath(rawPrivacyProfile, "--privacy-profile")
+            : null;
+        string? hmacKeyFile = CliOptions.Get(args, "--hmac-key-file") is { } rawHmacKeyFile
+            ? CliOptions.ValidatePath(rawHmacKeyFile, "--hmac-key-file")
+            : null;
+
         PolicyBundle bundle = PolicyBundle.Load(new PolicyBundleSources
         {
-            PolicyDirectory = CliOptions.Get(args, "--policy-directory") ?? Path.Combine("policies", "default"),
-            Packs = CliOptions.All(args, "--pack"),
-            PackTrustedKeyFiles = CliOptions.All(args, "--trusted-key"),
-            PrivacyProfilePath = CliOptions.Get(args, "--privacy-profile"),
-            PrivacyHmacKeyFile = CliOptions.Get(args, "--hmac-key-file"),
+            PolicyDirectory = policyDirectory,
+            Packs = packs,
+            PackTrustedKeyFiles = trustedKeyFiles,
+            PrivacyProfilePath = privacyProfilePath,
+            PrivacyHmacKeyFile = hmacKeyFile,
             PrivacyHmacKeyId = CliOptions.Get(args, "--hmac-key-id") ?? "k1"
         });
         try
@@ -155,13 +177,15 @@ internal static class PolicyCommands
         PolicyBundle? candidate = null;
         try
         {
+            string baselineDir = CliOptions.ValidatePath(CliOptions.Required(args, "--baseline"), "--baseline");
+            string candidateDir = CliOptions.ValidatePath(CliOptions.Required(args, "--candidate"), "--candidate");
             baseline = PolicyBundle.Load(new PolicyBundleSources
             {
-                PolicyDirectory = CliOptions.Required(args, "--baseline")
+                PolicyDirectory = baselineDir
             });
             candidate = PolicyBundle.Load(new PolicyBundleSources
             {
-                PolicyDirectory = CliOptions.Required(args, "--candidate")
+                PolicyDirectory = candidateDir
             });
             PolicyDiffOutput output = await ComputeDiffAsync(baseline, candidate, events, TimeProvider.System);
             Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(output, CliJsonContext.Default.PolicyDiffOutput));
@@ -245,12 +269,32 @@ internal static class PolicyCommands
     /// </summary>
     internal static PolicyBundleSources BundleSources(string[] args, string side)
     {
-        string? directory = CliOptions.Get(args, $"--{side}");
+        string? directory = CliOptions.Get(args, $"--{side}") is { } rawDirectory
+            ? CliOptions.ValidatePath(rawDirectory, $"--{side}")
+            : null;
         IReadOnlyList<string> packs = CliOptions.All(args, $"--{side}-pack");
         if (directory is null && packs.Count == 0)
         {
             throw new ArgumentException($"--{side} or --{side}-pack is required.");
         }
+
+        foreach (string pack in packs)
+        {
+            CliOptions.ValidatePath(pack, $"--{side}-pack");
+        }
+
+        IReadOnlyList<string> trustedKeyFiles = CliOptions.All(args, $"--{side}-trusted-key");
+        foreach (string keyFile in trustedKeyFiles)
+        {
+            CliOptions.ValidatePath(keyFile, $"--{side}-trusted-key");
+        }
+
+        string? privacyProfilePath = CliOptions.Get(args, $"--{side}-privacy-profile") is { } rawPrivacyProfile
+            ? CliOptions.ValidatePath(rawPrivacyProfile, $"--{side}-privacy-profile")
+            : null;
+        string? hmacKeyFile = CliOptions.Get(args, $"--{side}-hmac-key-file") is { } rawHmacKeyFile
+            ? CliOptions.ValidatePath(rawHmacKeyFile, $"--{side}-hmac-key-file")
+            : null;
 
         // PolicyBundle.Load skips a missing directory when packs are given; a directory the
         // operator names must exist, so a typo never silently drops that side's policies.
@@ -264,9 +308,9 @@ internal static class PolicyCommands
             // No directory: the bundle is the packs alone.
             PolicyDirectory = directory ?? string.Empty,
             Packs = packs,
-            PackTrustedKeyFiles = CliOptions.All(args, $"--{side}-trusted-key"),
-            PrivacyProfilePath = CliOptions.Get(args, $"--{side}-privacy-profile"),
-            PrivacyHmacKeyFile = CliOptions.Get(args, $"--{side}-hmac-key-file"),
+            PackTrustedKeyFiles = trustedKeyFiles,
+            PrivacyProfilePath = privacyProfilePath,
+            PrivacyHmacKeyFile = hmacKeyFile,
             PrivacyHmacKeyId = CliOptions.Get(args, $"--{side}-hmac-key-id") ?? "k1"
         };
     }

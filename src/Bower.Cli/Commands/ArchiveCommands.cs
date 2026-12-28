@@ -13,10 +13,11 @@ internal static class ArchiveCommands
     /// <summary>bower archive create --archive DIR [--database FILE] [--collector-id ID]</summary>
     public static async Task<int> CreateAsync(string[] args)
     {
-        SqliteEventStore store = await QueueCommands.OpenStoreAsync(args);
+        string archiveDirectory = CliOptions.ValidatePath(CliOptions.Required(args, "--archive"), "--archive");
         QueueArchive archive = new(
-            CliOptions.Required(args, "--archive"),
+            archiveDirectory,
             CliOptions.Get(args, "--collector-id") ?? Environment.MachineName);
+        SqliteEventStore store = await QueueCommands.OpenStoreAsync(args);
         ArchiveRunResult result = await archive.ArchiveAsync(store);
         Console.WriteLine(JsonSerializer.Serialize(
             new ArchiveCreateOutput(result.Segments, result.Events, result.HeadSequence, result.HeadHash),
@@ -27,8 +28,10 @@ internal static class ArchiveCommands
     /// <summary>bower archive verify --archive DIR [--anchor SEQUENCE:HASH]</summary>
     public static async Task<int> VerifyAsync(string[] args)
     {
-        QueueArchive archive = new(CliOptions.Required(args, "--archive"), "verifier");
-        ArchiveVerification result = await archive.VerifyAsync(ParseAnchor(CliOptions.Get(args, "--anchor")));
+        string archiveDirectory = CliOptions.ValidatePath(CliOptions.Required(args, "--archive"), "--archive");
+        LedgerHead? anchor = ParseAnchor(CliOptions.Get(args, "--anchor"));
+        QueueArchive archive = new(archiveDirectory, "verifier");
+        ArchiveVerification result = await archive.VerifyAsync(anchor);
         Console.WriteLine(JsonSerializer.Serialize(ArchiveVerifyOutput.From(result), CliJsonContext.Default.ArchiveVerifyOutput));
         return result.Intact ? 0 : 3;
     }
@@ -50,15 +53,7 @@ internal static class ArchiveCommands
 
     internal static async Task<int> ReplayAsync(string[] args, HttpMessageHandler? handler, TextWriter output, TextWriter error)
     {
-        QueueArchive archive = new(CliOptions.Required(args, "--archive"), "replay");
-        ArchiveVerification verification = await archive.VerifyAsync();
-        if (!verification.Intact)
-        {
-            output.WriteLine(JsonSerializer.Serialize(ArchiveVerifyOutput.From(verification), CliJsonContext.Default.ArchiveVerifyOutput));
-            error.WriteLine("Archive failed verification; replay refused.");
-            return 3;
-        }
-
+        string archiveDirectory = CliOptions.ValidatePath(CliOptions.Required(args, "--archive"), "--archive");
         DateTimeOffset? from = CliOptions.Timestamp(CliOptions.Get(args, "--from"), "--from");
         DateTimeOffset? to = CliOptions.Timestamp(CliOptions.Get(args, "--to"), "--to");
         if (from is not null && to is not null && from > to)
@@ -70,6 +65,15 @@ internal static class ArchiveCommands
         bool dryRun = CliOptions.Has(args, "--dry-run");
         string collector = CliOptions.Required(args, "--collector-url");
         Uri collectorUri = CliOptions.ValidateEndpointUrl(collector, "--collector-url");
+
+        QueueArchive archive = new(archiveDirectory, "replay");
+        ArchiveVerification verification = await archive.VerifyAsync();
+        if (!verification.Intact)
+        {
+            output.WriteLine(JsonSerializer.Serialize(ArchiveVerifyOutput.From(verification), CliJsonContext.Default.ArchiveVerifyOutput));
+            error.WriteLine("Archive failed verification; replay refused.");
+            return 3;
+        }
         TimeSpan requestTimeout = TimeSpan.FromSeconds(30);
         using HttpClient client = new(
             handler ?? CliOptions.CreateDefaultHandler(collectorUri),
@@ -238,7 +242,8 @@ internal static class SourceCommands
     /// </summary>
     public static async Task<int> CheckAsync(string[] args)
     {
-        SourceExpectations expectations = SourceExpectationsLoader.LoadFile(CliOptions.Required(args, "--expectations"));
+        string expectationsPath = CliOptions.ValidatePath(CliOptions.Required(args, "--expectations"), "--expectations");
+        SourceExpectations expectations = SourceExpectationsLoader.LoadFile(expectationsPath);
         SqliteEventStore store = await QueueCommands.OpenStoreAsync(args);
         SourcesCheckOutput output = await EvaluateAsync(expectations, store, DateTimeOffset.UtcNow);
         Console.WriteLine(JsonSerializer.Serialize(output, CliJsonContext.Default.SourcesCheckOutput));

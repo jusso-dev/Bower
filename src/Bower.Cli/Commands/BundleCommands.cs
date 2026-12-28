@@ -19,21 +19,29 @@ internal static class BundleCommands
     /// </summary>
     public static async Task<int> ExportAsync(string[] args)
     {
+        string outPath = CliOptions.ValidatePath(CliOptions.Required(args, "--out"), "--out");
+        string signingKeyPath = CliOptions.ValidatePath(CliOptions.Required(args, "--signing-key"), "--signing-key");
+        string? encFile = CliOptions.Get(args, "--encrypt-key-file") is { } rawEncFile
+            ? CliOptions.ValidatePath(rawEncFile, "--encrypt-key-file")
+            : null;
+        int maxEvents = CliOptions.Int(args, "--max-events", 50_000);
+        if (maxEvents is < 1 or > 100_000)
+        {
+            throw new ArgumentException("--max-events must be between 1 and 100000.");
+        }
+
+        string collectorId = ValidateMetadataOption(CliOptions.Get(args, "--collector-id"), "--collector-id", Environment.MachineName);
+        string environment = ValidateMetadataOption(CliOptions.Get(args, "--environment"), "--environment", "air-gapped");
+        string policyHash = ValidateMetadataOption(CliOptions.Get(args, "--policy-hash"), "--policy-hash", "local");
+        string privacyProfileHash = ValidateMetadataOption(CliOptions.Get(args, "--privacy-profile-hash"), "--privacy-profile-hash", "default");
+
         SqliteEventStore store = await QueueCommands.OpenStoreAsync(args);
-        string outPath = CliOptions.Required(args, "--out");
-        string signingKeyPath = CliOptions.Required(args, "--signing-key");
         string signingKeyPem = CliOptions.ReadBoundedText(signingKeyPath, CliOptions.MaximumPemKeyBytes, "Signing key", clearBuffer: true);
-        byte[]? encryptionKey = CliOptions.Get(args, "--encrypt-key-file") is { } encFile
+        byte[]? encryptionKey = encFile is not null
             ? AirGappedBundle.ReadEncryptionKeyFile(encFile)
             : null;
         try
         {
-            int maxEvents = CliOptions.Int(args, "--max-events", 50_000);
-            if (maxEvents is < 1 or > 100_000)
-            {
-                throw new ArgumentException("--max-events must be between 1 and 100000.");
-            }
-
             ExportBundleCursor? last = await store.GetLastExportBundleAsync();
             long afterSequence = last?.ToLedgerSequence ?? 0;
             long nextBundleSequence = (last?.BundleSequence ?? 0) + 1;
@@ -47,11 +55,6 @@ internal static class BundleCommands
             string headHash = events.Count > 0 ? events[^1].ChainHash : head.Hash;
             DateTimeOffset now = DateTimeOffset.UtcNow;
             string bundleId = $"bundle-{Guid.CreateVersion7():N}";
-
-            string collectorId = ValidateMetadataOption(CliOptions.Get(args, "--collector-id"), "--collector-id", Environment.MachineName);
-            string environment = ValidateMetadataOption(CliOptions.Get(args, "--environment"), "--environment", "air-gapped");
-            string policyHash = ValidateMetadataOption(CliOptions.Get(args, "--policy-hash"), "--policy-hash", "local");
-            string privacyProfileHash = ValidateMetadataOption(CliOptions.Get(args, "--privacy-profile-hash"), "--privacy-profile-hash", "default");
 
             AirGappedBundleManifest manifest = new(
                 AirGappedBundleManifest.CurrentKind,
@@ -116,16 +119,18 @@ internal static class BundleCommands
     /// </summary>
     public static int Verify(string[] args)
     {
-        string bundlePath = CliOptions.Required(args, "--bundle");
+        string bundlePath = CliOptions.ValidatePath(CliOptions.Required(args, "--bundle"), "--bundle");
         IReadOnlyList<string> trustedKeyPaths = CliOptions.All(args, "--trusted-key");
         if (trustedKeyPaths.Count == 0)
         {
             throw new ArgumentException("At least one --trusted-key PUBLIC.pem is required.");
         }
 
-        string[] keys = trustedKeyPaths
-            .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
-            .ToArray();
+        foreach (string path in trustedKeyPaths)
+        {
+            CliOptions.ValidatePath(path, "--trusted-key");
+        }
+
         long? expectedSeq = null;
         if (CliOptions.Has(args, "--expect-sequence"))
         {
@@ -145,7 +150,13 @@ internal static class BundleCommands
         {
             throw new ArgumentException("--expect-previous-hash must not be blank or contain control or invalid surrogate characters.");
         }
-        byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
+        string? decFile = CliOptions.Get(args, "--decrypt-key-file") is { } rawDecFile
+            ? CliOptions.ValidatePath(rawDecFile, "--decrypt-key-file")
+            : null;
+        string[] keys = trustedKeyPaths
+            .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
+            .ToArray();
+        byte[]? decryptionKey = decFile is not null
             ? AirGappedBundle.ReadEncryptionKeyFile(decFile)
             : null;
         AirGappedBundleVerification verification;
@@ -197,11 +208,16 @@ internal static class BundleCommands
         TextWriter error,
         Func<string, string?>? readEnv)
     {
-        string bundlePath = CliOptions.Required(args, "--bundle");
+        string bundlePath = CliOptions.ValidatePath(CliOptions.Required(args, "--bundle"), "--bundle");
         IReadOnlyList<string> trustedKeyPaths = CliOptions.All(args, "--trusted-key");
         if (trustedKeyPaths.Count == 0)
         {
             throw new ArgumentException("At least one --trusted-key PUBLIC.pem is required.");
+        }
+
+        foreach (string path in trustedKeyPaths)
+        {
+            CliOptions.ValidatePath(path, "--trusted-key");
         }
 
         bool dryRun = CliOptions.Has(args, "--dry-run");
@@ -213,10 +229,13 @@ internal static class BundleCommands
         Uri? managementBase = string.IsNullOrWhiteSpace(managementUrl)
             ? null
             : CliOptions.ValidateEndpointUrl(managementUrl, "--management-url");
+        string? decFile = CliOptions.Get(args, "--decrypt-key-file") is { } rawDecFile
+            ? CliOptions.ValidatePath(rawDecFile, "--decrypt-key-file")
+            : null;
         string[] keys = trustedKeyPaths
             .Select(path => CliOptions.ReadBoundedText(path, CliOptions.MaximumPemKeyBytes, "Trusted key"))
             .ToArray();
-        byte[]? decryptionKey = CliOptions.Get(args, "--decrypt-key-file") is { } decFile
+        byte[]? decryptionKey = decFile is not null
             ? AirGappedBundle.ReadEncryptionKeyFile(decFile)
             : null;
 
