@@ -45,17 +45,28 @@ public static partial class CrashRecovery
     /// </summary>
     public static DateTimeOffset? BeginRun(string markerPath, DateTimeOffset now)
     {
-        DateTimeOffset? previous = null;
-        if (File.Exists(markerPath))
+        if (string.IsNullOrWhiteSpace(markerPath) || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(markerPath))
         {
-            string text = SafeRead(markerPath);
+            throw new ArgumentException("Crash recovery marker path must be non-empty and must not contain control or invalid Unicode characters.", nameof(markerPath));
+        }
+
+        string fullPath = Path.GetFullPath(markerPath);
+        DateTimeOffset? previous = null;
+        if (File.Exists(fullPath))
+        {
+            string text = SafeRead(fullPath);
             previous = DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset at)
                 ? at
                 : DateTimeOffset.MinValue;
         }
 
-        Directory.CreateDirectory(Path.GetDirectoryName(markerPath)!);
-        File.WriteAllText(markerPath, now.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) + "\n");
+        string? directory = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        File.WriteAllText(fullPath, now.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) + "\n");
         return previous;
     }
 
@@ -80,10 +91,13 @@ public static partial class CrashRecovery
     /// </summary>
     public static int SweepTemporaryFiles(IEnumerable<string> directories, DateTimeOffset now)
     {
+        ArgumentNullException.ThrowIfNull(directories);
         int removed = 0;
         foreach (string directory in directories.Distinct(StringComparer.Ordinal))
         {
-            if (!Directory.Exists(directory))
+            if (string.IsNullOrWhiteSpace(directory)
+                || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(directory)
+                || !Directory.Exists(directory))
             {
                 continue;
             }
@@ -171,10 +185,22 @@ public static partial class CrashRecovery
     {
         try
         {
-            using FileStream stream = new(path, FileMode.Open, FileAccess.Read);
-            byte[] buffer = new byte[64];
-            int read = stream.Read(buffer);
-            return System.Text.Encoding.ASCII.GetString(buffer, 0, read).Trim();
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            byte[] buffer = new byte[67];
+            int total = 0;
+            while (total < buffer.Length)
+            {
+                int read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            int offset = total >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            return System.Text.Encoding.UTF8.GetString(buffer, offset, total - offset).Trim();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

@@ -52,6 +52,11 @@ public static class CollectorIdentityFile
             return (configured, CollectorIdSource.Configured);
         }
 
+        if (string.IsNullOrWhiteSpace(queuePath) || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(queuePath))
+        {
+            throw new ArgumentException("Queue path must be non-empty and must not contain control or invalid Unicode characters.", nameof(queuePath));
+        }
+
         string directory = Path.GetDirectoryName(Path.GetFullPath(queuePath)) ?? ".";
         string path = Path.Combine(directory, FileName);
         if (File.Exists(path))
@@ -101,7 +106,17 @@ public static class CollectorIdentityFile
         }
         finally
         {
-            File.Delete(temporary);
+            try
+            {
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup: never mask a write or move error.
+            }
         }
         return (id, CollectorIdSource.Created);
     }

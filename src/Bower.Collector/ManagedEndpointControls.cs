@@ -126,7 +126,7 @@ public static class ManagedEndpointControlVerifier
             ProducerAuthorization authorization = ProducerAuthorization.FromJson(scopesNode.ToJsonString());
             return new VerifiedProducerScopeDeployment(docCollector, environment, scopesHash, authorization, expiresAt);
         }
-        catch (FormatException)
+        catch (Exception exception) when (exception is FormatException or ArgumentException or JsonException or InvalidOperationException)
         {
             return null;
         }
@@ -299,9 +299,14 @@ public sealed partial class ManagedEndpointControlSyncJob(
             return;
         }
 
-        List<string> trustedKeys = LoadTrustedKeys();
-        if (trustedKeys.Count == 0)
+        List<string> trustedKeys = DetachedSigner.LoadTrustedPublicKeys(settings.ManagementCommandTrustedKeyFiles, out string? keyError);
+        if (keyError is not null || trustedKeys.Count == 0)
         {
+            if (keyError is not null)
+            {
+                LogTrustedKeysUnavailable(logger, keyError);
+            }
+
             return;
         }
 
@@ -430,9 +435,6 @@ public sealed partial class ManagedEndpointControlSyncJob(
         }
     }
 
-    private List<string> LoadTrustedKeys() =>
-        DetachedSigner.LoadTrustedPublicKeys(settings.ManagementCommandTrustedKeyFiles, out _);
-
     [LoggerMessage(
         EventId = 1480,
         Level = LogLevel.Information,
@@ -450,4 +452,10 @@ public sealed partial class ManagedEndpointControlSyncJob(
         Level = LogLevel.Warning,
         Message = "Rejected managed {DocumentKind} deployment: signature or binding verification failed.")]
     private static partial void LogVerificationFailed(ILogger logger, string documentKind);
+
+    [LoggerMessage(
+        EventId = 1483,
+        Level = LogLevel.Warning,
+        Message = "Skipped managed endpoint controls sync because trusted command keys could not be loaded: {Reason}")]
+    private static partial void LogTrustedKeysUnavailable(ILogger logger, string reason);
 }

@@ -85,6 +85,43 @@ public sealed class CrashRecoveryTests
         Assert.Equal(1, status.LedgerIssues);
     }
 
+    [Fact]
+    public void CrashRecovery_IdentityFile_And_ManagedPrivacyCache_HardenPathsBomAndSurrogates()
+    {
+        using TemporaryDirectory directory = new();
+        string bomMarker = Path.Combine(directory.Path, "collector.running");
+        DateTimeOffset previous = Now.AddMinutes(-20);
+        byte[] bomBytes = [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes(previous.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture) + "\n")];
+        File.WriteAllBytes(bomMarker, bomBytes);
+
+        DateTimeOffset? recovered = CrashRecovery.BeginRun(bomMarker, Now);
+        Assert.Equal(previous, recovered);
+
+        Assert.Throws<ArgumentException>(() => CrashRecovery.BeginRun("bad\nmarker", Now));
+        Assert.Throws<ArgumentException>(() => CrashRecovery.BeginRun("bad\uD800marker", Now));
+        Assert.Equal(0, CrashRecovery.SweepTemporaryFiles([string.Empty, "bad\ndir", directory.Path], Now));
+
+        Assert.Throws<ArgumentException>(() => CollectorIdentityFile.Resolve(null, "bad\nqueue.db", () => "host-01"));
+        Assert.Throws<ArgumentException>(() => CollectorIdentityFile.Resolve(null, "bad\uD800queue.db", () => "host-01"));
+
+        Assert.Throws<ArgumentException>(() => ManagedPrivacyProfileCache.WriteAtomically("bad\nprofile.json", "{}"u8));
+        Assert.Throws<ArgumentException>(() => ManagedPrivacyProfileCache.WriteAtomically("bad\uD800profile.json", "{}"u8));
+
+        // Escaped lone surrogate in a managed privacy profile envelope fails closed with ManagedPrivacyProfileException.
+        byte[] surrogateEnvelope = System.Text.Encoding.UTF8.GetBytes(
+            """
+            {
+              "collectorId": "col-1",
+              "assignmentRevision": 1,
+              "action": "cleared",
+              "issuedAt": "2026-11-09T10:00:00Z",
+              "signature": { "algorithm": "ES256", "keyId": "k1", "value": "AA==" }
+            }
+            """.Replace("col-1", "col-\\uD800", StringComparison.Ordinal));
+        Assert.Throws<ManagedPrivacyProfileException>(() =>
+            ManagedPrivacyProfileCache.Verify(surrogateEnvelope, "col-1", [], null, "hmac-1"));
+    }
+
     private static string Write(string directory, string name, DateTimeOffset modified)
     {
         string path = Path.Combine(directory, name);

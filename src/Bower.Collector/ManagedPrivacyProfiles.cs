@@ -162,9 +162,17 @@ public static class ManagedPrivacyProfileCache
             throw new ManagedPrivacyProfileException("Managed privacy profile document is incomplete.");
         }
 
-        byte[] payload = SignedBytes(
-            documentCollector, revision, document.Action, document.VersionId, document.ProfileId,
-            document.Version, document.ContentHash, document.Content, issuedAt);
+        byte[] payload;
+        try
+        {
+            payload = SignedBytes(
+                documentCollector, revision, document.Action, document.VersionId, document.ProfileId,
+                document.Version, document.ContentHash, document.Content, issuedAt);
+        }
+        catch (InvalidDataException)
+        {
+            throw new ManagedPrivacyProfileException("Managed privacy profile document contains invalid text.");
+        }
         if (!DetachedSigner.Verify(payload, signature, trustedPublicKeyPems))
         {
             throw new ManagedPrivacyProfileException("Managed privacy profile signature is not trusted.");
@@ -258,6 +266,11 @@ public static class ManagedPrivacyProfileCache
     /// </summary>
     public static void WriteAtomically(string path, ReadOnlySpan<byte> content)
     {
+        if (string.IsNullOrWhiteSpace(path) || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("Cache path must be non-empty and must not contain control or invalid Unicode characters.", nameof(path));
+        }
+
         string directory = Path.GetDirectoryName(Path.GetFullPath(path))
             ?? throw new ArgumentException("Cache path has no directory.", nameof(path));
         Directory.CreateDirectory(directory);
