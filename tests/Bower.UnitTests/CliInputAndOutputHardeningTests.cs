@@ -67,22 +67,15 @@ public sealed class CliInputAndOutputHardeningTests
     public async Task DoctorCommand_RunAsync_FailsIngestionEndpointContainingControlCharacters()
     {
         using TemporaryDirectory directory = new();
-        TextWriter originalOut = Console.Out;
         using StringWriter captured = new();
-        Console.SetOut(captured);
-        try
-        {
-            int exitCode = await DoctorCommand.RunAsync([
+        int exitCode = await DoctorCommand.RunAsync(
+            [
                 "--policy-directory", directory.Path,
                 "--ingestion-endpoint", "https://dce.australiaeast-1.ingest.monitor.azure.com/\tbad",
                 "--json"
-            ]);
-            Assert.Equal(1, exitCode);
-        }
-        finally
-        {
-            Console.SetOut(originalOut);
-        }
+            ],
+            captured);
+        Assert.Equal(1, exitCode);
 
         using JsonDocument doc = JsonDocument.Parse(captured.ToString());
         Assert.Contains(
@@ -436,9 +429,19 @@ public sealed class CliInputAndOutputHardeningTests
         Assert.Contains("--collector-url", urlError.Message, StringComparison.Ordinal);
 
         // 3. DoctorCommand reports a clean FAIL check (no unhandled crash) when given a control-char trusted key or database path.
+        using StringWriter badPathsOut = new();
         int doctorExit = await DoctorCommand.RunAsync(
-            ["--trusted-key", $"key{highSurrogate}.pem", "--database", "queue\0.db", "--json"]);
+            ["--trusted-key", $"key{highSurrogate}.pem", "--database", "queue\0.db", "--json"],
+            badPathsOut);
         Assert.NotEqual(0, doctorExit);
+        using (JsonDocument badPathsDoc = JsonDocument.Parse(badPathsOut.ToString()))
+        {
+            Assert.Contains(
+                badPathsDoc.RootElement.EnumerateArray(),
+                item => item.GetProperty("Area").GetString() == "ledger"
+                    && item.GetProperty("Status").GetString() == "FAIL"
+                    && item.GetProperty("Detail").GetString()!.Contains("control characters", StringComparison.Ordinal));
+        }
 
         // 4. TapAndTopCommands.TopAsync translates clock-driven /v1/status header timeout cleanly via CliFailures.IsHttpTimeout.
         ManualTimeProvider topClock = new(TestEvents.Now);
@@ -473,8 +476,10 @@ public sealed class CliInputAndOutputHardeningTests
         Assert.IsType<TimeoutException>(topTimeout.InnerException);
 
         // 5. DoctorCommand reports a clean FAIL check on control/surrogate --policy-directory and warns cleanly on bad token file paths.
+        using StringWriter badPolicyOut = new();
         int badPolicyDirExit = await DoctorCommand.RunAsync(
-            ["--policy-directory", $"policies{highSurrogate}dir", "--json"]);
+            ["--policy-directory", $"policies{highSurrogate}dir", "--json"],
+            badPolicyOut);
         Assert.NotEqual(0, badPolicyDirExit);
 
         // 6. TapAndTopCommands.TapAsync propagates caller cancellation instead of reporting a header timeout.

@@ -34,7 +34,9 @@ internal static class DoctorCommand
 
     private static readonly string[] AustralianRegions = ["australiaeast", "australiasoutheast", "australiacentral", "australiacentral2"];
 
-    public static async Task<int> RunAsync(string[] args)
+    public static Task<int> RunAsync(string[] args) => RunAsync(args, Console.Out);
+
+    internal static async Task<int> RunAsync(string[] args, TextWriter output)
     {
         List<Check> checks = [];
         void Pass(string area, string detail) => checks.Add(new("PASS", area, detail));
@@ -257,7 +259,11 @@ internal static class DoctorCommand
         // Local queue ledger.
         if (CliOptions.Get(args, "--database") is { } database)
         {
-            if (!File.Exists(database))
+            if (CliOptions.ContainsControlCharacter(database) || CliOptions.ContainsUnpairedSurrogate(database))
+            {
+                Fail("ledger", "Queue database path must not contain control characters or unpaired surrogates.");
+            }
+            else if (!File.Exists(database))
             {
                 Fail("ledger", $"Queue database does not exist: {database}");
             }
@@ -341,18 +347,18 @@ internal static class DoctorCommand
 
         if (CliOptions.Has(args, "--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(checks, CliJsonContext.Default.ListCheck));
+            output.WriteLine(JsonSerializer.Serialize(checks, CliJsonContext.Default.ListCheck));
         }
         else
         {
             foreach (Check check in checks)
             {
-                Console.WriteLine($"{check.Status,-5} {check.Area,-10} {check.Detail}");
+                output.WriteLine($"{check.Status,-5} {check.Area,-10} {check.Detail}");
             }
 
             int failed = checks.Count(check => check.Status == "FAIL");
             int warned = checks.Count(check => check.Status == "WARN");
-            Console.WriteLine($"{checks.Count} checks: {failed} failed, {warned} warnings.");
+            output.WriteLine($"{checks.Count} checks: {failed} failed, {warned} warnings.");
         }
 
         return checks.Any(check => check.Status == "FAIL") ? 1 : 0;
