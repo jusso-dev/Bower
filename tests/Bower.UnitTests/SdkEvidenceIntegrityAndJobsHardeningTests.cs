@@ -581,6 +581,21 @@ public sealed class SdkEvidenceIntegrityAndJobsHardeningTests
         }
 
         Assert.Throws<InvalidDataException>(() => CanonicalJson.Bytes(deep));
+
+        JsonNode? escapedSurrogateValue = JsonNode.Parse("""{"a":"\uD800"}""");
+        Assert.Throws<InvalidDataException>(() => CanonicalJson.Bytes(escapedSurrogateValue));
+
+        JsonNode? escapedSurrogateKey = JsonNode.Parse("""{"\uD800":"v"}""");
+        Assert.Throws<InvalidDataException>(() => CanonicalJson.Bytes(escapedSurrogateKey));
+
+        JsonObject charSurrogate = new() { ["a"] = JsonValue.Create('\uD800') };
+        Assert.Throws<InvalidDataException>(() => CanonicalJson.Bytes(charSurrogate));
+
+        JsonObject nanValue = new() { ["a"] = JsonValue.Create(double.NaN) };
+        Assert.Throws<InvalidDataException>(() => CanonicalJson.Bytes(nanValue));
+
+        JsonObject infValue = new() { ["a"] = JsonValue.Create(double.PositiveInfinity) };
+        Assert.Throws<InvalidDataException>(() => CanonicalJson.Bytes(infValue));
     }
 
     private sealed class StaticTokenCredential : TokenCredential

@@ -280,6 +280,56 @@ public sealed class CoreAndAbstractionsHardeningTests
         Assert.Empty(buffer.Events);
     }
 
+    [Fact]
+    public void SqliteEventStore_ReadStrings_RejectsRawAndEscapedUnpairedSurrogatesAsInvalidData()
+    {
+        string rawSurrogate = $"[\"bad{'\uD800'}\"]";
+        Assert.Throws<InvalidDataException>(() => Bower.Persistence.SqliteEventStore.ReadStrings(rawSurrogate));
+        Assert.Throws<InvalidDataException>(() => Bower.Persistence.SqliteEventStore.ReadStrings("""["bad\uD800"]"""));
+        Assert.Equal(["ok"], Bower.Persistence.SqliteEventStore.ReadStrings("""["ok"]"""));
+    }
+
+    [Fact]
+    public async Task EventTap_EnforcesSessionLimitUnderConcurrentPublishers()
+    {
+        FakeClock clock = new(TestEvents.Now);
+        EventTap tap = new(new EventTapOptions { MaximumEventsPerSecond = 10_000, MaximumEvents = 100 }, clock);
+        const int limit = 15;
+        using EventTapSession session = tap.TryOpen(new EventTapRequest(
+            "op",
+            TapPoint.Redacted,
+            null,
+            null,
+            limit,
+            TimeSpan.FromSeconds(60),
+            1))!;
+
+        ProcessingResult accepted = new(
+            DecisionAction.Accept,
+            "evt-1",
+            Queued: true,
+            Duplicate: false,
+            Reasons: [],
+            PolicyDecision: null);
+
+        using Barrier barrier = new(8);
+        Task[] workers = Enumerable.Range(0, 8)
+            .Select(_ => Task.Run(() =>
+            {
+                barrier.SignalAndWait();
+                for (int index = 0; index < 200; index++)
+                {
+                    tap.Publish(accepted, null, """{"eventId":"evt-1"}""");
+                }
+            }, TestContext.Current.CancellationToken))
+            .ToArray();
+
+        await Task.WhenAll(workers);
+        Assert.Equal(limit, session.Reader.Count);
+        Assert.Equal(0, session.Dropped);
+        Assert.Equal(0, session.RateLimited);
+    }
+
     private sealed class NonCallerCancellingRedactor : IEventRedactor
     {
         public bool Called { get; private set; }

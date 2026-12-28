@@ -38,8 +38,22 @@ public static class CanonicalJson
                 writer.WriteNullValue();
                 break;
             case JsonObject obj:
+                KeyValuePair<string, JsonNode?>[] ordered;
+                try
+                {
+                    ordered = [.. obj.OrderBy(item => item.Key, StringComparer.Ordinal)];
+                }
+                catch (Exception exception) when (exception is InvalidOperationException
+                    or ArgumentException
+                    or EncoderFallbackException)
+                {
+                    throw new InvalidDataException(
+                        "Canonical JSON object contains invalid property names or duplicate keys.",
+                        exception);
+                }
+
                 writer.WriteStartObject();
-                foreach (KeyValuePair<string, JsonNode?> property in obj.OrderBy(item => item.Key, StringComparer.Ordinal))
+                foreach (KeyValuePair<string, JsonNode?> property in ordered)
                 {
                     RequireWellFormedUtf16(property.Key);
                     writer.WritePropertyName(property.Key);
@@ -58,14 +72,31 @@ public static class CanonicalJson
                 writer.WriteEndArray();
                 break;
             case JsonValue value:
-                if (value.GetValueKind() == JsonValueKind.String
-                    && value.TryGetValue(out string? text)
-                    && text is not null)
+                try
                 {
-                    RequireWellFormedUtf16(text);
+                    if (value.GetValueKind() == JsonValueKind.String)
+                    {
+                        if (value.TryGetValue(out string? text) && text is not null)
+                        {
+                            RequireWellFormedUtf16(text);
+                        }
+                        else if (value.TryGetValue(out char ch) && char.IsSurrogate(ch))
+                        {
+                            throw new InvalidDataException("Canonical JSON cannot contain unpaired UTF-16 surrogates.");
+                        }
+                    }
+
+                    value.WriteTo(writer);
+                }
+                catch (Exception exception) when (exception is InvalidOperationException
+                    or ArgumentException
+                    or EncoderFallbackException)
+                {
+                    throw new InvalidDataException(
+                        "Canonical JSON contains an invalid value or unpaired UTF-16 surrogate.",
+                        exception);
                 }
 
-                value.WriteTo(writer);
                 break;
             default:
                 node.WriteTo(writer);

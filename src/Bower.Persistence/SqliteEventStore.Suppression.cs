@@ -426,7 +426,7 @@ public sealed partial class SqliteEventStore
 
             return [.. values];
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException("Suppression key values are not valid JSON.", exception);
         }

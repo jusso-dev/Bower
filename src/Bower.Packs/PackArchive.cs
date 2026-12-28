@@ -317,7 +317,7 @@ public static partial class PackArchive
             manifest = JsonSerializer.Deserialize(manifestBytes, PackJsonContext.Default.PackManifest)
                 ?? throw new PackVerificationException("Pack manifest is unreadable.");
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             throw new PackVerificationException("Pack manifest or signature is not valid JSON.");
         }

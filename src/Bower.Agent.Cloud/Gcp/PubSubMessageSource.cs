@@ -143,9 +143,9 @@ public sealed class PubSubMessageSource(
         {
             return JsonSerializer.Deserialize(span, responseType);
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
         {
-            throw new JsonException($"Pub/Sub {verb} response contained invalid UTF-16 escape sequences.", exception);
+            throw new JsonException($"Pub/Sub {verb} response contained invalid JSON or UTF-16 escape sequences.", exception);
         }
     }
 

@@ -359,27 +359,42 @@ public sealed class EventTapSession : IDisposable
 
         // Deterministic 1-in-N sampling of matching outcomes.
         long sequence = Interlocked.Increment(ref matched);
-        if ((sequence - 1) % Request.Sample != 0 || Interlocked.Read(ref buffered) >= Request.Limit)
+        if ((sequence - 1) % Request.Sample != 0 || !TryReserveBufferSlot())
         {
             return;
         }
 
         if (!TryTakeToken())
         {
+            Interlocked.Decrement(ref buffered);
             Interlocked.Increment(ref rateLimited);
             owner.CountRateLimited();
             return;
         }
 
         // Never waits: a full buffer (slow reader) drops the frame.
-        if (channel.Writer.TryWrite(record))
+        if (!channel.Writer.TryWrite(record))
         {
-            Interlocked.Increment(ref buffered);
-        }
-        else
-        {
+            Interlocked.Decrement(ref buffered);
             Interlocked.Increment(ref dropped);
             owner.CountDropped();
+        }
+    }
+
+    private bool TryReserveBufferSlot()
+    {
+        while (true)
+        {
+            long current = Volatile.Read(ref buffered);
+            if (current >= Request.Limit)
+            {
+                return false;
+            }
+
+            if (Interlocked.CompareExchange(ref buffered, current + 1, current) == current)
+            {
+                return true;
+            }
         }
     }
 
