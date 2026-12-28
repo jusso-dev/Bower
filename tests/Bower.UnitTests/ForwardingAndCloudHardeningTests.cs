@@ -66,7 +66,7 @@ public sealed class ForwardingAndCloudHardeningTests
 
         HttpClient bomHttp = new(new BomJsonHandler(
             HttpStatusCode.OK,
-            """{"schemaVersion":1,"relayId":"relay-01","ledger":{"sequence":7,"chainHash":"sha256:0000"},"results":[{"eventId":"evt-1","status":"accepted"}]}"""))
+            """{"schemaVersion":1,"relayId":"relay-01","ledger":{"sequence":7,"hash":"sha256:0000"},"results":[{"eventId":"evt-1","status":"accepted"}]}"""))
         {
             BaseAddress = new Uri("https://relay.example.test/")
         };
