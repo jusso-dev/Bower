@@ -35,6 +35,12 @@ public static class PolicyLoader
 
     public static LoadedPolicy LoadFile(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("Policy file path must not contain control characters or unpaired surrogates.", nameof(path));
+        }
+
         byte[]? bytes;
         try
         {
@@ -166,7 +172,7 @@ public static class PolicyLoader
 
         if (!TryParseAction(policy.Decision.Action, out _))
         {
-            throw new InvalidDataException($"Unsupported policy action: {policy.Decision.Action}");
+            throw new InvalidDataException($"Unsupported policy action: {SanitizeForMessage(policy.Decision.Action)}");
         }
 
         if (policy.Decision.MinimumValueScore is < 0 or > 100)
@@ -322,6 +328,56 @@ public static class PolicyLoader
             throw new InvalidDataException(
                 $"Policy requirements {name} must contain at most 256 paths of at most 256 characters.");
         }
+    }
+
+    private static string SanitizeForMessage(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        const int maxLength = 64;
+        StringBuilder builder = new(Math.Min(value.Length, maxLength));
+        for (int index = 0; index < value.Length && builder.Length < maxLength; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
+                {
+                    if (builder.Length + 2 > maxLength)
+                    {
+                        break;
+                    }
+
+                    builder.Append(current);
+                    builder.Append(value[index + 1]);
+                    index++;
+                }
+                else
+                {
+                    builder.Append('?');
+                }
+
+                continue;
+            }
+
+            if (char.IsLowSurrogate(current) || char.IsControl(current))
+            {
+                builder.Append('?');
+                continue;
+            }
+
+            builder.Append(current);
+        }
+
+        if (value.Length > maxLength)
+        {
+            builder.Append("...");
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>Parses a named action. Numeric values are rejected.</summary>

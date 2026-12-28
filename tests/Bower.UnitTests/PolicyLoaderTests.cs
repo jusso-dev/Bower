@@ -273,6 +273,21 @@ public sealed class PolicyLoaderTests
           neverSample: true
         """;
 
+    [Fact]
+    public void LoadFile_RejectsInvalidPathsAndSanitisesUnsupportedActionError()
+    {
+        Assert.Throws<ArgumentException>(() => PolicyLoader.LoadFile("   "));
+        Assert.Throws<ArgumentException>(() => PolicyLoader.LoadFile("policy\0.yaml"));
+        Assert.Throws<ArgumentException>(() => PolicyLoader.LoadFile($"policy-{(char)0xD800}.yaml"));
+
+        string longAction = "bad\\naction-" + new string('x', 100);
+        string badActionYaml = ValidPolicy.Replace("action: accept", $"action: \"{longAction}\"", StringComparison.Ordinal);
+        InvalidDataException error = Assert.Throws<InvalidDataException>(() => PolicyLoader.LoadYaml(badActionYaml, "bad.yaml"));
+        Assert.DoesNotContain('\n', error.Message);
+        Assert.Contains("bad?action-", error.Message, StringComparison.Ordinal);
+        Assert.Contains("...", error.Message, StringComparison.Ordinal);
+    }
+
     private static string WritePolicy(TemporaryDirectory directory, string yaml)
     {
         string path = Path.Combine(directory.Path, "policy.yaml");

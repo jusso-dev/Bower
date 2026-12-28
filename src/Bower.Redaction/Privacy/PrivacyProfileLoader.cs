@@ -197,7 +197,7 @@ public static class PrivacyProfileLoader
             if (segments.Length is 0 or > MaximumFieldPathSegments
                 || segments.Any(segment => string.IsNullOrWhiteSpace(segment) || segment.Length > 64 || segment.Any(char.IsControl)))
             {
-                throw new InvalidDataException($"Field rule path '{rule.Path}' is invalid.");
+                throw new InvalidDataException($"Field rule path '{SanitizeForMessage(rule.Path)}' is invalid.");
             }
 
             PrivacyAction action = ParseAction(rule.Action
@@ -363,7 +363,7 @@ public static class PrivacyProfileLoader
             string value = FieldNameNormalizer.Normalize(name);
             if (value.Length == 0)
             {
-                throw new InvalidDataException($"Secret field name '{name}' has no letters or digits.");
+                throw new InvalidDataException($"Secret field name '{SanitizeForMessage(name)}' has no letters or digits.");
             }
 
             if (seen.Add(value))
@@ -425,37 +425,48 @@ public static class PrivacyProfileLoader
         }
 
         byte[] raw = ReadBoundedKeyFile(path);
-        int textOffset = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF ? 3 : 0;
-        string text = Encoding.UTF8.GetString(raw, textOffset, raw.Length - textOffset).Trim();
-        byte[] key;
-        bool decodedFromBase64 = false;
+        bool keepRaw = false;
         try
         {
-            key = Convert.FromBase64String(text);
-            decodedFromBase64 = true;
-        }
-        catch (FormatException)
-        {
-            key = raw;
-        }
+            int textOffset = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF ? 3 : 0;
+            string text = Encoding.UTF8.GetString(raw, textOffset, raw.Length - textOffset).Trim();
+            byte[] key;
+            bool decodedFromBase64 = false;
+            try
+            {
+                key = Convert.FromBase64String(text);
+                decodedFromBase64 = true;
+            }
+            catch (FormatException)
+            {
+                key = raw;
+            }
 
-        if (decodedFromBase64)
-        {
-            CryptographicOperations.ZeroMemory(raw);
-        }
-        else if (raw.Length > MaximumKeyFileBytes)
-        {
-            CryptographicOperations.ZeroMemory(raw);
-            throw new InvalidDataException($"HMAC key file exceeds {MaximumKeyFileBytes} bytes.");
-        }
+            if (!decodedFromBase64 && raw.Length > MaximumKeyFileBytes)
+            {
+                throw new InvalidDataException($"HMAC key file exceeds {MaximumKeyFileBytes} bytes.");
+            }
 
-        if (key.Length < 32)
-        {
-            CryptographicOperations.ZeroMemory(key);
-            throw new InvalidDataException("HMAC key must be at least 32 bytes.");
-        }
+            if (key.Length < 32)
+            {
+                if (decodedFromBase64)
+                {
+                    CryptographicOperations.ZeroMemory(key);
+                }
 
-        return key;
+                throw new InvalidDataException("HMAC key must be at least 32 bytes.");
+            }
+
+            keepRaw = !decodedFromBase64;
+            return key;
+        }
+        finally
+        {
+            if (!keepRaw)
+            {
+                CryptographicOperations.ZeroMemory(raw);
+            }
+        }
     }
 
     private static byte[] ReadBoundedKeyFile(string path)
@@ -497,14 +508,64 @@ public static class PrivacyProfileLoader
             .FirstOrDefault(item => string.Equals(item, normalised, StringComparison.OrdinalIgnoreCase));
         return name is not null && Enum.TryParse(name, out PrivacyAction action)
             ? action
-            : throw new InvalidDataException($"Unknown privacy action '{value}'.");
+            : throw new InvalidDataException($"Unknown privacy action '{SanitizeForMessage(value)}'.");
     }
 
     private static void RequireKnown(HashSet<string> known, string detector)
     {
         if (!known.Contains(detector))
         {
-            throw new InvalidDataException($"Unknown detector id '{detector}'.");
+            throw new InvalidDataException($"Unknown detector id '{SanitizeForMessage(detector)}'.");
         }
+    }
+
+    private static string SanitizeForMessage(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        const int maxLength = 64;
+        StringBuilder builder = new(Math.Min(value.Length, maxLength));
+        for (int index = 0; index < value.Length && builder.Length < maxLength; index++)
+        {
+            char current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
+                {
+                    if (builder.Length + 2 > maxLength)
+                    {
+                        break;
+                    }
+
+                    builder.Append(current);
+                    builder.Append(value[index + 1]);
+                    index++;
+                }
+                else
+                {
+                    builder.Append('?');
+                }
+
+                continue;
+            }
+
+            if (char.IsLowSurrogate(current) || char.IsControl(current))
+            {
+                builder.Append('?');
+                continue;
+            }
+
+            builder.Append(current);
+        }
+
+        if (value.Length > maxLength)
+        {
+            builder.Append("...");
+        }
+
+        return builder.ToString();
     }
 }

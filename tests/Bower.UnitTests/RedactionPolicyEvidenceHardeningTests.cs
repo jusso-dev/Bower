@@ -344,7 +344,20 @@ public sealed class RedactionPolicyEvidenceHardeningTests
         Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(whitespaceSegment));
 
         string tabSegment = validProfile + "\nfields:\n  - path: \"actor.\\tname\"\n    action: mask\n";
-        Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(tabSegment));
+        InvalidDataException tabError = Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(tabSegment));
+        Assert.DoesNotContain('\t', tabError.Message);
+
+        string longBadAction = validProfile + "\ndefaultAction: \"bad\\naction-" + new string('z', 100) + "\"\n";
+        InvalidDataException actionError = Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(longBadAction));
+        Assert.DoesNotContain('\n', actionError.Message);
+        Assert.Contains("...", actionError.Message, StringComparison.Ordinal);
+
+        string badDetector = validProfile + "\n  \"bad\\ndetector\": mask\n";
+        InvalidDataException detectorError = Assert.Throws<InvalidDataException>(() => PrivacyProfileLoader.Load(badDetector));
+        Assert.DoesNotContain('\n', detectorError.Message);
+
+        Bower.Redaction.KeyedFieldHasher hasher = new(new byte[32]);
+        Assert.Throws<ArgumentException>(() => hasher.Hash("sensitive-value", new string('k', 129)));
     }
 
     [Fact]
