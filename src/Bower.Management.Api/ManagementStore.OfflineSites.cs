@@ -39,7 +39,7 @@ public sealed partial class ManagementStore
             || !IsSafeOfflineField(report.Version, required: true, maxLength: 64)
             || !IsSafeOfflineField(report.PolicyHash, required: true)
             || !IsSafeOfflineField(report.PrivacyProfileHash, required: true)
-            || !IsSafeOfflineField(report.PreviousBundleHash, required: true)
+            || !IsSafeOfflineField(report.PreviousBundleHash, required: false)
             || !IsSafeOfflineField(report.BundleHash, required: true)
             || !IsSafeOfflineField(report.LedgerHeadHash, required: true)
             || !IsSafeOfflineField(report.ExportedAt, required: true, maxLength: 64))
@@ -175,12 +175,12 @@ public sealed partial class ManagementStore
 
     private static bool IsSafeOfflineField(string? value, bool required, int maxLength = 256)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrEmpty(value))
         {
             return !required;
         }
 
-        if (value.Length > maxLength)
+        if ((required && string.IsNullOrWhiteSpace(value)) || value.Length > maxLength)
         {
             return false;
         }
