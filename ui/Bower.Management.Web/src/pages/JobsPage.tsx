@@ -46,9 +46,8 @@ export function describeSchedule(cron: string): string {
 
 export function JobsPage() {
   const api = useApi();
-  const [refresh, setRefresh] = useState(0);
-  const jobs = useResource<BackgroundJob[]>("/api/jobs", refresh);
-  const collectors = useResource<Collector[]>("/api/collectors", refresh);
+  const jobs = useResource<BackgroundJob[]>("/api/jobs");
+  const collectors = useResource<Collector[]>("/api/collectors");
   const access = useAccess();
   const canRun = access.canAdminister;
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -68,7 +67,7 @@ export function JobsPage() {
   }, []);
 
   async function refreshAll() {
-    if (refreshInFlight.current) {
+    if (refreshInFlight.current || refreshing || jobs.loading || collectors.loading) {
       return;
     }
     refreshInFlight.current = true;
@@ -96,7 +95,7 @@ export function JobsPage() {
         return;
       }
       setMessage({ tone: "positive", text: `Queued ${id}. The run is recorded in the audit log.` });
-      setRefresh((value) => value + 1);
+      await Promise.all([jobs.revalidate(), collectors.revalidate()]);
     } catch (error) {
       if (!mounted.current) {
         return;
@@ -123,7 +122,7 @@ export function JobsPage() {
         <button
           className="button button--secondary"
           type="button"
-          disabled={refreshing || (jobs.loading && collectors.loading)}
+          disabled={refreshing || jobs.loading || collectors.loading}
           onClick={() => void refreshAll()}
         >
           {refreshing ? "Refreshing…" : "Refresh"}

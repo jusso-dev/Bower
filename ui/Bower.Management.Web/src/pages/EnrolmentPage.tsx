@@ -15,9 +15,8 @@ type Revocation = { kind: "token"; id: string } | { kind: "credential"; id: stri
  */
 export function EnrolmentPage() {
   const api = useApi();
-  const [refresh, setRefresh] = useState(0);
-  const tokens = useResource<EnrolmentToken[]>("/api/enrolment-tokens", refresh);
-  const credentials = useResource<CollectorCredential[]>("/api/collector-credentials", refresh);
+  const tokens = useResource<EnrolmentToken[]>("/api/enrolment-tokens");
+  const credentials = useResource<CollectorCredential[]>("/api/collector-credentials");
   const access = useAccess();
   const canAdminister = access.canAdminister;
   const [issued, setIssued] = useState<IssuedEnrolmentToken | null>(null);
@@ -39,7 +38,7 @@ export function EnrolmentPage() {
   }, []);
 
   async function refreshAll() {
-    if (refreshInFlight.current) {
+    if (refreshInFlight.current || refreshing || tokens.loading || credentials.loading) {
       return;
     }
     refreshInFlight.current = true;
@@ -91,7 +90,7 @@ export function EnrolmentPage() {
       }
       setIssued(result);
       formElement.reset();
-      setRefresh((value) => value + 1);
+      await Promise.all([tokens.revalidate(), credentials.revalidate()]);
     } catch (error) {
       if (!mounted.current) {
         return;
@@ -138,7 +137,7 @@ export function EnrolmentPage() {
             : `Revoked credential ${revoking.id}. The collector's next heartbeat is refused.`
       });
       setRevoking(null);
-      setRefresh((value) => value + 1);
+      await Promise.all([tokens.revalidate(), credentials.revalidate()]);
     } catch (error) {
       if (!mounted.current) {
         return;
@@ -165,7 +164,7 @@ export function EnrolmentPage() {
         <button
           className="button button--secondary"
           type="button"
-          disabled={refreshing || (tokens.loading && credentials.loading)}
+          disabled={refreshing || tokens.loading || credentials.loading}
           onClick={() => void refreshAll()}
         >
           {refreshing ? "Refreshing…" : "Refresh"}

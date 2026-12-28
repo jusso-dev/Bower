@@ -23,8 +23,13 @@ export function SourceSetupApprovals({
   refreshKey?: number;
   onStatus?: (message: string) => void;
 }) {
-  const [refresh, setRefresh] = useState(0);
-  const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests", refresh + refreshKey);
+  const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests");
+
+  useEffect(() => {
+    if (refreshKey > 0) {
+      void requests.revalidate();
+    }
+  }, [refreshKey, requests.revalidate]);
 
   return (
     <section className="sheet section-gap" aria-labelledby="source-approvals-heading">
@@ -52,7 +57,7 @@ export function SourceSetupApprovals({
                   canApprove={canApprove}
                   onDecided={(message) => {
                     onStatus?.(message);
-                    setRefresh((value) => value + 1);
+                    void requests.revalidate();
                   }}
                 />
               ))}

@@ -17,10 +17,9 @@ import { PackInstallApprovals } from "./PackInstallApprovals";
 
 export function ApprovalsPage() {
   const api = useApi();
-  const [refresh, setRefresh] = useState(0);
   const [childRefresh, setChildRefresh] = useState(0);
-  const pending = useResource<Collector[]>("/api/collectors?status=Pending", refresh);
-  const history = useResource<Approval[]>("/api/approvals", refresh);
+  const pending = useResource<Collector[]>("/api/collectors?status=Pending");
+  const history = useResource<Approval[]>("/api/approvals");
   const access = useAccess();
   const canApprove = access.canApprove;
   const [busyAction, setBusyAction] = useState<{ id: string; action: "approve" | "reject" } | null>(null);
@@ -90,7 +89,7 @@ export function ApprovalsPage() {
           ? `Recorded approval for ${collector.machineName}.`
           : `Recorded rejection for ${collector.machineName}.`
       );
-      setRefresh((value) => value + 1);
+      await Promise.all([pending.revalidate(), history.revalidate()]);
     } catch (error) {
       if (!mounted.current) {
         return;

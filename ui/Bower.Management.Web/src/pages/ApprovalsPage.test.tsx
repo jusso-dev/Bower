@@ -301,4 +301,62 @@ describe("ApprovalsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
     expect(reloadAccess).toHaveBeenCalledTimes(1);
   });
+
+  it("revalidates pack install approvals in place on manual refresh and preserves rows if refresh fails", async () => {
+    let packCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/packs/install-requests")) {
+          packCalls += 1;
+          if (packCalls === 1) {
+            return respond([
+              {
+                id: "pack-req-refresh",
+                packId: "linux-ssh",
+                packVersion: "1.2.0",
+                packName: "Linux SSH",
+                packHash: "abcdef0123456789",
+                signedByKeyId: "key-1",
+                targetEnvironment: "production",
+                targetCollectorId: null,
+                status: "pending-review",
+                diff: {
+                  packId: "linux-ssh",
+                  packVersion: "1.2.0",
+                  packHash: "abcdef0123456789",
+                  eventTypesAdded: ["ssh.login"],
+                  policyChanges: [],
+                  affectedCollectors: ["edge-syd-01"]
+                },
+                reason: "Roll out updated parser",
+                requestedByObjectId: "other-op",
+                requestedByName: "Jordan Operator",
+                requestedAt: "2026-12-26T01:00:00Z",
+                reviewerName: null,
+                reviewedAt: null,
+                reviewReason: null
+              }
+            ]);
+          }
+          return respond({ error: "Upstream unavailable" }, 503);
+        }
+        return respond([]);
+      })
+    );
+
+    renderApprovals({
+      objectId: "approver-1",
+      displayName: "Sam Approver",
+      roles: ["Bower.Approver"],
+      developmentAuthentication: false
+    });
+
+    expect(await screen.findByText(/Linux SSH v1\.2\.0/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+
+    expect(await screen.findByText(/Could not refresh pack installation requests/i)).toBeTruthy();
+    expect(screen.getByText(/Linux SSH v1\.2\.0/)).toBeTruthy();
+  });
 });

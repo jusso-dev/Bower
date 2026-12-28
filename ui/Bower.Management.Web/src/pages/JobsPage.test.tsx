@@ -224,6 +224,47 @@ describe("Background jobs page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
     expect(reloadAccess).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps job rows visible while revalidating after triggering a job", async () => {
+    let jobCalls = 0;
+    let resolveRevalidate: ((response: Response) => void) | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if (path.includes("/trigger") && init?.method === "POST") {
+          return Promise.resolve(new Response(null, { status: 202 }));
+        }
+        if (path.includes("/api/jobs")) {
+          jobCalls += 1;
+          if (jobCalls === 1) {
+            return Promise.resolve(json([managementJob]));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveRevalidate = resolve;
+          });
+        }
+        if (path.includes("/api/collectors")) {
+          return Promise.resolve(json([collector]));
+        }
+        return Promise.resolve(json(access(["Bower.Administrator"])));
+      })
+    );
+
+    renderApp("/jobs");
+    fireEvent.click(await screen.findByRole("button", { name: /Run now/ }));
+
+    expect(await screen.findByText(/Queued collector-staleness/)).toBeTruthy();
+    // Existing table rows remain visible in place while revalidation is still in flight.
+    expect(screen.getByText("collector-staleness")).toBeTruthy();
+    expect(screen.getByText("queue-retention")).toBeTruthy();
+
+    resolveRevalidate!(json([managementJob]));
+    await waitFor(() => {
+      const runButton = screen.getByRole("button", { name: /Run now/ }) as HTMLButtonElement;
+      expect(runButton.disabled).toBe(false);
+    });
+  });
 });
 
 function stubApi({

@@ -17,8 +17,13 @@ export function PackInstallApprovals({
   refreshKey?: number;
   onStatus?: (message: string) => void;
 }) {
-  const [refresh, setRefresh] = useState(0);
-  const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests", refresh + refreshKey);
+  const requests = useResource<PackInstallRequestRecord[]>("/api/packs/install-requests");
+
+  useEffect(() => {
+    if (refreshKey > 0) {
+      void requests.revalidate();
+    }
+  }, [refreshKey, requests.revalidate]);
 
   return (
     <section className="sheet section-gap" aria-labelledby="pack-approvals-heading">
@@ -46,7 +51,7 @@ export function PackInstallApprovals({
                   canApprove={canApprove}
                   onDecided={(message) => {
                     onStatus?.(message);
-                    setRefresh((value) => value + 1);
+                    void requests.revalidate();
                   }}
                 />
               ))}
