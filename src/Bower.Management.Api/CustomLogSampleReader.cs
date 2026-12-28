@@ -24,16 +24,33 @@ public static class CustomLogSampleReader
             return input.Sample!;
         }
 
-        string[] roots = (configuredRoots ?? string.Empty)
+        string[] rawRoots = (configuredRoots ?? string.Empty)
             .Split(
                 Path.PathSeparator,
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(Path.GetFullPath)
-            .ToArray();
-        if (roots.Length == 0)
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (rawRoots.Length == 0)
         {
             throw new CustomLogInputException(
                 "Server path input is disabled. Configure BOWER_CUSTOM_LOG_ROOTS.");
+        }
+
+        string[] roots = new string[rawRoots.Length];
+        for (int index = 0; index < rawRoots.Length; index++)
+        {
+            string candidate = rawRoots[index];
+            if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(candidate))
+            {
+                throw new CustomLogInputException("Configured custom-log roots are invalid.");
+            }
+
+            try
+            {
+                roots[index] = Path.GetFullPath(candidate);
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                throw new CustomLogInputException("Configured custom-log roots are invalid.");
+            }
         }
 
         if (input.Path!.Any(char.IsControl) || HttpDurableIngestClient.HasUnpairedSurrogate(input.Path!))

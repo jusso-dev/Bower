@@ -125,9 +125,15 @@ public sealed record SetupCanaryOptions
     public static async Task<string> ReadBoundedFileAsync(string path, int maximumBytes, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (Bower.Abstractions.HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(path))
+        {
+            throw new ArgumentException("File path must not contain control characters or unpaired UTF-16 surrogates.", nameof(path));
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumBytes, int.MaxValue - 4);
         await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        int maximumRawBytes = maximumBytes <= int.MaxValue - 3 ? maximumBytes + 3 : int.MaxValue;
+        int maximumRawBytes = maximumBytes + 3;
         if (stream.CanSeek && stream.Length > maximumRawBytes)
         {
             throw new InvalidDataException("File is larger than allowed.");
@@ -447,8 +453,13 @@ internal sealed partial class SetupCanaryService(
                 throw new InvalidDataException("Ingest token must contain only printable ASCII characters.");
             }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or InvalidDataException
+            or ArgumentException
+            or NotSupportedException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new SetupCanaryResult(EvidenceModes.Failed, SetupOutcomes.CanaryTokenUnreadable, false, null, null, false, null);
         }
 
@@ -458,9 +469,16 @@ internal sealed partial class SetupCanaryService(
             try
             {
                 signingKey = await ReadBoundedAsync(options.SigningKeyFile, 64 * 1024, cancellationToken);
+                _ = Bower.Integrity.DetachedSigner.Sign([], signingKey);
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+            catch (Exception exception) when (exception is IOException
+                or UnauthorizedAccessException
+                or InvalidDataException
+                or ArgumentException
+                or NotSupportedException
+                or CryptographicException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return new SetupCanaryResult(EvidenceModes.Failed, SetupOutcomes.SigningKeyUnreadable, false, null, null, false, null);
             }
         }

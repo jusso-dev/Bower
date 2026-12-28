@@ -235,6 +235,29 @@ public sealed partial class SetupApiTests
     }
 
     [Fact]
+    public async Task Canary_InvalidSigningKeyPemFailsBeforeSendingAnyEvent()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using TemporaryDirectory directory = new();
+        string badKeyFile = Path.Combine(directory.Path, "corrupt.pem");
+        await File.WriteAllTextAsync(badKeyFile, "not-a-valid-ecdsa-private-key", cancellationToken);
+        FakeCollector collector = new();
+        FakeQuery query = new();
+        await using WebApplication app = await StartConfiguredAsync(
+            directory, collector, query, cancellationToken, $"--Bower:Setup:Canary:SigningKeyFile={badKeyFile}");
+        await ReadyAsync(app, ProbeProfiles.Generic, cancellationToken);
+        HttpClient admin = ManagementApiTests.Client(app, BowerRoles.Administrator);
+
+        using HttpResponseMessage started = await admin.PostAsync("/api/setup/canary", null, cancellationToken);
+        Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        SetupStatus status = await CompletedAsync(admin, cancellationToken);
+
+        Assert.Equal(SetupOutcomes.SigningKeyUnreadable, status.LatestRun!.Outcome);
+        Assert.False(status.LatestRun.CollectorAccepted);
+        Assert.Null(collector.LastToken);
+    }
+
+    [Fact]
     public async Task Canary_VerifierSignInFailureAfterAcceptanceKeepsTheEventAndSaysSentinelWasNotChecked()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

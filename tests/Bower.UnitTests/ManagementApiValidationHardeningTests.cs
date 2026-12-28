@@ -228,6 +228,21 @@ public sealed class ManagementApiValidationHardeningTests
             Assert.Empty(items);
             Assert.Equal(0, trustedCount);
         }
+
+        // SetupCanaryOptions.ReadBoundedFileAsync rejects control/surrogate paths and overflowing bounds.
+        await Assert.ThrowsAsync<ArgumentException>(() => SetupCanaryOptions.ReadBoundedFileAsync($"bad{HighSurrogate}.txt", 4096, Cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() => SetupCanaryOptions.ReadBoundedFileAsync("bad\0.txt", 4096, Cancellation));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => SetupCanaryOptions.ReadBoundedFileAsync("/nonexistent/file.txt", int.MaxValue, Cancellation));
+
+        // CustomLogSampleReader fails cleanly with CustomLogInputException when configured roots contain control or surrogate characters.
+        await Assert.ThrowsAsync<CustomLogInputException>(() => CustomLogSampleReader.ReadAsync(
+            new Bower.Pipeline.CustomLogInput(null, "/tmp/sample.log"),
+            $"/tmp/logs-{HighSurrogate}",
+            Cancellation));
+        await Assert.ThrowsAsync<CustomLogInputException>(() => CustomLogSampleReader.ReadAsync(
+            new Bower.Pipeline.CustomLogInput(null, "/tmp/sample.log"),
+            "/tmp/logs\0bad",
+            Cancellation));
     }
 
     private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
