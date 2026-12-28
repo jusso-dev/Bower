@@ -306,10 +306,20 @@ public sealed class AmaSpoolOutput : IOutputAdapter
                 return null;
             }
 
-            reader.Skip();
-            return reader.Read() ? null : utf8.Length;
+            while (reader.Read())
+            {
+                if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+                {
+                    _ = reader.GetString();
+                }
+            }
+
+            using JsonDocument document = JsonDocument.Parse(
+                utf8,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
+            return document.RootElement.ValueKind == JsonValueKind.Object ? utf8.Length : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }

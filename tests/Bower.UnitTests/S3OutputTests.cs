@@ -366,13 +366,22 @@ public sealed class S3OutputTests
     [Fact]
     public void LayoutAndClassify_RejectUnpairedSurrogatesAndMapStsCredentialErrors()
     {
-        QueuedEvent[] events = [new("sur", "sha256:s", "{\"eventId\":\"\ud800\"}", TestEvents.Now)];
+        QueuedEvent[] events =
+        [
+            new("sur", "sha256:s", "{\"eventId\":\"\ud800\"}", TestEvents.Now),
+            new("escaped-sur", "sha256:es", """{"eventId":"escaped-sur","msg":"\uD800"}""", TestEvents.Now),
+            new("dup", "sha256:d", """{"eventId":"dup","a":1,"a":2}""", TestEvents.Now)
+        ];
         (IReadOnlyList<S3PlannedObject> objects, IReadOnlyList<DeliveryFailure> rejected) = S3ObjectLayout.Plan(
             events, "bower", "collector-01", 1024, 10, gzip: false);
 
         Assert.Empty(objects);
-        DeliveryFailure failure = Assert.Single(rejected);
-        Assert.Equal(("sur", S3ObjectLayout.InvalidJsonCode, false), (failure.EventId, failure.Code, failure.IsRetryable));
+        Assert.Equal(3, rejected.Count);
+        Assert.All(rejected, failure =>
+        {
+            Assert.Equal(S3ObjectLayout.InvalidJsonCode, failure.Code);
+            Assert.False(failure.IsRetryable);
+        });
 
         Assert.Equal(S3Output.CredentialFailedCode, S3Output.Classify(403, "ExpiredTokenException", false));
         Assert.Equal(S3Output.CredentialFailedCode, S3Output.Classify(403, "InvalidIdentityToken", false));

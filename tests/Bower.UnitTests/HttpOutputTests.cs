@@ -957,6 +957,12 @@ public sealed class HttpOutputTests
         Assert.Null(output.Encode(new QueuedEvent("e2", "f", "{\"eventId\":\"e2\",\"msg\":\"\ud800\"}", Now), out string? poison2));
         Assert.Equal("payload-invalid-json", poison2);
 
+        Assert.Null(output.Encode(new QueuedEvent("e2b", "f", """{"eventId":"e2b","msg":"\uD800"}""", Now), out string? poison2b));
+        Assert.Equal("payload-invalid-json", poison2b);
+
+        Assert.Null(output.Encode(new QueuedEvent("e2c", "f", """{"eventId":"e2c","k":1,"k":2}""", Now), out string? poison2c));
+        Assert.Equal("payload-invalid-json", poison2c);
+
         // Pretty-printed JSON whitespace newlines outside strings remain valid and are stripped.
         byte[]? valid = output.Encode(new QueuedEvent("e3", "f", "{\r\n  \"eventId\":\"e3\"\n}", Now), out string? poison3);
         Assert.NotNull(valid);

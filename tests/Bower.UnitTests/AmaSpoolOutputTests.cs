@@ -183,13 +183,15 @@ public sealed class AmaSpoolOutputTests
             new("multiline", "sha256:m", "{\"eventId\":\"multiline\"}\n{\"injected\":true}", DateTimeOffset.UtcNow),
             new("broken", "sha256:b", "{not json", DateTimeOffset.UtcNow),
             new("surrogate", "sha256:s", "{\"eventId\":\"\ud800\"}", DateTimeOffset.UtcNow),
+            new("escaped-surrogate", "sha256:es", """{"eventId":"escaped-surrogate","msg":"\uD800"}""", DateTimeOffset.UtcNow),
+            new("duplicate-keys", "sha256:dk", """{"eventId":"duplicate-keys","a":1,"a":2}""", DateTimeOffset.UtcNow),
             Event("valid")
         ];
 
         DeliveryResult result = await output.DeliverAsync(events, cancellationToken);
 
         Assert.Equal(["valid"], result.AcknowledgedEventIds);
-        Assert.Equal(3, result.Failures.Count);
+        Assert.Equal(5, result.Failures.Count);
         Assert.All(result.Failures, failure =>
         {
             Assert.Equal("payload-invalid-json", failure.Code);

@@ -566,15 +566,14 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
     }
 
     /// <summary>
-    /// One JSON object within 64 levels, nothing after it, with at most one top-level
-    /// <c>eventId</c> and one <c>timeGenerated</c> (each a string or null).
+    /// One JSON object within 64 levels, nothing after it, no duplicate properties or
+    /// unpaired UTF-16 escape sequences, with optional string/null <c>eventId</c> and
+    /// <c>timeGenerated</c>.
     /// </summary>
-    private static bool TryInspect(ReadOnlySpan<byte> utf8, out string? eventId, out string? timeGenerated)
+    private static bool TryInspect(byte[] utf8, out string? eventId, out string? timeGenerated)
     {
         eventId = null;
         timeGenerated = null;
-        bool seenId = false;
-        bool seenTime = false;
         try
         {
             Utf8JsonReader reader = new(utf8, new JsonReaderOptions { MaxDepth = 64 });
@@ -583,43 +582,45 @@ public sealed partial class HttpOutput : IOutputAdapter, IDisposable
                 return false;
             }
 
-            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            while (reader.Read())
             {
-                bool isId = reader.ValueTextEquals("eventId"u8);
-                bool isTime = !isId && reader.ValueTextEquals("timeGenerated"u8);
-                if (!reader.Read())
+                if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
                 {
-                    return false;
-                }
-
-                if (!isId && !isTime)
-                {
-                    reader.Skip();
-                    continue;
-                }
-
-                if ((isId && seenId) || (isTime && seenTime)
-                    || reader.TokenType is not (JsonTokenType.String or JsonTokenType.Null))
-                {
-                    return false;
-                }
-
-                string? value = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
-                seenId |= isId;
-                seenTime |= isTime;
-                if (isId)
-                {
-                    eventId = value;
-                }
-                else
-                {
-                    timeGenerated = value;
+                    _ = reader.GetString();
                 }
             }
 
-            return reader.TokenType == JsonTokenType.EndObject && reader.CurrentDepth == 0 && !reader.Read();
+            using JsonDocument document = JsonDocument.Parse(
+                utf8,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (document.RootElement.TryGetProperty("eventId", out JsonElement idElement))
+            {
+                if (idElement.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    return false;
+                }
+
+                eventId = idElement.ValueKind == JsonValueKind.String ? idElement.GetString() : null;
+            }
+
+            if (document.RootElement.TryGetProperty("timeGenerated", out JsonElement timeElement))
+            {
+                if (timeElement.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    return false;
+                }
+
+                timeGenerated = timeElement.ValueKind == JsonValueKind.String ? timeElement.GetString() : null;
+            }
+
+            return true;
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return false;
         }

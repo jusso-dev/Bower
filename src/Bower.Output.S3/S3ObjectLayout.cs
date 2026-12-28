@@ -153,10 +153,20 @@ public static class S3ObjectLayout
                 return null;
             }
 
-            reader.Skip();
-            return reader.Read() ? null : utf8;
+            while (reader.Read())
+            {
+                if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+                {
+                    _ = reader.GetString();
+                }
+            }
+
+            using JsonDocument document = JsonDocument.Parse(
+                utf8,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 });
+            return document.RootElement.ValueKind == JsonValueKind.Object ? utf8 : null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
