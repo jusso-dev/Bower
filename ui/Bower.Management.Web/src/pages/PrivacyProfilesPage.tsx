@@ -177,6 +177,12 @@ export function PrivacyProfilesPage() {
         </div>
       )}
 
+      {access.loading && (
+        <p className="home-card__note" role="status">
+          Checking your permissions…
+        </p>
+      )}
+
       {access.data &&
         (canAuthor ? (
           !editor && (

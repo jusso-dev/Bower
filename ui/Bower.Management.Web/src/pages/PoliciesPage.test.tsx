@@ -508,4 +508,107 @@ describe("PoliciesPage", () => {
       expect((screen.getByLabelText("Policy ID") as HTMLInputElement).value).toBe("BWR-POL-TWO");
     });
   });
+
+  it("preserves trailing commas and blank numeric drafts while typing in comma-separated and numeric fields", async () => {
+    const initialYaml = "apiVersion: bower.security/v1\nkind: TelemetryPolicy\n";
+    let postedForm: { eventTypes?: string[]; suppression?: { keyFields?: string[] } } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return new Response(
+            JSON.stringify({
+              objectId: "op-1",
+              displayName: "Alex Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: true
+            }),
+            { status: 200 }
+          );
+        }
+        if (path === "/api/policies/templates") {
+          return new Response(
+            JSON.stringify([
+              { id: "t1", title: "Auth failures", description: "Auth", content: initialYaml }
+            ]),
+            { status: 200 }
+          );
+        }
+        if (path === "/api/policies/form" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as {
+            form: { eventTypes?: string[]; suppression?: { keyFields?: string[] } } | null;
+          };
+          if (body.form) {
+            postedForm = body.form;
+          }
+          return new Response(
+            JSON.stringify({
+              form: {
+                id: "BWR-POL-AUTH-FAILURE",
+                name: "Auth failures",
+                version: "1.0.0",
+                owner: "Security Operations",
+                eventCategories: ["authentication"],
+                eventTypes: body.form?.eventTypes ?? ["authentication_failure"],
+                requiredFields: ["timeGenerated", "eventType"],
+                atLeastOne: [],
+                recommendedFields: [],
+                action: "accept",
+                minimumValueScore: 70,
+                neverSample: true,
+                suppression: body.form?.suppression ?? null
+              },
+              content: initialYaml,
+              valid: true,
+              errors: [],
+              policyHash: "sha256:aaaaaaaaaaaaaaaaaaaa",
+              diff: { beforeHash: "sha256:aaa", afterHash: "sha256:bbb", semanticallyIdentical: false, changes: [] },
+              preview: null
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response("Not found", { status: 404 });
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/policies"]}>
+          <App />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    const eventTypesInput = (await screen.findByLabelText("Event types (comma-separated)")) as HTMLInputElement;
+    // Typing a trailing comma + space stays intact instead of being immediately stripped.
+    fireEvent.change(eventTypesInput, { target: { value: "authentication_failure, " } });
+    expect(eventTypesInput.value).toBe("authentication_failure, ");
+
+    fireEvent.change(eventTypesInput, {
+      target: { value: "authentication_failure, authentication_lockout" }
+    });
+    expect(eventTypesInput.value).toBe("authentication_failure, authentication_lockout");
+
+    // Clearing minimum value score stays blank instead of snapping to 0, and fails local validation clearly.
+    const minScoreInput = screen.getByLabelText(/Minimum value score/i) as HTMLInputElement;
+    fireEvent.change(minScoreInput, { target: { value: "" } });
+    expect(minScoreInput.value).toBe("");
+    fireEvent.submit(minScoreInput.closest("form")!);
+    expect(await screen.findByText("Enter a minimum value score between 0 and 100.")).toBeTruthy();
+
+    fireEvent.change(minScoreInput, { target: { value: "75" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Enable flood suppression/i }));
+    const keyFieldsInput = screen.getByLabelText(/Group by fields/i) as HTMLInputElement;
+    fireEvent.change(keyFieldsInput, { target: { value: "application.name, " } });
+    expect(keyFieldsInput.value).toBe("application.name, ");
+    fireEvent.change(keyFieldsInput, { target: { value: "application.name, actor.username" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview & diff" }));
+    await waitFor(() => {
+      expect(postedForm?.eventTypes).toEqual(["authentication_failure", "authentication_lockout"]);
+      expect(postedForm?.suppression?.keyFields).toEqual(["application.name", "actor.username"]);
+    });
+  });
 });

@@ -119,7 +119,17 @@ export function CollectorsPage() {
                       <p className="home-card__note">Last check-in: {formatDate(item.lastSeenAt)}{item.path === "relay" && " · Through a relay"}</p>
                       <Link to={`/collectors/${encodeURIComponent(item.id)}`} aria-label={`View details for ${item.machineName}`}>View details</Link>
                     </li>)}
-                  </ul> : <EmptyState icon={<Search aria-hidden="true" />} title="No matching collectors" detail="Try another state, site or machine name, or clear the filters." />}
+                  </ul> : (
+                    <EmptyState
+                      icon={<Search aria-hidden="true" />}
+                      title="No matching collectors"
+                      detail="Try another state, site or machine name, or clear the filters."
+                      action={{
+                        onClick: () => setFilterValues(new URLSearchParams()),
+                        label: "Show all collectors"
+                      }}
+                    />
+                  )}
                 </>
               ) : (
                 <EmptyState

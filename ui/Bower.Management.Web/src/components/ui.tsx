@@ -296,14 +296,21 @@ export function EmptyState({
   icon?: ReactNode;
   title: string;
   detail: string;
-  action?: { to: string; label: string };
+  action?: { to: string; label: string } | { onClick: () => void; label: string };
 }) {
   return (
     <div className="empty-state">
       {icon}
       <h2>{title}</h2>
       <p>{detail}</p>
-      {action && <Link to={action.to}>{action.label}</Link>}
+      {action &&
+        ("to" in action ? (
+          <Link to={action.to}>{action.label}</Link>
+        ) : (
+          <button className="button button--secondary" type="button" onClick={action.onClick}>
+            {action.label}
+          </button>
+        ))}
     </div>
   );
 }

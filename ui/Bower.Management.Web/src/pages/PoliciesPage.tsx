@@ -75,9 +75,20 @@ function formatJsonSafely(raw: string): string {
   }
 }
 
-function parseNumberOr(raw: string, fallback: number): number {
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : fallback;
+function parseCsvList(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+function parseStrictInteger(raw: string): number {
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    return Number.NaN;
+  }
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : Number.NaN;
 }
 
 export function PoliciesPage() {
@@ -86,6 +97,11 @@ export function PoliciesPage() {
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [baselineContent, setBaselineContent] = useState("");
   const [form, setForm] = useState<PolicyForm | null>(null);
+  const [eventTypesDraft, setEventTypesDraft] = useState("");
+  const [keyFieldsDraft, setKeyFieldsDraft] = useState("");
+  const [minScoreDraft, setMinScoreDraft] = useState("");
+  const [windowSecondsDraft, setWindowSecondsDraft] = useState("");
+  const [allowPerWindowDraft, setAllowPerWindowDraft] = useState("");
   const [result, setResult] = useState<PolicyFormResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -103,6 +119,16 @@ export function PoliciesPage() {
       mounted.current = false;
     };
   }, []);
+
+  function syncDrafts(next: PolicyForm) {
+    setEventTypesDraft(next.eventTypes.join(", "));
+    setMinScoreDraft(String(next.minimumValueScore));
+    setKeyFieldsDraft((next.suppression?.keyFields ?? []).join(", "));
+    setWindowSecondsDraft(String(next.suppression?.windowSeconds ?? 60));
+    setAllowPerWindowDraft(
+      String(next.suppression?.allowPerWindow ?? (next.action === "aggregate" ? 0 : 1))
+    );
+  }
 
   function updateForm(next: PolicyForm) {
     setForm(next);
@@ -151,6 +177,7 @@ export function PoliciesPage() {
       .then((loaded) => {
         if (active) {
           setForm(loaded.form);
+          syncDrafts(loaded.form);
           setResult(loaded);
         }
       })
@@ -232,6 +259,7 @@ export function PoliciesPage() {
       setResult(next);
       if (next.valid) {
         setForm(next.form);
+        syncDrafts(next.form);
         const changeCount = next.diff?.changes.length ?? 0;
         setStatusMessage(
           changeCount === 0
@@ -254,26 +282,43 @@ export function PoliciesPage() {
   function updateAction(action: string) {
     if (!form) return;
     const isAggregate = action === "aggregate";
-    updateForm({
+    const nextSuppression = isAggregate
+      ? {
+          enabled: true,
+          keyFields: form.suppression?.keyFields.length
+            ? form.suppression.keyFields
+            : ["application.name", "eventType", "source.ipAddress"],
+          windowSeconds:
+            form.suppression && Number.isInteger(form.suppression.windowSeconds) && form.suppression.windowSeconds > 0
+              ? form.suppression.windowSeconds
+              : 60,
+          allowPerWindow: 0
+        }
+      : form.suppression?.enabled
+        ? {
+            ...form.suppression,
+            allowPerWindow:
+              Number.isInteger(form.suppression.allowPerWindow) && form.suppression.allowPerWindow > 0
+                ? form.suppression.allowPerWindow
+                : 1
+          }
+        : form.suppression;
+    const nextForm: PolicyForm = {
       ...form,
       action,
       neverSample: isAggregate ? false : form.neverSample,
-      suppression: isAggregate
-        ? {
-            enabled: true,
-            keyFields: form.suppression?.keyFields.length
-              ? form.suppression.keyFields
-              : ["application.name", "eventType", "source.ipAddress"],
-            windowSeconds: form.suppression?.windowSeconds || 60,
-            allowPerWindow: 0
-          }
-        : form.suppression?.enabled
-          ? {
-              ...form.suppression,
-              allowPerWindow: form.suppression.allowPerWindow > 0 ? form.suppression.allowPerWindow : 1
-            }
-          : form.suppression
-    });
+      suppression: nextSuppression
+    };
+    updateForm(nextForm);
+    if (nextSuppression?.enabled) {
+      if (!form.suppression?.keyFields.length) {
+        setKeyFieldsDraft(nextSuppression.keyFields.join(", "));
+      }
+      if (!form.suppression?.enabled) {
+        setWindowSecondsDraft(String(nextSuppression.windowSeconds));
+      }
+      setAllowPerWindowDraft(String(nextSuppression.allowPerWindow));
+    }
   }
 
   return (
@@ -331,6 +376,11 @@ export function PoliciesPage() {
                     setSelectedTemplateId(chosen.id);
                     setBaselineContent(chosen.content);
                     setForm(null);
+                    setEventTypesDraft("");
+                    setKeyFieldsDraft("");
+                    setMinScoreDraft("");
+                    setWindowSecondsDraft("");
+                    setAllowPerWindowDraft("");
                     setResult(null);
                     setError(null);
                     setStatusMessage(null);
@@ -400,16 +450,15 @@ export function PoliciesPage() {
                     disabled={busy}
                     aria-invalid={error ? true : undefined}
                     aria-describedby={error ? "policy-editor-error" : undefined}
-                    value={form.eventTypes.join(", ")}
-                    onChange={(event) =>
+                    value={eventTypesDraft}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      setEventTypesDraft(raw);
                       updateForm({
                         ...form,
-                        eventTypes: event.target.value
-                          .split(",")
-                          .map((value) => value.trim())
-                          .filter(Boolean)
-                      })
-                    }
+                        eventTypes: parseCsvList(raw)
+                      });
+                    }}
                   />
 
                   <label htmlFor="policy-action">Decision action</label>
@@ -435,13 +484,15 @@ export function PoliciesPage() {
                     disabled={busy}
                     aria-invalid={error ? true : undefined}
                     aria-describedby={error ? "policy-editor-error" : undefined}
-                    value={form.minimumValueScore}
-                    onChange={(event) =>
+                    value={minScoreDraft}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      setMinScoreDraft(raw);
                       updateForm({
                         ...form,
-                        minimumValueScore: parseNumberOr(event.target.value, form.minimumValueScore)
-                      })
-                    }
+                        minimumValueScore: parseStrictInteger(raw)
+                      });
+                    }}
                   />
 
                   <label>
@@ -449,27 +500,41 @@ export function PoliciesPage() {
                       type="checkbox"
                       disabled={busy}
                       checked={form.suppression?.enabled ?? false}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const enabled = event.target.checked;
+                        const nextKeyFields = form.suppression?.keyFields.length
+                          ? form.suppression.keyFields
+                          : ["application.name", "eventType", "source.ipAddress"];
+                        const nextWindowSeconds =
+                          form.suppression &&
+                          Number.isInteger(form.suppression.windowSeconds) &&
+                          form.suppression.windowSeconds > 0
+                            ? form.suppression.windowSeconds
+                            : 60;
+                        const nextAllowPerWindow =
+                          form.action === "aggregate"
+                            ? 0
+                            : form.suppression &&
+                                Number.isInteger(form.suppression.allowPerWindow) &&
+                                form.suppression.allowPerWindow > 0
+                              ? form.suppression.allowPerWindow
+                              : 1;
                         updateForm({
                           ...form,
-                          neverSample: event.target.checked ? false : form.neverSample,
+                          neverSample: enabled ? false : form.neverSample,
                           suppression: {
-                            enabled: event.target.checked,
-                            keyFields: form.suppression?.keyFields ?? [
-                              "application.name",
-                              "eventType",
-                              "source.ipAddress"
-                            ],
-                            windowSeconds: form.suppression?.windowSeconds ?? 60,
-                            allowPerWindow:
-                              form.action === "aggregate"
-                                ? 0
-                                : form.suppression?.allowPerWindow && form.suppression.allowPerWindow > 0
-                                  ? form.suppression.allowPerWindow
-                                  : 1
+                            enabled,
+                            keyFields: nextKeyFields,
+                            windowSeconds: nextWindowSeconds,
+                            allowPerWindow: nextAllowPerWindow
                           }
-                        })
-                      }
+                        });
+                        if (enabled) {
+                          setKeyFieldsDraft(nextKeyFields.join(", "));
+                          setWindowSecondsDraft(String(nextWindowSeconds));
+                          setAllowPerWindowDraft(String(nextAllowPerWindow));
+                        }
+                      }}
                     />{" "}
                     Enable flood suppression / aggregation window
                   </label>
@@ -483,19 +548,18 @@ export function PoliciesPage() {
                         type="text"
                         aria-invalid={error ? true : undefined}
                         aria-describedby={error ? "policy-editor-error" : undefined}
-                        value={form.suppression.keyFields.join(", ")}
-                        onChange={(event) =>
+                        value={keyFieldsDraft}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          setKeyFieldsDraft(raw);
                           updateForm({
                             ...form,
                             suppression: {
                               ...form.suppression!,
-                              keyFields: event.target.value
-                                .split(",")
-                                .map((value) => value.trim())
-                                .filter(Boolean)
+                              keyFields: parseCsvList(raw)
                             }
-                          })
-                        }
+                          });
+                        }}
                       />
                       <label htmlFor="policy-window-seconds">Window length (seconds, 60–3600)</label>
                       <input
@@ -505,19 +569,18 @@ export function PoliciesPage() {
                         max={3600}
                         aria-invalid={error ? true : undefined}
                         aria-describedby={error ? "policy-editor-error" : undefined}
-                        value={form.suppression.windowSeconds}
-                        onChange={(event) =>
+                        value={windowSecondsDraft}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          setWindowSecondsDraft(raw);
                           updateForm({
                             ...form,
                             suppression: {
                               ...form.suppression!,
-                              windowSeconds: parseNumberOr(
-                                event.target.value,
-                                form.suppression!.windowSeconds
-                              )
+                              windowSeconds: parseStrictInteger(raw)
                             }
-                          })
-                        }
+                          });
+                        }}
                       />
                       <label htmlFor="policy-allow-per-window">
                         Allow individual events per window (0 = summary only)
@@ -529,19 +592,18 @@ export function PoliciesPage() {
                         max={form.action === "aggregate" ? 0 : 1000}
                         aria-invalid={error ? true : undefined}
                         aria-describedby={error ? "policy-editor-error" : undefined}
-                        value={form.suppression.allowPerWindow}
-                        onChange={(event) =>
+                        value={allowPerWindowDraft}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          setAllowPerWindowDraft(raw);
                           updateForm({
                             ...form,
                             suppression: {
                               ...form.suppression!,
-                              allowPerWindow: parseNumberOr(
-                                event.target.value,
-                                form.suppression!.allowPerWindow
-                              )
+                              allowPerWindow: parseStrictInteger(raw)
                             }
-                          })
-                        }
+                          });
+                        }}
                       />
                     </fieldset>
                   )}

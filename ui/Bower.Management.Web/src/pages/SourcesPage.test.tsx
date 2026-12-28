@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { AuthenticationProvider } from "../auth";
+import { SourcesPage } from "./SourcesPage";
 import type {
   Collector,
   SourceSetupPlanResult,
@@ -716,6 +717,35 @@ describe("Sources page", () => {
     fireEvent.click(within(section).getByRole("button", { name: "Refresh" }));
 
     await waitFor(() => expect(screen.getAllByText("Receiving events").length).toBeGreaterThan(0));
+  });
+
+  it("shows a checking-permissions notice while access is still loading", async () => {
+    let resolveAccess!: (response: Response) => void;
+    stub({ roles: ["Bower.Operator"] });
+    const baseFetch = globalThis.fetch as typeof fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/access/me") {
+        return new Promise<Response>((resolve) => {
+          resolveAccess = resolve;
+        });
+      }
+      return baseFetch(input, init);
+    }));
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/sources"]}>
+          <SourcesPage />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(await screen.findByText("Checking your permissions…")).toBeTruthy();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
+
+    resolveAccess(json({ objectId: "me", displayName: "Me", roles: ["Bower.Viewer"], developmentAuthentication: false }));
+    expect(await screen.findByText(/Viewing only/i)).toBeTruthy();
+    expect(screen.queryByText("Checking your permissions…")).toBeNull();
   });
 });
 

@@ -69,6 +69,9 @@ describe("Plain-language fleet", () => {
     expect(screen.getByText("Showing 1 of 2 collectors")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Site"), { target: { value: "Sydney" } });
     expect(screen.getByText("No matching collectors")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show all collectors" }));
+    expect(screen.getByText("Showing 2 of 2 collectors")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("State"), { target: { value: "behind-relay" } });
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     fireEvent.change(screen.getByLabelText("Find a machine"), { target: { value: "EDGE-1" } });
     expect(screen.getByText("Showing 1 of 2 collectors")).toBeTruthy();

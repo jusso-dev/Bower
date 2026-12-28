@@ -83,6 +83,7 @@ export function SourcesPage() {
               types={definitions}
               canOperate={canOperate}
               accessLoaded={access.data !== null}
+              accessLoading={access.loading}
               onSubmitted={(id) => {
                 void requests.revalidate();
                 setParams({ request: id });
@@ -180,11 +181,13 @@ function SourceSetupWizard({
   types,
   canOperate,
   accessLoaded,
+  accessLoading,
   onSubmitted
 }: {
   types: SourceTypeDefinition[];
   canOperate: boolean;
   accessLoaded: boolean;
+  accessLoading: boolean;
   onSubmitted: (id: string) => void;
 }) {
   const api = useApi();
@@ -321,6 +324,11 @@ function SourceSetupWizard({
 
   return (
     <>
+      {accessLoading && (
+        <p className="home-card__note setup-note" role="status">
+          Checking your permissions…
+        </p>
+      )}
       {accessLoaded && !canOperate && (
         <div className="permission-note setup-note">
           <KeyRound aria-hidden="true" />
