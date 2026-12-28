@@ -304,6 +304,64 @@ public sealed class MicrosoftCloudCollectorAndCliHardeningTests
         }
     }
 
+    [Fact]
+    public async Task MicrosoftCloudHttp_PropagatesCallerCancellationWhenTransportOrTokenThrowsAfterCancel()
+    {
+        MicrosoftCloudInputOptions input = new(
+            "intune-cancel-check",
+            MicrosoftCloudKinds.IntuneAudit,
+            "11111111-1111-1111-1111-111111111111",
+            new MicrosoftCloudRoute("microsoft-intune", 0));
+
+        // 1. Token provider throws non-OCE after caller cancellation -> propagates OperationCanceledException, not Unauthorised.
+        using (CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken))
+        using (HttpClient http = new(new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.OK))))
+        {
+            MicrosoftCloudHttp cloudHttp = new(http, new CancellingTokenProvider(cts), TimeProvider.System, jitter: () => 0.0);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                cloudHttp.SendAsync(
+                    HttpMethod.Get,
+                    new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                    input,
+                    "https://graph.microsoft.com/.default",
+                    "graph.microsoft.com",
+                    cts.Token));
+        }
+
+        // 2. HTTP send throws HttpRequestException after caller cancellation -> propagates OperationCanceledException without retrying.
+        using (CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken))
+        using (HttpClient http = new(new DelegateHandler(_ =>
+        {
+            cts.Cancel();
+            throw new HttpRequestException("aborted on cancellation");
+        })))
+        {
+            MicrosoftCloudHttp cloudHttp = new(http, new FixedTokenProvider("synthetic-token"), TimeProvider.System, jitter: () => 0.0);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                cloudHttp.SendAsync(
+                    HttpMethod.Get,
+                    new Uri("https://graph.microsoft.com/v1.0/deviceManagement/auditEvents"),
+                    input,
+                    "https://graph.microsoft.com/.default",
+                    "graph.microsoft.com",
+                    cts.Token));
+            Assert.Equal(0, cloudHttp.Counters(input.Id).Retries);
+        }
+    }
+
+    private sealed class CancellingTokenProvider(CancellationTokenSource cts) : IMicrosoftCloudTokenProvider
+    {
+        public ValueTask<string> GetTokenAsync(
+            MicrosoftCloudInputOptions input,
+            string scope,
+            bool forceRefresh,
+            CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new InvalidOperationException("token transport aborted");
+        }
+    }
+
     private sealed class HangingTokenProvider(int hangCount) : IMicrosoftCloudTokenProvider
     {
         private int calls;

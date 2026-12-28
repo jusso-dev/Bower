@@ -170,6 +170,8 @@ public sealed class MicrosoftCloudHttp(
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+
                     // The credential's own message can name files or claims; report the code only.
                     throw new MicrosoftCloudException(MicrosoftCloudFailures.Unauthorised, innerException: null);
                 }
@@ -199,6 +201,7 @@ public sealed class MicrosoftCloudHttp(
                     }
                     catch (Exception exception) when (IsTransport(exception, cancellationToken))
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         retryTransport = true;
                     }
                 }
@@ -285,6 +288,7 @@ public sealed class MicrosoftCloudHttp(
                             }
                             catch (Exception exception) when (IsTransport(exception, cancellationToken))
                             {
+                                cancellationToken.ThrowIfCancellationRequested();
                                 retryTransport = true;
                             }
                         }
@@ -349,6 +353,7 @@ public sealed class MicrosoftCloudHttp(
         catch (Exception exception) when (exception is IOException or HttpRequestException
             || (exception is OperationCanceledException && !callerToken.IsCancellationRequested))
         {
+            callerToken.ThrowIfCancellationRequested();
             // Best-effort drain so a slow error body does not hang or mask the status code.
         }
     }
@@ -483,6 +488,7 @@ public sealed class MicrosoftCloudHttp(
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !callerToken.IsCancellationRequested)
         {
+            callerToken.ThrowIfCancellationRequested();
             return false;
         }
     }

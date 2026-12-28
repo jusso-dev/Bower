@@ -104,8 +104,7 @@ public sealed class RelayHttp : IDisposable
             await tls.WriteAsync(request, timeout.Token);
             await tls.FlushAsync(timeout.Token);
             string head = await ReadHeadAsync(tls, timeout.Token);
-            if (!head.StartsWith("HTTP/1.1 101 ", StringComparison.Ordinal)
-                && !head.StartsWith("HTTP/1.1 101\r\n", StringComparison.Ordinal))
+            if (!IsAcceptedTunnelUpgradeResponse(head))
             {
                 throw new HttpRequestException(HttpRequestError.ProxyTunnelError, "The relay refused the management tunnel.");
             }
@@ -146,6 +145,71 @@ public sealed class RelayHttp : IDisposable
 
             roots.Clear();
         }
+    }
+
+    internal static bool IsAcceptedTunnelUpgradeResponse(string head)
+    {
+        if (string.IsNullOrEmpty(head) || head.Contains('\0', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string[] lines = head.Split("\r\n", StringSplitOptions.None);
+        if (lines.Length < 3)
+        {
+            return false;
+        }
+
+        string statusLine = lines[0];
+        if (!string.Equals(statusLine, "HTTP/1.1 101", StringComparison.Ordinal)
+            && !statusLine.StartsWith("HTTP/1.1 101 ", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        bool hasUpgradeConnection = false;
+        bool hasTunnelProtocol = false;
+        for (int index = 1; index < lines.Length; index++)
+        {
+            string line = lines[index];
+            if (line.Length == 0)
+            {
+                break;
+            }
+
+            int colon = line.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0)
+            {
+                return false;
+            }
+
+            ReadOnlySpan<char> name = line.AsSpan(0, colon);
+            string value = line[(colon + 1)..];
+            if (name.Equals("Connection", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (string token in value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (string.Equals(token, "Upgrade", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasUpgradeConnection = true;
+                        break;
+                    }
+                }
+            }
+            else if (name.Equals("Upgrade", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (string token in value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (string.Equals(token, RelayProtocol.TunnelUpgrade, StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasTunnelProtocol = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return hasUpgradeConnection && hasTunnelProtocol;
     }
 
     internal static string FormatHostHeader(Uri relay)

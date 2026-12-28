@@ -107,6 +107,26 @@ public sealed class RelayAndEvidenceClockAndBomHardeningTests
     }
 
     [Fact]
+    public void RelayHttp_IsAcceptedTunnelUpgradeResponse_ValidatesStatusConnectionAndProtocol()
+    {
+        Assert.True(RelayHttp.IsAcceptedTunnelUpgradeResponse(
+            $"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: {RelayProtocol.TunnelUpgrade}\r\n\r\n"));
+        Assert.True(RelayHttp.IsAcceptedTunnelUpgradeResponse(
+            $"HTTP/1.1 101\r\nconnection: keep-alive, upgrade\r\nupgrade: {RelayProtocol.TunnelUpgrade.ToUpperInvariant()}\r\n\r\n"));
+
+        Assert.False(RelayHttp.IsAcceptedTunnelUpgradeResponse(
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"));
+        Assert.False(RelayHttp.IsAcceptedTunnelUpgradeResponse(
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n\r\n"));
+        Assert.False(RelayHttp.IsAcceptedTunnelUpgradeResponse(
+            $"HTTP/1.1 101 Switching Protocols\r\nUpgrade: {RelayProtocol.TunnelUpgrade}\r\n\r\n"));
+        Assert.False(RelayHttp.IsAcceptedTunnelUpgradeResponse(
+            $"HTTP/1.1 200 OK\r\nConnection: Upgrade\r\nUpgrade: {RelayProtocol.TunnelUpgrade}\r\n\r\n"));
+        Assert.False(RelayHttp.IsAcceptedTunnelUpgradeResponse(
+            $"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: {RelayProtocol.TunnelUpgrade}\0\r\n\r\n"));
+    }
+
+    [Fact]
     public async Task RelayIntake_AcceptsExactLimitBomBatchAndRejectsOneByteOver()
     {
         using TemporaryDirectory directory = new();
