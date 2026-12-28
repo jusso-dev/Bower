@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Bower.Abstractions;
 using Bower.Collector.Relay;
@@ -18,6 +19,7 @@ namespace Bower.Collector.Wef;
 public sealed class WefClientCertificateAuthenticator : IDisposable
 {
     private const string SettingName = "BOWER_WEF_CLIENT_CA_BUNDLE";
+    private const string CommonNameOid = "2.5.4.3";
     private readonly X509Certificate2Collection trustedRoots;
     private readonly Lock gate = new();
     private bool disposed;
@@ -98,24 +100,31 @@ public sealed class WefClientCertificateAuthenticator : IDisposable
     {
         string? firstSafeDnsSan = null;
         bool sawDnsSan = false;
-        foreach (X509Extension extension in certificate.Extensions)
+        try
         {
-            if (extension is X509SubjectAlternativeNameExtension san)
+            foreach (X509Extension extension in certificate.Extensions)
             {
-                foreach (string dnsName in san.EnumerateDnsNames())
+                if (extension is X509SubjectAlternativeNameExtension san)
                 {
-                    sawDnsSan = true;
-                    string candidate = dnsName.Trim();
-                    if (!IsSafeMachineId(candidate))
+                    foreach (string dnsName in san.EnumerateDnsNames())
                     {
-                        // Fail closed: a wildcard or malformed DNS SAN disqualifies the
-                        // certificate even when another DNS SAN on the same cert is valid.
-                        return null;
-                    }
+                        sawDnsSan = true;
+                        string candidate = dnsName.Trim();
+                        if (!IsSafeMachineId(candidate))
+                        {
+                            // Fail closed: a wildcard or malformed DNS SAN disqualifies the
+                            // certificate even when another DNS SAN on the same cert is valid.
+                            return null;
+                        }
 
-                    firstSafeDnsSan ??= candidate;
+                        firstSafeDnsSan ??= candidate;
+                    }
                 }
             }
+        }
+        catch (CryptographicException)
+        {
+            return null;
         }
 
         // If DNS SANs are present on the certificate, never bypass them via CN.
@@ -124,8 +133,48 @@ public sealed class WefClientCertificateAuthenticator : IDisposable
             return firstSafeDnsSan;
         }
 
-        string simpleName = certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: false).Trim();
-        return IsSafeMachineId(simpleName) ? simpleName : null;
+        return ExtractSingleCommonName(certificate);
+    }
+
+    private static string? ExtractSingleCommonName(X509Certificate2 certificate)
+    {
+        string? commonName = null;
+        try
+        {
+            foreach (X500RelativeDistinguishedName rdn in certificate.SubjectName.EnumerateRelativeDistinguishedNames())
+            {
+                if (rdn.HasMultipleElements)
+                {
+                    // Multi-valued RDNs make machine identity ambiguous; fail closed.
+                    return null;
+                }
+
+                if (!string.Equals(rdn.GetSingleElementType().Value, CommonNameOid, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (commonName is not null)
+                {
+                    // Never fall back to one CN when a certificate asserts multiple CNs.
+                    return null;
+                }
+
+                string? candidate = rdn.GetSingleElementValue()?.Trim();
+                if (!IsSafeMachineId(candidate))
+                {
+                    return null;
+                }
+
+                commonName = candidate;
+            }
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+
+        return commonName;
     }
 
     internal static bool IsSafeMachineId(string? value)

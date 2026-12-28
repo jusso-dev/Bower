@@ -182,6 +182,46 @@ public sealed class RelayResponseTimeoutTests
         Assert.Equal(clock.UtcNow.AddSeconds(45), rateLimited.RetryAfter);
     }
 
+    [Fact]
+    public async Task RelayOutput_DeadLettersDuplicateKeysEscapedSurrogateAndDeepJsonWithoutSending()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        FakeClock clock = new(new DateTimeOffset(2026, 12, 28, 0, 0, 0, TimeSpan.Zero));
+        int requests = 0;
+        using HttpClient client = new(new LambdaHandler((_, _) =>
+        {
+            requests++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }))
+        {
+            BaseAddress = new Uri("https://relay.example.test")
+        };
+
+        string deepJson = string.Concat(Enumerable.Repeat("{\"a\":", 40)) + "1" + new string('}', 40);
+        RelayOutput output = new(client, "edge-01", clock);
+        QueuedEvent[] events =
+        [
+            new("dup-key", "f1", """{"eventId":"1","eventId":"2"}""", clock.UtcNow),
+            new("escaped-surrogate", "f2", """{"eventId":"bad\uD800"}""", clock.UtcNow),
+            new("too-deep", "f3", deepJson, clock.UtcNow)
+        ];
+
+        DeliveryResult result = await output.DeliverAsync(events, ct);
+
+        Assert.Equal(0, requests);
+        Assert.Empty(result.AcknowledgedEventIds);
+        Assert.Equal(3, result.Failures.Count);
+        Assert.All(result.Failures, failure =>
+        {
+            Assert.Equal("payload-invalid-json", failure.Code);
+            Assert.False(failure.IsRetryable);
+        });
+
+        CollectorClient collectorClient = new(client, ingestToken: null, clock);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            collectorClient.SendAsync("{}", new string('a', OriginHeader.MaximumHeaderLength + 1), ct));
+    }
+
     private sealed class LambdaHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

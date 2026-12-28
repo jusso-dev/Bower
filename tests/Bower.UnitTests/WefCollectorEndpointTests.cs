@@ -171,6 +171,29 @@ public sealed class WefCollectorEndpointTests
             includePrivateKey: false,
             keyUsage: X509KeyUsageFlags.DigitalSignature);
         Assert.Equal("win-sig.corp.test", auth.ValidateAndIdentify(digitalSigClient, now));
+
+        // Subject without CN and without DNS SAN must never fall back to O/OU/Email via SimpleName.
+        using X509Certificate2 orgOnlyClient = pki.CreateClientCertificateWithSubject(
+            "O=Engineering, OU=Workstations",
+            addDnsSan: false);
+        Assert.Null(auth.ValidateAndIdentify(orgOnlyClient, now));
+
+        // Multiple CN RDNs (including a wildcard paired with a benign CN) must fail closed.
+        using X509Certificate2 dualCnClient = pki.CreateClientCertificateWithSubject(
+            "CN=win-a.corp.test, CN=win-b.corp.test",
+            addDnsSan: false);
+        Assert.Null(auth.ValidateAndIdentify(dualCnClient, now));
+
+        using X509Certificate2 wildcardAndBenignCnClient = pki.CreateClientCertificateWithSubject(
+            "CN=win-ok.corp.test, CN=*.corp.test",
+            addDnsSan: false);
+        Assert.Null(auth.ValidateAndIdentify(wildcardAndBenignCnClient, now));
+
+        // Single CN paired with non-CN subject attributes remains valid.
+        using X509Certificate2 cnWithOrgClient = pki.CreateClientCertificateWithSubject(
+            "CN=win-org.corp.test, O=Contoso",
+            addDnsSan: false);
+        Assert.Equal("win-org.corp.test", auth.ValidateAndIdentify(cnWithOrgClient, now));
     }
 
     [Fact]
@@ -705,6 +728,27 @@ public sealed class WefCollectorEndpointTests
 
             using X509Certificate2 withKey = issued.CopyWithPrivateKey(key);
             return X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pkcs12), null);
+        }
+
+        public X509Certificate2 CreateClientCertificateWithSubject(string subjectDistinguishedName, bool addDnsSan)
+        {
+            using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            CertificateRequest req = new(new X500DistinguishedName(subjectDistinguishedName), key, HashAlgorithmName.SHA256);
+            if (addDnsSan)
+            {
+                SubjectAlternativeNameBuilder san = new();
+                san.AddDnsName("win-san.corp.test");
+                req.CertificateExtensions.Add(san.Build());
+            }
+
+            req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")], false));
+            req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
+            using X509Certificate2 issued = req.Create(
+                CaCertificate,
+                DateTimeOffset.UtcNow.AddHours(-1),
+                DateTimeOffset.UtcNow.AddDays(7),
+                RandomNumberGenerator.GetBytes(8));
+            return X509CertificateLoader.LoadCertificate(issued.RawData);
         }
 
         public void Dispose()

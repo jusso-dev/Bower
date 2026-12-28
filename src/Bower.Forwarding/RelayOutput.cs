@@ -341,13 +341,28 @@ public sealed class RelayOutput : IOutputAdapter, IDisposable
     {
         try
         {
-            Utf8JsonReader reader = new(payload, new JsonReaderOptions { MaxDepth = 64 });
-            return reader.Read()
-                && reader.TokenType == JsonTokenType.StartObject
-                && reader.TrySkip()
-                && !reader.Read();
+            Utf8JsonReader reader = new(payload, new JsonReaderOptions { MaxDepth = 32 });
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return false;
+            }
+
+            // Decode every string and property name so escaped lone UTF-16 surrogates fail
+            // closed locally instead of poisoning a multi-event relay batch.
+            while (reader.Read())
+            {
+                if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+                {
+                    _ = reader.GetString();
+                }
+            }
+
+            using JsonDocument document = JsonDocument.Parse(
+                payload,
+                new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
+            return document.RootElement.ValueKind == JsonValueKind.Object;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return false;
         }

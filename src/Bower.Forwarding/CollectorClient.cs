@@ -68,9 +68,13 @@ public sealed class CollectorClient
     public async Task<SendOutcome> SendAsync(string json, string? origin, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(json);
-        if (origin is not null && origin.Any(static ch => ch is < ' ' or > '~'))
+        if (origin is not null
+            && (origin.Length > OriginHeader.MaximumHeaderLength
+                || origin.Any(static ch => ch is < ' ' or > '~')))
         {
-            throw new ArgumentException("Origin header must contain printable ASCII characters only.", nameof(origin));
+            throw new ArgumentException(
+                $"Origin header must be at most {OriginHeader.MaximumHeaderLength} printable ASCII characters.",
+                nameof(origin));
         }
 
         using HttpRequestMessage request = new(HttpMethod.Post, "v1/events")

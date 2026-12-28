@@ -18,6 +18,9 @@ public static class OriginHeader
     /// <summary>CloudWatch Logs limits: log group names 512 characters, stream names 512.</summary>
     public const int MaximumValueLength = 512;
 
+    /// <summary>Maximum encoded length of a valid <c>X-Bower-Origin</c> header value.</summary>
+    public const int MaximumHeaderLength = 2 * MaximumValueLength * 3 + 64;
+
     /// <summary>The header value for a CloudWatch Logs log group and stream.</summary>
     public static string Format(string logGroup, string logStream)
     {
@@ -56,7 +59,7 @@ public static class OriginHeader
     /// <summary>The origin from a trusted producer's header, or null.</summary>
     public static EventOrigin? Read(string? value, string producer, IReadOnlyList<string> trustedProducers)
     {
-        if (string.IsNullOrEmpty(value) || value.Length > 2 * MaximumValueLength * 3 + 64
+        if (string.IsNullOrEmpty(value) || value.Length > MaximumHeaderLength
             || value.Any(char.IsControl)
             || !trustedProducers.Contains(producer, StringComparer.Ordinal))
         {
