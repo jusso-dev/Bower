@@ -89,6 +89,7 @@ export function PoliciesPage() {
   const [result, setResult] = useState<PolicyFormResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const refreshInFlight = useRef(false);
@@ -162,7 +163,7 @@ export function PoliciesPage() {
     return () => {
       active = false;
     };
-  }, [api, baselineContent]);
+  }, [api, baselineContent, loadAttempt]);
 
   async function previewChanges() {
     if (!form || !baselineContent || busy || previewInFlight.current) return;
@@ -325,10 +326,14 @@ export function PoliciesPage() {
                 disabled={busy}
                 onChange={(event) => {
                   const chosen = items.find((item) => item.id === event.target.value);
-                  if (chosen) {
+                  if (chosen && chosen.id !== selectedTemplateId) {
                     templateRevision.current += 1;
                     setSelectedTemplateId(chosen.id);
                     setBaselineContent(chosen.content);
+                    setForm(null);
+                    setResult(null);
+                    setError(null);
+                    setStatusMessage(null);
                   }
                 }}
               >
@@ -341,6 +346,19 @@ export function PoliciesPage() {
                   </option>
                 ))}
               </select>
+
+              {!form && error && baselineContent && (
+                <div className="button-row section-gap">
+                  <button
+                    className="button button--secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+                  >
+                    Retry loading template
+                  </button>
+                </div>
+              )}
 
               {form && (
                 <form

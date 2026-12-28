@@ -285,7 +285,11 @@ export function EnrolmentPage() {
             </button>
           </form>
         </section>
-      ) : (
+      ) : access.loading ? (
+        <p className="home-card__note section-gap" role="status">
+          Checking your permissions…
+        </p>
+      ) : !access.error ? (
         <div className="permission-note section-gap">
           <KeyRound aria-hidden="true" />
           <p>
@@ -293,7 +297,7 @@ export function EnrolmentPage() {
             create or revoke tokens and credentials.
           </p>
         </div>
-      )}
+      ) : null}
 
       {revoking && (
         <section className="sheet section-gap" aria-labelledby="revoke-heading">

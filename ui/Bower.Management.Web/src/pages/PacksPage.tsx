@@ -255,13 +255,19 @@ export function PacksPage() {
 
                           <div>
                             {!canOperate ? (
-                              <div className="permission-note">
-                                <KeyRound aria-hidden="true" />
-                                <p>
-                                  Viewing only. <code>Bower.Operator</code> or higher is required to request a pack
-                                  install.
+                              access.loading ? (
+                                <p className="home-card__note" role="status">
+                                  Checking your permissions…
                                 </p>
-                              </div>
+                              ) : !access.error ? (
+                                <div className="permission-note">
+                                  <KeyRound aria-hidden="true" />
+                                  <p>
+                                    Viewing only. <code>Bower.Operator</code> or higher is required to request a pack
+                                    install.
+                                  </p>
+                                </div>
+                              ) : null
                             ) : data.groups.length === 0 ? (
                               <div className="permission-note">
                                 <p>Approve at least one collector before installing packs to a group.</p>

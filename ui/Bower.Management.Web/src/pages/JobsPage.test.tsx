@@ -209,7 +209,7 @@ describe("Background jobs page", () => {
     const reloadAccess = vi.fn();
     stubApi({ jobs: [managementJob], collectors: [], roles: [] });
 
-    render(
+    const { unmount } = render(
       <AuthenticationProvider>
         <MemoryRouter>
           <AccessProvider data={null} loading={false} error="Access endpoint timed out." reload={reloadAccess}>
@@ -219,10 +219,26 @@ describe("Background jobs page", () => {
       </AuthenticationProvider>
     );
 
-    expect(await screen.findByText(/Permission check failed:/)).toBeTruthy();
+    expect(await screen.findByText("collector-staleness")).toBeTruthy();
+    expect(screen.getByText(/Permission check failed:/)).toBeTruthy();
     expect(screen.getByText(/Access endpoint timed out\./)).toBeTruthy();
+    expect(screen.getByText("Permissions unavailable")).toBeTruthy();
+    expect(screen.queryByText("Administrator only")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
     expect(reloadAccess).toHaveBeenCalledTimes(1);
+    unmount();
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider data={null} loading={true} error={null} reload={() => {}}>
+            <JobsPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+    expect(await screen.findByText("Checking…")).toBeTruthy();
+    expect(screen.queryByText("Administrator only")).toBeNull();
   });
 
   it("keeps job rows visible while revalidating after triggering a job", async () => {

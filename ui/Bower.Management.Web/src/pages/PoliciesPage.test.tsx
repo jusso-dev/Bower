@@ -423,4 +423,89 @@ describe("PoliciesPage", () => {
     fireEvent.change(actionSelect, { target: { value: "accept" } });
     expect((screen.getByLabelText(/Allow individual events per window/i) as HTMLInputElement).value).toBe("1");
   });
+
+  it("clears the previous template form when switching templates fails and lets operators retry", async () => {
+    const yamlOne = "apiVersion: bower.security/v1\nkind: TelemetryPolicy\n# one\n";
+    const yamlTwo = "apiVersion: bower.security/v1\nkind: TelemetryPolicy\n# two\n";
+    let failSecondTemplate = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return new Response(
+            JSON.stringify({
+              objectId: "op-1",
+              displayName: "Alex Operator",
+              roles: ["Bower.Operator"],
+              developmentAuthentication: true
+            }),
+            { status: 200 }
+          );
+        }
+        if (path === "/api/policies/templates") {
+          return new Response(
+            JSON.stringify([
+              { id: "t1", title: "Template One", description: "One", content: yamlOne },
+              { id: "t2", title: "Template Two", description: "Two", content: yamlTwo }
+            ]),
+            { status: 200 }
+          );
+        }
+        if (path === "/api/policies/form" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { content: string };
+          if (body.content === yamlTwo && failSecondTemplate) {
+            return new Response(JSON.stringify({ error: "Template check failed." }), { status: 503 });
+          }
+          return new Response(
+            JSON.stringify({
+              form: {
+                id: body.content === yamlTwo ? "BWR-POL-TWO" : "BWR-POL-ONE",
+                name: body.content === yamlTwo ? "Template Two" : "Template One",
+                version: "1.0.0",
+                owner: "Security Operations",
+                eventCategories: ["authentication"],
+                eventTypes: ["authentication_failure"],
+                requiredFields: ["timeGenerated", "eventType"],
+                atLeastOne: [],
+                recommendedFields: [],
+                action: "accept",
+                minimumValueScore: 70,
+                neverSample: true,
+                suppression: null
+              },
+              content: body.content,
+              valid: true,
+              errors: [],
+              policyHash: "sha256:aaaaaaaaaaaaaaaaaaaa",
+              diff: null,
+              preview: null
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response("Not found", { status: 404 });
+      })
+    );
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter initialEntries={["/policies"]}>
+          <App />
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+
+    expect(((await screen.findByLabelText("Policy ID")) as HTMLInputElement).value).toBe("BWR-POL-ONE");
+
+    fireEvent.change(screen.getByLabelText("Start from policy template"), { target: { value: "t2" } });
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByLabelText("Policy ID")).toBeNull();
+
+    failSecondTemplate = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading template" }));
+    await waitFor(() => {
+      expect((screen.getByLabelText("Policy ID") as HTMLInputElement).value).toBe("BWR-POL-TWO");
+    });
+  });
 });

@@ -214,6 +214,10 @@ export function JobsPage() {
                               <Play aria-hidden="true" />
                               {busyId === job.id ? "Queuing…" : "Run now"}
                             </button>
+                          ) : access.loading ? (
+                            <span className="muted">Checking…</span>
+                          ) : access.error ? (
+                            <span className="muted">Permissions unavailable</span>
                           ) : (
                             <span className="muted">Administrator only</span>
                           )}

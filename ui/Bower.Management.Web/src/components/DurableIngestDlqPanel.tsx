@@ -13,11 +13,12 @@ function safeCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
-export function DurableIngestDlqPanel() {
+export function DurableIngestDlqPanel({ refreshKey = 0 }: { refreshKey?: number } = {}) {
   const api = useApi();
   const access = useAccess();
   const canReplay = access.canOperate;
   const dlq = useResource<DurableIngestDeadLetterResponse>("/api/durable-ingest/dead-letters");
+  const { revalidate: revalidateDlq } = dlq;
   const [selected, setSelected] = useState<number[]>([]);
   const [reasonFilter, setReasonFilter] = useState("");
   const [justification, setJustification] = useState("");
@@ -27,6 +28,8 @@ export function DurableIngestDlqPanel() {
   const [replayError, setReplayError] = useState<string | null>(null);
   const replayInFlight = useRef(false);
   const refreshInFlight = useRef(false);
+  const dlqConfigured = useRef(false);
+  const lastRefreshKey = useRef(refreshKey);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -35,6 +38,20 @@ export function DurableIngestDlqPanel() {
       mounted.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    dlqConfigured.current = Boolean(dlq.data?.configured);
+  }, [dlq.data?.configured]);
+
+  useEffect(() => {
+    if (refreshKey === lastRefreshKey.current) {
+      return;
+    }
+    lastRefreshKey.current = refreshKey;
+    if (dlqConfigured.current) {
+      void revalidateDlq();
+    }
+  }, [refreshKey, revalidateDlq]);
 
   const toggleSequence = useCallback((sequenceNumber: number) => {
     setReplayError(null);

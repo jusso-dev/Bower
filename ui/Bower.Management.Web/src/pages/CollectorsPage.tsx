@@ -16,6 +16,7 @@ export function CollectorsPage() {
   const { data, loading, error, refreshError, reload, revalidate } = useResource<Fleet>("/api/fleet");
   const [params, setParams] = useSearchParams();
   const [refreshing, setRefreshing] = useState(false);
+  const [dlqRefreshKey, setDlqRefreshKey] = useState(0);
   const mounted = useRef(true);
   const refreshInFlight = useRef(false);
   const navigation = useNavigationType();
@@ -46,6 +47,7 @@ export function CollectorsPage() {
     if (loading || refreshInFlight.current) return;
     refreshInFlight.current = true;
     setRefreshing(true);
+    setDlqRefreshKey((current) => current + 1);
     try { await revalidate(); } finally {
       refreshInFlight.current = false;
       if (mounted.current) {
@@ -127,7 +129,7 @@ export function CollectorsPage() {
                   action={{ to: "/setup", label: "Open Setup" }}
                 />
               )}
-              <DurableIngestDlqPanel />
+              <DurableIngestDlqPanel refreshKey={dlqRefreshKey} />
             </>
           );
         }}

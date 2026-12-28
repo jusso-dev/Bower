@@ -157,4 +157,40 @@ describe("Plain-language fleet", () => {
     expect(await screen.findByText("Collector snapshot may be out of date.")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Branch collector" })).toBeTruthy();
   });
+
+  it("refreshes a configured durable ingest DLQ panel when refreshing the collectors fleet", async () => {
+    let dlqCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/access/me") {
+          return respond({ objectId: "viewer", roles: ["Bower.Viewer"], displayName: "Viewer", developmentAuthentication: false });
+        }
+        if (path === "/api/fleet") return respond(fleet);
+        if (path === "/api/durable-ingest/dead-letters") {
+          dlqCalls += 1;
+          return respond({
+            configured: true,
+            collectorHost: "bower-fn.azurewebsites.net",
+            queueName: "bower-events",
+            activeMessages: dlqCalls === 1 ? 4 : 9,
+            deadLetterMessages: 0,
+            scheduledMessages: 0,
+            reasonCounts: [],
+            items: []
+          });
+        }
+        return respond({ error: "Not found" }, 404);
+      })
+    );
+
+    show("/collectors");
+    expect(await screen.findByText("Azure durable ingest queue")).toBeTruthy();
+    expect(screen.getByText("4")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("9")).toBeTruthy();
+    expect(dlqCalls).toBe(2);
+  });
 });

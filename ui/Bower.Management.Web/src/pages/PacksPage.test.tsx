@@ -373,10 +373,25 @@ describe("PacksPage", () => {
       </AuthenticationProvider>
     );
 
-    expect(await screen.findByText(/Permission check failed:/)).toBeTruthy();
+    expect(await screen.findByText("Linux SSH Gateway")).toBeTruthy();
+    expect(screen.getByText(/Permission check failed:/)).toBeTruthy();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
     expect(reloadAccess).toHaveBeenCalledTimes(1);
     unmount();
+
+    const loadingView = render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider data={null} loading={true} error={null} reload={() => {}}>
+            <PacksPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+    expect(await screen.findByText("Checking your permissions…")).toBeTruthy();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
+    loadingView.unmount();
 
     render(
       <AuthenticationProvider>

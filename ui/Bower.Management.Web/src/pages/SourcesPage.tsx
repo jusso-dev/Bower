@@ -26,6 +26,7 @@ export function SourcesPage() {
   const [params, setParams] = useSearchParams();
   const requestId = params.get("request");
   const [refreshingRequests, setRefreshingRequests] = useState(false);
+  const [detailRefreshKey, setDetailRefreshKey] = useState(0);
   const types = useResource<SourceTypeDefinition[]>("/api/sources/types");
   const requests = useResource<SourceSetupRequestSummary[]>("/api/sources/requests");
   const access = useAccess();
@@ -46,6 +47,7 @@ export function SourcesPage() {
     }
     refreshInFlight.current = true;
     setRefreshingRequests(true);
+    setDetailRefreshKey((current) => current + 1);
     try {
       await requests.revalidate();
     } finally {
@@ -72,6 +74,7 @@ export function SourcesPage() {
           key={requestId}
           id={requestId}
           canOperate={canOperate}
+          refreshKey={detailRefreshKey}
         />
       ) : (
         <ResourceState loading={types.loading} error={types.error} data={types.data} onRetry={() => void types.reload()}>
@@ -562,7 +565,15 @@ const requestTitles: Record<RequestStep, string> = {
   check: "Check it works"
 };
 
-function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean }) {
+function SourceRequestView({
+  id,
+  canOperate,
+  refreshKey = 0
+}: {
+  id: string;
+  canOperate: boolean;
+  refreshKey?: number;
+}) {
   const api = useApi();
   const request = useResource<SourceSetupRequestDetail>(`/api/sources/requests/${encodeURIComponent(id)}`);
   const { revalidate } = request;
@@ -578,6 +589,7 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
   const downloadInFlight = useRef(false);
   const checkInFlight = useRef(false);
   const tapInFlight = useRef(false);
+  const lastRefreshKey = useRef(refreshKey);
   const mounted = useRef(true);
   const data = request.data;
   const waiting =
@@ -590,6 +602,14 @@ function SourceRequestView({ id, canOperate }: { id: string; canOperate: boolean
       mounted.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (refreshKey === lastRefreshKey.current) {
+      return;
+    }
+    lastRefreshKey.current = refreshKey;
+    void revalidate();
+  }, [refreshKey, revalidate]);
 
   async function downloadSignedCopy(requestDetailId: string) {
     if (downloadInFlight.current) {

@@ -701,6 +701,22 @@ describe("Sources page", () => {
       /Choose the collector that receives this source/
     );
   });
+
+  it("revalidates the open source request detail when refreshing Source setup requests", async () => {
+    stub({
+      details: [
+        detail("approved", check("in-progress", "Waiting for the collector")),
+        detail("approved", check("complete", "Receiving events"))
+      ]
+    });
+    renderAt(`/sources?request=${"a".repeat(32)}`);
+
+    expect(await screen.findByRole("region", { name: "Install the settings" })).toBeTruthy();
+    const section = await screen.findByRole("region", { name: "Source setup requests" });
+    fireEvent.click(within(section).getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(screen.getAllByText("Receiving events").length).toBeGreaterThan(0));
+  });
 });
 
 describe("Source setup approvals", () => {

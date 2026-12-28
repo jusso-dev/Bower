@@ -220,7 +220,11 @@ export function ApprovalsPage() {
                       </button>
                     </div>
                     </form>
-                  ) : (
+                  ) : access.loading ? (
+                    <p className="home-card__note" role="status">
+                      Checking your permissions…
+                    </p>
+                  ) : !access.error ? (
                     <div className="permission-note">
                       <KeyRound aria-hidden="true" />
                       <p>
@@ -229,7 +233,7 @@ export function ApprovalsPage() {
                         <code>Bower.Administrator</code> is required to decide.
                       </p>
                     </div>
-                  )}
+                  ) : null}
                 </article>
               ))}
             </div>

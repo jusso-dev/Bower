@@ -283,11 +283,20 @@ describe("ApprovalsPage", () => {
     });
   });
 
-  it("surfaces a retryable permission check error when access lookup fails", async () => {
+  it("surfaces a retryable permission check error without misleading viewer-only copy when access lookup fails", async () => {
     const reloadAccess = vi.fn();
-    vi.stubGlobal("fetch", vi.fn(async () => respond([])));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/collectors?status=Pending")) {
+          return respond([pendingCollector]);
+        }
+        return respond([]);
+      })
+    );
 
-    render(
+    const { unmount } = render(
       <AuthenticationProvider>
         <MemoryRouter>
           <AccessProvider data={null} loading={false} error="HTTP 503" reload={reloadAccess}>
@@ -297,9 +306,24 @@ describe("ApprovalsPage", () => {
       </AuthenticationProvider>
     );
 
-    expect(await screen.findByText(/Permission check failed:/)).toBeTruthy();
+    expect(await screen.findByText("app-syd-01")).toBeTruthy();
+    expect(screen.getByText(/Permission check failed:/)).toBeTruthy();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry permission check" }));
     expect(reloadAccess).toHaveBeenCalledTimes(1);
+    unmount();
+
+    render(
+      <AuthenticationProvider>
+        <MemoryRouter>
+          <AccessProvider data={null} loading={true} error={null} reload={() => {}}>
+            <ApprovalsPage />
+          </AccessProvider>
+        </MemoryRouter>
+      </AuthenticationProvider>
+    );
+    expect(await screen.findByText("Checking your permissions…")).toBeTruthy();
+    expect(screen.queryByText(/Viewing only/i)).toBeNull();
   });
 
   it("revalidates pack install approvals in place on manual refresh and preserves rows if refresh fails", async () => {
