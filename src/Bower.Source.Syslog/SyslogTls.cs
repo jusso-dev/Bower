@@ -982,10 +982,16 @@ internal sealed class CertificateRevocationList
     private static List<(string Oid, bool Critical, byte[] Value)> ReadExtensions(AsnReader extensions)
     {
         List<(string, bool, byte[])> read = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
         while (extensions.HasData)
         {
             AsnReader extension = extensions.ReadSequence();
             string oid = extension.ReadObjectIdentifier();
+            if (!seen.Add(oid))
+            {
+                throw new CryptographicException($"Duplicate revocation list extension ({oid}).");
+            }
+
             bool critical = extension.PeekTag().HasSameClassAndValue(Asn1Tag.Boolean) && extension.ReadBoolean();
             byte[] value = extension.ReadOctetString();
             extension.ThrowIfNotEmpty();

@@ -279,9 +279,35 @@ public static class FileTailSourceConfigurationLoader
     public static string? LinkTarget(FileTailInputOptions input)
     {
         ArgumentNullException.ThrowIfNull(input);
-        return input.AllowSymlink && new FileInfo(input.Path).LinkTarget is { } target
-            ? Path.GetFullPath(target, Path.GetDirectoryName(input.Path)!)
-            : null;
+        if (!input.AllowSymlink)
+        {
+            return null;
+        }
+
+        string? target;
+        try
+        {
+            target = new FileInfo(input.Path).LinkTarget;
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+
+        if (target is null || target.Any(char.IsControl) || FileTailPaths.HasUnpairedSurrogate(target))
+        {
+            return null;
+        }
+
+        try
+        {
+            string? directory = Path.GetDirectoryName(input.Path);
+            return directory is null ? null : Path.GetFullPath(target, directory);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The same file, or one is the other's rotated file (<c>path.1</c>), ignoring ASCII case.</summary>

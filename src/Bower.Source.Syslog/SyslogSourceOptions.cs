@@ -320,7 +320,7 @@ public static class SyslogSourceConfigurationLoader
                     || tls.PrivateKeyFile.Any(char.IsControl)
                     || HasUnpairedSurrogate(tls.PrivateKeyFile)
                     || (tls.ClientCertificateAuthorityFile is { } caFile
-                        && (caFile.Length > 1_024 || caFile.Any(char.IsControl) || HasUnpairedSurrogate(caFile)))
+                        && (string.IsNullOrWhiteSpace(caFile) || caFile.Length > 1_024 || caFile.Any(char.IsControl) || HasUnpairedSurrogate(caFile)))
                     || (tls.ClientCertificateRevocationListFile is { } crlFile
                         && (crlFile.Length > 1_024 || crlFile.Any(char.IsControl) || HasUnpairedSurrogate(crlFile))))))
         {
@@ -328,7 +328,7 @@ public static class SyslogSourceConfigurationLoader
         }
 
         if (listener.Tls is { ClientCertificateRevocationListFile: { } revocationList } withList
-            && (string.IsNullOrWhiteSpace(revocationList) || withList.ClientCertificateAuthorityFile is null))
+            && (string.IsNullOrWhiteSpace(revocationList) || string.IsNullOrWhiteSpace(withList.ClientCertificateAuthorityFile)))
         {
             throw Invalid(id, "tls.clientCertificateRevocationListFile requires tls.clientCertificateAuthorityFile.");
         }

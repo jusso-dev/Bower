@@ -657,6 +657,72 @@ public sealed class SyslogTlsRotationTests
         Assert.Equal(1, source.TlsMaterialsAlive("edge"));
     }
 
+    [Fact]
+    public void RevocationList_RejectsDuplicateExtensionOid()
+    {
+        using X509Certificate2 ca = Pki.Authority("syslog-dup-ext-ca");
+        AsnWriter tbs = new(AsnEncodingRules.DER);
+        using (tbs.PushSequence())
+        {
+            tbs.WriteInteger(1);
+            using (tbs.PushSequence())
+            {
+                tbs.WriteObjectIdentifier("1.2.840.10045.4.3.2");
+            }
+
+            tbs.WriteEncodedValue(ca.SubjectName.RawData);
+            tbs.WriteUtcTime(Now.AddMinutes(-5));
+            tbs.WriteUtcTime(Now.AddDays(1));
+
+            AsnWriter pointOne = new(AsnEncodingRules.DER);
+            using (pointOne.PushSequence())
+            {
+                Pki.FullName(pointOne, "http://pki.example/ca-one.crl");
+            }
+
+            AsnWriter pointTwo = new(AsnEncodingRules.DER);
+            using (pointTwo.PushSequence())
+            {
+                Pki.FullName(pointTwo, "http://pki.example/ca-two.crl");
+            }
+
+            using (tbs.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0)))
+            using (tbs.PushSequence())
+            {
+                using (tbs.PushSequence())
+                {
+                    tbs.WriteObjectIdentifier("2.5.29.28");
+                    tbs.WriteBoolean(true);
+                    tbs.WriteOctetString(pointOne.Encode());
+                }
+
+                using (tbs.PushSequence())
+                {
+                    tbs.WriteObjectIdentifier("2.5.29.28");
+                    tbs.WriteBoolean(true);
+                    tbs.WriteOctetString(pointTwo.Encode());
+                }
+            }
+        }
+
+        byte[] signedPart = tbs.Encode();
+        using ECDsa key = ca.GetECDsaPrivateKey()!;
+        byte[] signature = key.SignData(signedPart, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        AsnWriter list = new(AsnEncodingRules.DER);
+        using (list.PushSequence())
+        {
+            list.WriteEncodedValue(signedPart);
+            using (list.PushSequence())
+            {
+                list.WriteObjectIdentifier("1.2.840.10045.4.3.2");
+            }
+
+            list.WriteBitString(signature);
+        }
+
+        Assert.Throws<CryptographicException>(() => CertificateRevocationList.Parse(list.Encode()));
+    }
+
     private static async Task<SyslogSource> Start(Pki pki, SyslogSourceTests.FakeSink sink, CancellationToken cancellation,
         bool mutual = true, bool revocationList = false, TimeSpan? drainTimeout = null)
     {

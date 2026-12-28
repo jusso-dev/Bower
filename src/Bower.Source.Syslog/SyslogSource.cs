@@ -1106,6 +1106,10 @@ public sealed class SyslogSource : IAsyncDisposable
                     // ICMP port unreachable reported on Windows; not a datagram.
                     continue;
                 }
+                catch (SocketException) when (draining.IsCancellationRequested)
+                {
+                    break;
+                }
                 catch (SocketException) when (!cancellationToken.IsCancellationRequested)
                 {
                     // Any other receive error (NetworkReset, NoBufferSpaceAvailable): count it,

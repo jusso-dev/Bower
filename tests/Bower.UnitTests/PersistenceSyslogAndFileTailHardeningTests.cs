@@ -215,6 +215,122 @@ public sealed class PersistenceSyslogAndFileTailHardeningTests
         Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(json));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void SyslogConfiguration_RejectsEmptyOrWhitespaceClientCertificateAuthorityFile(string caValue)
+    {
+        string json = $$"""
+        {
+          "apiVersion": "bower.security/v1",
+          "kind": "SyslogSource",
+          "listeners": [
+            {
+              "id": "tls-in",
+              "protocol": "tls",
+              "address": "127.0.0.1",
+              "port": 6514,
+              "allowedSenders": ["127.0.0.1"],
+              "tls": {
+                "certificateFile": "/etc/certs/server.pem",
+                "privateKeyFile": "/etc/certs/server.key",
+                "clientCertificateAuthorityFile": "{{caValue}}"
+              },
+              "routes": [
+                {
+                  "pack": "linux-syslog-security",
+                  "parser": 0
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        Assert.Throws<InvalidDataException>(() => SyslogSourceConfigurationLoader.Parse(json));
+    }
+
+    [Fact]
+    public async Task SyslogUdpSource_GracefulDisposeDoesNotCountSocketDrainAsReceiveError()
+    {
+        string json = """
+        {
+          "apiVersion": "bower.security/v1",
+          "kind": "SyslogSource",
+          "listeners": [
+            {
+              "id": "udp-drain",
+              "protocol": "udp",
+              "address": "127.0.0.1",
+              "port": 0,
+              "allowedSenders": ["127.0.0.1"],
+              "routes": [
+                {
+                  "pack": "linux-syslog-security",
+                  "parser": 0
+                }
+              ]
+            }
+          ]
+        }
+        """;
+        SyslogSourceConfiguration configuration = SyslogSourceConfigurationLoader.Parse(json);
+        SyslogSource source = new(configuration, new SyslogSourceTests.FakeSink());
+        await source.StartAsync(Cancellation);
+        await source.DisposeAsync();
+
+        SyslogListenerStatus status = Assert.Single(source.Snapshot());
+        Assert.Equal(0, status.ReceiveErrors);
+    }
+
+    [Fact]
+    public void FileTailLinkTarget_ReturnsNullSafelyForInaccessibleOrInvalidSymlinkTarget()
+    {
+        using TemporaryDirectory directory = new();
+        FileTailInputOptions missing = new(
+            "app-missing",
+            Path.Combine(directory.Path, "missing.log"),
+            new FileTailRoute("linux-authlog-ssh", 0),
+            AllowSymlink: true);
+        Assert.Null(FileTailSourceConfigurationLoader.LinkTarget(missing));
+
+        FileTailInputOptions badChars = new(
+            "app-bad",
+            Path.Combine(directory.Path, "bad\0name.log"),
+            new FileTailRoute("linux-authlog-ssh", 0),
+            AllowSymlink: true);
+        Assert.Null(FileTailSourceConfigurationLoader.LinkTarget(badChars));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            string lockedDir = Path.Combine(directory.Path, "locked");
+            Directory.CreateDirectory(lockedDir);
+            string targetFile = Path.Combine(directory.Path, "real.log");
+            File.WriteAllText(targetFile, "line1\n");
+            string linkPath = Path.Combine(lockedDir, "linked.log");
+            File.CreateSymbolicLink(linkPath, targetFile);
+            File.SetUnixFileMode(lockedDir, UnixFileMode.None);
+            try
+            {
+                FileTailInputOptions lockedInput = new(
+                    "app-locked",
+                    linkPath,
+                    new FileTailRoute("linux-authlog-ssh", 0),
+                    AllowSymlink: true);
+                // Must not throw UnauthorizedAccessException when another input inspects overlaps.
+                string? resolved = FileTailSourceConfigurationLoader.LinkTarget(lockedInput);
+                if (Environment.UserName != "root")
+                {
+                    Assert.Null(resolved);
+                }
+            }
+            finally
+            {
+                File.SetUnixFileMode(lockedDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+    }
+
     [Fact]
     public void FileTailConfigurationAndPaths_RejectUnpairedSurrogatesAndAcceptValidPairs()
     {
