@@ -123,4 +123,48 @@ public sealed class CollectorAndAmaSyslogHardeningTests
         Assert.Equal(AmaSyslogOutput.InvalidPayloadCode, failure.Code);
         Assert.False(failure.IsRetryable);
     }
+
+    [Fact]
+    public async Task AmaSyslogOutput_DuplicateJsonProperties_DeadLettersInsteadOfThrowingArgumentException()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Unix syslog socket paths apply on Linux and macOS only.");
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using AmaSyslogOutput output = new(
+            new AmaSyslogOutputOptions { Id = "ama-syslog", SocketPath = "/tmp/bower-unused-dup.sock" },
+            new FakeClock(Now));
+
+        const string payload = """{"eventId":"evt-dup","eventId":"evt-other","timeGenerated":"2026-12-27T14:00:00Z"}""";
+        DeliveryResult result = await output.DeliverAsync(
+            [new QueuedEvent("evt-dup", "sha256:dup", payload, Now)],
+            cancellationToken);
+
+        Assert.Empty(result.AcknowledgedEventIds);
+        DeliveryFailure failure = Assert.Single(result.Failures);
+        Assert.Equal("evt-dup", failure.EventId);
+        Assert.Equal(AmaSyslogOutput.InvalidPayloadCode, failure.Code);
+        Assert.False(failure.IsRetryable);
+    }
+
+    [Fact]
+    public void HttpOutputOptions_Validate_RejectsInvalidCaBundlePath()
+    {
+        string[] invalidPaths =
+        [
+            "",
+            "   ",
+            "/etc/bower/ca.pem\n",
+            $"/etc/bower/ca-{'\uD800'}.pem"
+        ];
+        foreach (string caBundlePath in invalidPaths)
+        {
+            Bower.Output.Http.HttpOutputOptions options = new()
+            {
+                Endpoint = new Uri("https://hec.example.test:8088/services/collector/event"),
+                HecHost = "edge-01",
+                CaBundlePath = caBundlePath
+            };
+
+            Assert.Throws<InvalidOperationException>(options.Validate);
+        }
+    }
 }

@@ -218,7 +218,7 @@ public sealed class AmaSyslogOutput : IOutputAdapter, IDisposable
                 return (null, $"preflight-{issues[0].Code}");
             }
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
         {
             return (null, InvalidPayloadCode);
         }

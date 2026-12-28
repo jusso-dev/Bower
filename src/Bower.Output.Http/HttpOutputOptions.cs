@@ -113,6 +113,13 @@ public sealed record HttpOutputOptions
                 "64 characters) other than a connection, content or proxy header.");
         }
 
+        if (CaBundlePath is not null
+            && (string.IsNullOrWhiteSpace(CaBundlePath) || CaBundlePath.Any(char.IsControl) || HasUnpairedSurrogate(CaBundlePath)))
+        {
+            throw new InvalidOperationException(
+                "BOWER_HTTP_CA_BUNDLE must be a non-empty file path without control or invalid surrogate characters.");
+        }
+
         if (HecIndex is not null && !IsIndexName(HecIndex))
         {
             throw new InvalidOperationException(
