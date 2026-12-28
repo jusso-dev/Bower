@@ -1160,6 +1160,55 @@ public sealed class PipelineAndPackHardeningTests
             issue => issue.Contains("Regex pattern", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void YamlAliasGuard_ClearsStaleScalarAnchorWhenRedefinedAsSequence()
+    {
+        // Anchor &k is first bound to a scalar, then rebound to a sequence and referenced via *k.
+        string validAliasSequenceYaml = """
+            id: &k p1
+            name: P1
+            version: 1.0.0
+            tags: &k
+              - alpha
+            nodes:
+              - id: src
+                kind: Source
+                type: http-collector
+            edges: []
+            """;
+
+        TelemetryPipeline pipeline = PipelineDocument.ParseYaml(validAliasSequenceYaml);
+        Assert.Equal("p1", pipeline.Id);
+        Assert.NotNull(pipeline.Tags);
+        Assert.Contains("alpha", pipeline.Tags);
+
+        // An actual duplicate key (direct or via scalar alias) still fails closed.
+        string duplicateKeyYaml = """
+            id: p1
+            id: p2
+            name: P1
+            version: 1.0.0
+            nodes: []
+            edges: []
+            """;
+        Assert.Throws<YamlDotNet.Core.YamlException>(() => PipelineDocument.ParseYaml(duplicateKeyYaml));
+
+        string duplicateAliasKeyYaml = """
+            id: p1
+            name: P1
+            version: 1.0.0
+            nodes:
+              - id: src
+                kind: Source
+                type: http-collector
+                config:
+                  &key alpha: one
+                  *key: two
+            edges: []
+            """;
+        Assert.Throws<YamlDotNet.Core.YamlException>(() => PipelineDocument.ParseYaml(duplicateAliasKeyYaml));
+    }
+
     private sealed class FixedOutputRedactor(string output) : Bower.Abstractions.IEventRedactor
     {
         public Bower.Abstractions.RedactionResult Redact(string json) =>

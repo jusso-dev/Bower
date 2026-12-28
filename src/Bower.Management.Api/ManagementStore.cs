@@ -438,7 +438,7 @@ public sealed partial class ManagementStore(string databasePath)
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+        if (!ValidText(reason, 500))
         {
             throw new ArgumentException("A reason of 1–500 characters is required.", nameof(reason));
         }
@@ -871,7 +871,7 @@ public sealed partial class ManagementStore(string databasePath)
                 job is null
                 || !ValidText(job.Id, 128)
                 || !ValidText(job.Schedule, 128)
-                || job.LastState?.Length > 64) ?? false))
+                || (job.LastState is not null && !ValidText(job.LastState, 64))) ?? false))
         {
             throw new ArgumentException("Collector heartbeat is invalid.", nameof(heartbeat));
         }
@@ -1004,12 +1004,15 @@ public sealed partial class ManagementStore(string databasePath)
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+        if (!ValidText(reason, 500))
         {
             throw new ArgumentException("A reason of 1–500 characters is required.", nameof(reason));
         }
 
-        if (policyHash is not null && (policyHash.Length > 256 || !policyHash.StartsWith("sha256:", StringComparison.Ordinal)))
+        if (policyHash is not null
+            && (!ValidText(policyHash, 256)
+                || !policyHash.StartsWith("sha256:", StringComparison.Ordinal)
+                || policyHash.Any(char.IsWhiteSpace)))
         {
             throw new ArgumentException("Policy hash must be a sha256: value.", nameof(policyHash));
         }

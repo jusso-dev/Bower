@@ -407,6 +407,32 @@ public sealed class MultilineMergeTests
         }
     }
 
+    [Fact]
+    public void FileTailMultilineBuffer_EmitsImmediatelyWhenMaxLinesIsOneAndValidatesBounds()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new FileTailMultilineBuffer(new FileTailMultilineOptions(true, "^ERR", MaxLines: 0)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new FileTailMultilineBuffer(new FileTailMultilineOptions(true, "^ERR", MaxBytes: 0)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new FileTailMultilineBuffer(new FileTailMultilineOptions(true, "^ERR", FlushTimeoutMilliseconds: -1)));
+        Assert.Throws<ArgumentNullException>(() => new FileTailMultilineBuffer(new FileTailMultilineOptions(true, "^ERR", JoinSeparator: null!)));
+
+        FileTailMultilineBuffer buffer = new(new FileTailMultilineOptions(
+            MatchStart: true,
+            Pattern: "^ERR",
+            MaxLines: 1,
+            MaxBytes: 4096,
+            FlushTimeoutMilliseconds: 5_000));
+        byte[] lineBytes = Encoding.UTF8.GetBytes("ERR single line");
+        FileTailLine line = new(lineBytes, "fp-1", 0, lineBytes.Length + 1);
+        FileTailCursor origin = new(FileTailCursor.CurrentSchemaVersion, "fp-1", 0);
+        FileTailCursor end = new(FileTailCursor.CurrentSchemaVersion, "fp-1", lineBytes.Length + 1);
+
+        IReadOnlyList<FileTailMergedEvent> emitted = buffer.AddLine(line, origin, end, BaseTime);
+
+        FileTailMergedEvent single = Assert.Single(emitted);
+        Assert.Equal("ERR single line", Encoding.UTF8.GetString(single.Line.Bytes));
+        Assert.False(buffer.HasBuffered);
+    }
+
     private sealed class RecordingSink : IFileTailSink
     {
         public FileTailSubmitOutcome NextOutcome { get; set; } = FileTailSubmitOutcome.Queued;

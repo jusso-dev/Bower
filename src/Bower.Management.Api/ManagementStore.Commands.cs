@@ -76,7 +76,7 @@ public sealed partial class ManagementStore
             throw new ArgumentException("Unknown command.", nameof(command));
         }
 
-        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+        if (!ValidText(reason, 500))
         {
             throw new ArgumentException("A reason of 1–500 characters is required.", nameof(reason));
         }
@@ -440,12 +440,11 @@ public sealed partial class ManagementStore
             && (result.CommandId is null || IsCommandIdentifier(result.CommandId))
             && ResultStatuses.Contains(result.Status, StringComparer.Ordinal)
             && ValidText(result.Code, 64)) ?? true)
-        && heartbeat.LastCanary is null or
-        {
-            CommandId: not null,
-            Outcome: { Length: > 0 and <= 32 },
-            EventId: null or { Length: > 0 and <= 128 }
-        } && (heartbeat.LastCanary is null || IsCommandIdentifier(heartbeat.LastCanary.CommandId));
+        && (heartbeat.LastCanary is null
+            || (heartbeat.LastCanary.CommandId is not null
+                && IsCommandIdentifier(heartbeat.LastCanary.CommandId)
+                && ValidText(heartbeat.LastCanary.Outcome, 32)
+                && (heartbeat.LastCanary.EventId is null || ValidText(heartbeat.LastCanary.EventId, 128))));
 
     private static bool IsCommandIdentifier(string value) =>
         value.Length == 32 && IsLowerHex(value);

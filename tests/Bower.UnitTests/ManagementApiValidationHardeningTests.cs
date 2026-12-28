@@ -120,6 +120,104 @@ public sealed class ManagementApiValidationHardeningTests
             "Alex",
             TestEvents.Now,
             Cancellation));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.DecideAsync(
+            "col-1",
+            CollectorStatus.Approved,
+            "approve",
+            "Bad\nreason",
+            "op-1",
+            "Alex",
+            TestEvents.Now,
+            Cancellation));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.DecideAsync(
+            "col-1",
+            CollectorStatus.Approved,
+            "approve",
+            $"Bad-{HighSurrogate}",
+            "op-1",
+            "Alex",
+            TestEvents.Now,
+            Cancellation));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.SetDesiredPolicyAsync(
+            "col-1",
+            "sha256:abc\ndef",
+            "Valid reason",
+            "op-1",
+            "Alex",
+            TestEvents.Now,
+            Cancellation));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.SetDesiredPolicyAsync(
+            "col-1",
+            "sha256:abc def",
+            "Valid reason",
+            "op-1",
+            "Alex",
+            TestEvents.Now,
+            Cancellation));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.SetDesiredPolicyAsync(
+            "col-1",
+            "sha256:abcdef",
+            $"Bad-{LowSurrogate}",
+            "op-1",
+            "Alex",
+            TestEvents.Now,
+            Cancellation));
+
+        using TemporaryDirectory keyDir = new();
+        (string privatePem, _, _) = Bower.Integrity.DetachedSigner.GenerateKeyPair();
+        string keyPath = Path.Combine(keyDir.Path, "cmd.key");
+        await File.WriteAllTextAsync(keyPath, privatePem, Cancellation);
+        ManagementCommandSigner signer = ManagementCommandSigner.FromFile(keyPath);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.IssueCommandAsync(
+            "col-1",
+            CollectorCommandTypes.RunCanary,
+            "Bad\r\nreason",
+            15,
+            signer,
+            "op-1",
+            "Alex",
+            TestEvents.Now,
+            Cancellation));
+
+        CollectorRegistration reg = new(
+            "col-hb-1",
+            "host-1",
+            "production",
+            "1.0.0",
+            "sha256:cfg",
+            "sha256:pol",
+            [],
+            []);
+        await store.RegisterAsync(reg, "principal-1", TestEvents.Now, Cancellation);
+        await store.DecideAsync("col-hb-1", CollectorStatus.Approved, "approved", "Approved", "admin-1", "Admin", TestEvents.Now, Cancellation);
+
+        CollectorHeartbeat badJobState = new(
+            "1.0.0",
+            "sha256:cfg",
+            "sha256:pol",
+            0,
+            "healthy",
+            [],
+            [],
+            [new Bower.Jobs.BackgroundJobStatus("staleness", "0 * * * *", TestEvents.Now, "Succeeded\nInjected", TestEvents.Now.AddHours(1))]);
+        await Assert.ThrowsAsync<ArgumentException>(() => store.HeartbeatAsync("col-hb-1", badJobState, "principal-1", TestEvents.Now, Cancellation));
+
+        CollectorHeartbeat badCanaryOutcome = new(
+            "1.0.0",
+            "sha256:cfg",
+            "sha256:pol",
+            0,
+            "healthy",
+            [],
+            [],
+            LastCanary: new CanaryReport("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", $"ok-{HighSurrogate}", TestEvents.Now, "evt-1"));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.HeartbeatAsync("col-hb-1", badCanaryOutcome, "principal-1", TestEvents.Now, Cancellation));
     }
 
     private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

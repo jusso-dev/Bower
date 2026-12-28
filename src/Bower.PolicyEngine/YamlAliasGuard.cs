@@ -34,6 +34,11 @@ internal static class YamlAliasGuard
             switch (current)
             {
                 case MappingStart map:
+                    if (!map.Anchor.IsEmpty)
+                    {
+                        scalarAnchors.Remove(map.Anchor.Value);
+                    }
+
                     frames.Push(new AnchorFrame(
                         map.Anchor.IsEmpty ? null : map.Anchor.Value,
                         0,
@@ -48,6 +53,11 @@ internal static class YamlAliasGuard
                     totalEvents++;
                     break;
                 case SequenceStart seq:
+                    if (!seq.Anchor.IsEmpty)
+                    {
+                        scalarAnchors.Remove(seq.Anchor.Value);
+                    }
+
                     frames.Push(new AnchorFrame(
                         seq.Anchor.IsEmpty ? null : seq.Anchor.Value,
                         0,
@@ -70,6 +80,7 @@ internal static class YamlAliasGuard
                         if (completed.Anchor is { } completedAnchor)
                         {
                             anchors[completedAnchor] = (completed.Bytes, completed.Events);
+                            scalarAnchors.Remove(completedAnchor);
                         }
 
                         if (frames.Count > 0)

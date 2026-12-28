@@ -63,6 +63,10 @@ internal sealed class FileTailMultilineBuffer
     public FileTailMultilineBuffer(FileTailMultilineOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxLines, 1, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxBytes, 1, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfNegative(options.FlushTimeoutMilliseconds, nameof(options));
+        ArgumentNullException.ThrowIfNull(options.JoinSeparator, nameof(options));
         this.options = options;
         matcher = options.CreateRegex();
         separatorBytes = Encoding.UTF8.GetBytes(options.JoinSeparator);
@@ -150,7 +154,7 @@ internal sealed class FileTailMultilineBuffer
 
         if (parts.Count == 0)
         {
-            if (line.Bytes.Length >= options.MaxBytes)
+            if (options.MaxLines <= 1 || line.Bytes.Length >= options.MaxBytes)
             {
                 emitted.Add(new FileTailMergedEvent(line, lineOrigin, lineEnd, 1, line.EndOffset - line.StartOffset));
             }
@@ -165,7 +169,7 @@ internal sealed class FileTailMultilineBuffer
         if (startsNew)
         {
             emitted.Add(Flush()!);
-            if (line.Bytes.Length >= options.MaxBytes)
+            if (options.MaxLines <= 1 || line.Bytes.Length >= options.MaxBytes)
             {
                 emitted.Add(new FileTailMergedEvent(line, lineOrigin, lineEnd, 1, line.EndOffset - line.StartOffset));
             }
@@ -177,11 +181,11 @@ internal sealed class FileTailMultilineBuffer
             return emitted;
         }
 
-        int combinedBytes = mergedBytes + separatorBytes.Length + line.Bytes.Length;
+        long combinedBytes = (long)mergedBytes + separatorBytes.Length + line.Bytes.Length;
         if (parts.Count + 1 > options.MaxLines || combinedBytes > options.MaxBytes)
         {
             emitted.Add(Flush()!);
-            if (line.Bytes.Length >= options.MaxBytes)
+            if (options.MaxLines <= 1 || line.Bytes.Length >= options.MaxBytes)
             {
                 emitted.Add(new FileTailMergedEvent(line, lineOrigin, lineEnd, 1, line.EndOffset - line.StartOffset));
             }
@@ -197,7 +201,7 @@ internal sealed class FileTailMultilineBuffer
         endCursor = lineEnd;
         lastEndOffset = line.EndOffset;
         sourceBytes += line.EndOffset - line.StartOffset;
-        mergedBytes = combinedBytes;
+        mergedBytes = (int)combinedBytes;
         lastLineAt = now;
 
         if (parts.Count >= options.MaxLines || mergedBytes >= options.MaxBytes)
