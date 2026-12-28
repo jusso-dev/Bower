@@ -237,4 +237,35 @@ public sealed class InitCommandTests
 
         Assert.True(InitCommands.ContainsDotNetProject(directory.Path));
     }
+
+    [Fact]
+    public void LinuxSyslog_RejectsBlankSigningKeyOverlongDcrIdAndSanitisesInvalidSenderErrors()
+    {
+        using TemporaryDirectory directory = new();
+        string outDir = Path.Combine(directory.Path, "blank-key");
+        Assert.Throws<ArgumentException>(() => InitCommands.LinuxSyslog(
+        [
+            "--out-dir", outDir,
+            "--pack-source", PackSource,
+            "--signing-key", "   "
+        ]));
+        Assert.False(File.Exists(Path.Combine(outDir, "keys", "bower-signing.key.pem")));
+
+        Assert.Throws<ArgumentException>(() => InitCommands.LinuxSyslog(
+        [
+            "--out-dir", Path.Combine(directory.Path, "long-dcr"),
+            "--pack-source", PackSource,
+            "--dcr-id", "dcr-" + new string('a', 130)
+        ]));
+
+        ArgumentException senderError = Assert.Throws<ArgumentException>(() => InitCommands.LinuxSyslog(
+        [
+            "--out-dir", Path.Combine(directory.Path, "bad-sender"),
+            "--pack-source", PackSource,
+            "--mode", "gateway-relp",
+            "--allowed-senders", "10.0.0.1\r\nFAKE-" + new string('x', 100)
+        ]));
+        Assert.DoesNotContain('\r', senderError.Message);
+        Assert.DoesNotContain('\n', senderError.Message);
+    }
 }

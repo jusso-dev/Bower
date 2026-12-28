@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bower.Dcr;
@@ -25,7 +26,7 @@ internal static class DcrCommands
         string json = template.ToJsonString(Indented);
         if (outputPath is not null)
         {
-            File.WriteAllText(outputPath, json);
+            File.WriteAllText(outputPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             Console.WriteLine($"Wrote {outputPath}. Deploy with: az deployment group create -g <rg> -f {outputPath} -p workspaceName=<workspace>");
         }
         else
@@ -46,8 +47,20 @@ internal static class DcrCommands
     {
         SentinelSchema schema = SentinelSchema.Default;
         List<DcrFinding> findings = [.. DcrDrift.LintSchema(schema)];
+        string? ruleFile = CliOptions.Get(args, "--rule");
         string? ruleId = CliOptions.Get(args, "--dcr-resource-id");
+        string? tableFile = CliOptions.Get(args, "--table");
         string? workspaceId = CliOptions.Get(args, "--workspace-resource-id");
+        if (ruleFile is not null && ruleId is not null)
+        {
+            throw new ArgumentException("Provide either --rule FILE or --dcr-resource-id ID, not both.");
+        }
+
+        if (tableFile is not null && workspaceId is not null)
+        {
+            throw new ArgumentException("Provide either --table FILE or --workspace-resource-id ID, not both.");
+        }
+
         using HttpClient? armHttp = armOverride is null && (ruleId is not null || workspaceId is not null)
             ? CliOptions.CreateHttpClient(null, AzureResources.HttpTimeout)
             : null;
@@ -55,7 +68,7 @@ internal static class DcrCommands
             ? null
             : AzureResources.CreateReader(armHttp, CliOptions.Get(args, "--credential")));
 
-        string? ruleJson = CliOptions.Get(args, "--rule") is { } ruleFile
+        string? ruleJson = ruleFile is not null
             ? CliOptions.ReadBoundedText(ruleFile, CliOptions.MaximumJsonInputBytes, "DCR rule file")
             : ruleId is not null
                 ? (await AzureResources.GetRuleAsync(arm!, ruleId))?.ToJsonString()
@@ -68,7 +81,7 @@ internal static class DcrCommands
 
         findings.AddRange(DcrDrift.CompareRule(ruleJson, schema));
 
-        string? tableJson = CliOptions.Get(args, "--table") is { } tableFile
+        string? tableJson = tableFile is not null
             ? CliOptions.ReadBoundedText(tableFile, CliOptions.MaximumJsonInputBytes, "Table file")
             : workspaceId is not null
                 ? (await AzureResources.GetTableAsync(arm!, workspaceId, schema.TableName))?.ToJsonString()

@@ -593,6 +593,37 @@ public sealed class CliInputAndOutputHardeningTests
         ArgumentException policyDiffSide = Assert.Throws<ArgumentException>(() => PolicyCommands.BundleSources(
             ["--candidate", $"cand{highSurrogate}"], "candidate"));
         Assert.Contains("--candidate", policyDiffSide.Message, StringComparison.Ordinal);
+
+        // DcrCommands.DiffAsync rejects conflicting file + ARM resource ID options up front.
+        using StringWriter dcrOut = new();
+        ArgumentException bothRules = await Assert.ThrowsAsync<ArgumentException>(() => DcrCommands.DiffAsync(
+            ["--rule", dummyEvent, "--dcr-resource-id", "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Insights/dataCollectionRules/r"],
+            armOverride: null,
+            dcrOut));
+        Assert.Contains("not both", bothRules.Message, StringComparison.Ordinal);
+
+        ArgumentException bothTables = await Assert.ThrowsAsync<ArgumentException>(() => DcrCommands.DiffAsync(
+            ["--rule", dummyEvent, "--table", dummyEvent, "--workspace-resource-id", "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/w"],
+            armOverride: null,
+            dcrOut));
+        Assert.Contains("not both", bothTables.Message, StringComparison.Ordinal);
+
+        // WecCommands.GenerateSubscription sanitises unknown --subscription ids before formatting error output.
+        string welConfig = Path.Combine(temp.Path, "wel.json");
+        File.WriteAllText(welConfig, """
+            {
+              "apiVersion": "bower.security/v1",
+              "kind": "WindowsEventLogSource",
+              "subscriptions": [
+                { "id": "sec-logon", "channel": "Security", "eventIds": [4625], "pack": "windows-security-logon", "parser": 0 }
+              ]
+            }
+            """);
+        ArgumentException badSub = Assert.Throws<ArgumentException>(() => WecCommands.GenerateSubscription(
+            ["--config", welConfig, "--subscription", "missing\r\nsub-" + highSurrogate]));
+        Assert.DoesNotContain('\r', badSub.Message);
+        Assert.DoesNotContain('\n', badSub.Message);
+        Assert.DoesNotContain((char)0xD800, badSub.Message);
     }
 
     private sealed class SignalingByteContent(byte[] content, TaskCompletionSource disposed) : ByteArrayContent(content)

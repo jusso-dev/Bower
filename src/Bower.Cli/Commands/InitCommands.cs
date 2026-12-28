@@ -53,7 +53,9 @@ internal static partial class InitCommands
         string? dcrId = ValidateDcrId(CliOptions.Get(args, "--dcr-id"));
         string? azureClientId = ValidateAzureClientId(CliOptions.Get(args, "--azure-client-id"));
         string collectorHost = ValidateHost(CliOptions.Get(args, "--collector-host") ?? "bower-collector.example.internal");
-        string? existingSigningKeyPath = CliOptions.Get(args, "--signing-key");
+        string? existingSigningKeyPath = CliOptions.Get(args, "--signing-key") is { } rawSigningKey
+            ? CliOptions.ValidatePath(rawSigningKey, "--signing-key")
+            : null;
         bool jsonOutput = CliOptions.Has(args, "--json");
 
         string[] allowedSenders = ResolveAllowedSenders(mode, CliOptions.Get(args, "--allowed-senders"));
@@ -337,11 +339,12 @@ internal static partial class InitCommands
 
     private static void ValidateSenderCidr(string entry)
     {
+        string safeEntry = CliOptions.SanitiseStatusText(entry, 64);
         int slash = entry.IndexOf('/', StringComparison.Ordinal);
         string ipText = slash < 0 ? entry : entry[..slash];
         if (!TryParseCanonicalAddress(ipText, out IPAddress? ip))
         {
-            throw new ArgumentException($"Invalid IP or CIDR in --allowed-senders: '{entry}'.");
+            throw new ArgumentException($"Invalid IP or CIDR in --allowed-senders: '{safeEntry}'.");
         }
 
         if (slash >= 0)
@@ -352,13 +355,13 @@ internal static partial class InitCommands
                 || !prefixText.All(char.IsAsciiDigit)
                 || (prefixText.Length > 1 && prefixText[0] == '0'))
             {
-                throw new ArgumentException($"Invalid CIDR prefix in --allowed-senders: '{entry}'.");
+                throw new ArgumentException($"Invalid CIDR prefix in --allowed-senders: '{safeEntry}'.");
             }
 
             int prefix = int.Parse(prefixText, System.Globalization.CultureInfo.InvariantCulture);
             if (prefix > max)
             {
-                throw new ArgumentException($"Invalid CIDR prefix in --allowed-senders: '{entry}'.");
+                throw new ArgumentException($"Invalid CIDR prefix in --allowed-senders: '{safeEntry}'.");
             }
 
             byte[] bytes = ip.GetAddressBytes();
@@ -366,7 +369,7 @@ internal static partial class InitCommands
             {
                 if ((bytes[bit / 8] & (0x80 >> (bit % 8))) != 0)
                 {
-                    throw new ArgumentException($"CIDR in --allowed-senders must have zero host bits: '{entry}'.");
+                    throw new ArgumentException($"CIDR in --allowed-senders must have zero host bits: '{safeEntry}'.");
                 }
             }
         }
@@ -719,7 +722,7 @@ internal static partial class InitCommands
         writer.Write(content);
     }
 
-    [GeneratedRegex(@"^dcr-[A-Za-z0-9-]+\z")]
+    [GeneratedRegex(@"^dcr-[A-Za-z0-9-]{1,124}\z")]
     private static partial Regex DcrIdPattern();
 
     [GeneratedRegex(@"^[A-Za-z0-9._:-]{1,253}\z")]

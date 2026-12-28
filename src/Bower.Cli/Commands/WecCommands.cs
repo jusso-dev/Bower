@@ -18,7 +18,7 @@ internal static class WecCommands
             WindowsEventLogSourceConfigurationLoader.LoadFile(CliOptions.Required(args, "--config"));
         string id = CliOptions.Required(args, "--subscription");
         WindowsEventSubscriptionOptions subscription = configuration.Subscriptions.FirstOrDefault(item => item.Id == id)
-            ?? throw new ArgumentException($"Subscription {id} is not in the configuration file.");
+            ?? throw new ArgumentException($"Subscription '{CliOptions.SanitiseStatusText(id, 64)}' is not in the configuration file.");
         string modeText = CliOptions.Get(args, "--mode") ?? nameof(WecDeliveryMode.MinLatency);
         if (string.IsNullOrEmpty(modeText)
             || !modeText.All(char.IsAsciiLetter)
