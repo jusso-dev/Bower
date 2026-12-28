@@ -122,7 +122,7 @@ function Deploy-BowerAzureFunction {
         [string] $EntraAudience,
 
         [Parameter(Mandatory)]
-        [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf }, ErrorMessage = 'Producer scopes file was not found.')]
+        [ValidateNotNullOrEmpty()]
         [string] $ProducerScopesPath,
 
         [ValidateSet('oid', 'azp')]
@@ -156,18 +156,15 @@ function Deploy-BowerAzureFunction {
         if ($PrivacyProfilePath -and $PrivacyProfilePath -match '(^|/)\.\.?(/|$)') {
             throw [System.ArgumentException]::new('PrivacyProfilePath must not contain dot segments.')
         }
+        if ($ProducerScopesPath -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $ProducerScopesPath)) {
+            throw [System.ArgumentException]::new('Producer scopes file path must not contain control characters or unpaired UTF-16 surrogates.')
+        }
+        if (-not (Test-Path -LiteralPath $ProducerScopesPath -PathType Leaf)) {
+            throw [System.IO.FileNotFoundException]::new('Producer scopes file was not found.')
+        }
         $template = Resolve-BowerTemplatePath -Path $TemplatePath -Default 'deploy/azure-function/main.bicep'
         $resolvedScopesPath = (Resolve-Path -LiteralPath $ProducerScopesPath -ErrorAction Stop).ProviderPath
-        if ([System.IO.FileInfo]::new($resolvedScopesPath).Length -gt (262144 + 3)) {
-            throw [System.ArgumentException]::new('Producer scopes file exceeds the 256 KiB limit.')
-        }
-        $scopeBytes = [System.IO.File]::ReadAllBytes($resolvedScopesPath)
-        $scopeOffset = if ($scopeBytes.Length -ge 3 -and $scopeBytes[0] -eq 0xEF -and $scopeBytes[1] -eq 0xBB -and $scopeBytes[2] -eq 0xBF) { 3 } else { 0 }
-        if (($scopeBytes.Length - $scopeOffset) -gt 262144) {
-            throw [System.ArgumentException]::new('Producer scopes file exceeds the 256 KiB limit.')
-        }
-        $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
-        $scopeText = $strictUtf8.GetString($scopeBytes, $scopeOffset, $scopeBytes.Length - $scopeOffset)
+        $scopeText = Read-BowerBoundedUtf8File -Path $resolvedScopesPath -MaxBytes 262144 -Label 'Producer scopes file' -LimitDescription '256 KiB'
         try {
             # Syntax-check and compact before it becomes an app setting; -NoEnumerate keeps
             # a one-entry array an array.

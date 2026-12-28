@@ -408,6 +408,29 @@ Describe 'Deployment input validation hardening' {
         $dirAsVarFile = Join-Path $TestDrive 'var-dir'
         New-Item -ItemType Directory -Path $dirAsVarFile -Force | Out-Null
         { Deploy-BowerGcpSecurity -VarFile $dirAsVarFile -PlanFile (Join-Path $TestDrive 'gcp-dir-var.tfplan') } | Should -Throw '*was not found*'
+
+        # Control/surrogate paths are rejected cleanly before I/O.
+        $bad = $fnParams.Clone(); $bad.ProducerScopesPath = "scopes$high.json"
+        { Deploy-BowerAzureFunction @bad } | Should -Throw '*unpaired UTF-16 surrogates*'
+        $bad = $fnParams.Clone(); $bad.TemplatePath = "template`n.bicep"
+        { Deploy-BowerAzureFunction @bad } | Should -Throw '*control characters*'
+
+        # Oversized Entra manifest (1 byte past 1 MiB + UTF-8 BOM) is rejected via stream-bounded read.
+        $entraDir = Join-Path $TestDrive 'entra-oversized'
+        New-Item -ItemType Directory -Path $entraDir -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:RepositoryRoot 'deploy/entra/spa-app-manifest.json') -Destination $entraDir
+        $apiJson = Get-Content (Join-Path $script:RepositoryRoot 'deploy/entra/api-app-manifest.json') -Raw
+        $overPadLength = 1048577 - [System.Text.Encoding]::UTF8.GetByteCount($apiJson)
+        $overBytes = [byte[]](0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::UTF8.GetBytes($apiJson + (' ' * $overPadLength))
+        [System.IO.File]::WriteAllBytes((Join-Path $entraDir 'api-app-manifest.json'), $overBytes)
+        { New-BowerEntraApplication -RedirectUri https://bower.example.gov.au -ManifestDirectory $entraDir } | Should -Throw '*1 MiB*'
+
+        # Streaming file hash matches in-memory text hash.
+        InModuleScope Bower.Deployment -Parameters @{ SamplePath = $fnTemplate } {
+            param($SamplePath)
+            $content = [System.IO.File]::ReadAllText($SamplePath)
+            (Get-BowerSha256 -Path $SamplePath) | Should -Be (Get-BowerSha256 -Text $content)
+        }
     }
 }
 

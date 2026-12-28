@@ -15,6 +15,9 @@ function Resolve-BowerTemplatePath {
         [string] $Default
     )
 
+    if ($Path -and ($Path -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $Path))) {
+        throw [System.ArgumentException]::new('Deployment asset path must not contain control characters or unpaired UTF-16 surrogates.')
+    }
     $candidate = if ($Path) { $Path } else { Join-Path $script:BowerRepositoryRoot $Default }
     $resolved = Resolve-Path -LiteralPath $candidate -ErrorAction SilentlyContinue
     if (-not $resolved -or -not (Test-Path -LiteralPath $resolved.ProviderPath)) {
@@ -22,6 +25,67 @@ function Resolve-BowerTemplatePath {
         throw [System.IO.FileNotFoundException]::new("Deployment asset '$candidate' was not found.$hint")
     }
     $resolved.ProviderPath
+}
+
+function Read-BowerBoundedUtf8File {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Path,
+
+        [Parameter(Mandatory)]
+        [int] $MaxBytes,
+
+        [Parameter(Mandatory)]
+        [string] $Label,
+
+        [Parameter(Mandatory)]
+        [string] $LimitDescription
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or $Path -match '[\x00-\x1F\x7F-\x9F]' -or (Test-BowerCliHasUnpairedSurrogate -Value $Path)) {
+        throw [System.ArgumentException]::new("$Label path must not be blank or contain control characters or unpaired UTF-16 surrogates.")
+    }
+
+    $stream = $null
+    $memory = [System.IO.MemoryStream]::new()
+    try {
+        try {
+            $stream = [System.IO.FileStream]::new($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        }
+        catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+            throw [System.IO.FileNotFoundException]::new("$Label was not found.")
+        }
+
+        $maxRead = $MaxBytes + 3
+        $chunk = [byte[]]::new(8192)
+        while ($true) {
+            $remaining = ($maxRead + 1) - [int]$memory.Length
+            $read = $stream.Read($chunk, 0, [Math]::Min($chunk.Length, $remaining))
+            if ($read -le 0) {
+                break
+            }
+            $memory.Write($chunk, 0, $read)
+            if ($memory.Length -gt $maxRead) {
+                throw [System.ArgumentException]::new("$Label exceeds the $LimitDescription limit.")
+            }
+        }
+        $bytes = $memory.ToArray()
+    }
+    finally {
+        if ($null -ne $stream) {
+            $stream.Dispose()
+        }
+        $memory.Dispose()
+    }
+
+    $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+    if (($bytes.Length - $offset) -gt $MaxBytes) {
+        throw [System.ArgumentException]::new("$Label exceeds the $LimitDescription limit.")
+    }
+    $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+    $strictUtf8.GetString($bytes, $offset, $bytes.Length - $offset)
 }
 
 function Get-BowerSha256 {
@@ -36,7 +100,17 @@ function Get-BowerSha256 {
         [string] $Text
     )
 
-    $bytes = if ($Path) { [System.IO.File]::ReadAllBytes($Path) } else { [System.Text.Encoding]::UTF8.GetBytes($Text) }
+    if ($Path) {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            $hash = [System.Security.Cryptography.SHA256]::HashData($stream)
+        }
+        finally {
+            $stream.Dispose()
+        }
+        return [System.Convert]::ToHexString($hash).ToLowerInvariant()
+    }
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
     [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
 }
 
