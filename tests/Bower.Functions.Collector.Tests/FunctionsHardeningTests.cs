@@ -558,6 +558,37 @@ public sealed class FunctionsHardeningTests
         };
         Assert.Throws<InvalidOperationException>(() => settings.Validate());
 
+        // Configured file/directory paths and inline producer scopes reject control characters and unpaired surrogates.
+        FunctionSettings baseSettings = Harness.Settings();
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with
+        {
+            PolicySources = baseSettings.PolicySources with { PolicyDirectory = "policies\nbad" }
+        }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with
+        {
+            PolicySources = baseSettings.PolicySources with { PrivacyProfilePath = $"privacy{highSurrogate}.yaml" }
+        }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with
+        {
+            PolicySources = baseSettings.PolicySources with { PrivacyHmacKeyFile = "key\0.bin" }
+        }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with
+        {
+            ProducerScopesFile = "scopes\r.json",
+            ProducerScopesJson = null
+        }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with
+        {
+            ProducerScopesFile = null,
+            ProducerScopesJson = $"[{{\"producer\":\"p{highSurrogate}\"}}]"
+        }).Validate());
+        Assert.Throws<InvalidOperationException>(() => (baseSettings with
+        {
+            IdentityHashKeyFile = $"idkey{lowSurrogate}.txt"
+        }).Validate());
+        Assert.Throws<InvalidOperationException>(() => FunctionCollectorServices.LoadIdentityHashKey("bad\nkey.txt"));
+        Assert.Throws<InvalidOperationException>(() => FunctionCollectorServices.LoadIdentityHashKey($"bad{highSurrogate}key.txt"));
+
         // BOM-prefixed ingest event within the 1 MiB wire limit succeeds; 1 byte past wire limit returns 413.
         using Harness harness = new(
             durableQueue: new NoOpDurableBroker(),

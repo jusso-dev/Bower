@@ -1,4 +1,5 @@
 using System.Globalization;
+using Bower.Abstractions;
 using Bower.Contracts;
 using Bower.Packs;
 
@@ -233,6 +234,26 @@ public sealed record FunctionSettings
         {
             throw new InvalidOperationException(
                 "Set BOWER_PRODUCER_SCOPES_FILE or BOWER_PRODUCER_SCOPES_JSON, not both.");
+        }
+
+        ValidatePath(PolicySources.PolicyDirectory, "BOWER_POLICY_DIRECTORY", required: true);
+        foreach (string pack in PolicySources.Packs)
+        {
+            ValidatePath(pack, "BOWER_PACKS", required: true);
+        }
+
+        foreach (string keyFile in PolicySources.PackTrustedKeyFiles)
+        {
+            ValidatePath(keyFile, "BOWER_PACK_TRUSTED_KEYS", required: true);
+        }
+
+        ValidatePath(PolicySources.PrivacyProfilePath, "BOWER_PRIVACY_PROFILE");
+        ValidatePath(PolicySources.PrivacyHmacKeyFile, "BOWER_PRIVACY_HMAC_KEY_FILE");
+        ValidatePath(ProducerScopesFile, "BOWER_PRODUCER_SCOPES_FILE");
+        ValidatePath(IdentityHashKeyFile, "BOWER_IDENTITY_HASH_KEY_FILE");
+        if (ProducerScopesJson is not null && HasUnpairedSurrogate(ProducerScopesJson))
+        {
+            throw new InvalidOperationException("BOWER_PRODUCER_SCOPES_JSON must not contain invalid Unicode surrogate characters.");
         }
 
         if (PolicySources.Packs.Count > 0 && PolicySources.PackTrustedKeyFiles.Count == 0)
@@ -490,27 +511,26 @@ public sealed record FunctionSettings
             ? uri
             : throw new InvalidOperationException($"{name} must be an absolute HTTPS URL.");
 
-    internal static bool HasUnpairedSurrogate(string value)
-    {
-        for (int index = 0; index < value.Length; index++)
-        {
-            char current = value[index];
-            if (char.IsHighSurrogate(current))
-            {
-                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
-                {
-                    return true;
-                }
+    internal static bool HasUnpairedSurrogate(string value) =>
+        HttpGuardHelpers.ContainsUnpairedSurrogate(value);
 
-                index++;
-            }
-            else if (char.IsLowSurrogate(current))
+    private static void ValidatePath(string? path, string settingName, bool required = false)
+    {
+        if (path is null)
+        {
+            if (required)
             {
-                return true;
+                throw new InvalidOperationException($"{settingName} must be set.");
             }
+
+            return;
         }
 
-        return false;
+        if (string.IsNullOrWhiteSpace(path) || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(path))
+        {
+            throw new InvalidOperationException(
+                $"{settingName} must not be blank or contain control or invalid Unicode characters.");
+        }
     }
 
     private static int ReadInt(Func<string, string?> read, string name, int fallback)

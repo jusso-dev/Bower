@@ -109,32 +109,48 @@ public static class FunctionCollectorServices
             return null;
         }
 
-        byte[]? bytes;
-        const int maximumRawBytes = MaximumKeyFileBytes + 3;
-        try
-        {
-            using FileStream stream = new(keyFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            bytes = HttpGuardHelpers.ReadBoundedAsync(stream, maximumRawBytes, CancellationToken.None).GetAwaiter().GetResult();
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE does not exist.", exception);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE could not be read.", exception);
-        }
-
-        if (bytes is null)
+        if (HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(keyFilePath))
         {
             throw new InvalidOperationException(
-                $"BOWER_IDENTITY_HASH_KEY_FILE exceeds the {MaximumKeyFileBytes}-byte limit.");
+                "BOWER_IDENTITY_HASH_KEY_FILE path must not contain control or invalid Unicode characters.");
         }
 
+        const int maximumRawBytes = MaximumKeyFileBytes + 3;
+        byte[] buffer = new byte[maximumRawBytes + 1];
+        int totalRead = 0;
         string raw;
         try
         {
-            ReadOnlySpan<byte> span = bytes;
+            try
+            {
+                using FileStream stream = new(keyFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                while (totalRead < buffer.Length)
+                {
+                    int read = stream.Read(buffer, totalRead, buffer.Length - totalRead);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    totalRead += read;
+                }
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE does not exist.", exception);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                throw new InvalidOperationException("BOWER_IDENTITY_HASH_KEY_FILE could not be read.", exception);
+            }
+
+            if (totalRead > maximumRawBytes)
+            {
+                throw new InvalidOperationException(
+                    $"BOWER_IDENTITY_HASH_KEY_FILE exceeds the {MaximumKeyFileBytes}-byte limit.");
+            }
+
+            ReadOnlySpan<byte> span = buffer.AsSpan(0, totalRead);
             if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
             {
                 span = span[3..];
@@ -156,7 +172,7 @@ public static class FunctionCollectorServices
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(bytes);
+            CryptographicOperations.ZeroMemory(buffer);
         }
 
         byte[] decoded;
