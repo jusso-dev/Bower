@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
+using Bower.Abstractions;
 
 namespace Bower.Collector;
 
@@ -106,7 +107,21 @@ public static partial class CollectorSettingsFile
     /// <summary>Null when the file does not exist; otherwise the path-checked, parsed settings.</summary>
     public static Dictionary<string, string>? Load(string path)
     {
-        string full = Path.GetFullPath(path);
+        if (string.IsNullOrWhiteSpace(path) || HttpGuardHelpers.ContainsControlOrUnpairedSurrogate(path))
+        {
+            throw new InvalidOperationException($"{Variable} path must not contain control characters or unpaired surrogates.");
+        }
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new InvalidOperationException($"{Variable} path is invalid.", exception);
+        }
+
         string content;
         try
         {
@@ -178,6 +193,11 @@ public static partial class CollectorSettingsFile
         if (content.Length > 0 && content[0] == '\uFEFF')
         {
             content = content[1..];
+        }
+
+        if (HttpGuardHelpers.ContainsUnpairedSurrogate(content))
+        {
+            throw new InvalidOperationException($"{Variable} must not contain unpaired UTF-16 surrogates.");
         }
 
         Dictionary<string, string> values = new(StringComparer.Ordinal);

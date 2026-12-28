@@ -294,6 +294,7 @@ public sealed partial class RelayListener : IHostedService, IAsyncDisposable
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !context.RequestAborted.IsCancellationRequested)
         {
+            context.RequestAborted.ThrowIfCancellationRequested();
             // Storage errors (for example SQLITE_BUSY): nothing is acknowledged, the
             // downstream keeps the batch and retries.
             LogBatchFailure(logger, exception.GetType().Name);

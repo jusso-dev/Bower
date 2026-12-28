@@ -38,7 +38,7 @@ public sealed class RelayDownstreams
             content = HttpGuardHelpers.ReadBoundedFileBytes(path, (int)MaximumFileBytes + 3)
                 ?? throw new InvalidOperationException(Invalid);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             throw new InvalidOperationException(Invalid);
         }

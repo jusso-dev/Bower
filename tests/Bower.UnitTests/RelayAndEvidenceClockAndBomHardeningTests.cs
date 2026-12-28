@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Core;
+using Bower.Abstractions;
 using Bower.Collector;
 using Bower.Collector.Jobs;
 using Bower.Collector.Relay;
@@ -850,5 +851,53 @@ public sealed class RelayAndEvidenceClockAndBomHardeningTests
             inner.CreateTimer(callback, state, dueTime, period);
 
         public void Advance(TimeSpan duration) => inner.Advance(duration);
+    }
+
+    [Fact]
+    public async Task CollectorSettingsFile_RelayDownstreams_AndQueueDeliveryWorker_ValidatePathsAndPropagateShutdownCancellation()
+    {
+        const string loneHigh = "\uD800";
+
+        // 1. CollectorSettingsFile rejects NUL/surrogate paths and unpaired surrogates in content with InvalidOperationException.
+        Assert.Throws<InvalidOperationException>(() => CollectorSettingsFile.Load("/tmp/settings\0.env"));
+        Assert.Throws<InvalidOperationException>(() => CollectorSettingsFile.Load($"/tmp/settings-{loneHigh}.env"));
+        Assert.Throws<InvalidOperationException>(() => CollectorSettingsFile.Parse($"BOWER_COLLECTOR_ID=edge-{loneHigh}\n"));
+
+        // 2. RelayDownstreams.Load fails closed with InvalidOperationException on control/surrogate paths.
+        Assert.Throws<InvalidOperationException>(() => RelayDownstreams.Load("/tmp/downstreams\0.json"));
+        Assert.Throws<InvalidOperationException>(() => RelayDownstreams.Load($"/tmp/downstreams-{loneHigh}.json"));
+
+        // 3. QueueDeliveryWorker.DeliverOnceAsync propagates caller cancellation on non-OCE transport error without recording a retry failure.
+        using TemporaryDirectory directory = new();
+        FakeClock clock = new(TestEvents.Now);
+        SqliteEventStore store = await QueueArchiveTests.CreateStoreAsync(directory, clock, Cancellation);
+        await store.EnqueueAsync(
+            new QueuedEvent("evt-qdw-cancel", "fp-qdw-cancel", """{"eventId":"evt-qdw-cancel"}""", TestEvents.Now),
+            Cancellation);
+
+        using CancellationTokenSource cts = new();
+        using QueueDeliveryWorker worker = new(
+            store,
+            new CancelThenThrowOutputAdapter(cts),
+            clock,
+            new QueueDeliveryOptions(),
+            NullLogger<QueueDeliveryWorker>.Instance);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.DeliverOnceAsync(cts.Token));
+        QueueSnapshot snapshot = await store.GetSnapshotAsync(Cancellation);
+        Assert.Equal(0, snapshot.DeadLettered);
+        Assert.Equal(0, snapshot.Retrying);
+        Assert.Equal(1, snapshot.Uploading);
+    }
+
+    private sealed class CancelThenThrowOutputAdapter(CancellationTokenSource cts) : IOutputAdapter
+    {
+        public string Id => "cancel-output";
+
+        public Task<DeliveryResult> DeliverAsync(IReadOnlyList<QueuedEvent> events, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new HttpRequestException("Simulated transport abort during shutdown.");
+        }
     }
 }

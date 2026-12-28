@@ -171,6 +171,11 @@ public sealed partial class QueueDeliveryWorker(
             }
             catch (Exception exception) when (QueueStorageErrors.IsBusy(exception))
             {
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 // Busy is contention, not a failure: nothing was written, leased events stay
                 // leased, and the next attempt follows a short back-off. Logged at most once
                 // per LoopFailureLogInterval busy attempts.
@@ -197,6 +202,11 @@ public sealed partial class QueueDeliveryWorker(
             }
             catch (Exception exception)
             {
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 // Storage errors (for example SQLITE_BUSY or a full volume) must not stop
                 // collection. Leased events stay leased and are reclaimed when the lease
                 // expires. Bounded logging: a full disk must not also fill the journal.
@@ -269,6 +279,7 @@ public sealed partial class QueueDeliveryWorker(
         catch (Exception exception) when (
             exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             LogOutputFailure(logger, output.Id, exception.GetType().Name);
             result = new DeliveryResult(
                 [],

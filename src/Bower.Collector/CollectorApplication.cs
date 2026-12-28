@@ -824,6 +824,7 @@ public static partial class CollectorApplication
                 }
                 catch (Exception exception) when (exception is Microsoft.Data.Sqlite.SqliteException or IOException)
                 {
+                    token.ThrowIfCancellationRequested();
                     ready = false;
                 }
             }
@@ -844,6 +845,7 @@ public static partial class CollectorApplication
                 }
                 catch (Exception exception) when (exception is Microsoft.Data.Sqlite.SqliteException or IOException)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     return Results.Json(
                         new HealthResponse("degraded"),
                         CollectorJsonContext.Default.HealthResponse,
