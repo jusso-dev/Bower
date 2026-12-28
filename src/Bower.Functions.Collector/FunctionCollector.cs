@@ -92,6 +92,7 @@ public sealed partial class FunctionCollector(
             }
             catch (Exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 LogQueueOperationFailed(logger, "queue-metrics-unavailable");
             }
         }
@@ -164,6 +165,7 @@ public sealed partial class FunctionCollector(
         }
         catch (Exception)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             LogQueueOperationFailed(logger, "dlq-peek-failed");
             return Retry(503, DefaultRetryAfter, "Dead-letter queue is temporarily unavailable; retry later.");
         }
@@ -298,6 +300,7 @@ public sealed partial class FunctionCollector(
         }
         catch (Exception)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             LogQueueOperationFailed(logger, "dlq-replay-failed");
             return Retry(503, DefaultRetryAfter, "Dead-letter replay failed; retry later.");
         }
@@ -516,6 +519,7 @@ public sealed partial class FunctionCollector(
                 }
                 catch (Exception)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     LogEnqueueFailed(logger, "identity-store-unavailable", events.Count);
                     return (Retry(503, DefaultRetryAfter, "Identity conflict check is temporarily unavailable; retry later."), false);
                 }
@@ -586,6 +590,7 @@ public sealed partial class FunctionCollector(
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 LogEnqueueFailed(logger, "servicebus-enqueue-exception", toEnqueue.Count);
                 return (Retry(503, DefaultRetryAfter, "Durable queue is unavailable; retry later."), false);
             }
@@ -640,6 +645,7 @@ public sealed partial class FunctionCollector(
                 }
                 catch (Exception)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (attempt == 0)
                     {
                         await Task.Delay(TimeSpan.FromMilliseconds(100), clock, cancellationToken);
@@ -749,6 +755,8 @@ public sealed partial class FunctionCollector(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             // Never log exception text: credential and transport errors can carry secrets.
             LogDeliveryFailed(logger, "destination-exception", events.Count);
             return Retry(503, DefaultRetryAfter, "Destination is unavailable; retry later.");

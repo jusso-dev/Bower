@@ -1161,4 +1161,125 @@ public sealed class FunctionsHardeningTests
             return read;
         }
     }
+
+    [Fact]
+    public async Task FunctionCollector_And_EventIdentityStore_PropagateCallerCancellationOnTransportErrors()
+    {
+        // 1. TableEventIdentityStore propagates caller cancellation on transport errors during insert and merge.
+        using (CancellationTokenSource cts = new())
+        {
+            using HttpClient cancellingClient = new(new CancelThenThrowHttpHandler(cts));
+            using TableEventIdentityStore store = new(
+                new Uri("https://example.table.core.windows.net/"),
+                "BowerEventIdentities",
+                new StaticCredential(),
+                cancellingClient);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                store.CheckAndRecordAsync("evt-c1", "fp-c1", "sha256:abc", DateTimeOffset.UtcNow, cts.Token));
+        }
+
+        using (CancellationTokenSource cts = new())
+        {
+            using HttpClient cancellingClient = new(new CancelThenThrowHttpHandler(cts));
+            using TableEventIdentityStore store = new(
+                new Uri("https://example.table.core.windows.net/"),
+                "BowerEventIdentities",
+                new StaticCredential(),
+                cancellingClient);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                store.MarkEnqueuedAsync("evt-c2", DateTimeOffset.UtcNow, cts.Token));
+        }
+
+        // 2. FunctionCollector propagates caller cancellation on non-OCE errors from durable queue metrics, DLQ peek, DLQ replay, and enqueue.
+        using (CancellationTokenSource cts = new())
+        {
+            using Harness harness = new(
+                durableQueue: new CancelThenThrowBroker(cts),
+                operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                harness.Collector.StatusAsync($"Bearer {harness.Entra.Token()}", cts.Token));
+        }
+
+        using (CancellationTokenSource cts = new())
+        {
+            using Harness harness = new(
+                durableQueue: new CancelThenThrowBroker(cts),
+                operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                harness.Collector.ListDeadLettersAsync(null, 10, cts.Token));
+        }
+
+        using (CancellationTokenSource cts = new())
+        {
+            using Harness harness = new(
+                durableQueue: new CancelThenThrowBroker(cts),
+                operatorAuthenticator: new DevelopmentOperatorAuthenticator());
+            using MemoryStream body = new("{}"u8.ToArray());
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                harness.Collector.ReplayDeadLettersAsync(new IngestRequest(null, "application/json", body.Length, body), cts.Token));
+        }
+
+        using (CancellationTokenSource cts = new())
+        {
+            using Harness harness = new(durableQueue: new CancelThenThrowBroker(cts));
+            byte[] payload = Encoding.UTF8.GetBytes(Harness.Event());
+            using MemoryStream body = new(payload);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                harness.Collector.IngestAsync(new IngestRequest($"Bearer {harness.Entra.Token()}", "application/json", body.Length, body), cts.Token));
+        }
+    }
+
+    private sealed class CancelThenThrowHttpHandler(CancellationTokenSource cts) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new HttpRequestException("Simulated transport failure on shutdown.");
+        }
+    }
+
+    private sealed class CancelThenThrowBroker(CancellationTokenSource cts) : IDurableIngestBroker
+    {
+        public string QueueName => "bower-events";
+
+        public int MaximumMessageBytes => 240 * 1024;
+
+        public Task<DurableEnqueueResult> EnqueueAsync(IReadOnlyList<Bower.Abstractions.QueuedEvent> events, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new IOException("Simulated broker failure on shutdown.");
+        }
+
+        public Task ScheduleRetryAsync(
+            Bower.Abstractions.QueuedEvent item,
+            string sourceMessageId,
+            DateTimeOffset scheduledEnqueueTimeUtc,
+            int deferredRetryAttempt,
+            CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new IOException("Simulated broker failure on shutdown.");
+        }
+
+        public Task<DurableQueueMetrics?> GetMetricsAsync(CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new IOException("Simulated broker failure on shutdown.");
+        }
+
+        public Task<DurableDeadLetterSnapshot> PeekDeadLettersAsync(int maxCount, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new IOException("Simulated broker failure on shutdown.");
+        }
+
+        public Task<DurableDeadLetterReplayResult> ReplayDeadLettersAsync(
+            DurableDeadLetterReplayRequest request,
+            string operatorSubjectId,
+            CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new IOException("Simulated broker failure on shutdown.");
+        }
+    }
 }

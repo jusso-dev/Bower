@@ -472,6 +472,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         }
         catch (Exception)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return DurableEnqueueResult.Fail(
                 EnqueueFailureKind.Transient, "servicebus-unavailable", TimeSpan.FromSeconds(10),
                 confirmedEventIds: confirmedEventIds);
@@ -533,6 +534,7 @@ public sealed class AzureServiceBusIngestBroker : IDurableIngestBroker, IAsyncDi
         }
         catch (Exception)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
     }

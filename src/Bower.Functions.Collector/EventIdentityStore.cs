@@ -533,6 +533,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             throw new EventIdentityStoreUnavailableException("Identity table insert failed or timed out.");
         }
     }
@@ -557,6 +558,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             throw new EventIdentityStoreUnavailableException("Identity table lookup failed or timed out.");
         }
 
@@ -590,6 +592,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
             }
             catch (Exception)
             {
+                callerToken.ThrowIfCancellationRequested();
                 throw new EventIdentityStoreUnavailableException("Identity table response read failed or timed out.");
             }
 
@@ -672,6 +675,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             throw new EventIdentityStoreUnavailableException("Identity table enqueue confirmation timed out.");
         }
     }
@@ -697,6 +701,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             // Best-effort cleanup of an uncommitted fingerprint row after an eventId conflict.
         }
     }
@@ -725,6 +730,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             throw new EventIdentityStoreUnavailableException("Identity table token acquisition failed.");
         }
     }
@@ -741,6 +747,7 @@ public sealed class TableEventIdentityStore : IEventIdentityStore, IDisposable
         }
         catch (Exception)
         {
+            callerToken.ThrowIfCancellationRequested();
             // Best-effort drain for keep-alive reuse; never mask the status code.
         }
     }
