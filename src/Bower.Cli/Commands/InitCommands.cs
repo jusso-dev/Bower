@@ -240,10 +240,11 @@ internal static partial class InitCommands
             || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
             || string.IsNullOrWhiteSpace(uri.Host)
             || !string.IsNullOrEmpty(uri.UserInfo)
+            || uri.AbsolutePath is not ("/" or "")
             || !string.IsNullOrEmpty(uri.Query)
             || !string.IsNullOrEmpty(uri.Fragment))
         {
-            throw new ArgumentException("--dce-endpoint must be an HTTPS URL (for example https://<name>.australiaeast-1.ingest.monitor.azure.com).");
+            throw new ArgumentException("--dce-endpoint must be an HTTPS origin URL without a path, query or fragment (for example https://<name>.australiaeast-1.ingest.monitor.azure.com).");
         }
 
         return uri.GetLeftPart(UriPartial.Authority);
@@ -317,11 +318,22 @@ internal static partial class InitCommands
         return entries;
     }
 
+    internal static bool ContainsDotNetProject(string root) =>
+        Directory.EnumerateFiles(
+            root,
+            "*.csproj",
+            new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            }).Any();
+
     private static void ValidateSenderCidr(string entry)
     {
         int slash = entry.IndexOf('/', StringComparison.Ordinal);
         string ipText = slash < 0 ? entry : entry[..slash];
-        if (!IPAddress.TryParse(ipText, out IPAddress? ip) || ipText.Contains('%', StringComparison.Ordinal))
+        if (!TryParseCanonicalAddress(ipText, out IPAddress? ip))
         {
             throw new ArgumentException($"Invalid IP or CIDR in --allowed-senders: '{entry}'.");
         }
@@ -330,12 +342,59 @@ internal static partial class InitCommands
         {
             string prefixText = entry[(slash + 1)..];
             int max = ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 32 : 128;
-            if (!int.TryParse(prefixText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int prefix)
-                || prefix > max)
+            if (prefixText.Length is < 1 or > 3
+                || !prefixText.All(char.IsAsciiDigit)
+                || (prefixText.Length > 1 && prefixText[0] == '0'))
             {
                 throw new ArgumentException($"Invalid CIDR prefix in --allowed-senders: '{entry}'.");
             }
+
+            int prefix = int.Parse(prefixText, System.Globalization.CultureInfo.InvariantCulture);
+            if (prefix > max)
+            {
+                throw new ArgumentException($"Invalid CIDR prefix in --allowed-senders: '{entry}'.");
+            }
+
+            byte[] bytes = ip.GetAddressBytes();
+            for (int bit = prefix; bit < max; bit++)
+            {
+                if ((bytes[bit / 8] & (0x80 >> (bit % 8))) != 0)
+                {
+                    throw new ArgumentException($"CIDR in --allowed-senders must have zero host bits: '{entry}'.");
+                }
+            }
         }
+    }
+
+    /// <summary>Matches SyslogSourceConfigurationLoader.TryParseAddress: canonical IP text only.</summary>
+    private static bool TryParseCanonicalAddress(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? address)
+    {
+        address = null;
+        if (string.IsNullOrEmpty(text)
+            || !text.All(character => char.IsAsciiHexDigit(character) || character is ':' or '.')
+            || !IPAddress.TryParse(text, out IPAddress? parsed))
+        {
+            return false;
+        }
+
+        if (parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            if (text != parsed.ToString())
+            {
+                return false;
+            }
+        }
+        else if (text.Contains('.', StringComparison.Ordinal))
+        {
+            string embedded = text[(text.LastIndexOf(':') + 1)..];
+            if (!IPAddress.TryParse(embedded, out IPAddress? ipv4) || embedded != ipv4.ToString())
+            {
+                return false;
+            }
+        }
+
+        address = parsed;
+        return true;
     }
 
     private static string BuildSyslogConfigJson(string mode, string[] allowedSenders, string packId)

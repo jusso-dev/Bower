@@ -165,6 +165,8 @@ public sealed class S3Output : IOutputAdapter, IDisposable
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             // Transport and credential exceptions may contain secrets: never keep their text.
             return IsCredentialFailure(exception) ? CredentialFailedCode : UnavailableCode;
         }

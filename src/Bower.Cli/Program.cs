@@ -136,7 +136,7 @@ static int DeveloperInit(string[] args)
         return Fail($"Target directory does not exist: {root}");
     }
 
-    bool isDotNet = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories).Any();
+    bool isDotNet = InitCommands.ContainsDotNetProject(root);
     if (!isDotNet)
     {
         return Fail("No .NET project detected. This release supports .NET developer init.");

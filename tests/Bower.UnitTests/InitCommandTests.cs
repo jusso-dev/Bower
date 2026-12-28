@@ -190,4 +190,51 @@ public sealed class InitCommandTests
         Assert.Throws<ArgumentException>(() => InitCommands.LinuxSyslog(["--out-dir", Path.Combine(directory.Path, "d"), "--pack-source", PackSource, "--azure-client-id", "not-a-guid"]));
         Assert.Throws<InvalidOperationException>(() => InitCommands.LinuxSyslog(["--out-dir", outDir, "--pack-source", PackSource, "--mode", "local-msi"]));
     }
+
+    [Theory]
+    [InlineData("10.1")]
+    [InlineData("10.20.0.0/024")]
+    [InlineData("10.20.0.5/24")]
+    [InlineData("2001:db8::1/64")]
+    [InlineData("[::1]")]
+    [InlineData("10.20.0.0/24/8")]
+    public void LinuxSyslog_RejectsNonCanonicalSenderCidrsAndNonZeroHostBits(string sender)
+    {
+        using TemporaryDirectory directory = new();
+        Assert.Throws<ArgumentException>(() => InitCommands.LinuxSyslog(
+        [
+            "--out-dir", Path.Combine(directory.Path, "bad-sender"),
+            "--pack-source", PackSource,
+            "--mode", "gateway-relp",
+            "--allowed-senders", sender
+        ]));
+    }
+
+    [Fact]
+    public void LinuxSyslog_RejectsDceEndpointWithNonEmptyPath()
+    {
+        using TemporaryDirectory directory = new();
+        Assert.Throws<ArgumentException>(() => InitCommands.LinuxSyslog(
+        [
+            "--out-dir", Path.Combine(directory.Path, "bad-dce"),
+            "--pack-source", PackSource,
+            "--dce-endpoint", "https://dce.australiaeast-1.ingest.monitor.azure.com/extra/path"
+        ]));
+    }
+
+    [Fact]
+    public void ContainsDotNetProject_SkipsSymlinkLoopsAndFindsRealProject()
+    {
+        using TemporaryDirectory directory = new();
+        string nested = Path.Combine(directory.Path, "src", "App");
+        Directory.CreateDirectory(nested);
+        File.WriteAllText(Path.Combine(nested, "App.csproj"), "<Project />");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(Path.Combine(directory.Path, "loop"), directory.Path);
+        }
+
+        Assert.True(InitCommands.ContainsDotNetProject(directory.Path));
+    }
 }

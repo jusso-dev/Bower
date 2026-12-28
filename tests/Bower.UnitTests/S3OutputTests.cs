@@ -350,6 +350,30 @@ public sealed class S3OutputTests
     }
 
     [Fact]
+    public async Task Deliver_TransportExceptionAfterCallerCancellationReportsCancelledCode()
+    {
+        using CancellationTokenSource cancellation = new();
+        FakeS3 s3 = new();
+        s3.Respond = index =>
+        {
+            if (index == 1)
+            {
+                cancellation.Cancel();
+                throw new HttpRequestException("aborted on cancellation");
+            }
+
+            return Ok();
+        };
+        using S3Output output = Create(s3, Options() with { MaximumObjectEvents = 1 });
+
+        DeliveryResult result = await output.DeliverAsync(Events(3), cancellation.Token);
+
+        Assert.Equal(["s3-0"], result.AcknowledgedEventIds);
+        Assert.Equal(["s3-1", "s3-2"], result.Failures.Select(failure => failure.EventId));
+        Assert.All(result.Failures, failure => Assert.Equal(S3Output.CancelledCode, failure.Code));
+    }
+
+    [Fact]
     public async Task Deliver_RejectsPoisonAlone_AndDeliversTheRest()
     {
         FakeS3 s3 = new();
