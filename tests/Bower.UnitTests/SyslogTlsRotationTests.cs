@@ -295,6 +295,8 @@ public sealed class SyslogTlsRotationTests
     [InlineData("not-yet-valid")]
     [InlineData("server-purpose-only")]
     [InlineData("expired-authority")]
+    [InlineData("ca-certificate")]
+    [InlineData("missing-digital-signature")]
     public async Task ClientCertificates_OutsideTheirValidityOrPurposeAreRefused(string kind)
     {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
@@ -308,6 +310,8 @@ public sealed class SyslogTlsRotationTests
             "expired" => Pki.Issue(ca, "firewall-01", client: true, notBefore: Now.AddDays(-10), notAfter: Now.AddDays(-1)),
             "not-yet-valid" => Pki.Issue(ca, "firewall-01", client: true, notBefore: Now.AddDays(1), notAfter: Now.AddDays(10)),
             "server-purpose-only" => Pki.Issue(ca, "firewall-01", client: false),
+            "ca-certificate" => Pki.Issue(ca, "intermediate-ca", client: true, isCa: true, keyUsage: X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyCertSign),
+            "missing-digital-signature" => Pki.Issue(ca, "encipher-only", client: true, keyUsage: X509KeyUsageFlags.KeyEncipherment),
             _ => Pki.Issue(expiredCa, "firewall-01", client: true, notBefore: Now.AddDays(-20), notAfter: Now.AddDays(-2))
         };
         pki.WriteServer(server);
@@ -318,6 +322,66 @@ public sealed class SyslogTlsRotationTests
         Assert.False(await Connection.TryDeliverAsync(source, sender, "refused", cancellation));
         await WaitFor(source, value => value.TlsHandshakeFailures == 1, cancellation);
         Assert.Empty(sink.Records);
+    }
+
+    [Fact]
+    public void StillTrusted_HonoursSuppliedVerificationTimeAndRejectsExpiredOrNonEndEntityLeaf()
+    {
+        using TemporaryDirectory directory = new();
+        Pki pki = new(directory.Path);
+        using X509Certificate2 ca = Pki.Authority("syslog-ca", notBefore: Now.AddDays(-30), notAfter: Now.AddDays(60));
+        using X509Certificate2 server = Pki.Issue(ca, "localhost", client: false, notBefore: Now.AddDays(-1), notAfter: Now.AddDays(30));
+        using X509Certificate2 sender = Pki.Issue(ca, "firewall-01", client: true, notBefore: Now.AddDays(-1), notAfter: Now.AddDays(5));
+        pki.WriteServer(server);
+        pki.WriteAuthorities(ca);
+
+        SyslogSourceConfiguration configuration = SyslogSourceConfigurationLoader.Parse(
+            SyslogSourceTests.Config(Listener(pki, mutual: true, revocationList: false)));
+        SyslogListenerOptions listener = Assert.Single(configuration.Listeners);
+        SyslogTlsFiles files = SyslogTlsMaterial.ReadFiles(listener);
+        SyslogTlsMaterial material = SyslogTlsMaterial.Load(listener, files, 1, null);
+        try
+        {
+            using SyslogTlsSession session = new();
+            using (X509Chain chain = new())
+            {
+                chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+                chain.ChainPolicy.CustomTrustStore.Add(ca);
+                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+                chain.ChainPolicy.VerificationTime = Now.UtcDateTime;
+                Assert.True(chain.Build(sender));
+                session.Accept(material, sender, chain);
+            }
+
+            Assert.True(material.StillTrusted(session, Now));
+            Assert.False(material.StillTrusted(session, Now.AddDays(6)));
+            Assert.False(material.StillTrusted(session, Now.AddDays(-2)));
+        }
+        finally
+        {
+            files.ClearSensitive();
+            material.Release();
+        }
+    }
+
+    [Fact]
+    public void RevocationList_RejectsNextUpdateBeforeThisUpdateAndIssuerWithoutCrlSign()
+    {
+        using X509Certificate2 ca = Pki.Authority("syslog-ca");
+        using X509Certificate2 noCrlSignCa = Pki.Authority("no-crl-sign-ca", keyUsage: X509KeyUsageFlags.KeyCertSign);
+        using X509Certificate2 nonCaIssuer = Pki.Issue(ca, "not-a-ca", client: false, keyUsage: X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.CrlSign);
+
+        byte[] inverted = Pki.HandBuiltList(ca, criticalExtension: false, nextUpdate: true,
+            thisUpdateAt: Now.AddDays(2), nextUpdateAt: Now.AddDays(1));
+        Assert.ThrowsAny<CryptographicException>(() => CertificateRevocationList.Load(inverted));
+
+        byte[] signedByNoCrlSign = Pki.HandBuiltList(noCrlSignCa, criticalExtension: false, nextUpdate: true);
+        CertificateRevocationList parsedNoCrlSign = Assert.Single(CertificateRevocationList.Load(signedByNoCrlSign));
+        Assert.False(parsedNoCrlSign.IsSignedBy(noCrlSignCa));
+
+        byte[] signedByNonCa = Pki.HandBuiltList(nonCaIssuer, criticalExtension: false, nextUpdate: true);
+        CertificateRevocationList parsedNonCa = Assert.Single(CertificateRevocationList.Load(signedByNonCa));
+        Assert.False(parsedNonCa.IsSignedBy(nonCaIssuer));
     }
 
     [Fact]
@@ -787,12 +851,13 @@ public sealed class SyslogTlsRotationTests
             File.Move(staging, path, overwrite: true);
         }
 
-        public static X509Certificate2 Authority(string name, DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null)
+        public static X509Certificate2 Authority(string name, DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null,
+            X509KeyUsageFlags keyUsage = X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign)
         {
             using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             CertificateRequest request = new($"CN={name}", key, HashAlgorithmName.SHA256);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(keyUsage, true));
             request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
             return request.CreateSelfSigned(notBefore ?? Now.AddDays(-30), notAfter ?? Now.AddDays(30));
         }
@@ -808,12 +873,13 @@ public sealed class SyslogTlsRotationTests
         }
 
         public static X509Certificate2 Issue(X509Certificate2 authority, string name, bool client,
-            DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, string? distributionPoint = null)
+            DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, string? distributionPoint = null,
+            bool isCa = false, X509KeyUsageFlags keyUsage = X509KeyUsageFlags.DigitalSignature)
         {
             using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             CertificateRequest request = new($"CN={name}", key, HashAlgorithmName.SHA256);
-            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(isCa, false, 0, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(keyUsage, true));
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
                 [new Oid(client ? "1.3.6.1.5.5.7.3.2" : "1.3.6.1.5.5.7.3.1")], false));
             request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(authority, true, false));
@@ -939,7 +1005,8 @@ public sealed class SyslogTlsRotationTests
         }
 
         /// <summary>A minimal ECDSA list built by hand, to cover encodings the builder never writes.</summary>
-        public static byte[] HandBuiltList(X509Certificate2 authority, bool criticalExtension, bool nextUpdate)
+        public static byte[] HandBuiltList(X509Certificate2 authority, bool criticalExtension, bool nextUpdate,
+            DateTimeOffset? thisUpdateAt = null, DateTimeOffset? nextUpdateAt = null)
         {
             AsnWriter tbs = new(AsnEncodingRules.DER);
             using (tbs.PushSequence())
@@ -947,10 +1014,10 @@ public sealed class SyslogTlsRotationTests
                 tbs.WriteInteger(1);
                 WriteAlgorithm(tbs);
                 tbs.WriteEncodedValue(authority.SubjectName.RawData);
-                tbs.WriteUtcTime(Now.AddMinutes(-5));
+                tbs.WriteUtcTime(thisUpdateAt ?? Now.AddMinutes(-5));
                 if (nextUpdate)
                 {
-                    tbs.WriteUtcTime(Now.AddDays(1));
+                    tbs.WriteUtcTime(nextUpdateAt ?? Now.AddDays(1));
                 }
 
                 if (criticalExtension)

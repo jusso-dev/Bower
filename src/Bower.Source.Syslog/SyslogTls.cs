@@ -420,22 +420,37 @@ internal sealed class SyslogTlsMaterial
     }
 
     /// <summary>Handshake options for one connection; its accepted client chain is kept in <paramref name="session"/>.</summary>
-    public SslServerAuthenticationOptions CreateOptions(SyslogTlsSession session, TimeProvider clock) => new()
+    public SslServerAuthenticationOptions CreateOptions(SyslogTlsSession session, TimeProvider clock)
     {
-        ServerCertificateContext = serverContext,
-        // Protocol floor: TLS 1.2 and 1.3.
-        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-        ClientCertificateRequired = clientPolicy is not null,
-        CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-        CertificateChainPolicy = clientPolicy?.Clone(),
-        RemoteCertificateValidationCallback = clientPolicy is null
-            ? null
-            : (_, certificate, chain, errors) => Accept(certificate, chain, errors, clock.GetUtcNow(), session)
-    };
+        DateTimeOffset now = clock.GetUtcNow();
+        X509ChainPolicy? policy = clientPolicy?.Clone();
+        if (policy is not null)
+        {
+            policy.VerificationTime = now.UtcDateTime;
+            policy.VerificationFlags = X509VerificationFlags.NoFlag;
+        }
+
+        return new SslServerAuthenticationOptions
+        {
+            ServerCertificateContext = serverContext,
+            // Protocol floor: TLS 1.2 and 1.3.
+            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            ClientCertificateRequired = policy is not null,
+            CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+            CertificateChainPolicy = policy,
+            RemoteCertificateValidationCallback = policy is null
+                ? null
+                : (_, certificate, chain, errors) => Accept(certificate, chain, errors, clock.GetUtcNow(), session)
+        };
+    }
 
     private bool Accept(X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors, DateTimeOffset now, SyslogTlsSession session)
     {
-        if (certificate is not X509Certificate2 leaf || chain is null || errors != SslPolicyErrors.None)
+        if (certificate is not X509Certificate2 leaf
+            || chain is null
+            || errors != SslPolicyErrors.None
+            || chain.ChainStatus.Length != 0
+            || !IsEndEntityClientCertificate(leaf))
         {
             return false;
         }
@@ -462,16 +477,18 @@ internal sealed class SyslogTlsMaterial
             return true;
         }
 
-        if (session.Leaf is null)
+        if (session.Leaf is null || !IsEndEntityClientCertificate(session.Leaf))
         {
             return false;
         }
 
         using X509Chain chain = new() { ChainPolicy = clientPolicy.Clone() };
+        chain.ChainPolicy.VerificationTime = now.UtcDateTime;
+        chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
         chain.ChainPolicy.ExtraStore.AddRange(session.Intermediates);
         try
         {
-            if (!chain.Build(session.Leaf))
+            if (!chain.Build(session.Leaf) || chain.ChainStatus.Length != 0)
             {
                 return false;
             }
@@ -495,6 +512,27 @@ internal sealed class SyslogTlsMaterial
                 }
             }
         }
+    }
+
+    private static bool IsEndEntityClientCertificate(X509Certificate2 certificate)
+    {
+        foreach (X509BasicConstraintsExtension constraints in certificate.Extensions.OfType<X509BasicConstraintsExtension>())
+        {
+            if (constraints.CertificateAuthority)
+            {
+                return false;
+            }
+        }
+
+        foreach (X509KeyUsageExtension keyUsage in certificate.Extensions.OfType<X509KeyUsageExtension>())
+        {
+            if (!keyUsage.KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -736,10 +774,20 @@ internal sealed class CertificateRevocationList
     public bool IsSignedBy(X509Certificate2 issuer) =>
         verified.GetOrAdd(issuer.GetCertHashString(HashAlgorithmName.SHA256), _ =>
         {
-            if (issuer.Extensions.OfType<X509KeyUsageExtension>().FirstOrDefault() is { } usage
-                && !usage.KeyUsages.HasFlag(X509KeyUsageFlags.CrlSign))
+            foreach (X509BasicConstraintsExtension constraints in issuer.Extensions.OfType<X509BasicConstraintsExtension>())
             {
-                return false;
+                if (!constraints.CertificateAuthority)
+                {
+                    return false;
+                }
+            }
+
+            foreach (X509KeyUsageExtension usage in issuer.Extensions.OfType<X509KeyUsageExtension>())
+            {
+                if (!usage.KeyUsages.HasFlag(X509KeyUsageFlags.CrlSign))
+                {
+                    return false;
+                }
             }
 
             try
@@ -800,11 +848,15 @@ internal sealed class CertificateRevocationList
         }
 
         byte[] issuer = tbs.ReadEncodedValue().ToArray();
-        _ = ReadTime(tbs);
-        // RFC 5280 requires nextUpdate.
+        DateTimeOffset thisUpdate = ReadTime(tbs);
+        // RFC 5280 requires nextUpdate, and it cannot precede thisUpdate.
         DateTimeOffset nextUpdate = tbs.HasData && IsTime(tbs.PeekTag())
             ? ReadTime(tbs)
             : throw new CryptographicException("Revocation list has no nextUpdate.");
+        if (nextUpdate < thisUpdate)
+        {
+            throw new CryptographicException("Revocation list nextUpdate precedes thisUpdate.");
+        }
         HashSet<string> revoked = new(StringComparer.Ordinal);
         if (tbs.HasData && tbs.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence))
         {
