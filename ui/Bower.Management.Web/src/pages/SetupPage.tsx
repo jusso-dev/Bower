@@ -320,9 +320,9 @@ function useAction(onChanged: () => Promise<unknown>) {
     };
   }, []);
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(action: () => Promise<unknown>): Promise<boolean> {
     if (inFlight.current) {
-      return;
+      return false;
     }
     inFlight.current = true;
     setBusy(true);
@@ -330,10 +330,12 @@ function useAction(onChanged: () => Promise<unknown>) {
     try {
       await action();
       await onChanged();
+      return true;
     } catch (actionError) {
       if (mounted.current) {
         setError(actionError instanceof Error ? actionError.message : "The request failed.");
       }
+      return false;
     } finally {
       inFlight.current = false;
       if (mounted.current) {
@@ -370,6 +372,15 @@ function DestinationBody({
   const [checkError, setCheckError] = useState<string | null>(null);
   const [result, setResult] = useState<SetupCheckResult | null>(null);
   const destination = status.destination;
+  const serverWorkspaceId = destination?.workspaceId ?? "";
+  const serverWorkspaceResourceId = destination?.workspaceResourceId ?? "";
+  const serverDcrResourceId = destination?.dcrResourceId ?? "";
+  const serverTable = destination?.table ?? "BowerSecurity_CL";
+  const [workspaceId, setWorkspaceId] = useState(serverWorkspaceId);
+  const [workspaceResourceId, setWorkspaceResourceId] = useState(serverWorkspaceResourceId);
+  const [dcrResourceId, setDcrResourceId] = useState(serverDcrResourceId);
+  const [table, setTable] = useState(serverTable);
+  const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -378,28 +389,39 @@ function DestinationBody({
     };
   }, []);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (!dirty) {
+      setWorkspaceId(serverWorkspaceId);
+      setWorkspaceResourceId(serverWorkspaceResourceId);
+      setDcrResourceId(serverDcrResourceId);
+      setTable(serverTable);
+    }
+  }, [dirty, serverWorkspaceId, serverWorkspaceResourceId, serverDcrResourceId, serverTable]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const workspaceId = String(form.get("workspaceId") ?? "").trim();
-    const workspaceResourceId = String(form.get("workspaceResourceId") ?? "").trim();
-    const dcrResourceId = String(form.get("dcrResourceId") ?? "").trim();
-    const table = String(form.get("table") ?? "").trim();
-    if (!workspaceId) {
+    const trimmedWorkspaceId = workspaceId.trim();
+    const trimmedWorkspaceResourceId = workspaceResourceId.trim();
+    const trimmedDcrResourceId = dcrResourceId.trim();
+    const trimmedTable = table.trim();
+    if (!trimmedWorkspaceId) {
       save.setError("Enter a workspace ID before saving.");
       return;
     }
-    void save.run(() =>
+    const saved = await save.run(() =>
       api("/api/setup/destination", {
         method: "POST",
         body: JSON.stringify({
-          workspaceId,
-          workspaceResourceId,
-          dcrResourceId,
-          table
+          workspaceId: trimmedWorkspaceId,
+          workspaceResourceId: trimmedWorkspaceResourceId,
+          dcrResourceId: trimmedDcrResourceId,
+          table: trimmedTable
         })
       })
     );
+    if (saved && mounted.current) {
+      setDirty(false);
+    }
   }
 
   async function check() {
@@ -458,12 +480,7 @@ function DestinationBody({
       {status.canChange ? (
         <form
           className="parser-form setup-form"
-          onSubmit={submit}
-          onChange={() => {
-            if (save.error) {
-              save.setError(null);
-            }
-          }}
+          onSubmit={(event) => void submit(event)}
         >
           <ActionError id="setup-destination-error" error={save.error} />
           <label htmlFor="setup-workspace-id">Workspace ID</label>
@@ -475,7 +492,14 @@ function DestinationBody({
             disabled={save.busy}
             autoComplete="off"
             spellCheck={false}
-            defaultValue={destination?.workspaceId ?? ""}
+            value={workspaceId}
+            onChange={(event) => {
+              setWorkspaceId(event.target.value);
+              setDirty(true);
+              if (save.error) {
+                save.setError(null);
+              }
+            }}
             aria-invalid={save.error ? true : undefined}
             aria-describedby={
               save.error ? "setup-workspace-id-help setup-destination-error" : "setup-workspace-id-help"
@@ -492,7 +516,14 @@ function DestinationBody({
             disabled={save.busy}
             autoComplete="off"
             spellCheck={false}
-            defaultValue={destination?.workspaceResourceId ?? ""}
+            value={workspaceResourceId}
+            onChange={(event) => {
+              setWorkspaceResourceId(event.target.value);
+              setDirty(true);
+              if (save.error) {
+                save.setError(null);
+              }
+            }}
             aria-describedby="setup-workspace-resource-id-help"
           />
           <p className="form-help" id="setup-workspace-resource-id-help">
@@ -506,7 +537,14 @@ function DestinationBody({
             disabled={save.busy}
             autoComplete="off"
             spellCheck={false}
-            defaultValue={destination?.dcrResourceId ?? ""}
+            value={dcrResourceId}
+            onChange={(event) => {
+              setDcrResourceId(event.target.value);
+              setDirty(true);
+              if (save.error) {
+                save.setError(null);
+              }
+            }}
             aria-describedby="setup-dcr-resource-id-help"
           />
           <p className="form-help" id="setup-dcr-resource-id-help">
@@ -520,7 +558,14 @@ function DestinationBody({
             disabled={save.busy}
             autoComplete="off"
             spellCheck={false}
-            defaultValue={destination?.table ?? "BowerSecurity_CL"}
+            value={table}
+            onChange={(event) => {
+              setTable(event.target.value);
+              setDirty(true);
+              if (save.error) {
+                save.setError(null);
+              }
+            }}
           />
           <div className="button-row">
             <button className="button button--primary" type="submit" disabled={save.busy}>
@@ -596,35 +641,49 @@ function ProbeBody({ status, onChanged }: { status: SetupStatus; onChanged: () =
   const api = useApi();
   const save = useAction(onChanged);
   const chosen = status.probe?.profile;
+  const serverProfile = chosen ?? "generic";
+  const [selectedProfile, setSelectedProfile] = useState(serverProfile);
+  const [dirty, setDirty] = useState(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!dirty) {
+      setSelectedProfile(serverProfile);
+    }
+  }, [dirty, serverProfile]);
 
   if (!status.canChange) {
     const option = status.probeOptions.find((item) => item.profile === chosen);
     return option ? <p className="supporting-copy setup-copy">{option.description}</p> : null;
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const profile = new FormData(event.currentTarget).get("profile");
-    if (!profile) {
+    if (!selectedProfile) {
       return;
     }
-    void save.run(() =>
+    const saved = await save.run(() =>
       api("/api/setup/probe-profile", {
         method: "POST",
-        body: JSON.stringify({ profile: String(profile) })
+        body: JSON.stringify({ profile: selectedProfile })
       })
     );
+    if (saved && mounted.current) {
+      setDirty(false);
+    }
   }
 
   return (
     <form
       className="setup-form"
-      onSubmit={submit}
-      onChange={() => {
-        if (save.error) {
-          save.setError(null);
-        }
-      }}
+      onSubmit={(event) => void submit(event)}
     >
       <ActionError error={save.error} />
       <fieldset className="choice-list" disabled={save.busy}>
@@ -635,7 +694,14 @@ function ProbeBody({ status, onChanged }: { status: SetupStatus; onChanged: () =
               type="radio"
               name="profile"
               value={option.profile}
-              defaultChecked={option.profile === (chosen ?? "generic")}
+              checked={option.profile === selectedProfile}
+              onChange={() => {
+                setSelectedProfile(option.profile);
+                setDirty(true);
+                if (save.error) {
+                  save.setError(null);
+                }
+              }}
             />
             <span>
               <strong>{option.title}</strong>

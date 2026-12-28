@@ -458,6 +458,87 @@ describe("Setup page", () => {
     expect(within(step).getAllByText("Verified in Sentinel").length).toBeGreaterThan(0);
     expect(within(step).queryByText(/Time to arrive/i)).toBeNull();
   });
+
+  it("syncs destination fields on refresh while preserving unsaved local edits", async () => {
+    const updatedFromServer: SetupStatus = {
+      ...baseStatus,
+      steps: steps({ probe: "not-started", canary: "blocked", proof: "not-started" }),
+      destination: {
+        workspaceId: "11111111-2222-4333-8444-555555555555",
+        workspaceResourceId: "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws",
+        dcrResourceId: null,
+        table: "CustomSecurity_CL",
+        updatedBy: "Morgan Admin",
+        updatedAt: "2026-10-27T01:00:00Z"
+      }
+    };
+    const updatedAgain: SetupStatus = {
+      ...updatedFromServer,
+      destination: {
+        ...updatedFromServer.destination!,
+        workspaceId: "99999999-2222-4333-8444-555555555555"
+      }
+    };
+    stubSetup([baseStatus, updatedFromServer, updatedAgain]);
+    renderSetup();
+
+    const workspaceInput = (await screen.findByLabelText("Workspace ID")) as HTMLInputElement;
+    const tableInput = screen.getByLabelText("Table") as HTMLInputElement;
+    expect(workspaceInput.value).toBe("");
+    expect(tableInput.value).toBe("BowerSecurity_CL");
+
+    // Clean form updates to match refreshed server state.
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+    await waitFor(() => {
+      expect(workspaceInput.value).toBe("11111111-2222-4333-8444-555555555555");
+      expect(tableInput.value).toBe("CustomSecurity_CL");
+    });
+
+    // Once the user edits a field, another refresh does not clobber unsaved input.
+    fireEvent.change(workspaceInput, { target: { value: "unsaved-draft-id" } });
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+    await waitFor(() =>
+      expect(requests.filter((entry) => entry.path === "/api/setup").length).toBe(3)
+    );
+    expect(workspaceInput.value).toBe("unsaved-draft-id");
+  });
+
+  it("syncs probe choice on refresh when untouched", async () => {
+    const withOptions: SetupStatus = {
+      ...baseStatus,
+      probeOptions: [
+        ...baseStatus.probeOptions,
+        {
+          profile: "linux-ssh",
+          title: "Linux SSH sign-in test",
+          description: "Sends a synthetic SSH auth failure through the syslog listener.",
+          packId: "linux-syslog-security",
+          expectedEventType: "authentication_failure"
+        }
+      ]
+    };
+    const serverChanged: SetupStatus = {
+      ...withOptions,
+      probe: {
+        profile: "linux-ssh",
+        updatedBy: "Morgan Admin",
+        updatedAt: "2026-10-27T01:00:00Z"
+      }
+    };
+    stubSetup([withOptions, serverChanged]);
+    renderSetup("/setup?step=probe");
+
+    const genericRadio = (await screen.findByDisplayValue("generic")) as HTMLInputElement;
+    const sshRadio = screen.getByDisplayValue("linux-ssh") as HTMLInputElement;
+    expect(genericRadio.checked).toBe(true);
+    expect(sshRadio.checked).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+    await waitFor(() => {
+      expect(sshRadio.checked).toBe(true);
+      expect(genericRadio.checked).toBe(false);
+    });
+  });
 });
 
 function liveRegion(): HTMLElement {

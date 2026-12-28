@@ -55,6 +55,7 @@ export function SourceSetupApprovals({
                   id={item.id}
                   access={access}
                   canApprove={canApprove}
+                  refreshKey={refreshKey}
                   onDecided={(message) => {
                     onStatus?.(message);
                     void requests.revalidate();
@@ -79,11 +80,13 @@ function SourceSetupApproval({
   id,
   access,
   canApprove,
+  refreshKey = 0,
   onDecided
 }: {
   id: string;
   access: Access | null;
   canApprove: boolean;
+  refreshKey?: number;
   onDecided: (message: string) => void;
 }) {
   const api = useApi();
@@ -101,6 +104,12 @@ function SourceSetupApproval({
       mounted.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (refreshKey > 0) {
+      void request.revalidate();
+    }
+  }, [refreshKey, request.revalidate]);
 
   async function decide(action: "approve" | "reject", label: string) {
     if (busyInFlight.current || busy) {
