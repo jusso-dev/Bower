@@ -35,8 +35,8 @@
       },
       "AWSSDK.Core": {
         "type": "Transitive",
-        "resolved": "4.1.100.2",
-        "contentHash": "RFr59X/zFZuhAVDdUOY3O/WKTobh0DYDGwm4XTQojYEMbXKkkdAfIWBXYC60TIRsFJp7GS1cLKErPpRwB/86SQ==",
+        "resolved": "4.1.100.4",
+        "contentHash": "JeI/90vYLjf0lAZoV6ye6PBvrWCdSNwwngXisiP7CkxRxhuTluKvTaf0AHJFPZBm6vdWOVNpx8rgo/8O0ZqTqg==",
         "dependencies": {
           "AWSSDK.Extensions.Numerics": "[4.1.100, 5.0.0)",
           "System.IO.Hashing": "11.0.0"
@@ -324,32 +324,32 @@
       },
       "Microsoft.IdentityModel.Abstractions": {
         "type": "Transitive",
-        "resolved": "8.25.0",
-        "contentHash": "Su5wiPvKLl+KdDKA1X7+Wz7LvFGA+h2c9xoJ1MmeHZ7VET81gn1eTSfgHDYz2FuAMJAAmd03/Nr+Xo//x9oWYw=="
+        "resolved": "8.26.0",
+        "contentHash": "/G1RNRS5FF3IoRnNp9w9cHYUoEqetl4E2VxNdlANDu34xBxzd1iySl7kJc2IG6YwwfucGMCPbrY0PnnS013wtw=="
       },
       "Microsoft.IdentityModel.Logging": {
         "type": "Transitive",
-        "resolved": "8.25.0",
-        "contentHash": "0mvUTes3Ep4GJJV1lEd/IMn8Ymd55YHI4F6KtF9dOYEDVuj8csCoF2PioiiiX8Ng6PFcL9iH1hXBE1C9zVaLhA==",
+        "resolved": "8.26.0",
+        "contentHash": "YKU97vK+DG59A7TpzjhN0Yj0tqAexWr+ugic4QNmtG1klEp2kVjaTTNUzm/D0G1PJxO7n2to1aX+Pj+YPuNdZA==",
         "dependencies": {
-          "Microsoft.IdentityModel.Abstractions": "8.25.0"
+          "Microsoft.IdentityModel.Abstractions": "8.26.0"
         }
       },
       "Microsoft.IdentityModel.Protocols": {
         "type": "Transitive",
-        "resolved": "8.25.0",
-        "contentHash": "Wv3hn0tIXGr4iEIeWGuF1IimeYNt9dxuK+1Sx5T+EnlcxpR5hoti/yT26X3HdC0dREKgA1sfJiJiHyv/ir2fiQ==",
+        "resolved": "8.26.0",
+        "contentHash": "NzWEC5ZvfPu9JMYf3gNtjIwic8FqzQTHRcoSPE65MwnhRKhdcZAdYAxtXFzR+9eaPFeVzSBMwN8Q3fdUDEMC9w==",
         "dependencies": {
-          "Microsoft.IdentityModel.Tokens": "8.25.0"
+          "Microsoft.IdentityModel.Tokens": "8.26.0"
         }
       },
       "Microsoft.IdentityModel.Tokens": {
         "type": "Transitive",
-        "resolved": "8.25.0",
-        "contentHash": "mW6KmgkJlnD6TpHeRzaevgHdpCMsHAqA3/u6E7f/LBMvuzwDzxfvVpp/M0UOZxcF0ozL/6ZuzeMvngqCi9Bdxg==",
+        "resolved": "8.26.0",
+        "contentHash": "oSsEdGpv19VZ8URXENBqd2ap95CYTV2Fi8Xrw8aqhV9+3AgObMtdSU+epPZJC1c4cbPYIdb0sLqac1Ke+7VSUA==",
         "dependencies": {
-          "Microsoft.Bcl.Cryptography": "10.0.2",
-          "Microsoft.IdentityModel.Logging": "8.25.0"
+          "Microsoft.Bcl.Cryptography": "10.0.16",
+          "Microsoft.IdentityModel.Logging": "8.26.0"
         }
       },
       "Microsoft.SqlServer.Server": {
@@ -487,11 +487,11 @@
       },
       "System.IdentityModel.Tokens.Jwt": {
         "type": "Transitive",
-        "resolved": "8.25.0",
-        "contentHash": "U+k7OUddECAW1A+6WK4qMMTMIc6oXPlEEgJwT4xFJ9xYzQF56UI/UgWIsBAzWLE8WoNdpyx/mDclkEMjUh9fJg==",
+        "resolved": "8.26.0",
+        "contentHash": "eAfrYqL4Bk4+TFssiz2CFZDFps2/nBDeeXT/kf5w3Vt4juTbvvd1M16bJ7CtYVt2/JPOXyAWOce8uiLuESSYgQ==",
         "dependencies": {
-          "Microsoft.IdentityModel.JsonWebTokens": "8.25.0",
-          "Microsoft.IdentityModel.Tokens": "8.25.0"
+          "Microsoft.IdentityModel.JsonWebTokens": "8.26.0",
+          "Microsoft.IdentityModel.Tokens": "8.26.0"
         }
       },
       "System.IO.Hashing": {
@@ -619,8 +619,8 @@
       "bower.agent.cloud": {
         "type": "Project",
         "dependencies": {
-          "AWSSDK.S3": "[4.1.100.2, )",
-          "AWSSDK.SQS": "[4.1.100.1, )",
+          "AWSSDK.S3": "[4.1.100.3, )",
+          "AWSSDK.SQS": "[4.1.100.2, )",
           "AWSSDK.SecurityToken": "[4.1.100.1, )",
           "Bower.Forwarding": "[1.0.0, )",
           "Bower.Source.Aws": "[1.0.0, )",
@@ -744,7 +744,7 @@
       "bower.output.s3": {
         "type": "Project",
         "dependencies": {
-          "AWSSDK.S3": "[4.1.100.2, )",
+          "AWSSDK.S3": "[4.1.100.3, )",
           "AWSSDK.SecurityToken": "[4.1.100.1, )",
           "Bower.Abstractions": "[1.0.0, )"
         }
@@ -860,11 +860,11 @@
       },
       "AWSSDK.S3": {
         "type": "CentralTransitive",
-        "requested": "[4.1.100.2, )",
-        "resolved": "4.1.100.2",
-        "contentHash": "taRPmS9MAKsL7mbwaeWDq/VHVcSQOUEqC7G7FgztEJP0Ihfc9DTGFUXfRmlYZRo8e1Wo53U0y/KR8WoTR4RLpQ==",
+        "requested": "[4.1.100.3, )",
+        "resolved": "4.1.100.3",
+        "contentHash": "ZfZ+0VtKJdUB2FR9xDuiRBJXnTOhbtdwUNUCTNxainIWvirQ60Zgq32KKOzDUhhIvfB0p2QZuNwMuL2viewfPw==",
         "dependencies": {
-          "AWSSDK.Core": "[4.1.100.2, 5.0.0)"
+          "AWSSDK.Core": "[4.1.100.4, 5.0.0)"
         }
       },
       "AWSSDK.SecurityToken": {
@@ -878,11 +878,11 @@
       },
       "AWSSDK.SQS": {
         "type": "CentralTransitive",
-        "requested": "[4.1.100.1, )",
-        "resolved": "4.1.100.1",
-        "contentHash": "ZIg3BLI7vxP+AUeJqlDcgogaaRiTQ2jCKzgbilVoAY0M+eneXH9KV+vVBVTmS/SPElaoGXyc9LZvldvppN6Dhw==",
+        "requested": "[4.1.100.2, )",
+        "resolved": "4.1.100.2",
+        "contentHash": "AQnG/EB28MIV9s06IoC/O/VLG5p0LcBkD+RA9T85la9go+yAxRMj5UAatDXPPqFxIUfWYkN2TBCBhsdnauotIQ==",
         "dependencies": {
-          "AWSSDK.Core": "[4.1.100.2, 5.0.0)"
+          "AWSSDK.Core": "[4.1.100.4, 5.0.0)"
         }
       },
       "Azure.Identity": {
@@ -972,21 +972,21 @@
       },
       "Microsoft.IdentityModel.JsonWebTokens": {
         "type": "CentralTransitive",
-        "requested": "[8.25.0, )",
-        "resolved": "8.25.0",
-        "contentHash": "++8ZR14h98rpr1RLQ2tInp5WQ3l5jYr8FKm2qsl9V4Mjmgsd0oqazo42gWZg280xaXdTkMGBfHNWND14fp/yjg==",
+        "requested": "[8.26.0, )",
+        "resolved": "8.26.0",
+        "contentHash": "EzqL3P+uj++DGdaoPXfl3xkmJxb5eMgxmL0d5nTuNJ7XkDk74DU5/M9TDjMnePoa90vQJ18f9mBNmWSn+Pkrrw==",
         "dependencies": {
-          "Microsoft.IdentityModel.Tokens": "8.25.0"
+          "Microsoft.IdentityModel.Tokens": "8.26.0"
         }
       },
       "Microsoft.IdentityModel.Protocols.OpenIdConnect": {
         "type": "CentralTransitive",
-        "requested": "[8.25.0, )",
-        "resolved": "8.25.0",
-        "contentHash": "ffPXk/tjOS4DdoDO2f5gaOT5JUgEGz5nEnjPcrh4kuadCAQy8/LSCkihIBPwPHH98Uu148SCBB5YnmFlfOdXrQ==",
+        "requested": "[8.26.0, )",
+        "resolved": "8.26.0",
+        "contentHash": "otzt7l5Pw1U/sMlyWWTl0KQr58wq7rIkKvHxTQYPPXqgCY25+ORJ/Yu7N0G0yCZ/ff+MT2patv2lm0kBafolhQ==",
         "dependencies": {
-          "Microsoft.IdentityModel.Protocols": "8.25.0",
-          "System.IdentityModel.Tokens.Jwt": "8.25.0"
+          "Microsoft.IdentityModel.Protocols": "8.26.0",
+          "System.IdentityModel.Tokens.Jwt": "8.26.0"
         }
       },
       "OpenTelemetry.Exporter.OpenTelemetryProtocol": {

@@ -5,9 +5,9 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="AWSSDK.S3" Version="4.1.100.2" />
+    <PackageVersion Include="AWSSDK.S3" Version="4.1.100.3" />
     <PackageVersion Include="AWSSDK.SecurityToken" Version="4.1.100.1" />
-    <PackageVersion Include="AWSSDK.SQS" Version="4.1.100.1" />
+    <PackageVersion Include="AWSSDK.SQS" Version="4.1.100.2" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
     <PackageVersion Include="Azure.Messaging.ServiceBus" Version="7.21.0" />
     <PackageVersion Include="Azure.Monitor.Ingestion" Version="1.2.0" />
@@ -26,8 +26,8 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.1" />
     <!-- Also lifts JwtBearer's IdentityModel (its floor is 8.19.2) through transitive pinning;
          the Functions collector validates Entra tokens with them directly. -->
-    <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
-    <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.25.0" />
+    <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.26.0" />
+    <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.26.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <!-- Aspire local harness only (Bower.ServiceDefaults, Bower.AppHost, Bower.AppHost.Tests);
          see docs/architecture/dependencies.md. Never shipped in a production image or package
