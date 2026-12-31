@@ -157,7 +157,7 @@ test.describe("setup wizard", () => {
     await steps.getByRole("button", { name: /^Step 3: Choose where events go/ }).click();
     await page.getByLabel("Workspace ID").fill("not-a-workspace");
     await page.getByRole("button", { name: "Save destination" }).click();
-    await expect(page.getByRole("alert")).toContainText("Enter the workspace ID as a GUID");
+    await expect(page.getByRole("alert")).toContainText("Enter the workspace ID as a non-empty GUID");
     await page.getByLabel("Workspace ID").fill("6f1c2b9e-3d4a-4e5f-8a7b-9c0d1e2f3a4b");
     await page.getByRole("button", { name: "Save destination" }).click();
     await expect(steps.getByRole("button", { name: "Step 3: Choose where events go Done" }))
